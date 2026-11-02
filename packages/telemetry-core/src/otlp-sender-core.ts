@@ -222,11 +222,12 @@ class OtlpSender {
   }
 
   #reportDrops(): void {
+    // `cause`, not `reason`: the collector's field-name rule forbids the `reason` suffix
     for (const reason of DROP_REASONS) {
       const count = this.#unreported[reason]
       if (count === 0) continue
       this.#unreported[reason] = 0
-      this.#emit("client_dropped", { "omo.dropped.count": count, "omo.dropped.reason": reason })
+      this.#emit("client_dropped", { "omo.dropped.count": count, "omo.dropped.cause": reason })
     }
   }
 
