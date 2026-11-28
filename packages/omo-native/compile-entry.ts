@@ -62,16 +62,8 @@ import { runTrustStage } from "./trust-stage"
 import { resolveEngineTrustHelperPath } from "./engine-trust-helper-path"
 import { claimMemorySyncAtBoot } from "./memory-sync-boot"
 
-// The engine is imported via a RELATIVE string LITERAL, inlined at both import
-// sites, and both properties are load-bearing:
-//  - `@code-yeongyu/senpi/dist/cli.js` is not in senpi's exports map (only ".",
-//    "./bun-runtime", "./rpc-entry", "./client"), so the bare subpath fails
-//    exports enforcement at build time.
-//  - bun's bundler only traces import() whose argument is a literal: a
-//    module-level const or a runtime-resolved URL (import.meta.resolve +
-//    pathToFileURL) drops the entire engine graph from the binary (1 module
-//    bundled instead of ≈4000) and the latter also fails to resolve inside
-//    $bunfs. Do NOT refactor these two literals into an indirection.
+// Bun traces literal import arguments into the compiled binary. Keep the
+// exported CLI specifier inline at both sites so it resolves inside $bunfs.
 // Probe receipts: .omo/evidence/20260825-bun-compile-release-binaries/
 
 export { buildSenpiArgs, shouldPrintCompiledBanner } from "./compile-args"
@@ -398,8 +390,7 @@ async function main(): Promise<void> {
   // migration and no agent-dir write. It is the one exception to the #10697 line below; every other start still runs
   // it. The literal path is load-bearing for the same reason as the engine import (see the note above).
   if (process.argv[2] === "__kill-guard") {
-    const { dispatchKillGuardCommand } =
-      await import("../../node_modules/@code-yeongyu/senpi/dist/cli/kill-guard-command.js")
+    const { dispatchKillGuardCommand } = await import("@code-yeongyu/senpi/kill-guard-command")
     await dispatchKillGuardCommand(process.argv.slice(2))
     return
   }
@@ -446,7 +437,7 @@ async function main(): Promise<void> {
     Object.assign(process.env, remapSenpiEnvironment(process.env, execDir))
     await claimMemorySyncAtBoot(process.argv.slice(2))
     await registerEngineRuntimeModules()
-    await import("../../node_modules/@code-yeongyu/senpi/dist/cli.js") // literal: see import note above
+    await import("@code-yeongyu/senpi/cli") // literal: see import note above
     return
   }
   const manifestFile = await selectRuntimeManifest(embedded)
@@ -560,7 +551,7 @@ async function main(): Promise<void> {
   }
   await claimMemorySyncAtBoot(process.argv.slice(2))
   await registerEngineRuntimeModules()
-  await import("../../node_modules/@code-yeongyu/senpi/dist/cli.js") // literal: see import note above
+  await import("@code-yeongyu/senpi/cli") // literal: see import note above
 }
 
 if (import.meta.main) await main()
