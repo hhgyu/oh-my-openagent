@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { CONFIG_DIR_NAME } from "../node_modules/@code-yeongyu/senpi/dist/config.js"
-import { FileHookStateStorage } from "../node_modules/@code-yeongyu/senpi/dist/core/extensions/builtin/hooks/trust-storage.js"
+import { CONFIG_DIR_NAME } from "@code-yeongyu/senpi/config"
+import { FileHookStateStorage } from "@code-yeongyu/senpi/hook-state"
 
 function withStorage(run: (fixture: { root: string; statePath: string; storage: FileHookStateStorage }) => void): void {
   const root = mkdtempSync(join(tmpdir(), "omo-hooks-state-"))
