@@ -11,8 +11,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { snapshot } from "./senpi-hooks-state-child.mjs";
+import { consumerHooks, snapshot } from "./senpi-hooks-state-child.mjs";
 
 const MESSAGE_TIMEOUT_MS = 10_000;
 const childEntry = new URL("./senpi-hooks-state-child.mjs", import.meta.url);
@@ -74,11 +73,7 @@ async function stopHolder(child, publication) {
 async function main() {
 	const consumerRoot = process.cwd();
 	const senpiRoot = join(consumerRoot, "node_modules/@code-yeongyu/senpi");
-	const { FileHookStateStorage } = await import(
-		pathToFileURL(
-			join(senpiRoot, "dist/core/extensions/builtin/hooks/trust-storage.js"),
-		).href
-	);
+	const { FileHookStateStorage } = await consumerHooks(senpiRoot);
 	const root = await mkdtemp(join(tmpdir(), "omo-packed-hooks-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "repo");

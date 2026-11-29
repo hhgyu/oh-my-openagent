@@ -34,12 +34,18 @@ function pauseAtBoundary(message, barrierPath) {
 	readFileSync(barrierPath, "utf8");
 }
 
+export function consumerHooks(senpiRoot) {
+	const manifest = JSON.parse(readFileSync(join(senpiRoot, "package.json"), "utf8"));
+	const entry = manifest.exports?.["./hook-state"];
+	const target = typeof entry === "string" ? entry : entry?.import;
+	if (typeof target !== "string") {
+		throw new Error(`senpi at ${senpiRoot} exports no ./hook-state`);
+	}
+	return import(pathToFileURL(join(senpiRoot, target)).href);
+}
+
 async function loadStorage(senpiRoot, agentDir, cwd) {
-	const { FileHookStateStorage } = await import(
-		pathToFileURL(
-			join(senpiRoot, "dist/core/extensions/builtin/hooks/trust-storage.js"),
-		).href
-	);
+	const { FileHookStateStorage } = await consumerHooks(senpiRoot);
 	return new FileHookStateStorage({ agentDir, cwd });
 }
 
