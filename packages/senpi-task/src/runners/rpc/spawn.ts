@@ -123,15 +123,30 @@ export function buildModelCatalogArgs(spec: RpcRunnerSpec): readonly string[] {
   return args
 }
 
+// Node's require.resolve cannot resolve the import-only entry. A broken nearest installation
+// must fail rather than silently launching another engine.
 function resolveRpcEntrySpecifier(): string {
   for (const modulesDir of require.resolve.paths(RPC_ENTRY_SPECIFIER) ?? []) {
-    const candidate = join(modulesDir, "@code-yeongyu", "senpi", "dist", "rpc-entry.js")
-    if (existsSync(candidate)) return candidate
+    const packageRoot = join(modulesDir, "@code-yeongyu", "senpi")
+    if (existsSync(join(packageRoot, "package.json"))) return declaredRpcEntry(packageRoot)
   }
-  if (typeof Bun !== "undefined") {
-    return Bun.resolveSync(RPC_ENTRY_SPECIFIER, dirname(fileURLToPath(import.meta.url)))
-  }
-  return require.resolve(RPC_ENTRY_SPECIFIER)
+  if (typeof Bun === "undefined")
+    throw new Error("no installed @code-yeongyu/senpi package to launch the rpc entry from")
+  return Bun.resolveSync(RPC_ENTRY_SPECIFIER, dirname(fileURLToPath(import.meta.url)))
+}
+
+function declaredRpcEntry(packageRoot: string): string {
+  const manifest: unknown = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"))
+  const exported = isRecord(manifest) && isRecord(manifest.exports) ? manifest.exports["./rpc-entry"] : undefined
+  const relative = typeof exported === "string" ? exported : isRecord(exported) ? exported["import"] : undefined
+  if (typeof relative !== "string") throw new Error(`senpi package at ${packageRoot} declares no ./rpc-entry export`)
+  const entry = join(packageRoot, relative)
+  if (!existsSync(entry)) throw new Error(`senpi package at ${packageRoot} declares ${entry}, which is missing`)
+  return entry
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function defaultRuntime(): RpcSpawnRuntime {

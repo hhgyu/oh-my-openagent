@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { expect, test } from "bun:test"
 
-test("#given Senpi hides rpc-entry from Node exports #when building a fallback spawn #then it uses the physical dist entry", async () => {
+test("#given Senpi exports rpc-entry for import only #when Node builds a fallback spawn #then it uses the entry the package manifest declares", async () => {
   const sourceDir = dirname(import.meta.path)
   const bundleDir = mkdtempSync(join(sourceDir, ".spawn-node-runtime-"))
 
@@ -45,7 +45,8 @@ test("#given Senpi hides rpc-entry from Node exports #when building a fallback s
     })
 
     expect(`${child.status}\n${child.stderr}`).toBe("0\n")
-    expect(child.stdout.trim()).toEndWith(join("dist", "rpc-entry.js"))
+    const declared = fileURLToPath(import.meta.resolve("@code-yeongyu/senpi/rpc-entry"))
+    expect(realpathSync(child.stdout.trim())).toBe(realpathSync(declared))
   } finally {
     rmSync(bundleDir, { recursive: true, force: true })
   }
