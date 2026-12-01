@@ -133,6 +133,10 @@ describe("installHooks", () => {
 
   for (const [variant, header] of [
     ["mentions the phrase", "# Adapted from the hook Installed by omo memory-core, with my own checks"],
+    [
+      "alters omo's header",
+      "# Installed by omo memory-core. Do not edit by hand - regenerated on startup. (edited: my checks)",
+    ],
   ] as const) {
     it(`#given a user hook whose header ${variant} #when migrated or installed #then it is foreign and its bytes are untouched`, async () => {
       const dir = await createRepo()
