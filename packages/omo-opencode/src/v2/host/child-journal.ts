@@ -242,10 +242,12 @@ function readStoredChildRows(path: string): { children: Row[]; expunged: Expunge
 export interface ChildJournalRetention {
   /** Every task id a readable or corrupt custody row is keyed by (`<taskId>:<epoch>`). */
   taskIDs(): string[]
-  /** Drops the task's custody rows whose owner is this journal, released or proven dead, keeping each
-   * row's child session and locator generation in `expunged_sessions` in the same transaction. Answers
-   * whether no row of the task remains (a corrupt row or a live or unverified owner keeps its row). */
-  expungeTask(taskId: string): Promise<boolean>
+  /** All or nothing per task: drops every custody row of the task, in one transaction, only when every
+   * row is readable and owned by this journal or by an owner that released it or is proven dead, the
+   * rows did not change since that check and `confirm` (run inside the transaction) still agrees. Each
+   * dropped row leaves its child session and locator generation in `expunged_sessions`. Answers whether
+   * the rows were dropped; on `false` no row of the task changed. */
+  expungeTask(taskId: string, confirm?: () => boolean): Promise<boolean>
 }
 
 export interface DurableChildJournal extends ChildJournal {
@@ -430,51 +432,55 @@ export async function openChildJournal(
         }
         return [...ids].sort()
       },
-      async expungeTask(taskId) {
+      async expungeTask(taskId, confirm = () => true) {
         active()
         if (!/^st_[0-9a-z]+$/.test(taskId)) fail("Invalid child journal task id")
         const prefix = `${taskId}:`
         const keys = () =>
           db
-            .query<{ key: string }, [number, string]>("SELECT key FROM children WHERE substr(key,1,?)=?")
+            .query<{ key: string }, [number, string]>("SELECT key FROM children WHERE substr(key,1,?)=? ORDER BY key")
             .all(prefix.length, prefix)
             .map((row) => row.key)
-        const released: { record: ChildRecord; holder: Owner }[] = []
-        for (const key of keys()) {
-          let record: ChildRecord | undefined, holder: Owner
-          try {
-            record = read(key)
-            if (!record) continue
-            holder = readOwner(record.owner)
-          } catch {
-            continue
+        const snapshot = () => {
+          const rows: { record: ChildRecord; holder: Owner }[] = []
+          for (const key of keys()) {
+            const record = read(key)
+            if (!record) fail("Child journal row vanished during expunge")
+            rows.push({ record, holder: readOwner(record.owner) })
           }
-          const dead =
+          return rows
+        }
+        let observed: ReturnType<typeof snapshot>
+        try {
+          observed = snapshot()
+        } catch {
+          return false
+        }
+        for (const { record, holder } of observed) {
+          const released =
             record.owner === owner.token ||
             holder.released === 1 ||
             (await (options.probeOwner ?? probeJournalOwner)(holder)) === "dead"
           active()
-          if (dead) released.push({ record, holder })
+          if (!released) return false
         }
         return db
           .transaction(() => {
             active()
-            for (const { record, holder } of released) {
-              try {
-                if (
-                  JSON.stringify(read(record.key)) !== JSON.stringify(record) ||
-                  JSON.stringify(readOwner(holder.token)) !== JSON.stringify(holder)
-                )
-                  continue
-              } catch {
-                continue
-              }
+            let current: ReturnType<typeof snapshot>
+            try {
+              current = snapshot()
+            } catch {
+              return false
+            }
+            if (JSON.stringify(current) !== JSON.stringify(observed) || !confirm()) return false
+            for (const { record } of current) {
               db.query(
                 "INSERT INTO expunged_sessions (session_id, generation) VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET generation=max(generation, excluded.generation)",
               ).run(record.locator.sessionID, record.locator.generation)
               db.query("DELETE FROM children WHERE key=?").run(record.key)
             }
-            return keys().length === 0
+            return true
           })
           .immediate()
       },

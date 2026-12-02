@@ -372,17 +372,60 @@ test("an expunge keeps a row whose owner is live or unverified and drops it once
 })
 
 test("an expunge leaves a corrupt row for inspection and refuses a malformed task id", async () => {
-  // given a corrupt row of a task
+  // given a task with a corrupt run and a readable run of its own
   const file = path(),
     a = await open(file)
   await a.claim("st_bad:0", a.owner, taskRow(a.owner, "st_bad:0", "ses_bad", 1))
+  await a.claim("st_bad:1", a.owner, taskRow(a.owner, "st_bad:1", "ses_bad_1", 2))
   const raw = new Database(file)
   raw.query("UPDATE children SET body='{' WHERE key='st_bad:0'").run()
   raw.close()
 
   // when the task is expunged
-  // then the corrupt row is kept and reported as remaining
+  // then neither row changed and no session claim was written
   expect(await a.expungeTask("st_bad")).toBe(false)
   expect(a.taskIDs()).toEqual(["st_bad"])
+  expect((await a.read("st_bad:1"))?.locator.sessionID).toBe("ses_bad_1" as never)
+  const claims = new Database(file, { readonly: true })
+  expect(claims.query("SELECT count(*) AS n FROM expunged_sessions").get()).toEqual({ n: 0 })
+  claims.close()
   await expect(a.expungeTask("st_bad:0")).rejects.toThrow("Invalid child journal task id")
+})
+
+test("an expunge is all or nothing across a task's runs when another runtime still holds one of them", async () => {
+  // given a task whose first run this journal owns and whose second run a live runtime holds
+  const file = path(),
+    holder = await open(file),
+    sweeper = await open(file, async () => "alive")
+  await sweeper.claim("st_split:0", sweeper.owner, taskRow(sweeper.owner, "st_split:0", "ses_split_0", 1))
+  await holder.claim("st_split:1", holder.owner, taskRow(holder.owner, "st_split:1", "ses_split_1", 2))
+
+  // when this journal expunges the task
+  const dropped = await sweeper.expungeTask("st_split")
+
+  // then no run of the task changed, the own one included
+  expect(dropped).toBe(false)
+  expect((await sweeper.read("st_split:0"))?.owner).toBe(sweeper.owner)
+  expect((await sweeper.read("st_split:1"))?.owner).toBe(holder.owner)
+  expect([...readStoredChildSessionIDs(file)].sort()).toEqual(["ses_split_0", "ses_split_1"])
+  expect(readStoredLocatorGenerationFloor(file)).toBe(2)
+
+  // when the holder releases its run, the next expunge drops both runs together
+  holder.close()
+  expect(await sweeper.expungeTask("st_split")).toBe(true)
+  expect(sweeper.taskIDs()).toEqual([])
+  expect([...readStoredChildSessionIDs(file)].sort()).toEqual(["ses_split_0", "ses_split_1"])
+})
+
+test("an expunge whose confirmation fails inside the transaction changes nothing", async () => {
+  // given a task this journal owns
+  const a = await open()
+  await a.claim("st_back:0", a.owner, taskRow(a.owner, "st_back:0", "ses_back", 1))
+
+  // when its record came back before the custody transaction
+  const dropped = await a.expungeTask("st_back", () => false)
+
+  // then the row stays
+  expect(dropped).toBe(false)
+  expect((await a.read("st_back:0"))?.owner).toBe(a.owner)
 })

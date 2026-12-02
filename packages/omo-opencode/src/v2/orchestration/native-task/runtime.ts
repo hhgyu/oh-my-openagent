@@ -364,7 +364,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
       observations: observationStore,
       releases: releaseJournal,
       ...(completionJournal && { completions: completionJournal }),
-      held: (id) => controls.has(id) || accepted.has(id) || heldByOther.has(id) || cancelAdmissions.has(id),
+      held: (id) => controls.has(id),
     })
     initializers.push({ close: () => retention.close(), done: false })
     await retention.reclaim()
@@ -380,7 +380,11 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
             creationScope: () => notificationOrigins.getStore()?.creation,
           }).store
         : baseStore,
-      () => retention.schedule(),
+      (taskId) => {
+        heldByOther.delete(taskId)
+        cancelAdmissions.delete(taskId)
+        retention.schedule()
+      },
     )
     const currentParent = () => parentContext.getStore() ?? bindings.root
     function notificationOwner(binding: VerifiedParentBinding) {

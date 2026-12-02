@@ -35,11 +35,12 @@ function recordPresent(stateDir: string, taskId: string): boolean {
 /**
  * The V2 journals keep per-task rows beside the senpi-task record store (custody, observations, release
  * receipts, completion intents). The record store's TTL expunge deletes only its own files, so this pass
- * deletes the journal rows of every task whose record is gone for good: no record, no tombstone, no
- * in-memory custody here and no completion intent that still owes its delivery. Journal ids are read
- * BEFORE the record check: a record is written before any journal row of its task and task ids are
- * never reused, so a missing record cannot belong to a task that is still being created. The same pass
- * reclaims rows that a crash between the expunge and this pass, or an earlier build, left behind.
+ * deletes the journal rows of every task whose record is gone: no record, no tombstone, no live control
+ * here and no completion intent that still owes its delivery. A record is written before any journal
+ * row of its task, so a task still being created has a record and is skipped. Task ids are only
+ * monotonic per process, so the record check runs again inside the custody transaction and before the
+ * other journals are touched: a task that reuses the id after the first check keeps everything. The
+ * same pass reclaims rows that a crash between the expunge and this pass, or an earlier build, left.
  */
 export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   let running: Promise<void> | undefined
@@ -58,8 +59,9 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
       retained: string[] = []
     for (const taskId of [...candidates].sort()) {
       if (!TASK_ID.test(taskId) || intents?.unsettled.has(taskId) || ports.held(taskId)) continue
-      if (recordPresent(ports.stateDir, taskId)) continue
-      if (!(await ports.children.expungeTask(taskId))) {
+      const gone = () => !recordPresent(ports.stateDir, taskId)
+      if (!gone()) continue
+      if (!(await ports.children.expungeTask(taskId, gone)) || !gone()) {
         retained.push(taskId)
         continue
       }
@@ -67,8 +69,7 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
       ports.releases.forget(taskId)
       reclaimed.push(taskId)
     }
-    const gone = new Set(reclaimed)
-    const forgotten = ports.completions?.forgetSettled((taskId) => gone.has(taskId)) ?? 0
+    const forgotten = ports.completions?.forgetSettled((taskId) => reclaimed.includes(taskId)) ?? 0
     return { reclaimed, retained, intents: forgotten, compacted: compact && ports.observations.compact() }
   }
 
@@ -116,14 +117,14 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   }
 }
 
-export function notifyRecordRemoval(store: TaskRecordStore, onGone: () => void): TaskRecordStore {
+export function notifyRecordRemoval(store: TaskRecordStore, onGone: (taskId: string) => void): TaskRecordStore {
   const remove: TaskRecordStore["remove"] = (taskId) => {
     store.remove(taskId)
-    onGone()
+    onGone(taskId)
   }
   const completeExpunge: TaskRecordStore["completeExpunge"] = (taskId, owner) => {
     const deleted = store.completeExpunge(taskId, owner)
-    if (deleted) onGone()
+    if (deleted) onGone(taskId)
     return deleted
   }
   // Every other member is read from the backing store at call time, so a replaced method stays in effect.
