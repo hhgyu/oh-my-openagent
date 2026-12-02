@@ -142,24 +142,24 @@ export const opencodeV2Tui = Plugin.define({
       if (!("slot" in context.ui)) return closeMemory
       return Promise.all([
         import("../v2/tui/dag-panel"),
-        import("../v2/tui/models-panel"),
+        import("../v2/tui/progress-panel"),
         import("../v2/tui/ulw-loop-footer"),
         import("../v2/tui/thread-open-button"),
       ])
         .then(
           ([
             { registerDagStatusPanel },
-            { registerModelsPanel },
+            { registerProgressPanel },
             { registerUlwLoopFooter },
             { registerThreadOpenButton },
           ]) => {
             const closeDag = registerDagStatusPanel(context)
-            let closeModels: (() => void) | undefined
+            let closeProgress: (() => void) | undefined
             let closeFooter: (() => void) | undefined
             let closeThreadButton: (() => void) | undefined
             const closeTui = () => {
               try {
-                closeModels?.()
+                closeProgress?.()
               } finally {
                 try {
                   closeThreadButton?.()
@@ -173,9 +173,9 @@ export const opencodeV2Tui = Plugin.define({
               }
             }
             try {
-              closeModels = registerModelsPanel(context)
+              closeProgress = registerProgressPanel(context)
             } catch (error) {
-              console.warn("[oh-my-openagent/v2] models panel unavailable", String(error))
+              console.warn("[oh-my-openagent/v2] progress panel unavailable", String(error))
             }
             try {
               closeFooter = registerUlwLoopFooter(context)
