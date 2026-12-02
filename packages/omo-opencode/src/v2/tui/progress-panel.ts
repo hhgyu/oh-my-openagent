@@ -19,10 +19,22 @@ type SessionInfoLike = {
   readonly location?: SessionLocation
 }
 
+type SessionMessageLike = {
+  readonly type: string
+  readonly finish?: string
+  readonly error?: {
+    readonly type?: string
+  }
+  readonly time?: {
+    readonly created?: number
+  }
+}
+
 type SessionReader = {
   family(sessionID: string): readonly string[]
   status(sessionID: string): "idle" | "running"
   get(sessionID: string): SessionInfoLike | undefined
+  readonly messages?: (sessionID: string) => readonly SessionMessageLike[]
 }
 
 type AgentInfoLike = {
@@ -109,6 +121,32 @@ function readSessionInfo(session: SessionReader | undefined, sessionID: string):
   }
 }
 
+function latestMessage(session: SessionReader, sessionID: string): SessionMessageLike | undefined {
+  if (session.messages === undefined) return undefined
+  let messages: readonly SessionMessageLike[]
+  try {
+    messages = session.messages(sessionID)
+  } catch {
+    return undefined
+  }
+
+  let latest: SessionMessageLike | undefined
+  let latestCreated = Number.NEGATIVE_INFINITY
+  for (const message of messages) {
+    const created = message.time?.created ?? 0
+    if (latest === undefined || created >= latestCreated) {
+      latest = message
+      latestCreated = created
+    }
+  }
+  return latest
+}
+
+function isTerminalAssistant(message: SessionMessageLike | undefined): boolean {
+  if (message?.type !== "assistant") return false
+  return message.finish === "stop" || message.finish === "error" || message.error !== undefined
+}
+
 export function readAgents(
   session: SessionReader | undefined,
   sessionID: string,
@@ -132,6 +170,7 @@ export function readAgents(
       continue
     }
     if (status !== "running") continue
+    if (isTerminalAssistant(latestMessage(session, id))) continue
 
     let info: SessionInfoLike | undefined
     try {

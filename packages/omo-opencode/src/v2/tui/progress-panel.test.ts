@@ -17,6 +17,13 @@ const theme = {
   borderSubtle: "border",
 }
 
+type FakeMessage = {
+  readonly type: string
+  readonly finish?: string
+  readonly error?: { readonly type?: string }
+  readonly time?: { readonly created?: number }
+}
+
 type FakeSession = {
   family(sessionID: string): readonly string[]
   status(sessionID: string): "idle" | "running"
@@ -24,6 +31,7 @@ type FakeSession = {
     sessionID: string,
   ):
     { readonly agent?: string; readonly title?: string; readonly location?: { readonly directory: string } } | undefined
+  readonly messages?: (sessionID: string) => readonly FakeMessage[]
 }
 
 type Claim = {
@@ -112,6 +120,25 @@ describe("v2 progress panel", () => {
       { name: "oracle", status: "running" },
       { name: "oracle", status: "running" },
     ])
+  })
+
+  it("#given an interrupted child still reported as running #when reading agents #then it is not listed", () => {
+    // given
+    const reader: FakeSession = {
+      family: () => ["active", "aborted"],
+      status: () => "running",
+      get: (id) => ({ agent: id }),
+      messages: (id) =>
+        id === "aborted"
+          ? [{ type: "assistant", finish: "error", error: { type: "aborted" }, time: { created: 2 } }]
+          : [{ type: "assistant", finish: "tool-calls", time: { created: 1 } }],
+    }
+
+    // when
+    const agents = readAgents(reader, "root")
+
+    // then
+    expect(agents).toEqual([{ name: "active", status: "running" }])
   })
 
   it("#given a live ULW loop #when building the view #then it renders the goal counters", () => {
