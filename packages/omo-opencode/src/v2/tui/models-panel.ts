@@ -10,6 +10,7 @@ export type ModelsPanelOptions = {
   readonly load?: (directory: string) => readonly RosterRow[]
   readonly refreshMs?: number
   readonly theme?: PanelTheme
+  readonly render?: (view: SidebarView, theme: PanelTheme) => unknown
 }
 
 export function modelsView(rows: readonly RosterRow[]): SidebarView {
@@ -20,13 +21,19 @@ export function modelsView(rows: readonly RosterRow[]): SidebarView {
 }
 
 function rowsKey(rows: readonly RosterRow[]): string {
-  return rows.map((row) => `${row.label}\u0000${row.model}`).join("\u0001")
+  return JSON.stringify(rows.map((row) => [row.label, row.model]))
 }
 
 export function registerModelsPanel(context: Context, options: ModelsPanelOptions = {}): () => void {
   const directory = context.location?.directory ?? process.cwd()
   const load = options.load ?? resolveRoster
   const refreshMs = options.refreshMs ?? POLL_INTERVAL_MS
+  const render =
+    options.render ??
+    ((view: SidebarView, theme: PanelTheme) => {
+      const [root] = buildViewNodes(view, theme)
+      return root === undefined ? createElement("box") : materialize(root)
+    })
   const [state, update] = context.storage.memory("omo.models.panel", { initial: { revision: 0 } })
 
   let rows: readonly RosterRow[] = []
@@ -59,9 +66,7 @@ export function registerModelsPanel(context: Context, options: ModelsPanelOption
       append: "sidebar.content",
       render: () => () => {
         void state.revision
-        const theme = options.theme ?? panelTheme(context)
-        const [root] = buildViewNodes(modelsView(rows), theme)
-        return root === undefined ? createElement("box") : materialize(root)
+        return render(modelsView(rows), options.theme ?? panelTheme(context))
       },
     })
   } catch (error) {

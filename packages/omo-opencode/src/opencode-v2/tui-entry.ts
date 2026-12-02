@@ -174,6 +174,10 @@ export const opencodeV2Tui = Plugin.define({
             }
             try {
               closeModels = registerModelsPanel(context)
+            } catch (error) {
+              console.warn("[oh-my-openagent/v2] models panel unavailable", String(error))
+            }
+            try {
               closeFooter = registerUlwLoopFooter(context)
               if (typeof context.markdown?.registerCodeBlockRenderer === "function")
                 closeThreadButton = registerThreadOpenButton(context)

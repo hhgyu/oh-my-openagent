@@ -51,16 +51,24 @@ export function panelTheme(context: Context): PanelTheme {
 
 type SolidNode = ReturnType<typeof createElement>
 
-export function materialize(node: ViewNode): SolidNode {
-  const element = createElement(node.kind)
+export type MaterializeFactory = {
+  readonly createElement: (tag: string) => SolidNode
+  readonly insert: (parent: SolidNode, child: unknown) => void
+  readonly setProp: (node: SolidNode, name: string, value: unknown) => void
+}
+
+const defaultFactory: MaterializeFactory = { createElement, insert, setProp }
+
+export function materialize(node: ViewNode, factory: MaterializeFactory = defaultFactory): SolidNode {
+  const element = factory.createElement(node.kind)
   for (const [name, value] of Object.entries(node.props)) {
-    setProp(element, name, value)
+    factory.setProp(element, name, value)
   }
   if (node.kind === "text") {
-    insert(element, node.text ?? "")
+    factory.insert(element, node.text ?? "")
   }
   for (const child of node.children ?? []) {
-    insert(element, materialize(child))
+    factory.insert(element, materialize(child, factory))
   }
   return element
 }
