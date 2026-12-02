@@ -176,4 +176,12 @@ describe("OpenCode 2 TUI composer slots", () => {
     expect(withDefaults.filter((path) => path === "session.composer.top")).toHaveLength(1)
     expect(withLegacy.filter((path) => path === "session.composer.top")).toHaveLength(1)
   })
+
+  it("#given the slot surface #when the TUI starts #then it claims the sidebar content for the models panel", async () => {
+    // when
+    const claims = await claimedSlots({})
+
+    // then
+    expect(claims).toContain("sidebar.content")
+  })
 })

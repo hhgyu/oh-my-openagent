@@ -142,40 +142,54 @@ export const opencodeV2Tui = Plugin.define({
       if (!("slot" in context.ui)) return closeMemory
       return Promise.all([
         import("../v2/tui/dag-panel"),
+        import("../v2/tui/models-panel"),
         import("../v2/tui/ulw-loop-footer"),
         import("../v2/tui/thread-open-button"),
       ])
-        .then(([{ registerDagStatusPanel }, { registerUlwLoopFooter }, { registerThreadOpenButton }]) => {
-          const closeDag = registerDagStatusPanel(context)
-          let closeFooter: (() => void) | undefined
-          let closeThreadButton: (() => void) | undefined
-          const closeTui = () => {
-            try {
-              closeThreadButton?.()
-            } finally {
+        .then(
+          ([
+            { registerDagStatusPanel },
+            { registerModelsPanel },
+            { registerUlwLoopFooter },
+            { registerThreadOpenButton },
+          ]) => {
+            const closeDag = registerDagStatusPanel(context)
+            let closeModels: (() => void) | undefined
+            let closeFooter: (() => void) | undefined
+            let closeThreadButton: (() => void) | undefined
+            const closeTui = () => {
               try {
-                closeFooter?.()
+                closeModels?.()
               } finally {
-                closeDag()
+                try {
+                  closeThreadButton?.()
+                } finally {
+                  try {
+                    closeFooter?.()
+                  } finally {
+                    closeDag()
+                  }
+                }
               }
             }
-          }
-          try {
-            closeFooter = registerUlwLoopFooter(context)
-            if (typeof context.markdown?.registerCodeBlockRenderer === "function")
-              closeThreadButton = registerThreadOpenButton(context)
-          } catch (error) {
-            closeTui()
-            throw error
-          }
-          return () => {
             try {
+              closeModels = registerModelsPanel(context)
+              closeFooter = registerUlwLoopFooter(context)
+              if (typeof context.markdown?.registerCodeBlockRenderer === "function")
+                closeThreadButton = registerThreadOpenButton(context)
+            } catch (error) {
               closeTui()
-            } finally {
-              closeMemory()
+              throw error
             }
-          }
-        })
+            return () => {
+              try {
+                closeTui()
+              } finally {
+                closeMemory()
+              }
+            }
+          },
+        )
         .catch((error: unknown) => {
           closeMemory()
           throw error
