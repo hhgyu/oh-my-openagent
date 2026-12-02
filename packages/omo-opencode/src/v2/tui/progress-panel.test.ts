@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test"
 import type { Context } from "@opencode/plugin/tui/context"
 import { buildViewNodes, describeView } from "../../features/tui-sidebar/render-view"
 import type { LoopState } from "../../features/tui-sidebar/state-types"
-import { panelTheme } from "./panel-runtime"
+import { materialize, panelTheme, type MaterializeFactory } from "./panel-runtime"
 import { progressView, readAgents, registerProgressPanel } from "./progress-panel"
 
 const theme = {
@@ -15,6 +15,30 @@ const theme = {
   warning: "warning",
   accent: "accent",
   borderSubtle: "border",
+}
+
+type SolidNode = {
+  readonly tag: string
+  readonly props: Record<string, unknown>
+  readonly children: unknown[]
+}
+
+const factory: MaterializeFactory = {
+  createElement: (tag) =>
+    ({ tag, props: {}, children: [] }) as unknown as ReturnType<MaterializeFactory["createElement"]>,
+  insert: (parent, child) => {
+    ;(parent as unknown as SolidNode).children.push(child)
+  },
+  setProp: (node, name, value) => {
+    ;(node as unknown as { props: Record<string, unknown> }).props[name] = value
+  },
+}
+
+function textValues(node: unknown): string[] {
+  if (typeof node === "string") return [node]
+  if (node === null || typeof node !== "object") return []
+  const children = (node as { readonly children?: readonly unknown[] }).children ?? []
+  return children.flatMap(textValues)
 }
 
 type FakeMessage = {
@@ -349,6 +373,42 @@ describe("v2 progress panel", () => {
       // then
       expect(renderB()).not.toContain("ULW")
       expect(renderB()).toContain("beta m")
+    } finally {
+      close()
+    }
+  })
+
+  it("#given the sidebar slot #when the progress panel renders #then it maps the theme and materializes the roster", async () => {
+    // given
+    const session: FakeSession = {
+      family: () => ["A"],
+      status: () => "idle",
+      get: () => ({ location: { directory: "/repo/a" } }),
+    }
+    const { context, claims } = contextWith({ session })
+    const close = registerProgressPanel(context, {
+      loadModels: () => [{ label: "oracle", model: "gpt-6.2-sol" }],
+      loadAgents: () => [],
+      loadLoop: () => ({ kind: "none" }),
+      render: (view, activeTheme) => {
+        const [root] = buildViewNodes(view, activeTheme)
+        return root === undefined ? undefined : materialize(root, factory)
+      },
+      renderEmpty: () => "",
+    })
+
+    try {
+      // when
+      const render = claims[0]!.render({ sessionID: "A" })
+      expect(render()).toBe("")
+      await Promise.resolve()
+      const node = render() as SolidNode
+
+      // then
+      expect(node.tag).toBe("box")
+      expect(node.props.borderColor).toBe("border")
+      expect(textValues(node)).toContain("Models")
+      expect(textValues(node)).toContain("oracle gpt-6.2-sol")
     } finally {
       close()
     }

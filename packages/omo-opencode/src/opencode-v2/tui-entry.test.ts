@@ -186,7 +186,7 @@ describe("OpenCode 2 TUI composer slots", () => {
     expect(claims).toContain("sidebar.content")
   })
 
-  it("#given the models slot fails #when the TUI starts #then the remaining panels still register", async () => {
+  it("#given the progress slot fails #when the TUI starts #then the remaining panels still register", async () => {
     // when
     const claims = await claimedSlots({}, "sidebar.content")
 
