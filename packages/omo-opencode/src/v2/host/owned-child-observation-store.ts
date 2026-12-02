@@ -89,8 +89,28 @@ export interface OwnedChildObservationStoreOptions {
   readonly maxBytes?: number
 }
 
+/** Task-level retention: observation keys are the custody keys `<taskId>:<epoch>` and their turn keys. */
+export interface ObservationBindingIdentity {
+  readonly taskId: string
+  readonly key: string
+  readonly token: string
+}
+export interface OwnedChildObservationRetention {
+  bindings(): ObservationBindingIdentity[]
+  /** Drops, in one transaction, each listed binding whose token is unchanged and its records, only while
+   * `confirm` (run inside the transaction) agrees; a binding rebound since the listing stays. */
+  forgetBindings(bindings: readonly ObservationBindingIdentity[], confirm: () => boolean): number
+  /** Rewrites the file when most of it is free pages; answers whether it did. */
+  compact(): boolean
+}
+
+const TASK_KEY = /^(st_[0-9a-z]+):/
+const COMPACT_MIN_FREE_BYTES = 1_048_576
+
 /** Separate from custody SQLite: synchronous guard + local binding CAS is not a cross-DB transaction. */
-export function openOwnedChildObservationStore(options: OwnedChildObservationStoreOptions): OwnedChildObservationStore {
+export function openOwnedChildObservationStore(
+  options: OwnedChildObservationStoreOptions,
+): OwnedChildObservationStore & OwnedChildObservationRetention {
   const maxEntries = options.maxEntries ?? 4096,
     maxBytes = options.maxBytes ?? 8_388_608
   if (![maxEntries, maxBytes].every((value) => Number.isSafeInteger(value) && value > 0))
@@ -358,6 +378,43 @@ export function openOwnedChildObservationStore(options: OwnedChildObservationSto
             downgrade(binding, reason)
           },
         }
+      },
+      bindings() {
+        active()
+        return db
+          .query<{ key: string; token: string }, []>("SELECT key, token FROM observation_bindings ORDER BY key")
+          .all()
+          .flatMap((value) => {
+            const taskId = TASK_KEY.exec(value.key)?.[1]
+            return taskId ? [{ taskId, key: value.key, token: value.token }] : []
+          })
+      },
+      forgetBindings(bindings, confirm) {
+        active()
+        return db
+          .transaction(() => {
+            active()
+            if (!confirm()) return 0
+            let records = 0
+            for (const binding of bindings) {
+              if (row(binding.key)?.token !== binding.token) continue
+              // Records first: a binding never goes before its records (assertNoOrphans).
+              records += db.query("DELETE FROM observation_records WHERE key=?").run(binding.key).changes
+              db.query("DELETE FROM observation_bindings WHERE key=? AND token=?").run(binding.key, binding.token)
+            }
+            return records
+          })
+          .immediate()
+      },
+      compact() {
+        active()
+        const pages = (db.query("PRAGMA page_count").get() as { page_count: number }).page_count
+        const free = (db.query("PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count
+        const size = (db.query("PRAGMA page_size").get() as { page_size: number }).page_size
+        if (free * size < COMPACT_MIN_FREE_BYTES || free * 2 < pages) return false
+        db.exec("VACUUM")
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)").get()
+        return true
       },
       close() {
         if (closed) return
