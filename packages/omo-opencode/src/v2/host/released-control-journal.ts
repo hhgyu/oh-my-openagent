@@ -27,6 +27,7 @@ export interface ReleasedControlJournal {
   record(receipt: ReleasedControlReceipt): void
   read(taskID: string): ReleasedControlReceipt | undefined
   forget(taskID: string): void
+  taskIDs(): string[]
   close(): void
 }
 class ReleasedControlJournalError extends Error {
@@ -109,6 +110,13 @@ export function openReleasedControlJournal(options: ReleasedControlJournalOption
       db.transaction(() => {
         db.query("DELETE FROM receipts WHERE task_id=?").run(taskID)
       }).immediate()
+    },
+    taskIDs() {
+      active()
+      return db
+        .query<{ task_id: string }, []>("SELECT task_id FROM receipts ORDER BY task_id")
+        .all()
+        .map((row) => row.task_id)
     },
     close() {
       if (closed) return

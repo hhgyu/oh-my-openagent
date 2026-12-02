@@ -169,8 +169,10 @@ export function resolveTrustedChildStatePath(path: string) {
  * locator's generation go down; the caller raises its scope above this floor before the first lease.
  * Read-only: no owner row is registered and nothing is created. */
 export function readStoredLocatorGenerationFloor(path: string): number {
+  const stored = readStoredChildRows(path)
   let floor = 0
-  for (const row of readStoredChildRows(path)) {
+  for (const claim of stored.expunged) if (claim.generation > floor) floor = claim.generation
+  for (const row of stored.children) {
     // A corrupt row stays for inspection; it cannot lower the floor of the readable ones.
     let body: unknown
     try {
@@ -184,12 +186,14 @@ export function readStoredLocatorGenerationFloor(path: string): number {
   return floor
 }
 
-/** Every child session a journal ever claimed. A claim is written before the host session exists and
- * is never deleted, so this is the durable ownership index. Read-only; a row that does not parse
- * leaves ownership unknown, so it throws instead of answering. */
+/** Every child session a journal ever claimed. A claim is written before the host session exists; an
+ * expunged task's row leaves its session behind in `expunged_sessions`, so this stays the durable
+ * ownership index. Read-only; a row that does not parse leaves ownership unknown, so it throws instead
+ * of answering. */
 export function readStoredChildSessionIDs(path: string): ReadonlySet<string> {
-  const sessions = new Set<string>()
-  for (const row of readStoredChildRows(path)) {
+  const stored = readStoredChildRows(path)
+  const sessions = new Set<string>(stored.expunged.map((claim) => claim.session_id))
+  for (const row of stored.children) {
     let body: unknown
     try {
       body = JSON.parse(row.body)
@@ -203,9 +207,17 @@ export function readStoredChildSessionIDs(path: string): ReadonlySet<string> {
   return sessions
 }
 
-function readStoredChildRows(path: string): Row[] {
+interface ExpungedClaim {
+  session_id: string
+  generation: number
+}
+const expungedSQL =
+  "CREATE TABLE IF NOT EXISTS expunged_sessions (session_id TEXT PRIMARY KEY, generation INTEGER NOT NULL)"
+const TASK_KEY = /^(st_[0-9a-z]+):/
+
+function readStoredChildRows(path: string): { children: Row[]; expunged: ExpungedClaim[] } {
   if (!isAbsolute(path)) fail("Child journal requires an absolute trusted state path")
-  if (!existsSync(path)) return []
+  if (!existsSync(path)) return { children: [], expunged: [] }
   const absolute = resolveTrustedChildStatePath(path)
   if (typeof constants.SQLITE_OPEN_NOFOLLOW !== "number") fail("SQLite no-follow open support is unavailable")
   const db = new Database(absolute, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_NOFOLLOW)
@@ -213,10 +225,27 @@ function readStoredChildRows(path: string): Row[] {
     db.exec("PRAGMA busy_timeout=2000")
     const app = (db.query("PRAGMA application_id").get() as { application_id: number }).application_id
     if (app !== applicationID) fail("Foreign child journal database")
-    return db.query<Row, []>("SELECT body FROM children").all()
+    const hasExpunged = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='expunged_sessions'").get()
+    const expunged = hasExpunged
+      ? db.query<ExpungedClaim, []>("SELECT session_id, generation FROM expunged_sessions").all()
+      : []
+    for (const claim of expunged)
+      if (typeof claim.session_id !== "string" || !Number.isSafeInteger(claim.generation) || claim.generation < 0)
+        fail("Unreadable expunged child claim")
+    return { children: db.query<Row, []>("SELECT body FROM children").all(), expunged }
   } finally {
     db.close()
   }
+}
+
+/** Task-level retention of a custody journal: the rows of a task whose record is gone for good. */
+export interface ChildJournalRetention {
+  /** Every task id a readable or corrupt custody row is keyed by (`<taskId>:<epoch>`). */
+  taskIDs(): string[]
+  /** Drops the task's custody rows whose owner is this journal, released or proven dead, keeping each
+   * row's child session and locator generation in `expunged_sessions` in the same transaction. Answers
+   * whether no row of the task remains (a corrupt row or a live or unverified owner keeps its row). */
+  expungeTask(taskId: string): Promise<boolean>
 }
 
 export interface DurableChildJournal extends ChildJournal {
@@ -236,7 +265,9 @@ export interface ChildJournalOptions {
 }
 
 /** SQLite is the durable CAS boundary. This is not an OS-user filesystem sandbox. */
-export async function openChildJournal(options: ChildJournalOptions): Promise<DurableChildJournal> {
+export async function openChildJournal(
+  options: ChildJournalOptions,
+): Promise<DurableChildJournal & ChildJournalRetention> {
   const path = resolveTrustedChildStatePath(options.path)
   const start = await getProcessStartIdentity(process.pid)
   const owner: Owner = { token: randomUUID(), pid: process.pid, start, released: 0 }
@@ -259,6 +290,7 @@ export async function openChildJournal(options: ChildJournalOptions): Promise<Du
       db.exec(
         "CREATE TABLE IF NOT EXISTS owners (token TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS children (key TEXT PRIMARY KEY, body TEXT NOT NULL)",
       )
+      db.exec(expungedSQL)
       db.query("INSERT INTO owners (token,body) VALUES (?,?)").run(owner.token, JSON.stringify(owner))
     }).immediate()
     function active() {
@@ -388,6 +420,63 @@ export async function openChildJournal(options: ChildJournalOptions): Promise<Du
           if (record !== undefined) records.push(record)
         }
         return records
+      },
+      taskIDs() {
+        active()
+        const ids = new Set<string>()
+        for (const row of db.query<{ key: string }, []>("SELECT key FROM children").all()) {
+          const task = TASK_KEY.exec(row.key)?.[1]
+          if (task) ids.add(task)
+        }
+        return [...ids].sort()
+      },
+      async expungeTask(taskId) {
+        active()
+        if (!/^st_[0-9a-z]+$/.test(taskId)) fail("Invalid child journal task id")
+        const prefix = `${taskId}:`
+        const keys = () =>
+          db
+            .query<{ key: string }, [number, string]>("SELECT key FROM children WHERE substr(key,1,?)=?")
+            .all(prefix.length, prefix)
+            .map((row) => row.key)
+        const released: { record: ChildRecord; holder: Owner }[] = []
+        for (const key of keys()) {
+          let record: ChildRecord | undefined, holder: Owner
+          try {
+            record = read(key)
+            if (!record) continue
+            holder = readOwner(record.owner)
+          } catch {
+            continue
+          }
+          const dead =
+            record.owner === owner.token ||
+            holder.released === 1 ||
+            (await (options.probeOwner ?? probeJournalOwner)(holder)) === "dead"
+          active()
+          if (dead) released.push({ record, holder })
+        }
+        return db
+          .transaction(() => {
+            active()
+            for (const { record, holder } of released) {
+              try {
+                if (
+                  JSON.stringify(read(record.key)) !== JSON.stringify(record) ||
+                  JSON.stringify(readOwner(holder.token)) !== JSON.stringify(holder)
+                )
+                  continue
+              } catch {
+                continue
+              }
+              db.query(
+                "INSERT INTO expunged_sessions (session_id, generation) VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET generation=max(generation, excluded.generation)",
+              ).run(record.locator.sessionID, record.locator.generation)
+              db.query("DELETE FROM children WHERE key=?").run(record.key)
+            }
+            return keys().length === 0
+          })
+          .immediate()
       },
       close() {
         if (closed) return

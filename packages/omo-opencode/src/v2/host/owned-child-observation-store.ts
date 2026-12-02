@@ -89,8 +89,22 @@ export interface OwnedChildObservationStoreOptions {
   readonly maxBytes?: number
 }
 
+/** Task-level retention: observation keys are the custody keys `<taskId>:<epoch>` and their turn keys. */
+export interface OwnedChildObservationRetention {
+  taskIDs(): string[]
+  /** Drops every binding and record of the task in one transaction; answers the dropped record count. */
+  forgetTask(taskId: string): number
+  /** Rewrites the file when most of it is free pages; answers whether it did. */
+  compact(): boolean
+}
+
+const TASK_KEY = /^(st_[0-9a-z]+):/
+const COMPACT_MIN_FREE_BYTES = 1_048_576
+
 /** Separate from custody SQLite: synchronous guard + local binding CAS is not a cross-DB transaction. */
-export function openOwnedChildObservationStore(options: OwnedChildObservationStoreOptions): OwnedChildObservationStore {
+export function openOwnedChildObservationStore(
+  options: OwnedChildObservationStoreOptions,
+): OwnedChildObservationStore & OwnedChildObservationRetention {
   const maxEntries = options.maxEntries ?? 4096,
     maxBytes = options.maxBytes ?? 8_388_608
   if (![maxEntries, maxBytes].every((value) => Number.isSafeInteger(value) && value > 0))
@@ -358,6 +372,41 @@ export function openOwnedChildObservationStore(options: OwnedChildObservationSto
             downgrade(binding, reason)
           },
         }
+      },
+      taskIDs() {
+        active()
+        const ids = new Set<string>()
+        for (const value of db.query<{ key: string }, []>("SELECT key FROM observation_bindings").all()) {
+          const task = TASK_KEY.exec(value.key)?.[1]
+          if (task) ids.add(task)
+        }
+        return [...ids].sort()
+      },
+      forgetTask(taskId) {
+        active()
+        if (!/^st_[0-9a-z]+$/.test(taskId)) fail("Invalid observation task id")
+        const prefix = `${taskId}:`
+        return db
+          .transaction(() => {
+            active()
+            // Records first: a binding never goes before its records (assertNoOrphans).
+            const records = db
+              .query("DELETE FROM observation_records WHERE substr(key,1,?)=?")
+              .run(prefix.length, prefix).changes
+            db.query("DELETE FROM observation_bindings WHERE substr(key,1,?)=?").run(prefix.length, prefix)
+            return records
+          })
+          .immediate()
+      },
+      compact() {
+        active()
+        const pages = (db.query("PRAGMA page_count").get() as { page_count: number }).page_count
+        const free = (db.query("PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count
+        const size = (db.query("PRAGMA page_size").get() as { page_size: number }).page_size
+        if (free * size < COMPACT_MIN_FREE_BYTES || free * 2 < pages) return false
+        db.exec("VACUUM")
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)").get()
+        return true
       },
       close() {
         if (closed) return

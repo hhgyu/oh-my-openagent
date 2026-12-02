@@ -559,3 +559,36 @@ test("a journal stamped with a declared legacy namespace is re-stamped and keeps
   await next.close()
   await expect(open(path, { namespace: "/unit/project/other" })).rejects.toThrow("Foreign completion journal namespace")
 })
+
+test("forgetting settled intents drops only those whose every source task is gone and keeps owed deliveries", async () => {
+  // given a delivered intent of a gone task, an owed one, and a delivered one naming a gone and a live task
+  const path = file(),
+    journal = await open(path)
+  const delivered = (intent: CompletionIntentEnvelope) =>
+    update(journal, accepted(journal, update(journal, journal.insertQueued(intent), { phase: "dispatching" })), {
+      bookkeeping: "complete",
+    })
+  const gone = delivered(envelope("gone", "st_gone"))
+  journal.insertQueued(envelope("owed", "st_owed"))
+  const pair = envelope("pair", "st_pair_gone")
+  const mixed = delivered({
+    ...pair,
+    sources: [...pair.sources, { ...defined(pair.sources[0]), taskId: "st_pair_live" }],
+  })
+  const ids = journal.taskIDs()
+  expect([...ids.settled].sort()).toEqual(["st_gone", "st_pair_gone", "st_pair_live"])
+  expect([...ids.unsettled]).toEqual(["st_owed"])
+
+  // when every task but the live one is gone
+  const forgotten = journal.forgetSettled((taskId) => taskId !== "st_pair_live")
+
+  // then only the fully gone delivered intent and its source index are dropped
+  expect(forgotten).toBe(1)
+  expect(journal.read(gone.intentID)).toBeUndefined()
+  expect(journal.findBySource(defined(gone.sources[0]))).toBeUndefined()
+  expect(journal.read("owed")?.phase).toBe("queued_durable")
+  expect(journal.read(mixed.intentID)?.phase).toBe("accepted")
+  await journal.close()
+  const reopened = await open(path)
+  expect(reopened.findBySource(defined(mixed.sources[1]))?.intentID).toBe(mixed.intentID)
+})

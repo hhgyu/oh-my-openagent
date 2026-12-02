@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { openOwnedChildObservationStore } from "./owned-child-observation-store"
@@ -349,4 +349,49 @@ test("safe parent metadata survives existing SQLite JSON rows without schema or 
   const next = bind(open(file))
   expect(next.snapshot().records).toEqual([record])
   expect(next.snapshot().uncertainty).toContain("rebound")
+})
+
+test("forgetting a task drops its bindings and records, its turn keys included, and keeps every other task", () => {
+  // given two runs and a turn of one task and a binding of another
+  const file = path(),
+    store = open(file)
+  for (const key of ["st_gone:0", "st_gone:1", "st_gone:1:turn:1:0b8ef5a4-4b8a-4d3c-9d2a-1f1f1f1f1f1f", "st_kept:0"])
+    store.bind({ key, locator: locator(), guard: () => {} }).append(host(`event-${key}`))
+  expect(store.taskIDs()).toEqual(["st_gone", "st_kept"])
+
+  // when the expunged task is forgotten
+  const dropped = store.forgetTask("st_gone")
+
+  // then only its rows are gone and the store still opens without orphan records
+  expect(dropped).toBe(3)
+  expect(store.taskIDs()).toEqual(["st_kept"])
+  store.close()
+  const reopened = open(file),
+    kept = reopened.bind({ key: "st_kept:0", locator: locator(), guard: () => {} })
+  expect(kept.snapshot().records).toEqual([host("event-st_kept:0")])
+  expect(() => reopened.forgetTask("st_kept:%")).toThrow("Invalid observation task id")
+})
+
+test("compaction rewrites a store that is mostly free pages and leaves a dense one alone", () => {
+  // given a store whose only task wrote about 2 MB of records
+  const file = path(),
+    store = open(file)
+  const appender = store.bind({ key: "st_big:0", locator: locator(), guard: () => {} })
+  for (let index = 0; index < 64; index++) {
+    const event = host(`event-${index}`, index)
+    appender.append({
+      ...event,
+      event: { ...event.event, type: "session.text.ended", data: { text: "x".repeat(32_768) } },
+    })
+  }
+  expect(store.compact()).toBe(false)
+
+  // when the task is forgotten and the store compacted
+  store.forgetTask("st_big")
+  const before = statSync(file).size + statSync(`${file}-wal`).size
+  const compacted = store.compact()
+
+  // then the database file and its log shrank on disk
+  expect(compacted).toBe(true)
+  expect(statSync(file).size + statSync(`${file}-wal`).size).toBeLessThan(before / 4)
 })

@@ -41,6 +41,7 @@ import { createOwnedTaskRecovery, assertRecoverableOwnedRecord, assertOwnedTreeR
 import { createOwnedTaskLifecyclePort } from "./owned-lifecycle"
 import type { OwnedTaskControl } from "./owned-handle"
 import { readOwnedTaskOutput } from "./task-output"
+import { createTaskJournalRetention, notifyRecordRemoval } from "./task-journal-retention"
 import { upgradeLostReason, upgradeNoticeDue } from "./upgrade-fence"
 import { createOwnedAncestry, ownedAncestorPath } from "./ancestry"
 import { createParentBindings, type VerifiedParentBinding } from "./parent-binding"
@@ -356,18 +357,31 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
       }
     >()
     const terminalObservers = createTaskTerminalObservers()
-    const store = options.notification
-      ? createOwnedCompletionStore({
-          baseStore,
-          bindings,
-          channels: notificationChannels,
-          wasBackground: (taskId) => manager.wasBackground(taskId),
-          currentGeneration: () => undefined,
-          terminalObservers,
-          creationScope: () => notificationOrigins.getStore()?.creation,
-        }).store
-      : baseStore
     const accepted = new Map<string, import("@oh-my-opencode/senpi-task/manager-kernel").TaskRecord>()
+    const retention = createTaskJournalRetention({
+      stateDir: baseStore.stateDir,
+      children: journal,
+      observations: observationStore,
+      releases: releaseJournal,
+      ...(completionJournal && { completions: completionJournal }),
+      held: (id) => controls.has(id) || accepted.has(id) || heldByOther.has(id) || cancelAdmissions.has(id),
+    })
+    initializers.push({ close: () => retention.close(), done: false })
+    await retention.reclaim()
+    const store = notifyRecordRemoval(
+      options.notification
+        ? createOwnedCompletionStore({
+            baseStore,
+            bindings,
+            channels: notificationChannels,
+            wasBackground: (taskId) => manager.wasBackground(taskId),
+            currentGeneration: () => undefined,
+            terminalObservers,
+            creationScope: () => notificationOrigins.getStore()?.creation,
+          }).store
+        : baseStore,
+      () => retention.schedule(),
+    )
     const currentParent = () => parentContext.getStore() ?? bindings.root
     function notificationOwner(binding: VerifiedParentBinding) {
       const entry = notificationOwners.get(binding)
@@ -2537,6 +2551,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
           // Successful stages stay complete; a later close retries ONLY retained failed resources.
           if (cleanup.runner && cleanup.workpools && cleanup.notifications) {
             await acceptedOperations.join()
+            await retention.close()
             if (!cleanup.observations) {
               try {
                 observationStore.close()

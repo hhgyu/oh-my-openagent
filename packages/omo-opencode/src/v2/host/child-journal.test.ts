@@ -3,7 +3,13 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Database } from "bun:sqlite"
-import { openChildJournal, probeJournalOwner, type DurableChildJournal } from "./child-journal"
+import {
+  openChildJournal,
+  probeJournalOwner,
+  readStoredChildSessionIDs,
+  readStoredLocatorGenerationFloor,
+  type DurableChildJournal,
+} from "./child-journal"
 import type { ChildRecord } from "./session-backend"
 
 function defined<T>(value: T): NonNullable<T> {
@@ -314,4 +320,69 @@ test("malformed parking descriptors refuse before actual journal insertion", asy
     await expect(a.claim("child", a.owner, { ...record(a.owner), parking } as never)).rejects.toThrow("Invalid")
     expect(await a.read("child")).toBeUndefined()
   }
+})
+
+function taskRow(owner: string, key: string, sessionID: string, generation: number): ChildRecord {
+  const base = record(owner, key)
+  return { ...base, locator: { ...base.locator, sessionID: sessionID as never, generation } }
+}
+
+test("an expunged task's custody rows leave only their session claim and locator generation behind", async () => {
+  // given a journal holding two runs of an expunged task and a row of another task
+  const file = path(),
+    a = await open(file)
+  await a.claim("st_gone:0", a.owner, taskRow(a.owner, "st_gone:0", "ses_gone_0", 3))
+  await a.claim("st_gone:1", a.owner, taskRow(a.owner, "st_gone:1", "ses_gone_1", 7))
+  await a.claim("st_kept:0", a.owner, taskRow(a.owner, "st_kept:0", "ses_kept", 2))
+  expect(a.taskIDs()).toEqual(["st_gone", "st_kept"])
+
+  // when the expunged task's rows are dropped
+  const empty = await a.expungeTask("st_gone")
+
+  // then its rows are gone, the other task's row stays and ownership and the generation floor still count it
+  expect(empty).toBe(true)
+  expect(await a.read("st_gone:0")).toBeUndefined()
+  expect(await a.read("st_gone:1")).toBeUndefined()
+  expect((await a.read("st_kept:0"))?.locator.sessionID).toBe("ses_kept" as never)
+  expect(a.taskIDs()).toEqual(["st_kept"])
+  expect([...readStoredChildSessionIDs(file)].sort()).toEqual(["ses_gone_0", "ses_gone_1", "ses_kept"])
+  expect(readStoredLocatorGenerationFloor(file)).toBe(7)
+})
+
+test("an expunge keeps a row whose owner is live or unverified and drops it once that owner released it", async () => {
+  for (const verdict of ["alive", "unknown"] as const) {
+    // given a row owned by another runtime that is live or cannot be proven dead
+    const file = path(),
+      holder = await open(file),
+      sweeper = await open(file, async () => verdict)
+    await holder.claim("st_held:0", holder.owner, taskRow(holder.owner, "st_held:0", "ses_held", 1))
+
+    // when another runtime expunges the task
+    const empty = await sweeper.expungeTask("st_held")
+
+    // then the custody row stays with its owner
+    expect(empty).toBe(false)
+    expect((await sweeper.read("st_held:0"))?.owner).toBe(holder.owner)
+
+    // when the holder releases its custody, the next expunge drops the row
+    holder.close()
+    expect(await sweeper.expungeTask("st_held")).toBe(true)
+    expect(await sweeper.read("st_held:0")).toBeUndefined()
+  }
+})
+
+test("an expunge leaves a corrupt row for inspection and refuses a malformed task id", async () => {
+  // given a corrupt row of a task
+  const file = path(),
+    a = await open(file)
+  await a.claim("st_bad:0", a.owner, taskRow(a.owner, "st_bad:0", "ses_bad", 1))
+  const raw = new Database(file)
+  raw.query("UPDATE children SET body='{' WHERE key='st_bad:0'").run()
+  raw.close()
+
+  // when the task is expunged
+  // then the corrupt row is kept and reported as remaining
+  expect(await a.expungeTask("st_bad")).toBe(false)
+  expect(a.taskIDs()).toEqual(["st_bad"])
+  await expect(a.expungeTask("st_bad:0")).rejects.toThrow("Invalid child journal task id")
 })
