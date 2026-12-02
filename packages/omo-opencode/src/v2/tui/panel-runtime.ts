@@ -1,6 +1,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { createElement, insert, setProp } from "@opentui/solid"
 import type { ViewNode } from "../../features/tui-sidebar/element-helpers"
+import { materializeNode, type SolidRuntime } from "../../features/tui-sidebar/materialize"
 
 export type PanelTheme = {
   readonly text: unknown
@@ -51,24 +52,10 @@ export function panelTheme(context: Context): PanelTheme {
 
 type SolidNode = ReturnType<typeof createElement>
 
-export type MaterializeFactory = {
-  readonly createElement: (tag: string) => SolidNode
-  readonly insert: (parent: SolidNode, child: unknown) => void
-  readonly setProp: (node: SolidNode, name: string, value: unknown) => void
-}
+export type MaterializeFactory = SolidRuntime<SolidNode>
 
 const defaultFactory: MaterializeFactory = { createElement, insert, setProp }
 
 export function materialize(node: ViewNode, factory: MaterializeFactory = defaultFactory): SolidNode {
-  const element = factory.createElement(node.kind)
-  for (const [name, value] of Object.entries(node.props)) {
-    factory.setProp(element, name, value)
-  }
-  if (node.kind === "text") {
-    factory.insert(element, node.text ?? "")
-  }
-  for (const child of node.children ?? []) {
-    factory.insert(element, materialize(child, factory))
-  }
-  return element
+  return materializeNode(node, factory)
 }
