@@ -385,6 +385,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
         cancelAdmissions.delete(taskId)
         retention.schedule()
       },
+      () => retention.sweep(),
     )
     const currentParent = () => parentContext.getStore() ?? bindings.root
     function notificationOwner(binding: VerifiedParentBinding) {

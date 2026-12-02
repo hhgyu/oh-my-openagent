@@ -23,6 +23,7 @@ afterEach(async () => {
 async function fixture(
   held: ReadonlySet<string> = new Set(),
   probeOwner?: Parameters<typeof openChildJournal>[0]["probeOwner"],
+  timing: { afterIntents?: () => void; healIntervalMs?: number; now?: () => number } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "omo-task-journal-retention-"))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -45,8 +46,17 @@ async function fixture(
     children,
     observations,
     releases,
-    completions,
+    completions: {
+      taskIDs: () => completions.taskIDs(),
+      forgetSettled: (intents, confirm) => {
+        const forgotten = completions.forgetSettled(intents, confirm)
+        timing.afterIntents?.()
+        return forgotten
+      },
+    },
     held: (taskId) => held.has(taskId),
+    ...(timing.healIntervalMs !== undefined && { healIntervalMs: timing.healIntervalMs }),
+    ...(timing.now && { now: timing.now }),
   })
   cleanups.push(() => retention.close())
 
@@ -244,4 +254,70 @@ test("a task that reuses a reclaimed id during the pass keeps its record, custod
   expect(f.completions.findBySource(defined(delivered.sources[0]))?.intentID).toBe(delivered.intentID)
   // A's old delivery names an id that has a record again, so it waits for that record to go too.
   expect(f.completions.read(old.intentID)?.phase).toBe("accepted")
+})
+
+test("an expunge that lands while a pass is ending still gets its own pass, at every point of the hand-off", async () => {
+  for (let turns = 0; turns <= 8; turns++) {
+    // given two expired tasks; A's expunge starts a pass, and B's expunge lands `turns` microtasks after
+    // that pass finished its last journal call (the TTL sweep's second completeExpunge in one sweep)
+    let landB: (() => void) | undefined
+    const f = await fixture(new Set(), undefined, {
+      afterIntents: () => {
+        const land = landB
+        landB = undefined
+        if (land)
+          void (async () => {
+            for (let turn = 0; turn < turns; turn++) await Promise.resolve()
+            land()
+          })()
+      },
+    })
+    const store = notifyRecordRemoval(f.store, () => f.retention.schedule())
+    const a = f.saved(),
+      b = f.saved()
+    for (const taskId of [a, b]) {
+      await f.journaled(taskId)
+      deliver(f.completions, `done-${taskId}`, taskId, "2026-12-01T00:00:00Z")
+    }
+    landB = () => store.remove(b)
+
+    // when A is expunged and B's expunge lands during the hand-off
+    store.remove(a)
+    for (let tick = 0; tick < 50 && Object.values(await f.rows(b)).some(Boolean); tick++)
+      await new Promise((resolve) => setImmediate(resolve))
+
+    // then both tasks' rows and delivered intents are gone without any further trigger
+    expect({ turns, a: await f.rows(a), b: await f.rows(b) }).toEqual({ turns, a: absent, b: absent })
+    expect(f.completions.read(`done-${b}`)).toBeUndefined()
+  }
+})
+
+test("a TTL sweep heals rows a lost trigger left behind once no pass ran for the heal interval", async () => {
+  // given rows of a task whose record is gone and whose removal trigger never arrived
+  let clock = 1_000
+  const f = await fixture(new Set(), undefined, { healIntervalMs: 60_000, now: () => clock })
+  const store = notifyRecordRemoval(
+    f.store,
+    () => {},
+    () => f.retention.sweep(),
+  )
+  await f.journaled("st_0000bb01")
+  const settle = async () => {
+    for (let tick = 0; tick < 20; tick++) await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  // when a sweep starts within the interval
+  store.listExpunging()
+  await settle()
+
+  // then nothing ran yet
+  expect(await f.rows("st_0000bb01")).toEqual(present)
+
+  // when a sweep starts after the interval
+  clock += 60_000
+  store.listExpunging()
+  await settle()
+
+  // then the left rows are reclaimed
+  expect(await f.rows("st_0000bb01")).toEqual(absent)
 })

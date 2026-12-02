@@ -16,7 +16,11 @@ export interface TaskJournalRetentionPorts {
   readonly releases: Pick<ReleasedControlJournal, "rows" | "forgetExact">
   readonly completions?: CompletionIntentRetention
   held(taskId: string): boolean
+  readonly healIntervalMs?: number
+  readonly now?: () => number
 }
+
+const DEFAULT_HEAL_INTERVAL_MS = 600_000
 
 export interface TaskJournalReclaim {
   readonly reclaimed: readonly string[]
@@ -46,6 +50,9 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   let running: Promise<void> | undefined
   let again = false
   let closed = false
+  const now = ports.now ?? Date.now
+  const healIntervalMs = ports.healIntervalMs ?? DEFAULT_HEAL_INTERVAL_MS
+  let lastPass = now()
 
   async function pass(compact: boolean): Promise<TaskJournalReclaim> {
     // The inventory is read once, before any record check. Each later delete is bound to the exact row it
@@ -90,18 +97,28 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
     }
   }
 
+  function schedule(): void {
+    if (closed) return
+    again = true
+    running ??= drain()
+  }
+
   async function drain(): Promise<void> {
-    do {
+    while (again && !closed) {
       again = false
       try {
         await pass(false)
       } catch (error) {
-        log("V2 task journal retention pass failed; the next expunge or runtime start retries", {
+        log("V2 task journal retention pass failed; the next sweep, expunge or runtime start retries", {
           stateDir: ports.stateDir,
           error: error instanceof Error ? error.message : String(error),
         })
       }
-    } while (again && !closed)
+      lastPass = now()
+    }
+    // The last `again` check and this release are one synchronous step: a schedule() that lands any time
+    // before it is consumed by the loop, and one after it starts a new drain.
+    running = undefined
   }
 
   return {
@@ -110,22 +127,19 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
       try {
         return await pass(true)
       } catch (error) {
-        log("V2 task journal startup retention failed; the next expunge or runtime start retries", {
+        log("V2 task journal startup retention failed; the next sweep, expunge or runtime start retries", {
           stateDir: ports.stateDir,
           error: error instanceof Error ? error.message : String(error),
         })
         return undefined
+      } finally {
+        lastPass = now()
       }
     },
-    schedule(): void {
-      if (closed) return
-      if (running) {
-        again = true
-        return
-      }
-      running = drain().finally(() => {
-        running = undefined
-      })
+    schedule,
+    /** A TTL sweep started: run a pass when none ran for `healIntervalMs`, so a lost trigger heals itself. */
+    sweep(): void {
+      if (!running && now() - lastPass >= healIntervalMs) schedule()
     },
     async close(): Promise<void> {
       closed = true
@@ -134,7 +148,15 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   }
 }
 
-export function notifyRecordRemoval(store: TaskRecordStore, onGone: (taskId: string) => void): TaskRecordStore {
+export function notifyRecordRemoval(
+  store: TaskRecordStore,
+  onGone: (taskId: string) => void,
+  onSweep: () => void = () => {},
+): TaskRecordStore {
+  const listExpunging: TaskRecordStore["listExpunging"] = () => {
+    onSweep()
+    return store.listExpunging()
+  }
   const remove: TaskRecordStore["remove"] = (taskId) => {
     store.remove(taskId)
     onGone(taskId)
@@ -149,6 +171,7 @@ export function notifyRecordRemoval(store: TaskRecordStore, onGone: (taskId: str
     get(target, property, receiver) {
       if (property === "remove") return remove
       if (property === "completeExpunge") return completeExpunge
+      if (property === "listExpunging") return listExpunging
       return Reflect.get(target, property, receiver)
     },
   })
