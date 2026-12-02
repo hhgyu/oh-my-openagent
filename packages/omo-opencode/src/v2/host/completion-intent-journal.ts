@@ -155,10 +155,12 @@ export interface CompletionIntentJournal {
 }
 /** Task-level retention. A settled intent is accepted or definitively failed with complete bookkeeping. */
 export interface CompletionIntentRetention {
-  /** Task ids every intent names, split by whether that intent still owes its delivery. */
-  taskIDs(): { readonly settled: ReadonlySet<string>; readonly unsettled: ReadonlySet<string> }
-  /** Drops each settled intent whose every source task `gone` accepts, with its source index rows. */
-  forgetSettled(gone: (taskId: string) => boolean): number
+  /** Settled intents by id with their source task ids, and the task ids of every intent that still owes its delivery. */
+  taskIDs(): { readonly settled: ReadonlyMap<string, readonly string[]>; readonly unsettled: ReadonlySet<string> }
+  /** Drops, in one transaction, each listed intent that is still settled with exactly the listed source tasks and
+   * whose every source `confirm` (run inside the transaction) accepts, with its source index rows. An intent
+   * written after the listing is never touched. */
+  forgetSettled(intents: ReadonlyMap<string, readonly string[]>, confirm: (taskId: string) => boolean): number
 }
 export class CompletionIntentJournalError extends Error {
   override readonly name = "CompletionIntentJournalError"
@@ -472,26 +474,33 @@ export async function openCompletionIntentJournal(
         active()
         return db
           .transaction(() => {
-            const result = { settled: new Set<string>(), unsettled: new Set<string>() }
+            const result = { settled: new Map<string, readonly string[]>(), unsettled: new Set<string>() }
             for (const row of db.query<{ id: string }, []>("SELECT id FROM intents").all()) {
               const record = readChecked(row.id)
               if (!record) continue
-              const target = settled(record) ? result.settled : result.unsettled
-              for (const source of record.sources) target.add(source.taskId)
+              const tasks = record.sources.map((source) => source.taskId)
+              if (settled(record)) result.settled.set(record.intentID, tasks)
+              else for (const task of tasks) result.unsettled.add(task)
             }
             return result
           })
           .immediate()
       },
-      forgetSettled(gone) {
+      forgetSettled(intents, confirm) {
         active()
         return db
           .transaction(() => {
             active()
             let forgotten = 0
-            for (const row of db.query<{ id: string }, []>("SELECT id FROM intents").all()) {
-              const record = readChecked(row.id)
-              if (!record || !settled(record) || !record.sources.every((source) => gone(source.taskId))) continue
+            for (const [intentID, tasks] of intents) {
+              const record = readChecked(intentID)
+              if (
+                !record ||
+                !settled(record) ||
+                JSON.stringify(record.sources.map((source) => source.taskId)) !== JSON.stringify(tasks) ||
+                !tasks.every(confirm)
+              )
+                continue
               db.query("DELETE FROM sources WHERE intent_id=?").run(record.intentID)
               db.query("DELETE FROM intents WHERE id=?").run(record.intentID)
               forgotten++

@@ -225,14 +225,21 @@ function readStoredChildRows(path: string): { children: Row[]; expunged: Expunge
     db.exec("PRAGMA busy_timeout=2000")
     const app = (db.query("PRAGMA application_id").get() as { application_id: number }).application_id
     if (app !== applicationID) fail("Foreign child journal database")
-    const hasExpunged = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='expunged_sessions'").get()
-    const expunged = hasExpunged
-      ? db.query<ExpungedClaim, []>("SELECT session_id, generation FROM expunged_sessions").all()
-      : []
-    for (const claim of expunged)
+    // One read transaction is one snapshot: an expunge moves a row from `children` to `expunged_sessions`
+    // in one commit, so two separate reads could see the session in neither table.
+    const stored = db.transaction(() => {
+      const hasExpunged = db
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='expunged_sessions'")
+        .get()
+      const expunged = hasExpunged
+        ? db.query<ExpungedClaim, []>("SELECT session_id, generation FROM expunged_sessions").all()
+        : []
+      return { expunged, children: db.query<Row, []>("SELECT body FROM children").all() }
+    })()
+    for (const claim of stored.expunged)
       if (typeof claim.session_id !== "string" || !Number.isSafeInteger(claim.generation) || claim.generation < 0)
         fail("Unreadable expunged child claim")
-    return { children: db.query<Row, []>("SELECT body FROM children").all(), expunged }
+    return stored
   } finally {
     db.close()
   }

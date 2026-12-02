@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Database } from "bun:sqlite"
@@ -428,4 +429,50 @@ test("an expunge whose confirmation fails inside the transaction changes nothing
   // then the row stays
   expect(dropped).toBe(false)
   expect((await a.read("st_back:0"))?.owner).toBe(a.owner)
+})
+
+test("the ownership readers answer from one snapshot while another process moves a row to its expunged claim", async () => {
+  for (const reader of ["sessions", "floor"] as const) {
+    // given a released custody row of session ses_still_owned at locator generation 7
+    const file = path()
+    const seed = await open(file)
+    await seed.claim("st_moved:0", seed.owner, taskRow(seed.owner, "st_moved:0", "ses_still_owned", 7))
+    seed.close()
+    const writer = join(file, "..", "expunge-writer.ts")
+    writeFileSync(
+      writer,
+      `import { openChildJournal } from ${JSON.stringify(join(import.meta.dir, "child-journal.ts"))}
+const journal = await openChildJournal({ path: ${JSON.stringify(file)} })
+const moved = await journal.expungeTask("st_moved")
+journal.close()
+if (!moved) process.exit(3)`,
+    )
+    const read = () =>
+      reader === "sessions"
+        ? readStoredChildSessionIDs(file).has("ses_still_owned")
+        : readStoredLocatorGenerationFloor(file)
+    const steady = reader === "sessions" ? true : 7
+    expect(read()).toBe(steady)
+
+    // when another process commits the expunge right before the reader reads the custody rows
+    const original = Database.prototype.query
+    let moved: number | null = null
+    const query = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+      if (moved === null && sql === "SELECT body FROM children")
+        moved = spawnSync(process.execPath, [writer], { windowsHide: true }).status
+      return original.call(this, sql)
+    } as typeof original)
+    let during: boolean | number
+    try {
+      during = read()
+    } finally {
+      query.mockRestore()
+    }
+
+    // then the move committed and the reader still answered the steady value, before and after it
+    expect(moved).toBe(0)
+    expect(during).toBe(steady)
+    expect(read()).toBe(steady)
+    expect(existsSync(file)).toBe(true)
+  }
 })

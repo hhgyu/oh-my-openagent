@@ -27,7 +27,8 @@ export interface ReleasedControlJournal {
   record(receipt: ReleasedControlReceipt): void
   read(taskID: string): ReleasedControlReceipt | undefined
   forget(taskID: string): void
-  taskIDs(): string[]
+  rows(): { readonly taskID: string; readonly body: string }[]
+  forgetExact(taskID: string, body: string, confirm: () => boolean): boolean
   close(): void
 }
 class ReleasedControlJournalError extends Error {
@@ -111,12 +112,23 @@ export function openReleasedControlJournal(options: ReleasedControlJournalOption
         db.query("DELETE FROM receipts WHERE task_id=?").run(taskID)
       }).immediate()
     },
-    taskIDs() {
+    rows() {
       active()
       return db
-        .query<{ task_id: string }, []>("SELECT task_id FROM receipts ORDER BY task_id")
+        .query<{ task_id: string; body: string }, []>("SELECT task_id, body FROM receipts ORDER BY task_id")
         .all()
-        .map((row) => row.task_id)
+        .map((row) => ({ taskID: row.task_id, body: row.body }))
+    },
+    forgetExact(taskID, body, confirm) {
+      active()
+      return db
+        .transaction(() => {
+          const row = db.query<{ body: string }, [string]>("SELECT body FROM receipts WHERE task_id=?").get(taskID)
+          if (row?.body !== body || !confirm()) return false
+          db.query("DELETE FROM receipts WHERE task_id=? AND body=?").run(taskID, body)
+          return true
+        })
+        .immediate()
     },
     close() {
       if (closed) return

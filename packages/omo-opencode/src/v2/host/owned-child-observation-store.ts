@@ -90,10 +90,16 @@ export interface OwnedChildObservationStoreOptions {
 }
 
 /** Task-level retention: observation keys are the custody keys `<taskId>:<epoch>` and their turn keys. */
+export interface ObservationBindingIdentity {
+  readonly taskId: string
+  readonly key: string
+  readonly token: string
+}
 export interface OwnedChildObservationRetention {
-  taskIDs(): string[]
-  /** Drops every binding and record of the task in one transaction; answers the dropped record count. */
-  forgetTask(taskId: string): number
+  bindings(): ObservationBindingIdentity[]
+  /** Drops, in one transaction, each listed binding whose token is unchanged and its records, only while
+   * `confirm` (run inside the transaction) agrees; a binding rebound since the listing stays. */
+  forgetBindings(bindings: readonly ObservationBindingIdentity[], confirm: () => boolean): number
   /** Rewrites the file when most of it is free pages; answers whether it did. */
   compact(): boolean
 }
@@ -373,27 +379,29 @@ export function openOwnedChildObservationStore(
           },
         }
       },
-      taskIDs() {
+      bindings() {
         active()
-        const ids = new Set<string>()
-        for (const value of db.query<{ key: string }, []>("SELECT key FROM observation_bindings").all()) {
-          const task = TASK_KEY.exec(value.key)?.[1]
-          if (task) ids.add(task)
-        }
-        return [...ids].sort()
+        return db
+          .query<{ key: string; token: string }, []>("SELECT key, token FROM observation_bindings ORDER BY key")
+          .all()
+          .flatMap((value) => {
+            const taskId = TASK_KEY.exec(value.key)?.[1]
+            return taskId ? [{ taskId, key: value.key, token: value.token }] : []
+          })
       },
-      forgetTask(taskId) {
+      forgetBindings(bindings, confirm) {
         active()
-        if (!/^st_[0-9a-z]+$/.test(taskId)) fail("Invalid observation task id")
-        const prefix = `${taskId}:`
         return db
           .transaction(() => {
             active()
-            // Records first: a binding never goes before its records (assertNoOrphans).
-            const records = db
-              .query("DELETE FROM observation_records WHERE substr(key,1,?)=?")
-              .run(prefix.length, prefix).changes
-            db.query("DELETE FROM observation_bindings WHERE substr(key,1,?)=?").run(prefix.length, prefix)
+            if (!confirm()) return 0
+            let records = 0
+            for (const binding of bindings) {
+              if (row(binding.key)?.token !== binding.token) continue
+              // Records first: a binding never goes before its records (assertNoOrphans).
+              records += db.query("DELETE FROM observation_records WHERE key=?").run(binding.key).changes
+              db.query("DELETE FROM observation_bindings WHERE key=? AND token=?").run(binding.key, binding.token)
+            }
             return records
           })
           .immediate()

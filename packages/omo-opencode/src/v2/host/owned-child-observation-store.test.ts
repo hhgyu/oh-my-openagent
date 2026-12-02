@@ -357,19 +357,40 @@ test("forgetting a task drops its bindings and records, its turn keys included, 
     store = open(file)
   for (const key of ["st_gone:0", "st_gone:1", "st_gone:1:turn:1:0b8ef5a4-4b8a-4d3c-9d2a-1f1f1f1f1f1f", "st_kept:0"])
     store.bind({ key, locator: locator(), guard: () => {} }).append(host(`event-${key}`))
-  expect(store.taskIDs()).toEqual(["st_gone", "st_kept"])
+  const listed = store.bindings()
+  expect([...new Set(listed.map((binding) => binding.taskId))]).toEqual(["st_gone", "st_kept"])
 
-  // when the expunged task is forgotten
-  const dropped = store.forgetTask("st_gone")
+  // when the listed bindings of the expunged task are forgotten
+  const dropped = store.forgetBindings(
+    listed.filter((binding) => binding.taskId === "st_gone"),
+    () => true,
+  )
 
   // then only its rows are gone and the store still opens without orphan records
   expect(dropped).toBe(3)
-  expect(store.taskIDs()).toEqual(["st_kept"])
+  expect(store.bindings().map((binding) => binding.key)).toEqual(["st_kept:0"])
   store.close()
   const reopened = open(file),
     kept = reopened.bind({ key: "st_kept:0", locator: locator(), guard: () => {} })
   expect(kept.snapshot().records).toEqual([host("event-st_kept:0")])
-  expect(() => reopened.forgetTask("st_kept:%")).toThrow("Invalid observation task id")
+})
+
+test("forgetting listed bindings leaves a binding rebound since the listing and refuses when not confirmed", () => {
+  // given a listed binding that a later owner rebinds with new records
+  const store = open()
+  store.bind({ key: "st_reused:0", locator: locator(), guard: () => {} }).append(host("event-old"))
+  const listed = store.bindings()
+  const rebound = store.bind({ key: "st_reused:0", locator: locator(), guard: () => {} })
+  rebound.append(host("event-new", 1))
+
+  // when the listing is forgotten, and when a confirmation refuses
+  const dropped = store.forgetBindings(listed, () => true)
+  const refused = store.forgetBindings(store.bindings(), () => false)
+
+  // then the rebound binding and its records stay
+  expect(dropped).toBe(0)
+  expect(refused).toBe(0)
+  expect(rebound.snapshot().records.map((record) => record.id)).toEqual(["event-old", "event-new"])
 })
 
 test("compaction rewrites a store that is mostly free pages and leaves a dense one alone", () => {
@@ -387,7 +408,7 @@ test("compaction rewrites a store that is mostly free pages and leaves a dense o
   expect(store.compact()).toBe(false)
 
   // when the task is forgotten and the store compacted
-  store.forgetTask("st_big")
+  store.forgetBindings(store.bindings(), () => true)
   const before = statSync(file).size + statSync(`${file}-wal`).size
   const compacted = store.compact()
 

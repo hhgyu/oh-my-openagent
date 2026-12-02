@@ -576,11 +576,11 @@ test("forgetting settled intents drops only those whose every source task is gon
     sources: [...pair.sources, { ...defined(pair.sources[0]), taskId: "st_pair_live" }],
   })
   const ids = journal.taskIDs()
-  expect([...ids.settled].sort()).toEqual(["st_gone", "st_pair_gone", "st_pair_live"])
+  expect(Object.fromEntries(ids.settled)).toEqual({ gone: ["st_gone"], pair: ["st_pair_gone", "st_pair_live"] })
   expect([...ids.unsettled]).toEqual(["st_owed"])
 
-  // when every task but the live one is gone
-  const forgotten = journal.forgetSettled((taskId) => taskId !== "st_pair_live")
+  // when the listed intents are forgotten while every task but the live one is gone
+  const forgotten = journal.forgetSettled(ids.settled, (taskId) => taskId !== "st_pair_live")
 
   // then only the fully gone delivered intent and its source index are dropped
   expect(forgotten).toBe(1)
@@ -591,4 +591,23 @@ test("forgetting settled intents drops only those whose every source task is gon
   await journal.close()
   const reopened = await open(path)
   expect(reopened.findBySource(defined(mixed.sources[1]))?.intentID).toBe(mixed.intentID)
+})
+
+test("forgetting settled intents never touches an intent written after the listing", async () => {
+  // given an empty listing and then a delivered intent of a task whose id an expunged task used before
+  const journal = await open()
+  const listed = journal.taskIDs().settled
+  const reused = update(
+    journal,
+    accepted(journal, update(journal, journal.insertQueued(envelope("reused", "st_reused")), { phase: "dispatching" })),
+    { bookkeeping: "complete" },
+  )
+
+  // when the listing is forgotten as if the task were gone
+  const forgotten = journal.forgetSettled(listed, () => true)
+
+  // then the later delivery and its source index survive
+  expect(forgotten).toBe(0)
+  expect(journal.read(reused.intentID)?.phase).toBe("accepted")
+  expect(journal.findBySource(defined(reused.sources[0]))?.intentID).toBe(reused.intentID)
 })

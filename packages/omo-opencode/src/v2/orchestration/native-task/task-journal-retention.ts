@@ -13,7 +13,7 @@ export interface TaskJournalRetentionPorts {
   readonly stateDir: string
   readonly children: ChildJournalRetention
   readonly observations: OwnedChildObservationRetention
-  readonly releases: Pick<ReleasedControlJournal, "taskIDs" | "forget">
+  readonly releases: Pick<ReleasedControlJournal, "rows" | "forgetExact">
   readonly completions?: CompletionIntentRetention
   held(taskId: string): boolean
 }
@@ -38,9 +38,9 @@ function recordPresent(stateDir: string, taskId: string): boolean {
  * deletes the journal rows of every task whose record is gone: no record, no tombstone, no live control
  * here and no completion intent that still owes its delivery. A record is written before any journal
  * row of its task, so a task still being created has a record and is skipped. Task ids are only
- * monotonic per process, so the record check runs again inside the custody transaction and before the
- * other journals are touched: a task that reuses the id after the first check keeps everything. The
- * same pass reclaims rows that a crash between the expunge and this pass, or an earlier build, left.
+ * monotonic per process, so a later task can reuse an expunged id; every delete is therefore bound to
+ * the row the pass listed and rechecks the record in its own transaction (see `pass`). The same pass
+ * reclaims rows that a crash between the expunge and this pass, or an earlier build, left.
  */
 export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   let running: Promise<void> | undefined
@@ -48,29 +48,46 @@ export function createTaskJournalRetention(ports: TaskJournalRetentionPorts) {
   let closed = false
 
   async function pass(compact: boolean): Promise<TaskJournalReclaim> {
+    // The inventory is read once, before any record check. Each later delete is bound to the exact row it
+    // listed (binding token, receipt body, intent id and sources) and rechecks the record inside its own
+    // transaction, so a row written for a reused task id after this point is never touched.
     const intents = ports.completions?.taskIDs()
+    const bindings = ports.observations.bindings()
+    const receipts = new Map(ports.releases.rows().map((row) => [row.taskID, row.body]))
     const candidates = new Set([
       ...ports.children.taskIDs(),
-      ...ports.observations.taskIDs(),
-      ...ports.releases.taskIDs(),
-      ...(intents?.settled ?? []),
+      ...bindings.map((binding) => binding.taskId),
+      ...receipts.keys(),
+      ...[...(intents?.settled.values() ?? [])].flat(),
     ])
-    const reclaimed: string[] = [],
+    const reclaimed = new Set<string>(),
       retained: string[] = []
+    const gone = (taskId: string) => !recordPresent(ports.stateDir, taskId)
     for (const taskId of [...candidates].sort()) {
-      if (!TASK_ID.test(taskId) || intents?.unsettled.has(taskId) || ports.held(taskId)) continue
-      const gone = () => !recordPresent(ports.stateDir, taskId)
-      if (!gone()) continue
-      if (!(await ports.children.expungeTask(taskId, gone)) || !gone()) {
+      if (!TASK_ID.test(taskId) || intents?.unsettled.has(taskId) || ports.held(taskId) || !gone(taskId)) continue
+      const confirm = () => !ports.held(taskId) && gone(taskId)
+      if (!(await ports.children.expungeTask(taskId, confirm))) {
         retained.push(taskId)
         continue
       }
-      ports.observations.forgetTask(taskId)
-      ports.releases.forget(taskId)
-      reclaimed.push(taskId)
+      ports.observations.forgetBindings(
+        bindings.filter((binding) => binding.taskId === taskId),
+        confirm,
+      )
+      const receipt = receipts.get(taskId)
+      if (receipt !== undefined) ports.releases.forgetExact(taskId, receipt, confirm)
+      reclaimed.add(taskId)
     }
-    const forgotten = ports.completions?.forgetSettled((taskId) => reclaimed.includes(taskId)) ?? 0
-    return { reclaimed, retained, intents: forgotten, compacted: compact && ports.observations.compact() }
+    const owed = new Map(
+      [...(intents?.settled ?? [])].filter(([, tasks]) => tasks.every((taskId) => reclaimed.has(taskId))),
+    )
+    const forgotten = ports.completions?.forgetSettled(owed, (taskId) => !ports.held(taskId) && gone(taskId)) ?? 0
+    return {
+      reclaimed: [...reclaimed],
+      retained,
+      intents: forgotten,
+      compacted: compact && ports.observations.compact(),
+    }
   }
 
   async function drain(): Promise<void> {
