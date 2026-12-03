@@ -5,6 +5,7 @@ import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { harness, assertWorktreesClean, cleanupRunnerHarnesses } from "./runner-integration.test-support"
 import { resolveAndPreflightMemoryLaunch } from "./memory-launch-preflight"
 import { readRunJson } from "./run-artifacts"
+import { reflectionRemediation } from "./remediation"
 import type { ReservationRunLedger } from "./reservation-run-ledger"
 import type { RunnerHarness } from "./runner.test-support"
 
@@ -134,7 +135,8 @@ describe("reflection model-chain integration", () => {
 
     const result = await item.runner.launch(item.run)
 
-    expect(result).toMatchObject({ outcome: "failed", reason: "spawn_failed" })
+    expect(result).toMatchObject({ outcome: "failed", reason: "repo_init_failed" })
+    expect(reflectionRemediation(result.reason, result.detail)).toContain("memory repository")
     expect(item.spawnCalls).toHaveLength(0)
     expect((await item.reserveAgain()).runId).not.toBe(item.run.runId)
   })

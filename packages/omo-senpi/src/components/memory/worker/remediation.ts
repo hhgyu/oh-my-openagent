@@ -16,6 +16,9 @@ export function reflectionRemediation(
   detail: string | undefined,
   childLog?: ReflectionChildLog,
 ): string {
+  if (reason === "repo_init_failed") {
+    return "check the memory repository path, permissions, and Git hooks using the failure detail, then retry /reflect"
+  }
   if (isModelUnreachableDetail(detail)) {
     return "no memory child can see the reflection model, not even with extensions loaded; set categories.<category>.model (or memory.reflection.category) in omo.json to a model from a core provider, or set memory.reflection.enabled to false"
   }
