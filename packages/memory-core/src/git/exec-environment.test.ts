@@ -59,12 +59,52 @@ describe("memoryGitEnvironment (#12354)", () => {
     expect(env).toEqual({
       PATH: "/usr/bin",
       HOME: "/home/m",
-      GIT_INDEX_FILE: "/scratch/index",
       GIT_CONFIG_GLOBAL: "/home/m/.gitconfig",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_TERMINAL_PROMPT: "0",
     })
   })
+  test("#given an inherited alternate index #when memory Git lists staged files #then only an explicit index changes the result", async () => {
+    const root = scratchRoot()
+    const repo = repoWithRefusingHook(root, "repo")
+    const index = join(root, "alternate-index")
+    writeFileSync(join(repo, "note.md"), "isolated fixture\n")
+    execFileSync("git", ["add", "note.md"], { cwd: repo, env: memoryGitEnvironment(process.env), windowsHide: true })
+    const git = createNodeGitExec()
+    const options = { cwd: repo, timeoutMs: TIMEOUT_MS, env: { ...process.env, GIT_INDEX_FILE: index } }
+
+    const regular = await git.run(["ls-files"], options)
+    expect({ code: regular.code, files: regular.stdout.trim() }).toEqual({ code: 0, files: "note.md" })
+    const alternate = await git.run(["ls-files"], { ...options, indexFile: index })
+    expect({ code: alternate.code, files: alternate.stdout.trim() }).toEqual({ code: 0, files: "" })
+  })
+  test.each(["main", "linked"] as const)(
+    "#given Git global config points to different hooks #when memory Git commits in a %s checkout #then it still runs the installed hook",
+    async (checkout) => {
+      const root = scratchRoot()
+      const repo = repoWithRefusingHook(root, "repo")
+      const config = join(root, "global.gitconfig")
+      const hooks = join(root, "empty-hooks")
+      mkdirSync(hooks)
+      writeFileSync(config, `[core]\n\thooksPath = "${hooks.replaceAll("\\", "/")}"\n`)
+      const env = { ...memoryGitEnvironment(process.env), GIT_CONFIG_GLOBAL: config }
+      const cwd = checkout === "main" ? repo : join(root, "linked")
+      if (checkout === "linked") {
+        const rawGit = (args: readonly string[]) => execFileSync("git", args, { cwd: repo, env, windowsHide: true })
+        rawGit(["-c", `core.hooksPath=${hooks}`, "commit", "--allow-empty", "-m", "seed"])
+        rawGit(["worktree", "add", "--detach", cwd])
+      }
+
+      const result = await createNodeGitExec().run(["commit", "--allow-empty", "-m", "memory write"], {
+        cwd,
+        timeoutMs: TIMEOUT_MS,
+        env,
+      })
+
+      expect(result.code).not.toBe(0)
+      expect(result.stderr).toContain("memory pre-commit: refused")
+    },
+  )
 
   test.skipIf(process.platform === "win32")(
     "#given an inherited GIT_CONFIG_COUNT pair setting core.hooksPath #when a memory commit runs #then the repository's own pre-commit hook still runs",

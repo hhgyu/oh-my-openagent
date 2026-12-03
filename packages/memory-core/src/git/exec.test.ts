@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { resolve } from "node:path"
 
 import { GitNotFoundError, GitTimeoutError } from "./errors"
 import { createNodeGitExec, type GitExecResult, type NodeGitExecRuntime } from "./exec"
@@ -283,7 +284,7 @@ describe("createNodeGitExec", () => {
     expect(inputs).toEqual(["fallback-input", "fallback-input"])
   })
 
-  test("#given a Windows fallback #when bare Git is absent #then every attempt carries the fsmonitor override ahead of the caller argv", async () => {
+  test("#given a Windows fallback #when bare Git is absent #then every attempt carries the memory Git settings before the caller argv", async () => {
     const original = missingGitError()
     const argvs: Array<readonly string[]> = []
     const exec = createHermeticExec(async (executable, argv) => {
@@ -292,12 +293,22 @@ describe("createNodeGitExec", () => {
       return SUCCESS
     })
 
-    await exec.run(
-      ["-c", "user.name=fixture-writer", "status", "--porcelain"],
-      execOptions({ ProgramFiles: "C:\\Program Files" }),
-    )
+    const cwd = resolve("fixture-repo")
+    await exec.run(["-c", "user.name=fixture-writer", "status", "--porcelain"], {
+      ...execOptions({ ProgramFiles: "C:\\Program Files" }),
+      cwd,
+    })
 
-    const expected = ["-c", "core.fsmonitor=false", "-c", "user.name=fixture-writer", "status", "--porcelain"]
+    const expected = [
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      `core.hooksPath=${resolve(cwd, ".git", "hooks")}`,
+      "-c",
+      "user.name=fixture-writer",
+      "status",
+      "--porcelain",
+    ]
     expect(argvs).toEqual([expected, expected])
   })
 
