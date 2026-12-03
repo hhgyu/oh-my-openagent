@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process"
-import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve, sep } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { hasThinWrapperShape } from "./published-install-smoke-wrapper.mjs"
 
 // The published payload is the only artifact a user installs, and `npm pack --dry-run` cannot prove
 // it installs: oh-my-openagent@5.0.0-beta.43 shipped without the prompts-core directive and
@@ -136,77 +137,6 @@ export function wrappedPayloadSpec(manifest) {
   if (manifest?.name !== THIN_WRAPPER_NAME || typeof pin !== "string") return null
   const spec = `oh-my-opencode@${pin}`
   return /^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(pin) && isSupportedPackageSpec(spec) ? spec : null
-}
-
-// The bin shim published by oh-my-openagent 5.1.88 through 5.1.92 (upstream packages/oh-my-openagent-wrapper/bin),
-// byte for byte except for the bin name.
-function canonicalWrapperBinShim(binName) {
-  return [
-    "#!/usr/bin/env node",
-    "// The launcher reads OMO_INVOCATION_NAME before argv[1], which names this file rather than the bin the user typed.",
-    `process.env.OMO_INVOCATION_NAME ??= "${binName}"`,
-    `// The payload records this as the distribution a Codex install came from (doctor's "Distribution:").`,
-    `process.env.OMO_DISTRIBUTION_NAME = "${THIN_WRAPPER_NAME}"`,
-    `await import("oh-my-opencode/bin/oh-my-opencode.js")`,
-    "",
-  ].join("\n")
-}
-
-// The published main/exports entry files: a re-export of the same oh-my-opencode subpath.
-function canonicalWrapperEntryShim(subpath) {
-  const specifier = `oh-my-opencode${subpath}`
-  return `export { default } from "${specifier}"\nexport * from "${specifier}"\n`
-}
-
-function readPackageFile(packageRoot, relativePath) {
-  const filePath = resolve(packageRoot, String(relativePath))
-  if (!filePath.startsWith(resolve(packageRoot) + sep) || !existsSync(filePath) || !statSync(filePath).isFile())
-    return null
-  const content = readFileSync(filePath, "utf8").replace(/\r\n/g, "\n")
-  return content.endsWith("\n") ? content : `${content}\n`
-}
-
-// [entry file, oh-my-opencode subpath] for main and every JavaScript export target; null for an unexpected shape.
-function wrapperEntryFiles(manifest) {
-  const entries = typeof manifest?.main === "string" ? [[manifest.main, ""]] : []
-  const exportsMap = typeof manifest?.exports === "string" ? { ".": manifest.exports } : (manifest?.exports ?? {})
-  if (typeof exportsMap !== "object" || Array.isArray(exportsMap)) return null
-  for (const [key, target] of Object.entries(exportsMap)) {
-    if (typeof target !== "string" && (typeof target !== "object" || target === null || Array.isArray(target)))
-      return null
-    const targets = typeof target === "string" ? [target] : Object.values(target)
-    if (targets.some((value) => typeof value !== "string")) return null
-    const files = targets.filter((value) => /\.[cm]?js$/.test(value))
-    if (files.length > 0 && key !== "." && !/^\.\/[\w-]+$/.test(key)) return null
-    for (const file of files) entries.push([file, key === "." ? "" : key.slice(1)])
-  }
-  return entries
-}
-
-// Fork deviation: the name alone does not make a wrapper. The extracted package must also have the exact published
-// thin wrapper shape: no bundled `packages/` tree, at least one bin, every bin byte-identical to the canonical shim for
-// its name, and main plus every JavaScript export byte-identical to the canonical re-export of its subpath (CRLF and
-// a missing final newline are normalized), and no install lifecycle scripts. Anything else, even code that also
-// mentions oh-my-opencode, is checked as a standalone package that must carry its own Codex installer.
-export function hasThinWrapperShape(packageRoot, manifest) {
-  if (existsSync(join(packageRoot, "packages"))) return false
-  if (["preinstall", "install", "postinstall", "prepare"].some((hook) => manifest?.scripts?.[hook] !== undefined))
-    return false
-  const bins =
-    typeof manifest?.bin === "string" ? [[manifest?.name, manifest.bin]] : Object.entries(manifest?.bin ?? {})
-  if (bins.length === 0) return false
-  const binsForward = bins.every(
-    ([binName, binPath]) =>
-      typeof binName === "string" &&
-      /^[\w.-]+$/.test(binName) &&
-      readPackageFile(packageRoot, binPath) === canonicalWrapperBinShim(binName),
-  )
-  const entries = wrapperEntryFiles(manifest)
-  return (
-    binsForward &&
-    entries !== null &&
-    entries.every(([file, subpath]) => readPackageFile(packageRoot, file) === canonicalWrapperEntryShim(subpath))
-  )
 }
 
 /** Packs `packageSpec` into `workingDirectory` and returns the path of the one tarball it wrote. */

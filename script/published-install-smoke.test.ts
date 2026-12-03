@@ -7,7 +7,6 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
   findMissingInstalledArtifacts,
-  hasThinWrapperShape,
   isSupportedPackageSpec,
   parseSmokeArgs,
   registryTarballUrl,
@@ -15,6 +14,7 @@ import {
   resolveCommittedLatestSpec,
   wrappedPayloadSpec,
 } from "./published-install-smoke.mjs"
+import { hasThinWrapperShape } from "./published-install-smoke-wrapper.mjs"
 
 const TARBALL = "https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-5.1.78.tgz"
 
@@ -70,17 +70,26 @@ const PUBLISHED_WRAPPER = join(import.meta.dir, "fixtures", "published-oh-my-ope
 const PUBLISHED_MANIFEST = JSON.parse(readFileSync(join(PUBLISHED_WRAPPER, "package.json"), "utf8"))
 const PUBLISHED_BIN = readFileSync(join(PUBLISHED_WRAPPER, "bin", "oh-my-openagent.js"), "utf8")
 
-type FixtureFiles = Record<string, string | object>
+type FixtureFiles = Record<string, string | object | null>
 
-// Writes <tmp>/package from the published wrapper (when `base` is set) plus `files`, and a copy of the published
-// oh-my-openagent bin beside the package for the escaping-bin case. Returns the package directory.
+const withoutKey = (manifest: Record<string, unknown>, key: string) =>
+  Object.fromEntries(Object.entries(manifest).filter(([name]) => name !== key))
+
+// Writes <tmp>/package from the published wrapper (when `base` is set) plus `files`, where null deletes a file. The
+// published wrapper base gets a placeholder for the JSON schema the fixture omits; the shape check reads only its name.
 async function writeFixture(files: FixtureFiles, base: "published-wrapper" | "empty" = "empty"): Promise<string> {
   const workDir = await mkdtemp(join(tmpdir(), "omo-smoke-fixture-"))
   createdPluginPaths.push(workDir)
-  await writeFile(join(workDir, "outside.js"), PUBLISHED_BIN)
-  if (base === "published-wrapper") await cp(PUBLISHED_WRAPPER, join(workDir, "package"), { recursive: true })
+  if (base === "published-wrapper") {
+    await cp(PUBLISHED_WRAPPER, join(workDir, "package"), { recursive: true })
+    await writeFile(join(workDir, "package", "oh-my-opencode.schema.json"), "{}\n")
+  }
   for (const [relativePath, content] of Object.entries(files)) {
     const target = join(workDir, "package", relativePath)
+    if (content === null) {
+      await rm(target, { force: true })
+      continue
+    }
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, typeof content === "string" ? content : JSON.stringify({ version: "0.0.0", ...content }))
   }
@@ -177,6 +186,21 @@ describe("published install smoke", () => {
       { "packages/omo-codex/package.json": "{}" },
       "published-wrapper",
     ],
+    [
+      'the published wrapper declared "type": "commonjs", so Node cannot run its top-level-await launcher',
+      { "package.json": { ...PUBLISHED_MANIFEST, type: "commonjs" } },
+      "published-wrapper",
+    ],
+    [
+      'the published wrapper without "type", so Node cannot run its top-level-await launcher',
+      { "package.json": withoutKey(PUBLISHED_MANIFEST, "type") },
+      "published-wrapper",
+    ],
+    [
+      "the published wrapper with one extra manifest key",
+      { "package.json": { ...PUBLISHED_MANIFEST, engines: { node: ">=18" } } },
+      "published-wrapper",
+    ],
   ])(
     "#given a tarball of %s #when the smoke runs #then it fails naming the missing installer",
     async (_name, files, base) => {
@@ -205,6 +229,18 @@ describe("published install smoke", () => {
 
     // then
     expect(wrappedPayloadSpec(PUBLISHED_MANIFEST)).toBe("oh-my-opencode@5.1.92")
+    expect(isWrapper).toBe(true)
+  })
+
+  test("#given the published wrapper manifest with another release's version and pin #when its shape is checked #then it is a thin wrapper", async () => {
+    // given
+    const packageRoot = await writeFixture({}, "published-wrapper")
+    const manifest = { ...PUBLISHED_MANIFEST, version: "5.1.88", dependencies: { "oh-my-opencode": "5.1.88" } }
+
+    // when
+    const isWrapper = hasThinWrapperShape(packageRoot, manifest)
+
+    // then
     expect(isWrapper).toBe(true)
   })
 
@@ -251,6 +287,19 @@ describe("published install smoke", () => {
       {},
       { ...PUBLISHED_MANIFEST, exports: { ...PUBLISHED_MANIFEST.exports, "./tui": { node: { import: "./own.js" } } } },
     ],
+    ['"type": "commonjs"', {}, { ...PUBLISHED_MANIFEST, type: "commonjs" }],
+    ['no "type"', {}, withoutKey(PUBLISHED_MANIFEST, "type")],
+    ["an extra manifest key", {}, { ...PUBLISHED_MANIFEST, optionalDependencies: { "left-pad": "1.3.0" } }],
+    [
+      "a second dependency",
+      {},
+      { ...PUBLISHED_MANIFEST, dependencies: { ...PUBLISHED_MANIFEST.dependencies, "left-pad": "1.3.0" } },
+    ],
+    ["a range pin", {}, { ...PUBLISHED_MANIFEST, dependencies: { "oh-my-opencode": "^5.1.92" } }],
+    ["a range version", {}, { ...PUBLISHED_MANIFEST, version: "^5.1.92" }],
+    ["one file the published package does not ship", { "extra.js": "export {}\n" }, PUBLISHED_MANIFEST],
+    ["a published file missing", { "oh-my-opencode.schema.json": null }, PUBLISHED_MANIFEST],
+    ["a type declaration with its own code", { "index.d.ts": "export declare const own: 1\n" }, PUBLISHED_MANIFEST],
   ])(
     "#given the published wrapper with %s #when its shape is checked #then it is not a thin wrapper",
     async (_name, overrides, manifest) => {

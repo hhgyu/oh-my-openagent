@@ -119,6 +119,8 @@
         "script/npm-payload-required-paths.d.mts",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
         "script/preflight-trust.d.mts",
+        // fork V2: type declarations for script/published-install-smoke-wrapper.mjs, which only the smoke test imports typed
+        "script/published-install-smoke-wrapper.d.mts",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
         "script/published-install-smoke.d.mts",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
