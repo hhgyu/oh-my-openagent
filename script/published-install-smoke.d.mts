@@ -35,3 +35,8 @@ export declare function wrappedPayloadSpec(manifest: {
   readonly name?: string
   readonly dependencies?: Readonly<Record<string, string>>
 }): string | null
+
+export declare function hasThinWrapperShape(
+  packageRoot: string,
+  manifest: { readonly bin?: string | Readonly<Record<string, string>> },
+): boolean

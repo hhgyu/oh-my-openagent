@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 
 // The published payload is the only artifact a user installs, and `npm pack --dry-run` cannot prove
@@ -125,13 +125,34 @@ export function registryWaitFromEnv(env) {
   }
 }
 
+const THIN_WRAPPER_NAME = "oh-my-openagent"
+const FORWARDING_IMPORT = /\bimport\(\s*["']oh-my-opencode\/bin\/[\w.-]+\.js["']\s*\)/
+
 // oh-my-openagent is a thin wrapper that ships no Codex installer of its own: it pins the oh-my-opencode payload
 // exactly, and that payload is what a wrapper install runs. Null for a package that carries its own payload.
+// Fork deviation: upstream follows the pin for any package other than oh-my-opencode. Here only the package named
+// oh-my-openagent is followed, so lazycodex-ai or any other dependent of oh-my-opencode must ship its own installer.
 export function wrappedPayloadSpec(manifest) {
   const pin = manifest?.dependencies?.["oh-my-opencode"]
-  if (manifest?.name === "oh-my-opencode" || typeof pin !== "string") return null
+  if (manifest?.name !== THIN_WRAPPER_NAME || typeof pin !== "string") return null
   const spec = `oh-my-opencode@${pin}`
   return /^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(pin) && isSupportedPackageSpec(spec) ? spec : null
+}
+
+// Fork deviation: the name alone does not make a wrapper. The extracted package must also have the thin wrapper
+// shape: no bundled `packages/` tree, and every declared bin is a shim that imports an oh-my-opencode bin.
+export function hasThinWrapperShape(packageRoot, manifest) {
+  if (existsSync(join(packageRoot, "packages"))) return false
+  const bins = typeof manifest?.bin === "string" ? [manifest.bin] : Object.values(manifest?.bin ?? {})
+  if (bins.length === 0) return false
+  return bins.every((bin) => {
+    const binPath = resolve(packageRoot, String(bin))
+    return (
+      binPath.startsWith(resolve(packageRoot) + sep) &&
+      existsSync(binPath) &&
+      FORWARDING_IMPORT.test(readFileSync(binPath, "utf8"))
+    )
+  })
 }
 
 /** Packs `packageSpec` into `workingDirectory` and returns the path of the one tarball it wrote. */
@@ -187,7 +208,12 @@ async function runSmoke(argv) {
     }
 
     let packageRoot = await extractTarball(tarballPath, sandbox)
-    const payloadSpec = wrappedPayloadSpec(JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")))
+    const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"))
+    let payloadSpec = wrappedPayloadSpec(manifest)
+    if (payloadSpec !== null && !hasThinWrapperShape(packageRoot, manifest)) {
+      console.log(`[smoke] ${manifest.name} pins ${payloadSpec} but is not a thin wrapper; checking its own payload`)
+      payloadSpec = null
+    }
     if (payloadSpec !== null) {
       console.log(`[smoke] ${args.packageSpec ?? tarballPath} wraps ${payloadSpec}; smoking that payload`)
       const payloadDir = join(sandbox, "payload")

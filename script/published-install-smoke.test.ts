@@ -3,9 +3,10 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   findMissingInstalledArtifacts,
+  hasThinWrapperShape,
   isSupportedPackageSpec,
   parseSmokeArgs,
   registryTarballUrl,
@@ -63,6 +64,42 @@ async function createInstalledPlugin(options: { readonly withUltraworkSkill: boo
   return pluginPath
 }
 
+const FORWARDING_SHIM =
+  '#!/usr/bin/env node\nprocess.env.OMO_INVOCATION_NAME ??= "oh-my-openagent"\nawait import("oh-my-opencode/bin/oh-my-opencode.js")\n'
+
+const WRAPPER_MANIFEST = {
+  name: "oh-my-openagent",
+  bin: { "oh-my-openagent": "bin/oh-my-openagent.js", lazycodex: "bin/lazycodex.js" },
+  dependencies: { "oh-my-opencode": "5.1.92" },
+}
+const WRAPPER_FILES: Record<string, string | object> = {
+  "package.json": WRAPPER_MANIFEST,
+  "index.js": 'export * from "oh-my-opencode"\n',
+  "bin/oh-my-openagent.js": FORWARDING_SHIM,
+  "bin/lazycodex.js": FORWARDING_SHIM.replace('"oh-my-openagent"', '"lazycodex"'),
+}
+
+// Writes `files` under <tmp>/package (plus a forwarding shim beside it) and returns the package directory.
+async function writeFixture(files: Record<string, string | object>): Promise<string> {
+  const workDir = await mkdtemp(join(tmpdir(), "omo-smoke-fixture-"))
+  createdPluginPaths.push(workDir)
+  await writeFile(join(workDir, "outside.js"), FORWARDING_SHIM)
+  for (const [relativePath, content] of Object.entries(files)) {
+    const target = join(workDir, "package", relativePath)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, typeof content === "string" ? content : JSON.stringify({ version: "0.0.0", ...content }))
+  }
+  return join(workDir, "package")
+}
+
+async function packFixture(files: Record<string, string | object>): Promise<string> {
+  const packageRoot = await writeFixture(files)
+  const workDir = dirname(packageRoot)
+  const packed = Bun.spawnSync(["tar", "-czf", "payload.tgz", "package"], { cwd: workDir })
+  expect(packed.exitCode).toBe(0)
+  return join(workDir, "payload.tgz")
+}
+
 afterAll(async () => {
   for (const pluginPath of createdPluginPaths) {
     await rm(pluginPath, { recursive: true, force: true })
@@ -92,32 +129,89 @@ describe("published install smoke", () => {
     expect(missing).toEqual([])
   })
 
-  test("#given a tarball of a package that neither wraps a payload nor ships the installer #when the smoke runs #then it fails naming the missing installer", async () => {
+  test.each([
+    ["a package that neither wraps a payload nor ships the installer", { "package.json": { name: "lazycodex-ai" } }],
+    [
+      "a standalone lazycodex-ai with an exact oh-my-opencode dependency",
+      {
+        "package.json": {
+          name: "lazycodex-ai",
+          bin: { "lazycodex-ai": "cli.js" },
+          dependencies: { "oh-my-opencode": "5.1.92" },
+        },
+        "cli.js": 'console.log("fixture CLI; no installer")\n',
+      },
+    ],
+    [
+      "an oh-my-openagent whose bin does not forward to oh-my-opencode",
+      {
+        "package.json": {
+          name: "oh-my-openagent",
+          bin: { "oh-my-openagent": "cli.js" },
+          dependencies: { "oh-my-opencode": "5.1.92" },
+        },
+        "cli.js": 'console.log("fixture CLI; no installer")\n',
+      },
+    ],
+    [
+      "an oh-my-openagent that bundles its own packages tree without the installer",
+      {
+        "package.json": {
+          name: "oh-my-openagent",
+          bin: { "oh-my-openagent": "bin/oh-my-openagent.js" },
+          dependencies: { "oh-my-opencode": "5.1.92" },
+        },
+        "bin/oh-my-openagent.js": FORWARDING_SHIM,
+        "packages/omo-codex/package.json": "{}",
+      },
+    ],
+  ])(
+    "#given a tarball of %s #when the smoke runs #then it fails naming the missing installer",
+    async (_name, files) => {
+      // given
+      const tarball = await packFixture(files)
+
+      // when
+      const smoke = Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "published-install-smoke.mjs"), `--tarball=${tarball}`],
+        { stdout: "pipe", stderr: "pipe" },
+      )
+
+      // then
+      expect(smoke.stderr.toString()).toContain("published payload has no Codex installer at")
+      expect(smoke.exitCode).toBe(1)
+    },
+  )
+
+  test("#given the published thin wrapper shape #when its shape is checked #then it is a wrapper", async () => {
     // given
-    const workDir = await mkdtemp(join(tmpdir(), "omo-smoke-tarball-"))
-    createdPluginPaths.push(workDir)
-    await mkdir(join(workDir, "package"), { recursive: true })
-    await writeFile(
-      join(workDir, "package", "package.json"),
-      JSON.stringify({ name: "lazycodex-ai", version: "0.0.0" }),
-    )
-    const packed = Bun.spawnSync(["tar", "-czf", "payload.tgz", "package"], { cwd: workDir })
-    expect(packed.exitCode).toBe(0)
+    const packageRoot = await writeFixture(WRAPPER_FILES)
 
     // when
-    const smoke = Bun.spawnSync(
-      [
-        process.execPath,
-        join(import.meta.dir, "published-install-smoke.mjs"),
-        `--tarball=${join(workDir, "payload.tgz")}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    )
+    const isWrapper = hasThinWrapperShape(packageRoot, WRAPPER_MANIFEST)
 
     // then
-    expect(smoke.exitCode).toBe(1)
-    expect(smoke.stderr.toString()).toContain("published payload has no Codex installer at")
+    expect(isWrapper).toBe(true)
   })
+
+  test.each([
+    ["a bundled packages tree", { "packages/omo-codex/package.json": "{}" }, WRAPPER_MANIFEST],
+    ["one bin that runs its own code", { "bin/lazycodex.js": 'console.log("own CLI")\n' }, WRAPPER_MANIFEST],
+    ["no bins", {}, { ...WRAPPER_MANIFEST, bin: {} }],
+    ["a bin outside the package", {}, { ...WRAPPER_MANIFEST, bin: { "oh-my-openagent": "../outside.js" } }],
+  ])(
+    "#given a wrapper-named package with %s #when its shape is checked #then it is not a wrapper",
+    async (_name, overrides, manifest) => {
+      // given
+      const packageRoot = await writeFixture({ ...WRAPPER_FILES, ...overrides })
+
+      // when
+      const isWrapper = hasThinWrapperShape(packageRoot, manifest)
+
+      // then
+      expect(isWrapper).toBe(false)
+    },
+  )
 
   test("#given both payload sources #when smoke args are parsed #then the package spec and tarball path are separated", () => {
     // given
@@ -255,6 +349,11 @@ describe("published install smoke", () => {
     ],
     ["the payload itself", { name: "oh-my-opencode", dependencies: {} }, null],
     ["a package with no payload pin", { name: "lazycodex-ai", dependencies: {} }, null],
+    [
+      "a standalone package with an exact payload dependency",
+      { name: "lazycodex-ai", dependencies: { "oh-my-opencode": "5.1.92" } },
+      null,
+    ],
     ["a range pin", { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "^5.1.86" } }, null],
   ])("#given %s #when its manifest is read #then the payload to smoke is %p", (_name, manifest, expected) => {
     expect(wrappedPayloadSpec(manifest)).toBe(expected)
