@@ -50,10 +50,13 @@ test("#given repeated fetches of rewritten memory history #when maintenance reac
   git(target, "update-ref", "-d", "refs/qa/first-commit", firstCommit)
   expect(git(target, "count-objects", "-v")).toMatch(/^packs: 64$/m)
 
-  await runMemoryRepoMaintenance(async (args) => ({ stdout: git(target, ...args) }), {
-    minLooseObjects: 2_000,
-    timeoutMs: 60_000,
-  })
+  const signal = new AbortController().signal
+  const options = { minLooseObjects: 2_000, timeoutMs: 60_000, signal }
+  await runMemoryRepoMaintenance(async (args, timeoutMs, commandSignal) => {
+    expect(timeoutMs).toBe(options.timeoutMs)
+    expect(commandSignal).toBe(signal)
+    return { stdout: git(target, ...args) }
+  }, options)
 
   expect(git(target, "count-objects", "-v")).toMatch(/^packs: 1$/m)
   expect(git(target, "show", "sync:memory")).toBe("stable memory content\n")

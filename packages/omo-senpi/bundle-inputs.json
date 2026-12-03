@@ -238,6 +238,7 @@
     "packages/memory-core/src/doctor/index.ts",
     "packages/memory-core/src/doctor/projection.ts",
     "packages/memory-core/src/doctor/receipts.ts",
+    "packages/memory-core/src/doctor/repository.ts",
     "packages/memory-core/src/doctor/reservation.ts",
     "packages/memory-core/src/doctor/run-doctor.ts",
     "packages/memory-core/src/dream/focus.ts",

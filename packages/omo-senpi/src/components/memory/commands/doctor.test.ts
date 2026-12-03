@@ -3,7 +3,13 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
 
-import { FactsFailureStore, GitMemoryRepo, measureRuntimeSize, memoryWriterLockPath } from "@oh-my-opencode/memory-core"
+import {
+  createNodeGitExec,
+  FactsFailureStore,
+  GitMemoryRepo,
+  measureRuntimeSize,
+  memoryWriterLockPath,
+} from "@oh-my-opencode/memory-core"
 
 import { MemoryFakeExtensionAPI, memorySettings } from "../memory.test-support"
 import {
@@ -105,6 +111,27 @@ describe("/doctor", () => {
     })
     expect(report.skills).toEqual({ scanned: 0, repaired: 0 })
     expect(ctx.ui.notifications.at(-1)?.message).toBe(text)
+  })
+  test("#given Git cannot count packs #when doctor runs #then it warns without dropping the remaining checks", async () => {
+    const git = createNodeGitExec()
+    const { pi, ctx } = await harness({
+      deps: {
+        exec: {
+          run: (argv, options) =>
+            argv[0] === "count-objects"
+              ? Promise.resolve({ code: 1, stdout: "", stderr: "pack index could not be read" })
+              : git.run(argv, options),
+        },
+      },
+    })
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+    expect(report.level).toBe("warn")
+    expect(report.checks).toContainEqual({
+      name: "repository",
+      level: "warn",
+      detail: expect.stringContaining("pack index could not be read"),
+    })
+    expect(report.audit.version).toBe(1)
   })
 
   test("#given legacy secrets #when JSON is requested #then audit redaction preserves counts", async () => {
