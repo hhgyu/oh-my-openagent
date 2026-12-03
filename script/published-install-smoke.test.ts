@@ -11,6 +11,7 @@ import {
   registryTarballUrl,
   registryWaitFromEnv,
   resolveCommittedLatestSpec,
+  wrappedPayloadSpec,
 } from "./published-install-smoke.mjs"
 
 const TARBALL = "https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-5.1.78.tgz"
@@ -89,6 +90,33 @@ describe("published install smoke", () => {
 
     // then
     expect(missing).toEqual([])
+  })
+
+  test("#given a tarball of a package that neither wraps a payload nor ships the installer #when the smoke runs #then it fails naming the missing installer", async () => {
+    // given
+    const workDir = await mkdtemp(join(tmpdir(), "omo-smoke-tarball-"))
+    createdPluginPaths.push(workDir)
+    await mkdir(join(workDir, "package"), { recursive: true })
+    await writeFile(
+      join(workDir, "package", "package.json"),
+      JSON.stringify({ name: "lazycodex-ai", version: "0.0.0" }),
+    )
+    const packed = Bun.spawnSync(["tar", "-czf", "payload.tgz", "package"], { cwd: workDir })
+    expect(packed.exitCode).toBe(0)
+
+    // when
+    const smoke = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "published-install-smoke.mjs"),
+        `--tarball=${join(workDir, "payload.tgz")}`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    )
+
+    // then
+    expect(smoke.exitCode).toBe(1)
+    expect(smoke.stderr.toString()).toContain("published payload has no Codex installer at")
   })
 
   test("#given both payload sources #when smoke args are parsed #then the package spec and tarball path are separated", () => {
@@ -212,6 +240,24 @@ describe("published install smoke", () => {
     // given / when / then
     expect(registryTarballUrl("oh-my-openagent", "5.1.78")).toBe(TARBALL)
     expect(registryTarballUrl("@scope/name", "1.2.3")).toBe("https://registry.npmjs.org/@scope/name/-/name-1.2.3.tgz")
+  })
+
+  test.each([
+    [
+      "the oh-my-openagent wrapper",
+      { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "5.1.86" } },
+      "oh-my-opencode@5.1.86",
+    ],
+    [
+      "a beta wrapper",
+      { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "5.2.0-beta.3" } },
+      "oh-my-opencode@5.2.0-beta.3",
+    ],
+    ["the payload itself", { name: "oh-my-opencode", dependencies: {} }, null],
+    ["a package with no payload pin", { name: "lazycodex-ai", dependencies: {} }, null],
+    ["a range pin", { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "^5.1.86" } }, null],
+  ])("#given %s #when its manifest is read #then the payload to smoke is %p", (_name, manifest, expected) => {
+    expect(wrappedPayloadSpec(manifest)).toBe(expected)
   })
 
   test("#given plain dist-tag and exact-version specs #when they are checked #then both are accepted", () => {
