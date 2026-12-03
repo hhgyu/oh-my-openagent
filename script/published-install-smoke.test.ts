@@ -1,9 +1,10 @@
 /// <reference types="bun-types" />
 
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   findMissingInstalledArtifacts,
   isSupportedPackageSpec,
@@ -11,7 +12,9 @@ import {
   registryTarballUrl,
   registryWaitFromEnv,
   resolveCommittedLatestSpec,
+  wrappedPayloadSpec,
 } from "./published-install-smoke.mjs"
+import { hasThinWrapperShape } from "./published-install-smoke-wrapper.mjs"
 
 const TARBALL = "https://registry.npmjs.org/oh-my-openagent/-/oh-my-openagent-5.1.78.tgz"
 
@@ -62,6 +65,45 @@ async function createInstalledPlugin(options: { readonly withUltraworkSkill: boo
   return pluginPath
 }
 
+// Every file of the published oh-my-openagent@5.1.92 tarball except its JSON schema, byte for byte.
+const PUBLISHED_WRAPPER = join(import.meta.dir, "fixtures", "published-oh-my-openagent-5.1.92")
+const PUBLISHED_MANIFEST = JSON.parse(readFileSync(join(PUBLISHED_WRAPPER, "package.json"), "utf8"))
+const PUBLISHED_BIN = readFileSync(join(PUBLISHED_WRAPPER, "bin", "oh-my-openagent.js"), "utf8")
+
+type FixtureFiles = Record<string, string | object | null>
+
+const withoutKey = (manifest: Record<string, unknown>, key: string) =>
+  Object.fromEntries(Object.entries(manifest).filter(([name]) => name !== key))
+
+// Writes <tmp>/package from the published wrapper (when `base` is set) plus `files`, where null deletes a file. The
+// published wrapper base gets a placeholder for the JSON schema the fixture omits; the shape check reads only its name.
+async function writeFixture(files: FixtureFiles, base: "published-wrapper" | "empty" = "empty"): Promise<string> {
+  const workDir = await mkdtemp(join(tmpdir(), "omo-smoke-fixture-"))
+  createdPluginPaths.push(workDir)
+  if (base === "published-wrapper") {
+    await cp(PUBLISHED_WRAPPER, join(workDir, "package"), { recursive: true })
+    await writeFile(join(workDir, "package", "oh-my-opencode.schema.json"), "{}\n")
+  }
+  for (const [relativePath, content] of Object.entries(files)) {
+    const target = join(workDir, "package", relativePath)
+    if (content === null) {
+      await rm(target, { force: true })
+      continue
+    }
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, typeof content === "string" ? content : JSON.stringify({ version: "0.0.0", ...content }))
+  }
+  return join(workDir, "package")
+}
+
+async function packFixture(files: FixtureFiles, base: "published-wrapper" | "empty" = "empty"): Promise<string> {
+  const packageRoot = await writeFixture(files, base)
+  const workDir = dirname(packageRoot)
+  const packed = Bun.spawnSync(["tar", "-czf", "payload.tgz", "package"], { cwd: workDir })
+  expect(packed.exitCode).toBe(0)
+  return join(workDir, "payload.tgz")
+}
+
 afterAll(async () => {
   for (const pluginPath of createdPluginPaths) {
     await rm(pluginPath, { recursive: true, force: true })
@@ -90,6 +132,187 @@ describe("published install smoke", () => {
     // then
     expect(missing).toEqual([])
   })
+
+  const NON_FORWARDING_CLI = 'console.log("fixture CLI; no installer")\n'
+  const REVIEWER_WRAPPER_MANIFEST = {
+    dependencies: { "oh-my-opencode": "5.1.92" },
+    bin: "cli.js",
+    version: "0.0.0",
+    name: "oh-my-openagent",
+  }
+
+  test.each<[string, FixtureFiles, "published-wrapper" | "empty"]>([
+    [
+      "a package that neither wraps a payload nor ships the installer",
+      { "package.json": { name: "lazycodex-ai" } },
+      "empty",
+    ],
+    [
+      "a standalone lazycodex-ai with an exact oh-my-opencode dependency",
+      {
+        "package.json": {
+          name: "lazycodex-ai",
+          bin: { "lazycodex-ai": "cli.js" },
+          dependencies: { "oh-my-opencode": "5.1.92" },
+        },
+        "cli.js": NON_FORWARDING_CLI,
+      },
+      "empty",
+    ],
+    [
+      "an oh-my-openagent whose bin mentions the forwarding import only in a comment",
+      {
+        "package.json": REVIEWER_WRAPPER_MANIFEST,
+        "cli.js": 'console.log("local CLI"); // old CLI used import("oh-my-opencode/bin/oh-my-opencode.js")\n',
+      },
+      "empty",
+    ],
+    [
+      "an oh-my-openagent whose bin forwards only under an unrelated --legacy flag",
+      {
+        "package.json": REVIEWER_WRAPPER_MANIFEST,
+        "cli.js":
+          'console.log("local CLI"); if (process.argv.includes("--legacy")) import("oh-my-opencode/bin/oh-my-opencode.js")\n',
+      },
+      "empty",
+    ],
+    [
+      "the published wrapper with one bin that runs its own code before forwarding",
+      { "bin/oh-my-openagent.js": `${PUBLISHED_BIN}console.log("local CLI")\n` },
+      "published-wrapper",
+    ],
+    [
+      "the published wrapper with a bundled packages tree but no installer",
+      { "packages/omo-codex/package.json": "{}" },
+      "published-wrapper",
+    ],
+    [
+      'the published wrapper declared "type": "commonjs", so Node cannot run its top-level-await launcher',
+      { "package.json": { ...PUBLISHED_MANIFEST, type: "commonjs" } },
+      "published-wrapper",
+    ],
+    [
+      'the published wrapper without "type", so Node cannot run its top-level-await launcher',
+      { "package.json": withoutKey(PUBLISHED_MANIFEST, "type") },
+      "published-wrapper",
+    ],
+    [
+      "the published wrapper with one extra manifest key",
+      { "package.json": { ...PUBLISHED_MANIFEST, engines: { node: ">=18" } } },
+      "published-wrapper",
+    ],
+  ])(
+    "#given a tarball of %s #when the smoke runs #then it fails naming the missing installer",
+    async (_name, files, base) => {
+      // given
+      const tarball = await packFixture(files, base)
+
+      // when
+      const smoke = Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "published-install-smoke.mjs"), `--tarball=${tarball}`],
+        { stdout: "pipe", stderr: "pipe" },
+      )
+
+      // then
+      expect(smoke.stdout.toString()).not.toContain("smoking that payload")
+      expect(smoke.stderr.toString()).toContain("published payload has no Codex installer at")
+      expect(smoke.exitCode).toBe(1)
+    },
+  )
+
+  test("#given the published oh-my-openagent@5.1.92 files #when their shape is checked #then it is a thin wrapper", async () => {
+    // given
+    const packageRoot = await writeFixture({}, "published-wrapper")
+
+    // when
+    const isWrapper = hasThinWrapperShape(packageRoot, PUBLISHED_MANIFEST)
+
+    // then
+    expect(wrappedPayloadSpec(PUBLISHED_MANIFEST)).toBe("oh-my-opencode@5.1.92")
+    expect(isWrapper).toBe(true)
+  })
+
+  test("#given the published wrapper manifest with another release's version and pin #when its shape is checked #then it is a thin wrapper", async () => {
+    // given
+    const packageRoot = await writeFixture({}, "published-wrapper")
+    const manifest = { ...PUBLISHED_MANIFEST, version: "5.1.88", dependencies: { "oh-my-opencode": "5.1.88" } }
+
+    // when
+    const isWrapper = hasThinWrapperShape(packageRoot, manifest)
+
+    // then
+    expect(isWrapper).toBe(true)
+  })
+
+  test("#given the published wrapper checked out with CRLF line endings #when its shape is checked #then it is still a thin wrapper", async () => {
+    // given
+    const crlf = (relativePath: string) =>
+      readFileSync(join(PUBLISHED_WRAPPER, relativePath), "utf8").replace(/\n/g, "\r\n")
+    const packageRoot = await writeFixture(
+      { "bin/lazycodex.js": crlf("bin/lazycodex.js"), "index.js": crlf("index.js") },
+      "published-wrapper",
+    )
+
+    // when
+    const isWrapper = hasThinWrapperShape(packageRoot, PUBLISHED_MANIFEST)
+
+    // then
+    expect(isWrapper).toBe(true)
+  })
+
+  test.each<[string, FixtureFiles, object]>([
+    ["a bundled packages tree", { "packages/omo-codex/package.json": "{}" }, PUBLISHED_MANIFEST],
+    [
+      "a bin with an extra statement",
+      { "bin/lazycodex.js": `${readFileSync(join(PUBLISHED_WRAPPER, "bin", "lazycodex.js"), "utf8")}void 0\n` },
+      PUBLISHED_MANIFEST,
+    ],
+    ["a bin shim written for a different bin name", { "bin/lazycodex.js": PUBLISHED_BIN }, PUBLISHED_MANIFEST],
+    [
+      "a bin that imports a different specifier",
+      { "bin/oh-my-openagent.js": PUBLISHED_BIN.replace("oh-my-opencode/bin/", "oh-my-opencode-fork/bin/") },
+      PUBLISHED_MANIFEST,
+    ],
+    [
+      "a main entry with its own code",
+      { "index.js": 'export default {}\nexport * from "oh-my-opencode"\n' },
+      PUBLISHED_MANIFEST,
+    ],
+    ["a server export with its own code", { "server.js": "export default {}\n" }, PUBLISHED_MANIFEST],
+    ["an install lifecycle script", {}, { ...PUBLISHED_MANIFEST, scripts: { postinstall: "node setup.js" } }],
+    ["no bins", {}, { ...PUBLISHED_MANIFEST, bin: {} }],
+    ["a bin outside the package", {}, { ...PUBLISHED_MANIFEST, bin: { "oh-my-openagent": "../outside.js" } }],
+    [
+      "a nested conditional export",
+      {},
+      { ...PUBLISHED_MANIFEST, exports: { ...PUBLISHED_MANIFEST.exports, "./tui": { node: { import: "./own.js" } } } },
+    ],
+    ['"type": "commonjs"', {}, { ...PUBLISHED_MANIFEST, type: "commonjs" }],
+    ['no "type"', {}, withoutKey(PUBLISHED_MANIFEST, "type")],
+    ["an extra manifest key", {}, { ...PUBLISHED_MANIFEST, optionalDependencies: { "left-pad": "1.3.0" } }],
+    [
+      "a second dependency",
+      {},
+      { ...PUBLISHED_MANIFEST, dependencies: { ...PUBLISHED_MANIFEST.dependencies, "left-pad": "1.3.0" } },
+    ],
+    ["a range pin", {}, { ...PUBLISHED_MANIFEST, dependencies: { "oh-my-opencode": "^5.1.92" } }],
+    ["a range version", {}, { ...PUBLISHED_MANIFEST, version: "^5.1.92" }],
+    ["one file the published package does not ship", { "extra.js": "export {}\n" }, PUBLISHED_MANIFEST],
+    ["a published file missing", { "oh-my-opencode.schema.json": null }, PUBLISHED_MANIFEST],
+    ["a type declaration with its own code", { "index.d.ts": "export declare const own: 1\n" }, PUBLISHED_MANIFEST],
+  ])(
+    "#given the published wrapper with %s #when its shape is checked #then it is not a thin wrapper",
+    async (_name, overrides, manifest) => {
+      // given
+      const packageRoot = await writeFixture(overrides, "published-wrapper")
+
+      // when
+      const isWrapper = hasThinWrapperShape(packageRoot, manifest)
+
+      // then
+      expect(isWrapper).toBe(false)
+    },
+  )
 
   test("#given both payload sources #when smoke args are parsed #then the package spec and tarball path are separated", () => {
     // given
@@ -212,6 +435,29 @@ describe("published install smoke", () => {
     // given / when / then
     expect(registryTarballUrl("oh-my-openagent", "5.1.78")).toBe(TARBALL)
     expect(registryTarballUrl("@scope/name", "1.2.3")).toBe("https://registry.npmjs.org/@scope/name/-/name-1.2.3.tgz")
+  })
+
+  test.each([
+    [
+      "the oh-my-openagent wrapper",
+      { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "5.1.86" } },
+      "oh-my-opencode@5.1.86",
+    ],
+    [
+      "a beta wrapper",
+      { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "5.2.0-beta.3" } },
+      "oh-my-opencode@5.2.0-beta.3",
+    ],
+    ["the payload itself", { name: "oh-my-opencode", dependencies: {} }, null],
+    ["a package with no payload pin", { name: "lazycodex-ai", dependencies: {} }, null],
+    [
+      "a standalone package with an exact payload dependency",
+      { name: "lazycodex-ai", dependencies: { "oh-my-opencode": "5.1.92" } },
+      null,
+    ],
+    ["a range pin", { name: "oh-my-openagent", dependencies: { "oh-my-opencode": "^5.1.86" } }, null],
+  ])("#given %s #when its manifest is read #then the payload to smoke is %p", (_name, manifest, expected) => {
+    expect(wrappedPayloadSpec(manifest)).toBe(expected)
   })
 
   test("#given plain dist-tag and exact-version specs #when they are checked #then both are accepted", () => {
