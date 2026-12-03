@@ -36,10 +36,6 @@ export declare function wrappedPayloadSpec(manifest: {
   readonly dependencies?: Readonly<Record<string, string>>
 }): string | null
 
-export declare function canonicalWrapperBinShim(binName: string): string
-
-export declare function canonicalWrapperEntryShim(subpath: string): string
-
 export declare function hasThinWrapperShape(
   packageRoot: string,
   manifest: {

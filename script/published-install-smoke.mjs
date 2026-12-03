@@ -140,7 +140,7 @@ export function wrappedPayloadSpec(manifest) {
 
 // The bin shim published by oh-my-openagent 5.1.88 through 5.1.92 (upstream packages/oh-my-openagent-wrapper/bin),
 // byte for byte except for the bin name.
-export function canonicalWrapperBinShim(binName) {
+function canonicalWrapperBinShim(binName) {
   return [
     "#!/usr/bin/env node",
     "// The launcher reads OMO_INVOCATION_NAME before argv[1], which names this file rather than the bin the user typed.",
@@ -153,7 +153,7 @@ export function canonicalWrapperBinShim(binName) {
 }
 
 // The published main/exports entry files: a re-export of the same oh-my-opencode subpath.
-export function canonicalWrapperEntryShim(subpath) {
+function canonicalWrapperEntryShim(subpath) {
   const specifier = `oh-my-opencode${subpath}`
   return `export { default } from "${specifier}"\nexport * from "${specifier}"\n`
 }
