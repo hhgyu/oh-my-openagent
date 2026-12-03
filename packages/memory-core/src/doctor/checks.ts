@@ -9,9 +9,9 @@ import { hostname } from "node:os"
 import { join } from "node:path"
 
 import { auditMemoryRepo, type MemoryAuditReport } from "../audit"
-import { runGit } from "../commands/repo"
 import { estimateSystemTokens, type SystemTokenEstimate } from "../commands/tokens"
 import type { MemoryCommandDeps, MemoryCommandIdentity } from "../commands/types"
+import { probeDoctorGit } from "./git-probe"
 import { parseLockRecord } from "../locks"
 import { isMemoryContentPath } from "../memfs"
 import { V1_PERSONA_SEED_SHA256 } from "../seeds"
@@ -164,12 +164,12 @@ export async function checkWorktrees(deps: MemoryCommandDeps, identity: MemoryCo
     return { name: "worktrees", level: "ok", detail: "no repository to inspect" }
   }
 
-  const result = await runGit(deps, repo, ["worktree", "list", "--porcelain"])
-  if (result.code !== 0) {
+  const result = await probeDoctorGit(deps, repo, ["worktree", "list", "--porcelain"])
+  if ("error" in result) {
     return {
       name: "worktrees",
       level: "warn",
-      detail: `could not list worktrees: ${result.stderr.trim() || `exit ${result.code}`}`,
+      detail: `could not list worktrees: ${result.error}`,
     }
   }
 

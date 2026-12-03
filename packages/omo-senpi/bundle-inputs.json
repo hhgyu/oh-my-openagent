@@ -235,6 +235,7 @@
     "packages/memory-core/src/compile/stored-block.ts",
     "packages/memory-core/src/crdt/loro-runtime.ts",
     "packages/memory-core/src/doctor/checks.ts",
+    "packages/memory-core/src/doctor/git-probe.ts",
     "packages/memory-core/src/doctor/index.ts",
     "packages/memory-core/src/doctor/projection.ts",
     "packages/memory-core/src/doctor/receipts.ts",

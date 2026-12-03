@@ -7,6 +7,7 @@ import {
   createNodeGitExec,
   FactsFailureStore,
   GitMemoryRepo,
+  GitTimeoutError,
   measureRuntimeSize,
   memoryWriterLockPath,
 } from "@oh-my-opencode/memory-core"
@@ -131,6 +132,28 @@ describe("/doctor", () => {
       level: "warn",
       detail: expect.stringContaining("pack index could not be read"),
     })
+    expect(report.audit.version).toBe(1)
+  })
+  test("#given both Git diagnostics time out #when doctor runs #then it reports both warnings and still audits memory", async () => {
+    const git = createNodeGitExec()
+    const { pi, ctx } = await harness({
+      deps: {
+        exec: {
+          run: async (argv, options) => {
+            if (argv[0] === "count-objects" || argv[0] === "worktree")
+              throw new GitTimeoutError(argv, options.timeoutMs)
+            return git.run(argv, options)
+          },
+        },
+      },
+    })
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+    expect(report.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "repository", level: "warn", detail: expect.stringContaining("timed out") }),
+        expect.objectContaining({ name: "worktrees", level: "warn", detail: expect.stringContaining("timed out") }),
+      ]),
+    )
     expect(report.audit.version).toBe(1)
   })
 

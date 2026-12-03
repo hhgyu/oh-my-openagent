@@ -1,9 +1,8 @@
 import { join } from "node:path"
-import { runGit } from "../commands/repo"
 import type { MemoryCommandDeps, MemoryCommandIdentity } from "../commands/types"
 import { existsSync } from "../fs/resilient"
-import { GitError } from "../git/errors"
 import type { DoctorCheck } from "./checks"
+import { probeDoctorGit } from "./git-probe"
 
 export async function checkRepository(deps: MemoryCommandDeps, identity: MemoryCommandIdentity): Promise<DoctorCheck> {
   const repo = identity.identityPaths.repo
@@ -16,15 +15,10 @@ export async function checkRepository(deps: MemoryCommandDeps, identity: MemoryC
     level: "warn",
     detail: `${repo} (git pack count unavailable: ${reason})`,
   })
-  try {
-    const counts = await runGit(deps, repo, ["count-objects", "-v"])
-    if (counts.code !== 0) return unavailable(counts.stderr.trim().slice(0, 300) || `Git exited ${counts.code}`)
-    const packs = /^packs: (\d+)$/m.exec(counts.stdout)?.[1]
-    return packs === undefined
-      ? unavailable("Git did not report a pack count")
-      : { name: "repository", level: "ok", detail: `${repo} (git packs: ${packs})` }
-  } catch (error) {
-    if (error instanceof GitError) return unavailable(error.message)
-    throw error
-  }
+  const counts = await probeDoctorGit(deps, repo, ["count-objects", "-v"])
+  if ("error" in counts) return unavailable(counts.error)
+  const packs = /^packs: (\d+)$/m.exec(counts.stdout)?.[1]
+  return packs === undefined
+    ? unavailable("Git did not report a pack count")
+    : { name: "repository", level: "ok", detail: `${repo} (git packs: ${packs})` }
 }
