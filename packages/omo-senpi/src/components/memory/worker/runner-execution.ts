@@ -43,16 +43,16 @@ export async function executeReflectionRun(input: {
 }): Promise<ExecutionResult | ReflectionRunResult> {
   const { run, resolution, loaded, options } = input
   const repo = new GitMemoryRepo({ dir: options.identity.paths.repo, agentId: options.identity.id })
-  if (!existsSync(join(options.identity.paths.repo, ".git"))) {
-    await repo.init({
-      seedFiles: buildDefaultSeedFiles(),
-      installHooks: async (dir) => {
-        await installHooks(dir, { checker: memoryHookChecker() })
-      },
-    })
-  }
   let worktree: ReflectionWorktree | undefined
   try {
+    if (!existsSync(join(options.identity.paths.repo, ".git"))) {
+      await repo.init({
+        seedFiles: buildDefaultSeedFiles(),
+        installHooks: async (dir) => {
+          await installHooks(dir, { checker: memoryHookChecker() })
+        },
+      })
+    }
     maybeKillAt("after-reserve")
     worktree = await createRunWorktree(repo, run.runId, options.identity.paths)
     maybeKillAt("after-worktree")

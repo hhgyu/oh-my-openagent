@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { GitMemoryRepo, useMemoryHookMigration } from "../git"
+import { GitCommitRejectedError, GitMemoryRepo, useMemoryHookMigration } from "../git"
 import { installHooks, migrateMemoryHooks, resolveHooksDir } from "../memfs/hooks"
 import { PRE_COMMIT_HOOK_SCRIPT } from "../memfs/hooks-scripts"
 import { removeTempDirs, tempDir } from "../memfs/hooks.test-support"
@@ -93,3 +93,21 @@ test.each(["memory", "memory_apply_patch"] as const)(
     expect(await readFile(hook, "utf8")).toBe(FOREIGN)
   },
 )
+
+test("#given Git rejects a write and restoration fails #when the tool reports failure #then it names the path and keeps both causes", async () => {
+  const { repo } = await repoWithHook(FOREIGN)
+  const ioFailure = new Error("fixture restore failure")
+  const restore = spyOn(repo, "restorePaths").mockRejectedValue(ioFailure)
+  try {
+    const result = await write(repo, { ...EDIT, provenance: CURRENT_RECEIPT }).catch((error: unknown) => error)
+
+    expect(result).toBeInstanceOf(Error)
+    if (!(result instanceof Error)) throw new Error("expected a failure from the memory tool")
+    expect(result.message).toContain(`restore or remove: ${NOTE}`)
+    expect(result.cause).toBeInstanceOf(AggregateError)
+    if (!(result.cause instanceof AggregateError)) throw new Error("expected both failure causes")
+    expect(result.cause.errors).toEqual([expect.any(GitCommitRejectedError), ioFailure])
+  } finally {
+    restore.mockRestore()
+  }
+})

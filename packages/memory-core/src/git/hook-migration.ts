@@ -1,16 +1,21 @@
 // Writers register the migration without pulling the hook scripts into read-only Git bundles.
 type MemoryHookMigration = (repoDir: string) => Promise<unknown>
-
-const registered = new Map<symbol, MemoryHookMigration>()
+type Registration = { readonly migrate: MemoryHookMigration }
+const KEY = Symbol.for("omo.memory.hook-migration")
+const slot: typeof globalThis & { [KEY]?: Registration[] } = globalThis
 
 export function useMemoryHookMigration(migrate: MemoryHookMigration): () => void {
-  const key = Symbol()
-  registered.set(key, migrate)
+  // Built sidecars have their own copy of this module, but run in the same process as the host.
+  const registrations = (slot[KEY] ??= [])
+  const registration = { migrate }
+  registrations.push(registration)
   return () => {
-    registered.delete(key)
+    const index = registrations.indexOf(registration)
+    if (index >= 0) registrations.splice(index, 1)
   }
 }
 
 export async function migrateRegisteredMemoryHooks(repoDir: string): Promise<void> {
-  await registered.values().next().value?.(repoDir)
+  // Each host supplies the full migration; only the latest live registration needs to run it.
+  await slot[KEY]?.at(-1)?.migrate(repoDir)
 }

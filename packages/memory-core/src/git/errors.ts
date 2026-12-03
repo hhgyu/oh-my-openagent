@@ -8,6 +8,8 @@ export class GitError extends Error {
 }
 
 export class GitCommandError extends GitError {
+  readonly detail: string
+
   constructor(
     readonly argv: readonly string[],
     readonly code: number,
@@ -17,6 +19,7 @@ export class GitCommandError extends GitError {
   ) {
     const detail = stderr.trim() || stdout.trim() || silentExitDetail(code, termination)
     super(`git ${argv.join(" ")} failed: ${detail}`)
+    this.detail = detail
   }
 }
 

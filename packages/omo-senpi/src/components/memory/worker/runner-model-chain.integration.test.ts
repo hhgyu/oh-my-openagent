@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { harness, assertWorktreesClean, cleanupRunnerHarnesses } from "./runner-integration.test-support"
@@ -125,4 +125,17 @@ describe("reflection model-chain integration", () => {
     expect(result.detail).toContain("attempted:extension-only/primary,kimi-coding/fallback")
     expect(item.spawnCalls).toHaveLength(2)
   }, 60_000)
+
+  test("#given a reserved run whose repository cannot initialize #when launched #then it fails without retaining the reservation", async () => {
+    const item = await harness({ childMode: "commit" })
+    const repo = item.identity.paths.repo
+    await rename(repo, `${repo}-saved`)
+    await writeFile(repo, "This file blocks repository initialization.")
+
+    const result = await item.runner.launch(item.run)
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "spawn_failed" })
+    expect(item.spawnCalls).toHaveLength(0)
+    expect((await item.reserveAgain()).runId).not.toBe(item.run.runId)
+  })
 })
