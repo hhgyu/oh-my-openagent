@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { harness, assertWorktreesClean, cleanupRunnerHarnesses } from "./runner-integration.test-support"
 import { resolveAndPreflightMemoryLaunch } from "./memory-launch-preflight"
 import { readRunJson } from "./run-artifacts"
+import { reflectionRemediation } from "./remediation"
 import type { ReservationRunLedger } from "./reservation-run-ledger"
 import type { RunnerHarness } from "./runner.test-support"
 
@@ -125,4 +126,40 @@ describe("reflection model-chain integration", () => {
     expect(result.detail).toContain("attempted:extension-only/primary,kimi-coding/fallback")
     expect(item.spawnCalls).toHaveLength(2)
   }, 60_000)
+
+  test("#given a reserved run whose repository cannot initialize #when launched #then it fails without retaining the reservation", async () => {
+    const item = await harness({ childMode: "commit" })
+    const repo = item.identity.paths.repo
+    await rename(repo, `${repo}-saved`)
+    await writeFile(repo, "This file blocks repository initialization.")
+
+    const result = await item.runner.launch(item.run)
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "repo_init_failed" })
+    expect(reflectionRemediation(result.reason, result.detail)).toContain("memory repository")
+    expect(item.spawnCalls).toHaveLength(0)
+    expect((await item.reserveAgain()).runId).not.toBe(item.run.runId)
+  })
+
+  test("#given initialization leaves an unborn repository #when reflection is retried after repair #then it seeds and launches", async () => {
+    const item = await harness({ childMode: "commit" })
+    const dir = item.identity.paths.repo
+    await rename(dir, `${dir}-saved`)
+    await mkdir(dir)
+    const blocker = join(dir, "system")
+    await writeFile(blocker, "Block seed directory creation.")
+    const repo = new GitMemoryRepo({ dir, agentId: item.identity.id })
+
+    const failed = await item.runner.launch(item.run)
+    expect(failed).toMatchObject({ outcome: "failed", reason: "repo_init_failed" })
+    expect(await readFile(join(dir, ".git", "HEAD"), "utf8")).toContain("refs/heads/main")
+    expect(await repo.head()).toBeNull()
+
+    await rm(blocker)
+    const retried = await item.runner.launch(await item.reserveAgain())
+    expect(retried.outcome).toBe("merged")
+    expect(item.spawnCalls).toHaveLength(1)
+    expect(await repo.head()).not.toBeNull()
+    await assertWorktreesClean(item)
+  })
 })

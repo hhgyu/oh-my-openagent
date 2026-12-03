@@ -3,11 +3,9 @@ import { join } from "node:path"
 
 import {
   cleanupReflectionWorktree,
-  createLockRecord,
   describeDroppedEntries,
   integrateValidatedReflection,
   maybeKillAt,
-  memoryWriterLockPath,
   pathsOutsideTarget,
   probeLegacyAutoRunReceipt,
   probeReflectionIntegration,
@@ -15,7 +13,6 @@ import {
   readDroppedTrailers,
   validateCompletion,
   validateDreamTokenBudget,
-  withLock,
   type ReflectionOutcome,
   type ValidatedReflectionTip,
 } from "@oh-my-opencode/memory-core"
@@ -24,6 +21,7 @@ import { estimateSystemTokens } from "../commands/tokens"
 import { readRunJson, readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { parseReservationRunLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import { withReflectionWriterLock } from "./reflection-writer-lock"
 
 export async function resolveFinalizationDecision(
   context: RunFinalizationContext,
@@ -152,7 +150,7 @@ export async function resolveFinalizationDecision(
     runId: ledger.runId,
     summary: `${ledger.trigger} ${ledger.runId}`,
     validated,
-    withWriterLock: (operation) => writerLock(context, operation),
+    withWriterLock: (operation) => withReflectionWriterLock(context, operation),
   })
   maybeKillAt("after-merge")
   const budget = integrated.outcome === "merged" ? await validateIntegratedDreamBudget(context, ledger) : {}
@@ -237,12 +235,4 @@ export async function cleanupAndRecord(
   const cleanup = await cleanupReflectionWorktree(worktreeFromLedger(context.identity, ledger))
   if (cleanup.worktreeRemoved && cleanup.branchRemoved) return
   await updateRunLedger(join(runDir, "ledger.json"), { cleanupIncomplete: true })
-}
-
-async function writerLock<T>(context: RunFinalizationContext, operation: () => Promise<T>): Promise<T> {
-  if (context.withWriterLock !== undefined) return await context.withWriterLock(operation)
-  const record = await createLockRecord("memory-write")
-  return await withLock(memoryWriterLockPath(context.identity.paths.locks), record, operation, {
-    waitTimeoutMs: 5_000,
-  })
 }

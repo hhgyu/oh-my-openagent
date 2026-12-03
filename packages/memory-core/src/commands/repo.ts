@@ -21,8 +21,8 @@ export function openRepo(deps: RepoDeps, identity: MemoryCommandIdentity): GitMe
     ...(hookChecker === undefined
       ? {}
       : {
-          installHooks: (dir: string) => {
-            installHooks(dir, { checker: hookChecker() })
+          installHooks: async (dir: string) => {
+            await installHooks(dir, { checker: hookChecker() })
           },
         }),
     ...(deps.exec === undefined ? {} : { exec: deps.exec }),

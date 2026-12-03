@@ -1,8 +1,10 @@
 import {
   RecallCorpusCache,
   isAutoAgentValue,
+  migrateMemoryHooks,
   resolveAutoIdentity,
   resolveMemoryIdentity,
+  useMemoryHookMigration,
 } from "@oh-my-opencode/memory-core"
 import type { OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type * as Plugin from "@opencode/plugin/promise/plugin"
@@ -345,6 +347,7 @@ export async function registerMemoryComponent(
   })
 
   const registrations: Registration[] = []
+  const releaseHookMigration = useMemoryHookMigration(migrateMemoryHooks)
   let disposal: Promise<void> | undefined
   const cleanup = (): Promise<void> => {
     disposal ??= (async () => {
@@ -379,7 +382,7 @@ export async function registerMemoryComponent(
           failures.map((failure) => failure.reason),
           "Memory component cleanup failed",
         )
-    })()
+    })().finally(releaseHookMigration)
     return disposal
   }
   try {
