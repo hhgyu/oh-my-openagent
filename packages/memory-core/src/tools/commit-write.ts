@@ -2,7 +2,13 @@ import { readFile } from "../fs/resilient"
 import { join } from "node:path"
 
 import { refuseAgreementsViolation } from "./agreements-write-guard"
-import { NoEffectiveChangesError, MemorySecretError, type GitCommitAuthor, type GitMemoryRepo } from "../git"
+import {
+  GitCommitRejectedError,
+  MemorySecretError,
+  NoEffectiveChangesError,
+  type GitCommitAuthor,
+  type GitMemoryRepo,
+} from "../git"
 import { StrandedGitLockError } from "../git/repo-lock-sweep"
 import { SOUL_EDIT_RESULT_LINE, touchesSoulPath } from "../soul"
 import type { LockDomain } from "../locks"
@@ -67,6 +73,18 @@ export async function commitMemoryWrite(options: CommitMemoryWriteOptions): Prom
         throw new MemoryToolError(error.message, { cause: error })
       }
       if (error instanceof StrandedGitLockError) return undoBehindKeptLock(repo, paths, error)
+      if (error instanceof GitCommitRejectedError) {
+        try {
+          await repo.restorePaths(paths)
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            `Could not roll back the rejected memory write: ${error.message}`,
+          )
+        }
+        const detail = error.stderr.trim() || error.stdout.trim() || `git exited with code ${error.code}`
+        throw new MemoryToolError(`Git rejected the commit. Nothing was saved: ${detail}`, { cause: error })
+      }
       throw error
     }
     const shortSha = result.sha.slice(0, 7)

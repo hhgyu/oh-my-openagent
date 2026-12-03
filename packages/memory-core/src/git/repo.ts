@@ -7,6 +7,7 @@ import { withStrandedGitLockRecovery } from "./repo-lock-sweep"
 import { DirtyRepoError, NoEffectiveChangesError } from "./errors"
 import { commitJudgedByOutcome } from "./commit-outcome"
 import { createNodeGitExec, type GitExec, type GitExecResult } from "./exec"
+import { migrateRegisteredMemoryHooks } from "./hook-migration"
 import { describeDirtyMarkdownEncodingIssues } from "./porcelain"
 import { GitPathStateStore } from "./path-state"
 import { authorFlags, commandError, normalizePathspecs, normalizeSeedPath } from "./repo-arguments"
@@ -85,7 +86,7 @@ export class GitMemoryRepo {
     this.agentId = options.agentId
     this.exec = options.exec ?? createNodeGitExec()
     this.pathState = new GitPathStateStore(this.dir, this.exec)
-    this.hookInstaller = options.installHooks ?? (() => undefined)
+    this.hookInstaller = options.installHooks ?? migrateRegisteredMemoryHooks
     this.commitTimeoutMs = options.commitTimeoutMs ?? COMMIT_TIMEOUT_MS
     this.reads = new GitRevisionReads({
       dir: this.dir,

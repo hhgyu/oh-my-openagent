@@ -20,6 +20,14 @@ export class GitCommandError extends GitError {
   }
 }
 
+/** Git returned a failure from commit without advancing HEAD. */
+export class GitCommitRejectedError extends GitCommandError {
+  constructor(error: GitCommandError) {
+    super(error.argv, error.code, error.stdout, error.stderr, error.termination)
+    this.cause = error
+  }
+}
+
 function silentExitDetail(code: number, termination: GitTermination | undefined): string {
   if (termination === undefined) return `exit code ${code}`
   const signal = termination.signal === null ? "no signal" : `signal ${termination.signal}`

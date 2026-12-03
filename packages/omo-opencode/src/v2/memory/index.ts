@@ -1,8 +1,10 @@
 import {
   RecallCorpusCache,
   isAutoAgentValue,
+  migrateMemoryHooks,
   resolveAutoIdentity,
   resolveMemoryIdentity,
+  useMemoryHookMigration,
 } from "@oh-my-opencode/memory-core"
 import type { OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type * as Plugin from "@opencode/plugin/promise/plugin"
@@ -139,6 +141,7 @@ export async function registerMemoryComponent(
   const loadSettings = options.loadSettings ?? loadMemorySettings
   const initialSettings = loadSettings(context.location.directory)
   if (!memoryComponentEnabled(initialSettings, context.options)) return async () => {}
+  useMemoryHookMigration(migrateMemoryHooks)
   const logger = options.logger ?? consoleMemoryLogger
   const now = options.now ?? Date.now
   const metadata = createSessionMetadataStore(context.session)

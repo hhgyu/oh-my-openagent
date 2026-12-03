@@ -89,9 +89,12 @@ const memfsRepair: MemfsSubcommand = async ({ deps, ctx, identity }) => {
   const hooks = installHooks(repo.dir, deps.hookChecker === undefined ? {} : { checker: deps.hookChecker() })
   const repaired = await repairMissingSkillNameFrontmatter(repo.dir)
   const report = formatSkillNameFrontmatterRepairReport(repaired)
+  const foreign = hooks.filter(({ status }) => status === "foreign")
+  const written = hooks.filter(({ status }) => status === "written").length
   const lines = [
     `# Memfs repair: ${identity.identity}`,
-    `- reinstalled ${hooks.length} git hook${hooks.length === 1 ? "" : "s"}`,
+    `- updated ${written} git hook${written === 1 ? "" : "s"}`,
+    ...foreign.map(({ name, path }) => `- kept ${name} at ${path}: not installed by OmO`),
     `- scanned ${repaired.scanned} skill file${repaired.scanned === 1 ? "" : "s"}`,
   ]
   if (report.length > 0) lines.push(...report.split("\n").map((line) => `- ${line}`))
