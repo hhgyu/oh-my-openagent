@@ -68,7 +68,7 @@ export interface GitLogOptions {
 }
 
 export interface GitMaintenanceOptions {
-  /** Run only when git reports at least this many loose objects. */
+  /** Pack loose objects only when git reports at least this many. */
   readonly minLooseObjects: number
   /** Upper bound for the maintenance run itself. */
   readonly timeoutMs: number
@@ -77,7 +77,12 @@ export interface GitMaintenanceOptions {
 }
 
 export type GitMaintenanceResult =
-  | { readonly status: "skipped"; readonly looseObjects: number }
+  | {
+      readonly status: "skipped"
+      readonly looseObjects: number
+      readonly packsBefore: number
+      readonly packsAfter: number
+    }
   | { readonly status: "packed"; readonly looseObjectsBefore: number; readonly looseObjectsAfter: number }
 
 export interface GitTreeSizedEntry {

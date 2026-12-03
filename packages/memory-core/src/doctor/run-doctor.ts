@@ -30,7 +30,6 @@ import {
   checkAbandonedRuns,
   checkFrontmatter,
   checkLocks,
-  checkRepository,
   checkRuntimeSize,
   checkSoulSeed,
   checkTokens,
@@ -42,6 +41,7 @@ import {
 import { checkProjection } from "./projection"
 import { checkQuarantinedRuns, checkReceipts, type QuarantinedRun, type ReceiptSummaries } from "./receipts"
 import { checkGhostReservation } from "./reservation"
+import { checkRepository } from "./repository"
 
 /** What the host resolves for one bound identity, read only once its repository exists. */
 export interface DoctorHostSettings {
@@ -158,7 +158,7 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
       : []
 
   const repoDir = identity.identityPaths.repo
-  const repository = checkRepository(identity)
+  const repository = await checkRepository(deps, identity)
   const checks: DoctorCheck[] = [repository]
   const extra: string[] = fixLines.map((line) => `[fix] ${line}`)
   let audit: MemoryAuditReport | null = null
@@ -167,7 +167,7 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
   let quarantinedRuns: readonly QuarantinedRun[] = []
   let runtimeSize: RuntimeSizeReport | null = null
 
-  if (repository.level === "ok") {
+  if (repository.level !== "fail") {
     const settings = deps.doctorSettings(identity)
     const warnTokens = settings.warnTokens
     const now = deps.now?.() ?? Date.now()
