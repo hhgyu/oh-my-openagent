@@ -16,6 +16,7 @@ import { claimReceiptTrailers } from "../provenance"
 import type { MemoryToolProvenance } from "./memory"
 import { provenanceStrippedTrailers } from "./claim-frontmatter"
 import { undoBehindKeptLock } from "./rollback-behind-lock"
+import { rollbackRejectedMemoryCommit } from "./rollback-rejected-commit"
 import { MemoryToolError } from "./tool-errors"
 
 export interface CommitMemoryWriteOptions {
@@ -74,16 +75,8 @@ export async function commitMemoryWrite(options: CommitMemoryWriteOptions): Prom
       }
       if (error instanceof StrandedGitLockError) return undoBehindKeptLock(repo, paths, error)
       if (error instanceof GitCommitRejectedError) {
-        try {
-          await repo.restorePaths(paths)
-        } catch (rollbackError) {
-          throw new AggregateError(
-            [error, rollbackError],
-            `Could not roll back the rejected memory write: ${error.message}`,
-          )
-        }
-        const detail = error.stderr.trim() || error.stdout.trim() || `git exited with code ${error.code}`
-        throw new MemoryToolError(`Git rejected the commit. Nothing was saved: ${detail}`, { cause: error })
+        const rejection = await rollbackRejectedMemoryCommit(repo, paths, error)
+        throw new MemoryToolError(rejection.message, { cause: rejection })
       }
       throw error
     }

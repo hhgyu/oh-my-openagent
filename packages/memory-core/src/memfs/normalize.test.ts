@@ -50,7 +50,7 @@ describe("normalizeMemoryFrontmatter", () => {
       "skills/deploy/SKILL.md": LEGACY_SKILL,
       "system/clean.md": CLEAN,
     })
-    installHooks(repo.dir)
+    await installHooks(repo.dir)
     const before = {
       note: parseMemoryFile(LEGACY_NOTE),
       skill: parseMemoryFile(LEGACY_SKILL),

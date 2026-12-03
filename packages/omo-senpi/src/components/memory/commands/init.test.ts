@@ -29,8 +29,8 @@ describe("/init", () => {
     const repo = new GitMemoryRepo({
       dir: identity.identityPaths.repo,
       agentId: identity.identity,
-      installHooks: (dir: string) => {
-        installHooks(dir)
+      installHooks: async (dir: string) => {
+        await installHooks(dir)
       },
     })
     expect(await repo.head()).not.toBeNull()

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "../fs/resilient"
+import { chmod, lstatSync, mkdirSync, readFileSync, rename, rm, writeFile } from "../fs/resilient"
 import { resolveHooksDir } from "../git/git-dir"
 import { COMMIT_MSG_HOOK_SCRIPT, type MemoryHookChecker, withMemoryHookChecker } from "./hooks-commit-msg"
 import { POST_COMMIT_HOOK_SCRIPT, PRE_COMMIT_HOOK_SCRIPT } from "./hooks-scripts"
@@ -24,19 +24,19 @@ export interface InstalledHook {
 export function installHooks(
   repoPath: string,
   options: { readonly checker?: MemoryHookChecker } = {},
-): InstalledHook[] {
+): Promise<InstalledHook[]> {
   return syncHooks(repoPath, { installMissing: true, checker: options.checker })
 }
 
 /** Refresh only existing OmO hooks, including those shared by linked worktrees. */
-export function migrateMemoryHooks(repoPath: string): InstalledHook[] {
+export function migrateMemoryHooks(repoPath: string): Promise<InstalledHook[]> {
   return syncHooks(repoPath, { installMissing: false })
 }
 
-function syncHooks(
+async function syncHooks(
   repoPath: string,
   options: { readonly installMissing: boolean; readonly checker?: MemoryHookChecker | undefined },
-): InstalledHook[] {
+): Promise<InstalledHook[]> {
   const hooksDir = resolveHooksDir(repoPath)
   if (options.installMissing) mkdirSync(hooksDir, { recursive: true })
   const installed = HOOK_NAMES.map((name) => {
@@ -52,18 +52,22 @@ function syncHooks(
     "post-commit": POST_COMMIT_HOOK_SCRIPT,
   }
 
-  return installed.flatMap(({ name, path, stat, script: current }): InstalledHook[] => {
-    if (stat === undefined && !options.installMissing) return []
+  const results: InstalledHook[] = []
+  for (const { name, path, stat, script: current } of installed) {
+    if (stat === undefined && !options.installMissing) continue
     if (stat !== undefined && (current === undefined || !OMO_HEADER.test(current))) {
-      return [{ name, path, status: "foreign" }]
+      results.push({ name, path, status: "foreign" })
+      continue
     }
     const script = scripts[name]
     if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o111) !== 0)) {
-      return [{ name, path, status: "current" }]
+      results.push({ name, path, status: "current" })
+      continue
     }
-    replaceAtomically(path, script)
-    return [{ name, path, status: "written" }]
-  })
+    await replaceAtomically(path, script)
+    results.push({ name, path, status: "written" })
+  }
+  return results
 }
 
 function installedChecker(hooks: readonly { readonly script?: string | undefined }[]): MemoryHookChecker | undefined {
@@ -79,13 +83,13 @@ function installedChecker(hooks: readonly { readonly script?: string | undefined
   return undefined
 }
 
-function replaceAtomically(path: string, script: string): void {
+async function replaceAtomically(path: string, script: string): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`
   try {
-    writeFileSync(temp, script, { encoding: "utf8", flag: "wx", mode: HOOK_MODE })
-    chmodSync(temp, HOOK_MODE)
-    renameSync(temp, path)
+    await writeFile(temp, script, { encoding: "utf8", flag: "wx", mode: HOOK_MODE })
+    await chmod(temp, HOOK_MODE)
+    await rename(temp, path)
   } finally {
-    rmSync(temp, { force: true })
+    await rm(temp, { force: true })
   }
 }

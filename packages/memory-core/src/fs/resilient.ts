@@ -116,10 +116,6 @@ export function renameSyncWithContentionRetry(
 }
 const sync = resilientNamespace(fsSync, "sync")
 
-export const renameSync: typeof fsSync.renameSync = (source, target) =>
-  retryOnEintrSync(() => fsSync.renameSync(source, target))
-export const rmSync: typeof fsSync.rmSync = (path, options) => retryOnEintrSync(() => fsSync.rmSync(path, options))
-
 export const {
   access,
   chmod,

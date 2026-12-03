@@ -7,6 +7,7 @@ import { installHooks, migrateMemoryHooks, resolveHooksDir } from "../memfs/hook
 import { PRE_COMMIT_HOOK_SCRIPT } from "../memfs/hooks-scripts"
 import { removeTempDirs, tempDir } from "../memfs/hooks.test-support"
 import { runMemoryTool, type MemoryToolParams } from "./memory"
+import { runMemoryApplyPatch } from "./memory-apply-patch"
 
 const AUTHOR = { agentId: "agent", authorName: "Memory Test", authorEmail: "agent@omo.local" }
 const NOTE = "system/self.md"
@@ -39,7 +40,7 @@ async function repoWithHook(script: string) {
   const repo = new GitMemoryRepo({ dir: await tempDir("omo-stale-memory-hook-"), agentId: AUTHOR.agentId })
   await repo.init({ authorName: AUTHOR.authorName })
   await write(repo, { command: "create", file_path: NOTE, description: "Self", file_text: "Prefers short answers." })
-  installHooks(repo.dir)
+  await installHooks(repo.dir)
   const hook = join(resolveHooksDir(repo.dir), "pre-commit")
   await writeFile(hook, script, { mode: 0o755 })
   return { repo, hook }
@@ -56,23 +57,39 @@ test("#given an old OmO pre-commit #when a write adds a claim receipt #then it c
   expect(await repo.status()).toBe("")
 })
 
-test("#given a foreign hook rejects a commit #when another note is written #then the rejected write is rolled back and the next commits", async () => {
-  const { repo, hook } = await repoWithHook(FOREIGN)
-  const before = await readFile(join(repo.dir, NOTE), "utf8")
-  const head = await repo.head()
+test.each(["memory", "memory_apply_patch"] as const)(
+  "#given a foreign hook rejects a %s commit #when another note is written #then the refused write rolls back",
+  async (tool) => {
+    const { repo, hook } = await repoWithHook(FOREIGN)
+    const before = await readFile(join(repo.dir, NOTE), "utf8")
+    const head = await repo.head()
 
-  await expect(write(repo, { ...EDIT, provenance: CURRENT_RECEIPT })).rejects.toThrow("Nothing was saved: no receipts")
+    const rejected =
+      tool === "memory"
+        ? write(repo, { ...EDIT, provenance: CURRENT_RECEIPT })
+        : runMemoryApplyPatch({
+            repo,
+            lock: async (_domain, operation) => operation(),
+            params: {
+              reason: "edit a note with a receipt",
+              input: `*** Begin Patch\n*** Update File: ${NOTE}\n@@\n-Prefers short answers.\n+Prefers brief answers.\n*** End Patch`,
+              author: AUTHOR,
+              provenance: CURRENT_RECEIPT,
+            },
+          })
+    await expect(rejected).rejects.toThrow("Nothing was saved: no receipts")
 
-  expect(await repo.head()).toBe(head)
-  expect(await readFile(join(repo.dir, NOTE), "utf8")).toBe(before)
-  expect(await repo.status()).toBe("")
-  const next = await write(repo, {
-    command: "create",
-    file_path: "notes/other.md",
-    description: "Other",
-    file_text: "OK",
-  })
-  expect(next.commit?.sha).toBeDefined()
-  expect(await repo.head()).not.toBe(head)
-  expect(await readFile(hook, "utf8")).toBe(FOREIGN)
-})
+    expect(await repo.head()).toBe(head)
+    expect(await readFile(join(repo.dir, NOTE), "utf8")).toBe(before)
+    expect(await repo.status()).toBe("")
+    const next = await write(repo, {
+      command: "create",
+      file_path: "notes/other.md",
+      description: "Other",
+      file_text: "OK",
+    })
+    expect(next.commit?.sha).toBeDefined()
+    expect(await repo.head()).not.toBe(head)
+    expect(await readFile(hook, "utf8")).toBe(FOREIGN)
+  },
+)

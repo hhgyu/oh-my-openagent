@@ -42,6 +42,7 @@ import type { MemoryWiring, MemoryWiringOptions } from "./wiring-types"
 export type { MemorySessionStateLike, MemoryWiring, MemoryWiringOptions } from "./wiring-types"
 
 const PER_TURN_SETTLE_BUDGET_MS = 10_000
+let releaseProcessHookMigration: (() => void) | undefined
 
 function boundedTurnSignal(signal: AbortSignal | undefined): AbortSignal {
   const budget = AbortSignal.timeout(PER_TURN_SETTLE_BUDGET_MS)
@@ -49,7 +50,7 @@ function boundedTurnSignal(signal: AbortSignal | undefined): AbortSignal {
 }
 
 export function createMemoryWiring(options: MemoryWiringOptions): MemoryWiring {
-  useMemoryHookMigration(migrateMemoryHooks)
+  releaseProcessHookMigration ??= useMemoryHookMigration(migrateMemoryHooks)
   // Persisted compiled blocks: a relaunch reads the block of a commit an earlier process compiled (the store ships
   // in the lazily loaded recall-store sidecar). Keyed by the build, so an upgrade never reads an older build's bytes.
   const blockBuild = memoryBlockBuild()

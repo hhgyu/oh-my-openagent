@@ -1,7 +1,13 @@
 import { access, mkdir, readFile, unlink, writeFile } from "../fs/resilient"
 import { dirname, join, relative } from "node:path"
 
-import { NoEffectiveChangesError, MemorySecretError, type GitCommitAuthor, type GitMemoryRepo } from "../git"
+import {
+  GitCommitRejectedError,
+  MemorySecretError,
+  NoEffectiveChangesError,
+  type GitCommitAuthor,
+  type GitMemoryRepo,
+} from "../git"
 import { SOUL_EDIT_RESULT_LINE, touchesSoulPath } from "../soul"
 import { claimReceiptTrailers, type ClaimReceipt } from "../provenance"
 import { hasLegacyUserHeader, provenanceStrippedTrailers, restampContent } from "./claim-frontmatter"
@@ -12,6 +18,7 @@ import { describeDescriptionViolation } from "../memfs/frontmatter-validation"
 import { MemoryPathError, validateMemoryPath } from "../memfs/paths"
 import type { LockDomain } from "../locks"
 import { refuseAgreementsViolation } from "./agreements-write-guard"
+import { rollbackRejectedMemoryCommit } from "./rollback-rejected-commit"
 import {
   applyMemoryPatchHunk,
   MemoryPatchHunkError,
@@ -88,6 +95,7 @@ export async function runMemoryApplyPatch(options: RunMemoryApplyPatchOptions): 
           await repo.restorePaths(paths)
           throw new MemoryApplyPatchError(error.message, { cause: error })
         }
+        if (error instanceof GitCommitRejectedError) throw await rollbackRejectedMemoryCommit(repo, paths, error)
         throw error
       }
 

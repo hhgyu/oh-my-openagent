@@ -141,7 +141,6 @@ export async function registerMemoryComponent(
   const loadSettings = options.loadSettings ?? loadMemorySettings
   const initialSettings = loadSettings(context.location.directory)
   if (!memoryComponentEnabled(initialSettings, context.options)) return async () => {}
-  useMemoryHookMigration(migrateMemoryHooks)
   const logger = options.logger ?? consoleMemoryLogger
   const now = options.now ?? Date.now
   const metadata = createSessionMetadataStore(context.session)
@@ -348,6 +347,7 @@ export async function registerMemoryComponent(
   })
 
   const registrations: Registration[] = []
+  const releaseHookMigration = useMemoryHookMigration(migrateMemoryHooks)
   let disposal: Promise<void> | undefined
   const cleanup = (): Promise<void> => {
     disposal ??= (async () => {
@@ -382,7 +382,7 @@ export async function registerMemoryComponent(
           failures.map((failure) => failure.reason),
           "Memory component cleanup failed",
         )
-    })()
+    })().finally(releaseHookMigration)
     return disposal
   }
   try {

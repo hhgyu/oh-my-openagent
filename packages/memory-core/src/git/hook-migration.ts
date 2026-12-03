@@ -1,15 +1,16 @@
 // Writers register the migration without pulling the hook scripts into read-only Git bundles.
-type MemoryHookMigration = (repoDir: string) => void
+type MemoryHookMigration = (repoDir: string) => Promise<unknown>
 
-let registered: MemoryHookMigration | undefined
+const registered = new Map<symbol, MemoryHookMigration>()
 
 export function useMemoryHookMigration(migrate: MemoryHookMigration): () => void {
-  registered = migrate
+  const key = Symbol()
+  registered.set(key, migrate)
   return () => {
-    if (registered === migrate) registered = undefined
+    registered.delete(key)
   }
 }
 
-export function migrateRegisteredMemoryHooks(repoDir: string): void {
-  registered?.(repoDir)
+export async function migrateRegisteredMemoryHooks(repoDir: string): Promise<void> {
+  await registered.values().next().value?.(repoDir)
 }

@@ -647,6 +647,7 @@
     "packages/memory-core/src/tools/patch-apply.ts",
     "packages/memory-core/src/tools/patch-parser.ts",
     "packages/memory-core/src/tools/rollback-behind-lock.ts",
+    "packages/memory-core/src/tools/rollback-rejected-commit.ts",
     "packages/memory-core/src/tools/tool-errors.ts",
     "packages/memory-core/src/transient/age.ts",
     "packages/memory-core/src/transient/identity.ts",

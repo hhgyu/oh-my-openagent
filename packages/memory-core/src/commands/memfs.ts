@@ -86,7 +86,7 @@ const memfsRepair: MemfsSubcommand = async ({ deps, ctx, identity }) => {
   const repo = requireExistingRepo(deps, identity)
   if (typeof repo === "string") return respond(ctx, repo, "error")
 
-  const hooks = installHooks(repo.dir, deps.hookChecker === undefined ? {} : { checker: deps.hookChecker() })
+  const hooks = await installHooks(repo.dir, deps.hookChecker === undefined ? {} : { checker: deps.hookChecker() })
   const repaired = await repairMissingSkillNameFrontmatter(repo.dir)
   const report = formatSkillNameFrontmatterRepairReport(repaired)
   const foreign = hooks.filter(({ status }) => status === "foreign")

@@ -66,7 +66,7 @@ describe("installHooks", () => {
 
     // when
     await writeFile(hookPath, first.replace(/^ALL_KNOWN_KEYS=.*$/m, 'ALL_KNOWN_KEYS="description"'), "utf8")
-    const installed = installHooks(dir)
+    const installed = await installHooks(dir)
 
     // then
     expect(installed.map((hook) => hook.name)).toEqual(["pre-commit", "commit-msg", "post-commit"])
@@ -85,7 +85,7 @@ describe("installHooks", () => {
     await writeFile(hook, foreign)
     const originalMode = statSync(hook).mode
 
-    const installed = installHooks(dir)
+    const installed = await installHooks(dir)
 
     expect(installed.find(({ name }) => name === "commit-msg")?.status).toBe("foreign")
     expect(await readFile(hook, "utf8")).toBe(foreign)
@@ -128,7 +128,7 @@ describe("installHooks", () => {
     await writeFile(hook, current.replace(/^ALL_KNOWN_KEYS=.*$/m, 'ALL_KNOWN_KEYS="description"'), "utf8")
 
     // when
-    const installed = migrateMemoryHooks(worktree)
+    const installed = await migrateMemoryHooks(worktree)
 
     // then (resolve against git's own canonical common-dir so 8.3 short names cannot diverge)
     const gitCommonDir = (await run(["git", "rev-parse", "--git-common-dir"], worktree)).stdout.trim()
@@ -143,7 +143,7 @@ describe("installHooks", () => {
     const dir = await tempDir("memory-hooks-none-")
     expect((await run(["git", "init", "--quiet", "--template="], dir)).code).toBe(0)
 
-    expect(migrateMemoryHooks(dir)).toEqual([])
+    expect(await migrateMemoryHooks(dir)).toEqual([])
     expect(existsSync(resolveHooksDir(dir))).toBe(false)
   })
 })

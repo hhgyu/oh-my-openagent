@@ -123,14 +123,14 @@ export async function seededRepo(
   const repo = new GitMemoryRepo({
     dir: identity.identityPaths.repo,
     agentId: identity.identity,
-    installHooks: (dir: string) => {
-      installHooks(dir)
+    installHooks: async (dir: string) => {
+      await installHooks(dir)
     },
     ...(exec === undefined ? {} : { exec }),
   })
   // Trusted seeds do not need hook checks; commands under test still get the real hooks.
   await repo.init({ seedFiles, installHooks: () => undefined })
-  installHooks(repo.dir)
+  await installHooks(repo.dir)
   return repo
 }
 

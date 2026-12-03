@@ -46,8 +46,8 @@ export async function executeReflectionRun(input: {
   if (!existsSync(join(options.identity.paths.repo, ".git"))) {
     await repo.init({
       seedFiles: buildDefaultSeedFiles(),
-      installHooks: (dir) => {
-        installHooks(dir, { checker: memoryHookChecker() })
+      installHooks: async (dir) => {
+        await installHooks(dir, { checker: memoryHookChecker() })
       },
     })
   }
