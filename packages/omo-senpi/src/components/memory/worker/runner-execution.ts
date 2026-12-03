@@ -20,6 +20,7 @@ import { resolveAndPreflightMemoryLaunch } from "./memory-launch-preflight"
 import { MemoryModelExhaustedError, type MemoryModelChain } from "./memory-model-attempts"
 import type { MemoryLaunchRoute } from "./fork-cost"
 import { prepareReflectionCandidateSpawn } from "./reflection-spawn-input"
+import { withReflectionWriterLock } from "./reflection-writer-lock"
 import type { ReflectionModelResolution } from "./resolve-model"
 import { readRunJson } from "./run-artifacts"
 import { failReservationRun, finalizeRecordedOutcome, overrideFailedReservationRun } from "./run-finalization"
@@ -44,12 +45,16 @@ export async function executeReflectionRun(input: {
   const { run, resolution, loaded, options } = input
   const repo = new GitMemoryRepo({ dir: options.identity.paths.repo, agentId: options.identity.id })
   try {
-    if (!existsSync(join(options.identity.paths.repo, ".git"))) {
-      await repo.init({
-        seedFiles: buildDefaultSeedFiles(),
-        installHooks: async (dir) => {
-          await installHooks(dir, { checker: memoryHookChecker() })
-        },
+    const seeded = async (): Promise<boolean> => existsSync(join(repo.dir, ".git")) && (await repo.head()) !== null
+    if (!(await seeded())) {
+      await withReflectionWriterLock(options, async () => {
+        if (await seeded()) return
+        await repo.init({
+          seedFiles: buildDefaultSeedFiles(),
+          installHooks: async (dir) => {
+            await installHooks(dir, { checker: memoryHookChecker() })
+          },
+        })
       })
     }
   } catch (error) {

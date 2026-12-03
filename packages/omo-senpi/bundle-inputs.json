@@ -1391,6 +1391,7 @@
     "packages/omo-senpi/src/components/memory/worker/park-alert.ts",
     "packages/omo-senpi/src/components/memory/worker/reflection-recap.ts",
     "packages/omo-senpi/src/components/memory/worker/reflection-spawn-input.ts",
+    "packages/omo-senpi/src/components/memory/worker/reflection-writer-lock.ts",
     "packages/omo-senpi/src/components/memory/worker/registry-fallback.ts",
     "packages/omo-senpi/src/components/memory/worker/remediation.ts",
     "packages/omo-senpi/src/components/memory/worker/reservation-run-ledger.ts",
