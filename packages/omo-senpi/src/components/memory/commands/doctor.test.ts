@@ -134,14 +134,14 @@ describe("/doctor", () => {
     })
     expect(report.audit.version).toBe(1)
   })
-  test("#given both Git diagnostics time out #when doctor runs #then it reports both warnings and still audits memory", async () => {
+  test("#given Git diagnostics time out and fail to spawn #when doctor runs #then it warns and still audits memory", async () => {
     const git = createNodeGitExec()
     const { pi, ctx } = await harness({
       deps: {
         exec: {
           run: async (argv, options) => {
-            if (argv[0] === "count-objects" || argv[0] === "worktree")
-              throw new GitTimeoutError(argv, options.timeoutMs)
+            if (argv[0] === "count-objects") throw new GitTimeoutError(argv, options.timeoutMs)
+            if (argv[0] === "worktree") throw new Error("process spawn failed")
             return git.run(argv, options)
           },
         },
@@ -151,7 +151,11 @@ describe("/doctor", () => {
     expect(report.checks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "repository", level: "warn", detail: expect.stringContaining("timed out") }),
-        expect.objectContaining({ name: "worktrees", level: "warn", detail: expect.stringContaining("timed out") }),
+        expect.objectContaining({
+          name: "worktrees",
+          level: "warn",
+          detail: expect.stringContaining("process spawn failed"),
+        }),
       ]),
     )
     expect(report.audit.version).toBe(1)

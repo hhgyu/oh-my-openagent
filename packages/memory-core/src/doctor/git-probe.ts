@@ -1,6 +1,5 @@
 import { runGit } from "../commands/repo"
 import type { MemoryCommandDeps } from "../commands/types"
-import { GitError } from "../git/errors"
 
 export async function probeDoctorGit(
   deps: MemoryCommandDeps,
@@ -13,7 +12,6 @@ export async function probeDoctorGit(
       ? { stdout: result.stdout }
       : { error: result.stderr.trim().slice(0, 300) || `Git exited ${result.code}` }
   } catch (error) {
-    if (error instanceof GitError) return { error: error.message }
-    throw error
+    return { error: error instanceof Error ? error.message.slice(0, 300) : "unknown Git inspection error" }
   }
 }
