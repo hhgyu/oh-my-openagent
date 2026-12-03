@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -153,7 +153,14 @@ async function packPublishedTarball(packageSpec, workingDirectory) {
 async function extractTarball(tarballPath, workingDirectory) {
   const extractedRoot = join(workingDirectory, "extracted")
   await mkdir(extractedRoot, { recursive: true })
-  execFileSync("tar", ["-xzf", tarballPath, "-C", extractedRoot], { stdio: ["ignore", "inherit", "inherit"] })
+  // Fork deviation: tar gets no path arguments. GNU tar under Git Bash on Windows reads an archive name with ':'
+  // as host:path and unquotes backslash escapes in -C, so the archive is streamed on stdin into the cwd instead.
+  const archive = openSync(tarballPath, "r")
+  try {
+    execFileSync("tar", ["-xzf", "-"], { cwd: extractedRoot, stdio: [archive, "inherit", "inherit"] })
+  } finally {
+    closeSync(archive)
+  }
   return join(extractedRoot, "package")
 }
 
