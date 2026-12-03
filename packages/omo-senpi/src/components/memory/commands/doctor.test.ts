@@ -99,7 +99,10 @@ describe("/doctor", () => {
     const report = JSON.parse(text)
     expect(report.audit.version).toBe(1)
     expect(report.identity).toBe(identity.identity)
-    expect(report.checks.find((check: { name: string }) => check.name === "repository").level).toBe("ok")
+    expect(report.checks.find((check: { name: string }) => check.name === "repository")).toMatchObject({
+      level: "ok",
+      detail: expect.stringContaining("(git packs: 0)"),
+    })
     expect(report.skills).toEqual({ scanned: 0, repaired: 0 })
     expect(ctx.ui.notifications.at(-1)?.message).toBe(text)
   })

@@ -5,30 +5,41 @@ export interface MaintenanceGit {
   (argv: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<{ readonly stdout: string }>
 }
 
+const MAX_PACKS_BEFORE_REPACK = 64
+
 /**
- * Packs loose objects. Commits never run `gc --auto` (`gc.auto=0`, so a commit is never held up by a
- * repack), so without this a long-lived repo collects tens of thousands of loose objects and every
- * history walk slows down. git's `loose-objects` task writes them into a new pack (it deletes loose
- * copies only of objects that were already packed before it ran), then `prune-packed` deletes the
- * loose copies of everything now in a pack. Both only ever remove an object that a pack also holds,
- * and neither prunes unreachable objects, so they are safe while other processes keep committing.
- * Overlapping passes are kept apart by the caller's lock, not by git. (`incremental-repack` is left
- * out: it needs a multi-pack-index and fails on a repo that never had one.)
+ * Folds transfer packs and packs loose objects outside the commit path. `repack -A -d -l`
+ * keeps unreachable packed objects as loose copies rather than pruning them. The loose-objects
+ * task and prune-packed only delete copies that are already packed. The caller serializes passes.
  */
 export async function runMemoryRepoMaintenance(
   git: MaintenanceGit,
   options: GitMaintenanceOptions,
 ): Promise<GitMaintenanceResult> {
-  const looseObjectsBefore = await countLooseObjects(git)
-  if (looseObjectsBefore < options.minLooseObjects) return { status: "skipped", looseObjects: looseObjectsBefore }
+  const { looseObjects: looseObjectsBefore, packs: packsBefore } = await countObjects(git)
+  const foldPacks = packsBefore >= MAX_PACKS_BEFORE_REPACK
+  if (foldPacks) {
+    await git(["repack", "-A", "-d", "-l", "--quiet"], options.timeoutMs, options.signal)
+    options.signal?.throwIfAborted()
+  }
+  if (looseObjectsBefore < options.minLooseObjects) {
+    return {
+      status: "skipped",
+      looseObjects: looseObjectsBefore,
+      packsBefore,
+      packsAfter: foldPacks ? (await countObjects(git)).packs : packsBefore,
+    }
+  }
   await git(["maintenance", "run", "--task=loose-objects", "--quiet"], options.timeoutMs, options.signal)
   options.signal?.throwIfAborted()
   await git(["prune-packed", "--quiet"], options.timeoutMs, options.signal)
-  return { status: "packed", looseObjectsBefore, looseObjectsAfter: await countLooseObjects(git) }
+  return { status: "packed", looseObjectsBefore, looseObjectsAfter: (await countObjects(git)).looseObjects }
 }
 
-async function countLooseObjects(git: MaintenanceGit): Promise<number> {
+async function countObjects(git: MaintenanceGit): Promise<{ readonly looseObjects: number; readonly packs: number }> {
   const { stdout } = await git(["count-objects", "-v"])
-  const count = /^count: (\d+)$/m.exec(stdout)?.[1]
-  return count === undefined ? 0 : Number(count)
+  return {
+    looseObjects: Number(/^count: (\d+)$/m.exec(stdout)?.[1] ?? 0),
+    packs: Number(/^packs: (\d+)$/m.exec(stdout)?.[1] ?? 0),
+  }
 }

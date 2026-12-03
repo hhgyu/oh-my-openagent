@@ -158,7 +158,7 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
       : []
 
   const repoDir = identity.identityPaths.repo
-  const repository = checkRepository(identity)
+  const repository = await checkRepository(deps, identity)
   const checks: DoctorCheck[] = [repository]
   const extra: string[] = fixLines.map((line) => `[fix] ${line}`)
   let audit: MemoryAuditReport | null = null
