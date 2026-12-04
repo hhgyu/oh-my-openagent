@@ -327,11 +327,7 @@ function withHeadReadOnce(repo: GitMemoryRepo): GitMemoryRepo {
   return new Proxy(repo, {
     get(target, property, receiver) {
       if (property === "head") {
-        return () =>
-          (head ??= target.head("verify-unborn").catch((error: unknown) => {
-            head = undefined
-            throw error
-          }))
+        return () => (head ??= target.head("verify-unborn"))
       }
       const value = Reflect.get(target, property, receiver)
       return typeof value === "function" ? value.bind(target) : value

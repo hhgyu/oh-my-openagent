@@ -126,9 +126,9 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
       const epoch = refreshEpoch
       const { compactionId, state, reason } = await resolve(repo, sessionId, branch, head)
       const nowMs = now()
-      const publish = async (turn: ProjectionTurn, next: ProjectionPinRecord, changed: boolean): Promise<T> => {
+      const publish = async (turn: ProjectionTurn, next: ProjectionPinRecord): Promise<T> => {
         const result = await project(turn)
-        if (changed) record(next)
+        if (next !== state) record(next)
         live.set(sessionId, { record: next, epoch })
         return result
       }
@@ -144,7 +144,6 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
         return publish(
           { revision: head, asOfMs: nowMs, expiryNoticedThroughMs: nowMs, nowMs, repinned: reason ?? "first-turn" },
           fresh,
-          true,
         )
       }
 
@@ -154,7 +153,7 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
         expiryNoticedThroughMs: state.expiryNoticedThroughMs ?? state.pinnedAtMs,
         nowMs,
       }
-      if (state.noticedThrough === head) return publish(pinned, state, false)
+      if (state.noticedThrough === head) return publish(pinned, state)
       let rangeCommits: readonly MemoryCommit[] = []
       const changes = await projectedChangesBetween(repo, state.noticedThrough, head, {
         excludeSessionId: sessionId,
@@ -163,9 +162,9 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
         },
       })
       const advanced: ProjectionPinRecord = { ...state, noticedThrough: head }
-      if (isEmptyProjectedChanges(changes)) return publish(pinned, advanced, true)
+      if (isEmptyProjectedChanges(changes)) return publish(pinned, advanced)
       const sources = syncedSources(rangeCommits, changes, deviceName)
-      return publish(sources.length === 0 ? { ...pinned, changes } : { ...pinned, changes, sources }, advanced, true)
+      return publish(sources.length === 0 ? { ...pinned, changes } : { ...pinned, changes, sources }, advanced)
     },
   }
 }

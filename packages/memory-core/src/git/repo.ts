@@ -11,6 +11,7 @@ import { migrateRegisteredMemoryHooks } from "./hook-migration"
 import { describeDirtyMarkdownEncodingIssues } from "./porcelain"
 import { GitPathStateStore } from "./path-state"
 import { authorFlags, commandError, normalizePathspecs, normalizeSeedPath } from "./repo-arguments"
+import { verifyRootTree } from "./root-tree-availability"
 import { runMemoryRepoMaintenance } from "./repo-maintenance"
 import { ensureRepoConfigDefaults } from "./repo-config-defaults"
 import { PathCommitTimes } from "./repo-commit-times"
@@ -199,7 +200,7 @@ export class GitMemoryRepo {
     return this.reads.headCommitTimestamp()
   }
   verifyRootTree(revision: string): Promise<void> {
-    return this.reads.verifyRootTree(revision)
+    return verifyRootTree(this.dir, revision, (args) => this.git(args, 5_000))
   }
   lsTree(revision = "HEAD", path?: string): Promise<string[]> {
     return this.reads.lsTree(revision, path)
