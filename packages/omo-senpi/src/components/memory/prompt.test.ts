@@ -1,6 +1,6 @@
 import { createNodeGitExec, markMemoryBlock, MEMORY_AUTHORITY_RULE } from "@oh-my-opencode/memory-core"
 import { describe, expect, test } from "bun:test"
-import { rename, writeFile } from "node:fs/promises"
+import { readdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { BeforeAgentStartEventResult } from "@code-yeongyu/senpi"
@@ -37,25 +37,35 @@ describe("MEMORY_PROMPT_TEMPLATE", () => {
 })
 
 describe("createMemoryPromptHandler", () => {
-  test.each(["tree", "HEAD"] as const)(
-    "#given a missing %s #when the session starts turns #then it skips memory and recovers after restoration",
+  test.each(["tree", "HEAD", "pack"] as const)(
+    "#given a missing %s after a healthy projection #when the session starts turns #then it skips memory and recovers",
     async (missing) => {
       const { repo, context } = await fixture("fixture persona")
+      const git = createNodeGitExec()
+      const opts = { cwd: repo.dir, timeoutMs: 5_000 }
       let path = join(repo.dir, ".git", "HEAD")
       if (missing === "tree") {
-        const result = await createNodeGitExec().run(["rev-parse", "HEAD^{tree}"], { cwd: repo.dir, timeoutMs: 5_000 })
+        const result = await git.run(["rev-parse", "HEAD^{tree}"], opts)
         expect(result.code).toBe(0)
         const tree = result.stdout.trim()
         expect(tree).toMatch(/^[0-9a-f]{40,64}$/)
         path = join(repo.dir, ".git", "objects", tree.slice(0, 2), tree.slice(2))
+      } else if (missing === "pack") {
+        expect((await git.run(["repack", "-ad"], opts)).code).toBe(0)
+        const packs = join(repo.dir, ".git", "objects", "pack")
+        const [onlyPack, ...otherPacks] = (await readdir(packs)).filter((entry) => entry.endsWith(".pack"))
+        if (onlyPack === undefined || otherPacks.length > 0) throw new Error("Expected exactly one fixture pack")
+        path = join(packs, onlyPack)
       }
-      await rename(path, `${path}.fixture`)
       const handler = boundHandler(repo, context)
       const notices: string[] = []
       const ctx = Object.assign({}, eventContext("session-1", liveBranch(2)), {
         ui: { setStatus: () => undefined, notify: (_message: string, level: string) => notices.push(level) },
       })
       const systemPrompt = `BASE PROMPT\n\n${markMemoryBlock(IDENTITY, "previous memory")}`
+      const healthy = await handler(beforeAgentStart(systemPrompt), ctx)
+      expect(healthy?.systemPrompt).toContain("fixture persona")
+      await rename(path, `${path}.fixture`)
 
       const preview = await handler({ type: "before_agent_start", systemPrompt, preview: true }, ctx)
       expect(preview?.systemPrompt?.trim()).toBe("BASE PROMPT")
@@ -72,6 +82,34 @@ describe("createMemoryPromptHandler", () => {
       expect(recovered?.systemPrompt).not.toContain("previous memory")
     },
   )
+  test("#given a failed projection and throwing diagnostic ports #when a turn starts #then it still strips stale memory", async () => {
+    const { repo, context } = await fixture()
+    await rename(join(repo.dir, ".git", "HEAD"), join(repo.dir, ".git", "HEAD.fixture"))
+    const diagnostics: string[] = []
+    const handler = createMemoryPromptHandler({
+      resolveContext: () => context,
+      createRepo: () => repo,
+      onProjectionFailed: () => {
+        diagnostics.push("log")
+        throw new Error("log unavailable")
+      },
+    })
+    const ctx = Object.assign({}, eventContext("session-1", liveBranch(0)), {
+      ui: {
+        setStatus: () => undefined,
+        notify: () => {
+          diagnostics.push("ui")
+          throw new Error("UI unavailable")
+        },
+      },
+    })
+    const prompt = `BASE PROMPT\n\n${markMemoryBlock(IDENTITY, "stale memory")}`
+
+    const result = await handler(beforeAgentStart(prompt), ctx)
+
+    expect(result?.systemPrompt?.trim()).toBe("BASE PROMPT")
+    expect(diagnostics).toEqual(["log", "ui"])
+  })
 
   test("#given a genuinely unborn branch #when Git resolves HEAD #then the prompt does not report damage", async () => {
     const { repo, context } = await fixture("not projected on an unborn branch")

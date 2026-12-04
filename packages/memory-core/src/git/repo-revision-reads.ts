@@ -8,6 +8,7 @@ import { readHeadFromFiles } from "./repo-head"
 import { parseLogOutput, parseLogOutputWithPaths } from "./repo-log"
 import { parseLsTreeBlobs, parseLsTreeSized, readCatFileBatch } from "./repo-tree"
 import type { GitLogOptions, GitTreeBlobEntry, GitTreeSizedEntry, MemoryCommit } from "./repo-types"
+import { verifyRootTree } from "./root-tree-availability"
 import { STABLE_LOG_OUTPUT } from "./stable-log-output"
 
 export interface GitRevisionRunner {
@@ -39,6 +40,14 @@ export class GitRevisionReads {
     if (result.code !== 0) return null
     const timestamp = Number.parseInt(result.stdout.trim(), 10)
     return Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null
+  }
+
+  async verifyRootTree(revision: string): Promise<void> {
+    if (this.git.dir === undefined) {
+      await this.git.run(["cat-file", "-e", `${revision}^{tree}`], 5_000)
+      return
+    }
+    await verifyRootTree(this.git, this.git.dir, revision)
   }
 
   async lsTree(revision = "HEAD", path?: string): Promise<string[]> {

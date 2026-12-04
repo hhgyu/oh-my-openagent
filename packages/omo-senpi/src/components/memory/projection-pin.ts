@@ -58,7 +58,7 @@ export interface ProjectionAdvanceInput {
 }
 
 export interface ProjectionPins {
-  advance(input: ProjectionAdvanceInput): Promise<ProjectionTurn>
+  advance<T>(input: ProjectionAdvanceInput, project: (turn: ProjectionTurn) => Promise<T>): Promise<T>
   /**
    * The revision the next `advance` compiles at, without recording, caching or announcing anything:
    * a before_agent_start preview must compose the real turn's bytes and leave the session untouched.
@@ -119,9 +119,19 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
       live.set(sessionId, { record: noticed, epoch: cached.epoch })
       record(noticed)
     },
-    async advance({ repo, sessionId, branch, head, record }): Promise<ProjectionTurn> {
+    async advance<T>(
+      { repo, sessionId, branch, head, record }: ProjectionAdvanceInput,
+      project: (turn: ProjectionTurn) => Promise<T>,
+    ): Promise<T> {
+      const epoch = refreshEpoch
       const { compactionId, state, reason } = await resolve(repo, sessionId, branch, head)
       const nowMs = now()
+      const publish = async (turn: ProjectionTurn, next: ProjectionPinRecord, changed: boolean): Promise<T> => {
+        const result = await project(turn)
+        if (changed) record(next)
+        live.set(sessionId, { record: next, epoch })
+        return result
+      }
       if (state === undefined || reason !== undefined) {
         const fresh: ProjectionPinRecord = {
           version: 1,
@@ -131,19 +141,20 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
           compactionId,
           pinnedAtMs: nowMs,
         }
-        live.set(sessionId, { record: fresh, epoch: refreshEpoch })
-        record(fresh)
-        return { revision: head, asOfMs: nowMs, expiryNoticedThroughMs: nowMs, nowMs, repinned: reason ?? "first-turn" }
+        return publish(
+          { revision: head, asOfMs: nowMs, expiryNoticedThroughMs: nowMs, nowMs, repinned: reason ?? "first-turn" },
+          fresh,
+          true,
+        )
       }
 
-      live.set(sessionId, { record: state, epoch: refreshEpoch })
       const pinned = {
         revision: state.revision,
         asOfMs: state.pinnedAtMs,
         expiryNoticedThroughMs: state.expiryNoticedThroughMs ?? state.pinnedAtMs,
         nowMs,
       }
-      if (state.noticedThrough === head) return pinned
+      if (state.noticedThrough === head) return publish(pinned, state, false)
       let rangeCommits: readonly MemoryCommit[] = []
       const changes = await projectedChangesBetween(repo, state.noticedThrough, head, {
         excludeSessionId: sessionId,
@@ -152,11 +163,9 @@ export function createProjectionPins(options: ProjectionPinsOptions = {}): Proje
         },
       })
       const advanced: ProjectionPinRecord = { ...state, noticedThrough: head }
-      live.set(sessionId, { record: advanced, epoch: refreshEpoch })
-      record(advanced)
-      if (isEmptyProjectedChanges(changes)) return pinned
+      if (isEmptyProjectedChanges(changes)) return publish(pinned, advanced, true)
       const sources = syncedSources(rangeCommits, changes, deviceName)
-      return sources.length === 0 ? { ...pinned, changes } : { ...pinned, changes, sources }
+      return publish(sources.length === 0 ? { ...pinned, changes } : { ...pinned, changes, sources }, advanced, true)
     },
   }
 }

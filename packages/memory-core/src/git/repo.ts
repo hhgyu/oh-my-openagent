@@ -198,6 +198,9 @@ export class GitMemoryRepo {
   headCommitTimestamp(): Promise<number | null> {
     return this.reads.headCommitTimestamp()
   }
+  verifyRootTree(revision: string): Promise<void> {
+    return this.reads.verifyRootTree(revision)
+  }
   lsTree(revision = "HEAD", path?: string): Promise<string[]> {
     return this.reads.lsTree(revision, path)
   }

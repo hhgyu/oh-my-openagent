@@ -209,6 +209,8 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
     if (integrity.level === "ok") {
       const projection = await checkProjection(repoDir, identity.identity, settings.projectionLimits)
       if (projection !== undefined) checks.push(projection)
+    } else {
+      extra.push("[info] projection: skipped because Git integrity could not be verified")
     }
     checks.push(...auditChecks(audit))
 

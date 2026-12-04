@@ -139,21 +139,26 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
     preview: boolean,
   ) {
     const pinInput = { repo, sessionId: session.id, branch: session.branch, head: await repo.head() }
-    const turn = preview ? await previewTurn(pins, pinInput) : await pins.advance({ ...pinInput, record: recordPin })
-    const { block, expiries } = await cache.compileWithExpiries(
-      repo,
-      `${MEMORY_PROMPT_TEMPLATE}:${context.identity}`,
-      blockOptions(context),
-      turn.revision,
-      turn.asOfMs,
-    )
-    const pressureBlock = await addMemoryPressureMetadata(
-      block,
-      turn.revision,
-      options.resolveCompileWarnTokens?.(context.identity),
-      (revision) => estimatePressure(repo, revision),
-    )
-    return { turn, expiries, pressureBlock }
+    const compose = async (turn: ProjectionTurn) => {
+      if (turn.revision !== null) await repo.verifyRootTree(turn.revision)
+      const { block, expiries } = await cache.compileWithExpiries(
+        repo,
+        `${MEMORY_PROMPT_TEMPLATE}:${context.identity}`,
+        blockOptions(context),
+        turn.revision,
+        turn.asOfMs,
+      )
+      const pressureBlock = await addMemoryPressureMetadata(
+        block,
+        turn.revision,
+        options.resolveCompileWarnTokens?.(context.identity),
+        (revision) => estimatePressure(repo, revision),
+      )
+      return { turn, expiries, pressureBlock }
+    }
+    return preview
+      ? compose(await previewTurn(pins, pinInput))
+      : pins.advance({ ...pinInput, record: recordPin }, compose)
   }
   const handler = async (payload: unknown, eventCtx?: unknown): Promise<BeforeAgentStartEventResult | undefined> => {
     const preview = isRecord(payload) && payload.preview === true
@@ -168,11 +173,18 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
     // a git process (about 10 ms). Each consumer bounds its git ranges by this HEAD, so a commit that lands
     // during the prompt is seen by the next prompt instead of half-seen by this one.
     const repo = withHeadReadOnce(createRepo(context))
-    const projection = await project(repo, session, context, preview).catch((error: unknown) => {
+    const projection = await project(repo, session, context, preview).catch(async (error: unknown) => {
       if (!preview && !projectionWarnings.has(session.id)) {
         projectionWarnings.add(session.id)
-        options.onProjectionFailed?.(session.id, error)
-        readUi(eventCtx)?.notify("Memory projection is unavailable. Run /doctor for repository diagnostics.", "warning")
+        await Promise.allSettled([
+          Promise.resolve().then(() => options.onProjectionFailed?.(session.id, error)),
+          Promise.resolve().then(() =>
+            readUi(eventCtx)?.notify(
+              "Memory projection is unavailable. Run /doctor for repository diagnostics.",
+              "warning",
+            ),
+          ),
+        ])
       }
       return undefined
     })

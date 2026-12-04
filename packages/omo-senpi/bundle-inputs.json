@@ -312,6 +312,7 @@
     "packages/memory-core/src/git/repo-status.ts",
     "packages/memory-core/src/git/repo-tree.ts",
     "packages/memory-core/src/git/repo.ts",
+    "packages/memory-core/src/git/root-tree-availability.ts",
     "packages/memory-core/src/git/secret.ts",
     "packages/memory-core/src/git/stable-log-output.ts",
     "packages/memory-core/src/git/stall-diagnostics.ts",
