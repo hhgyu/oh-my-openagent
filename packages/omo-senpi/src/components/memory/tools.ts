@@ -1,5 +1,6 @@
 import type { AgentToolResult, ToolDefinition } from "@code-yeongyu/senpi"
 import {
+  MemoryStaleReadError,
   MemoryToolError,
   createNodeGitExec,
   parseClaimReceipt,
@@ -19,6 +20,7 @@ import type { SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
 
 import { MEMORY_TOOL_DESCRIPTION, MEMORY_TOOL_NAME } from "./tool-metadata"
+import { sessionIdFrom } from "./wiring-context"
 
 export { MEMORY_TOOL_NAME }
 
@@ -101,6 +103,7 @@ export interface MemoryWriteNotice {
 
 export interface MemoryToolResultDetails {
   readonly message: string
+  readonly errorCode?: "stale_read"
   /** Present only after a successful commit while the write-notice gate is on. */
   readonly writeNotice?: MemoryWriteNotice
 }
@@ -113,7 +116,13 @@ export type MemoryToolDefinition<TParams extends TSchema> = Omit<
   ToolDefinition<TParams, MemoryToolResultDetails>,
   "execute"
 > & {
-  readonly execute: (toolCallId: string, params: Static<TParams>) => Promise<MemoryToolExecutionResult>
+  readonly execute: (
+    toolCallId: string,
+    params: Static<TParams>,
+    signal?: AbortSignal,
+    onUpdate?: unknown,
+    context?: unknown,
+  ) => Promise<MemoryToolExecutionResult>
 }
 
 export interface MemoryToolWriteNoticeOptions {
@@ -129,12 +138,12 @@ export interface MemoryToolsOptions {
   /** Writer-lock retry cadence while waiting; defaults to the memory-core default (25ms). */
   readonly lockRetryDelayMs?: number
   /** Post-commit notice seam (plan IC-4): invoked once after each successful commit, never on errors. */
-  readonly onCommit?: (commit: MemoryToolCommit) => void
+  readonly onCommit?: (commit: MemoryToolCommit, context: MemoryIdentityContext) => void
   /** Visible tool-result notice; absent behaves as disabled. */
   readonly writeNotice?: MemoryToolWriteNoticeOptions
 }
 
-export type MemoryContextResolver = () => MemoryIdentityContext | undefined
+export type MemoryContextResolver = (sessionId?: string) => MemoryIdentityContext | undefined
 
 export function createMemoryTools(
   resolveContext: MemoryContextResolver,
@@ -181,20 +190,24 @@ function createMemoryTool(
     parameters: MemoryToolParams,
     executionMode: "sequential",
     renderShell: "self",
-    execute: async (_toolCallId, params) => {
-      const context = resolveContext()
+    execute: async (_toolCallId, params, _signal, _onUpdate, eventContext) => {
+      const sessionId = sessionIdFrom(eventContext)
+      const context = resolveContext(sessionId)
       if (context === undefined) return errorResult(`${MEMORY_TOOL_NAME}: ${UNBOUND_IDENTITY_MESSAGE}`)
+      const observed = context.readObservations?.snapshot()
       try {
         const { repo, lock, author } = await prepareEngine(context, options)
         const provenance = readToolProvenance(params)
         const result = await runMemoryTool({
           repo,
           lock,
+          ...observed,
           params: { ...params, author, ...(provenance === undefined ? {} : { provenance }) },
         })
-        if (result.commit !== undefined) options.onCommit?.(result.commit)
-        return okResult(result.message, await writeNoticeFor(context, result.commit, options))
+        if (result.commit !== undefined) options.onCommit?.(result.commit, context)
+        return okResult(result.message, await writeNoticeFor(context, result.commit, options, sessionId))
       } catch (error) {
+        if (error instanceof MemoryStaleReadError) return errorResult(error.message, "stale_read")
         if (error instanceof MemoryToolError) return errorResult(error.message)
         throw error
       }
@@ -217,10 +230,11 @@ async function writeNoticeFor(
   context: MemoryIdentityContext,
   commit: MemoryToolCommit | undefined,
   options: MemoryToolsOptions,
+  callerSessionId?: string,
 ): Promise<MemoryWriteNotice | undefined> {
   if (commit === undefined || options.writeNotice?.enabled !== true) return undefined
   try {
-    const sessionId = options.writeNotice.resolveSessionId?.()
+    const sessionId = callerSessionId ?? options.writeNotice.resolveSessionId?.()
     // Bounded: a wedged git or filesystem probe degrades the row, it never holds the tool result.
     return await Promise.race([
       gatherMemoryWriteNotice(context, commit, sessionId === undefined ? {} : { sessionId }),
@@ -383,6 +397,10 @@ function okResult(message: string, writeNotice?: MemoryWriteNotice): MemoryToolE
   }
 }
 
-function errorResult(message: string): MemoryToolExecutionResult {
-  return { content: [{ type: "text", text: message }], details: { message }, isError: true }
+function errorResult(message: string, errorCode?: "stale_read"): MemoryToolExecutionResult {
+  return {
+    content: [{ type: "text", text: message }],
+    details: { message, ...(errorCode === undefined ? {} : { errorCode }) },
+    isError: true,
+  }
 }

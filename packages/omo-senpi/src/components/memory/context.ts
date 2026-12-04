@@ -1,6 +1,10 @@
 import { mkdir } from "@oh-my-opencode/memory-core/fs"
 
-import type { AutoIdentityMode, MemoryIdentityPaths } from "@oh-my-opencode/memory-core"
+import {
+  createMemoryReadObservations,
+  type AutoIdentityMode,
+  type MemoryIdentityPaths,
+} from "@oh-my-opencode/memory-core"
 
 import type { MemorySessionBinding } from "./binding"
 
@@ -26,6 +30,7 @@ export interface MemoryIdentityContext {
   readonly repoAccess: MemoryRepoAccess
   readonly binding: MemorySessionBinding
   readonly ledger: MemoryPendingLedger
+  readonly readObservations?: ReturnType<typeof createMemoryReadObservations>
   readonly projectScope?: { readonly memoryRoot: string; readonly autoIdentity: AutoIdentityMode }
 }
 
@@ -43,6 +48,7 @@ export function createMemoryIdentityContext(input: {
     durableRoot: input.durableRoot ?? input.identityPaths.root,
     binding: input.binding,
     ledger: { pendingCompaction: false, configRestartNotified: false },
+    readObservations: createMemoryReadObservations(input.identityPaths.repo),
     ...(input.projectScope === undefined ? {} : { projectScope: input.projectScope }),
     get repoAccess(): MemoryRepoAccess {
       repoAccess ??= {
