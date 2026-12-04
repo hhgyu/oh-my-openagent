@@ -191,8 +191,9 @@ export class GitMemoryRepo {
       .stdout
   }
 
-  head(): Promise<string | null> {
-    return this.reads.head()
+  /** Projection may opt in to distinguishing a Git failure from a legitimately unborn branch. */
+  head(mode?: "verify-unborn"): Promise<string | null> {
+    return this.reads.head(mode)
   }
   headCommitTimestamp(): Promise<number | null> {
     return this.reads.headCommitTimestamp()

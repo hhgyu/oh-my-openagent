@@ -1,6 +1,6 @@
-import { MEMORY_AUTHORITY_RULE } from "@oh-my-opencode/memory-core"
+import { createNodeGitExec, markMemoryBlock, MEMORY_AUTHORITY_RULE } from "@oh-my-opencode/memory-core"
 import { describe, expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { BeforeAgentStartEventResult } from "@code-yeongyu/senpi"
@@ -37,6 +37,62 @@ describe("MEMORY_PROMPT_TEMPLATE", () => {
 })
 
 describe("createMemoryPromptHandler", () => {
+  test.each(["tree", "HEAD"] as const)(
+    "#given a missing %s #when the session starts turns #then it skips memory and recovers after restoration",
+    async (missing) => {
+      const { repo, context } = await fixture("fixture persona")
+      let path = join(repo.dir, ".git", "HEAD")
+      if (missing === "tree") {
+        const result = await createNodeGitExec().run(["rev-parse", "HEAD^{tree}"], { cwd: repo.dir, timeoutMs: 5_000 })
+        expect(result.code).toBe(0)
+        const tree = result.stdout.trim()
+        expect(tree).toMatch(/^[0-9a-f]{40,64}$/)
+        path = join(repo.dir, ".git", "objects", tree.slice(0, 2), tree.slice(2))
+      }
+      await rename(path, `${path}.fixture`)
+      const handler = boundHandler(repo, context)
+      const notices: string[] = []
+      const ctx = Object.assign({}, eventContext("session-1", liveBranch(2)), {
+        ui: { setStatus: () => undefined, notify: (_message: string, level: string) => notices.push(level) },
+      })
+      const systemPrompt = `BASE PROMPT\n\n${markMemoryBlock(IDENTITY, "previous memory")}`
+
+      const preview = await handler({ type: "before_agent_start", systemPrompt, preview: true }, ctx)
+      expect(preview?.systemPrompt?.trim()).toBe("BASE PROMPT")
+      expect(notices).toHaveLength(0)
+      const first = await handler(beforeAgentStart(systemPrompt), ctx)
+      const again = await handler(beforeAgentStart(systemPrompt), ctx)
+      expect(first?.systemPrompt?.trim()).toBe("BASE PROMPT")
+      expect(again?.systemPrompt?.trim()).toBe("BASE PROMPT")
+      expect(notices).toEqual(["warning"])
+
+      await rename(`${path}.fixture`, path)
+      const recovered = await handler(beforeAgentStart(systemPrompt), ctx)
+      expect(recovered?.systemPrompt).toContain("fixture persona")
+      expect(recovered?.systemPrompt).not.toContain("previous memory")
+    },
+    30_000,
+  )
+
+  test("#given a genuinely unborn branch #when Git resolves HEAD #then the prompt does not report damage", async () => {
+    const { repo, context } = await fixture("not projected on an unborn branch")
+    const git = createNodeGitExec()
+    const opts = { cwd: repo.dir, timeoutMs: 5_000 }
+    expect((await git.run(["symbolic-ref", "HEAD", "refs/heads/unborn"], opts)).code).toBe(0)
+    // Included config makes HEAD resolution delegate to Git instead of using the loose-ref fast path.
+    expect((await git.run(["config", "include.path", "not-present.cfg"], opts)).code).toBe(0)
+    const notices: string[] = []
+    const ctx = Object.assign({}, eventContext("session-1", liveBranch(0)), {
+      ui: { setStatus: () => undefined, notify: (_message: string, level: string) => notices.push(level) },
+    })
+
+    const result = await boundHandler(repo, context)(beforeAgentStart("BASE PROMPT"), ctx)
+
+    expect(result?.systemPrompt).toContain("BASE PROMPT")
+    expect(result?.systemPrompt).not.toContain("not projected on an unborn branch")
+    expect(notices).toHaveLength(0)
+  }, 30_000)
+
   test("#given an unbound or disabled session #when before_agent_start dispatches #then the handler returns undefined and never touches the repo", async () => {
     // given
     const { repo } = await fixture()
@@ -298,20 +354,22 @@ describe("createMemoryPromptHandler", () => {
     expect(pressureLines[0]).toContain("24002/30000")
   }, 30_000)
 
-  test("#given the estimate's own read fails #when the pressure line is compiled #then the failure surfaces instead of passing for no pressure", async () => {
+  test("#given the estimate's own read fails #when the pressure line is compiled #then projection reports the failure and retries", async () => {
     // given - the block compiles from the first listing; only the estimate's own read fails, so this
     // isolates the estimator from the compile path. Answering 0 here would report "no pressure" for a
     // repository whose size is simply unknown, which silences the advisory exactly when it cannot be
     // trusted, and an error is not the same answer as a genuine zero.
     const advisory = 30_000
     const { repo, context } = await fixtureAtSystemTokens(Math.floor(MEMORY_PRESSURE_SOFT_RATIO * advisory))
+    const failure = new Error("tree unreadable")
+    const diagnostics: unknown[] = []
     let listings = 0
     const failingAfterCompile = new Proxy(repo, {
       get(target, property) {
         if (property === "lsTree") {
           return (...args: [string?, string?]) => {
             listings += 1
-            if (listings > 1) return Promise.reject(new Error("tree unreadable"))
+            if (listings === 2) return Promise.reject(failure)
             return target.lsTree(...args)
           }
         }
@@ -326,13 +384,19 @@ describe("createMemoryPromptHandler", () => {
         resolveContext: () => context,
         createRepo: () => failingAfterCompile,
         resolveCompileWarnTokens: () => advisory,
+        onProjectionFailed: (_session, error) => diagnostics.push(error),
       }),
     )
 
-    // when / then
-    await expect(
-      dispatchEvent(pi, beforeAgentStart("BASE PROMPT"), eventContext("session-1", liveBranch(0))),
-    ).rejects.toThrow("tree unreadable")
+    // when
+    const ctx = eventContext("session-1", liveBranch(0))
+    const failed = await dispatchEvent(pi, beforeAgentStart("BASE PROMPT"), ctx)
+    const recovered = await dispatchEvent(pi, beforeAgentStart("BASE PROMPT"), ctx)
+
+    // then
+    expect(failed?.systemPrompt).toBe("BASE PROMPT")
+    expect(diagnostics).toEqual([failure])
+    expect(recovered?.systemPrompt).toContain("24000/30000")
   }, 30_000)
 
   test("#given nudge state at the threshold #when before_agent_start compiles #then the late message carries the behavioral nudge token", async () => {
