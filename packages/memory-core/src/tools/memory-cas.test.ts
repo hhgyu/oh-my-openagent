@@ -1,13 +1,52 @@
 import { afterEach, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { runMemoryTool, type MemoryToolLock } from "./memory"
 import { runMemoryApplyPatch } from "./memory-apply-patch"
 import { author, createPatchFixtureHarness, rejected } from "./memory-apply-patch.test-support"
+import { createMemoryReadObservations } from "./read-observations"
 
 const { fixture, cleanup } = createPatchFixtureHarness()
 afterEach(cleanup)
+
+test("#given a read is evicted #when its result arrives late #then both the note and its observed alias require a fresh read", async () => {
+  const note = "---\ndescription: Seed\n---\noriginal\n"
+  const { repo, dir } = await fixture({ "note.md": note, "other.md": note })
+  const canonical = join(dir, "note.md")
+  const alias = join(dir, "alias.md")
+  await symlink("note.md", alias, "file")
+  const head = await repo.commitWrite(["alias.md"], "track alias", author)
+  const reads = createMemoryReadObservations(dir)
+  await reads.start("alias", alias)
+  await reads.finish("alias", true)
+
+  await reads.start("slow", canonical)
+  for (let i = 0; i < 256; i++) await reads.start(`pending-${i}`, join(dir, "other.md"))
+  await reads.finish("slow", true)
+
+  for (const file_path of [canonical, alias]) {
+    const error = await rejected(
+      runMemoryTool({
+        repo,
+        lock: (_domain, operation) => operation(),
+        ...reads.snapshot(),
+        params: {
+          command: "str_replace",
+          reason: "edit after late read",
+          file_path,
+          old_string: "original",
+          new_string: "changed",
+          author,
+        },
+      }),
+    )
+    expect(error).toMatchObject({ name: "MemoryStaleReadError", filePath: file_path, expected: "changed during read" })
+  }
+  expect(await repo.head()).toBe(head.sha)
+  expect(await repo.status()).toBe("")
+  expect(await readFile(canonical, "utf8")).toBe(note)
+})
 
 test.each([
   "apply_patch",

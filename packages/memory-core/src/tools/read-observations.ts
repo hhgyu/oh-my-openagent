@@ -25,6 +25,11 @@ export function createMemoryReadObservations(repo: string) {
     versions.set(canonical, version)
     aliases.delete(canonical)
     if (target !== canonical) aliases.set(target, canonical)
+    if (version === UNSTABLE_MEMORY_READ_VERSION) {
+      for (const [alias, destination] of aliases) {
+        if (destination === canonical) versions.set(alias, version)
+      }
+    }
   }
 
   return {
