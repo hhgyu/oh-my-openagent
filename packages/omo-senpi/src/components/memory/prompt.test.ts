@@ -71,7 +71,6 @@ describe("createMemoryPromptHandler", () => {
       expect(recovered?.systemPrompt).toContain("fixture persona")
       expect(recovered?.systemPrompt).not.toContain("previous memory")
     },
-    30_000,
   )
 
   test("#given a genuinely unborn branch #when Git resolves HEAD #then the prompt does not report damage", async () => {
@@ -91,7 +90,7 @@ describe("createMemoryPromptHandler", () => {
     expect(result?.systemPrompt).toContain("BASE PROMPT")
     expect(result?.systemPrompt).not.toContain("not projected on an unborn branch")
     expect(notices).toHaveLength(0)
-  }, 30_000)
+  })
 
   test("#given an unbound or disabled session #when before_agent_start dispatches #then the handler returns undefined and never touches the repo", async () => {
     // given
