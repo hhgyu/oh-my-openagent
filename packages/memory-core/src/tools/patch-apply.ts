@@ -27,14 +27,14 @@ export async function applyMemoryPatch(
   options: MemoryReadVersions & { readonly claim?: ClaimReceipt | undefined } = {},
 ): Promise<AppliedPatch> {
   const operations = parseMemoryPatch(input)
-  await checkPatchVersions(root, operations, options)
-  return applyOperations(root, operations, options.claim)
+  return applyOperations(root, operations, options.claim, options)
 }
 
 async function applyOperations(
   root: string,
   operations: readonly PatchOperation[],
   claim: ClaimReceipt | undefined,
+  observed: MemoryReadVersions,
 ): Promise<AppliedPatch> {
   const pendingWrites = new Map<string, string>()
   const pendingDeletes = new Set<string>()
@@ -53,6 +53,7 @@ async function applyOperations(
       throw new Error(`memory apply_patch: ${detail}`)
     }
   }
+  await checkPatchVersions(operations, observed, resolvePath)
 
   const loadCurrent = async (path: { absolute: string; relative: string }): Promise<string> => {
     if (pendingDeletes.has(path.absolute) && !pendingWrites.has(path.absolute)) {

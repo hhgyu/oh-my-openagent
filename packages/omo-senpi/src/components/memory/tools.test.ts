@@ -24,6 +24,7 @@ test("#given two bound sessions #when one edits after the other has read #then o
     const call = { toolCallId: "read", toolName: "read", input: { path, limit: 1 } }
     await pi.dispatch("tool_call", call, reader)
     const text = (await readFile(path, "utf8")).split("\n")[0] ?? ""
+    await pi.dispatch("tool_execution_end", { ...call, isError: false }, reader)
     await pi.dispatch("tool_result", { ...call, isError: false, content: [{ type: "text", text }] }, reader)
   }
   const notified: MemoryIdentityContext[] = []
@@ -51,6 +52,11 @@ test("#given two bound sessions #when one edits after the other has read #then o
   expect((await insert("after reread", "reader")).isError).toBeUndefined()
   expect(notified).toEqual([writer, fixture.context])
   expect(await readFile(path, "utf8")).toEndWith("first\nafter reread\nwinner\nlast")
+  const ownHead = await fixture.repo.head()
+  const staleAfterOwnWrite = await insert("without reread", "reader")
+  expect(staleAfterOwnWrite.details.errorCode).toBe("stale_read")
+  expect(textOf(staleAfterOwnWrite)).toContain("even if your own edit changed it")
+  expect(await fixture.repo.head()).toBe(ownHead)
 })
 
 describe("memory tool registration", () => {

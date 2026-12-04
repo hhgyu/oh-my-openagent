@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { isAbsolute, relative, sep } from "node:path"
 import { readFile, realpath, stat } from "../fs/resilient"
-import { validateMemoryPath, validateRepositoryPath } from "../memfs/paths"
+import { validateRepositoryPath } from "../memfs/paths"
 import type { PatchOperation } from "./patch-parser"
 import { MemoryStaleReadError } from "./tool-errors"
 
@@ -33,9 +33,9 @@ export async function staleRead(path: string, observed: MemoryReadVersions): Pro
   const expected = versions.get(path) ?? (canonical === undefined ? undefined : versions.get(canonical))
   if (expected === undefined) return
   const observedTarget = observed.observedAliases?.get(path)
-  if (canonical === undefined || (observedTarget !== undefined && canonical !== observedTarget)) {
-    return new MemoryStaleReadError(path, expected, null)
-  }
+  if (canonical === undefined) return new MemoryStaleReadError(path, expected, null)
+  if (observedTarget !== undefined && canonical !== observedTarget)
+    return new MemoryStaleReadError(path, expected, "different target")
   const actual = await readFile(path).then(memoryContentVersion, (error: unknown) => {
     if (!missingPath(error)) throw error
     return null
@@ -49,15 +49,21 @@ export async function requireCurrentMemoryRead(path: string, observed: MemoryRea
 }
 
 export async function checkPatchVersions(
-  root: string,
   operations: readonly PatchOperation[],
   observed: MemoryReadVersions,
+  resolvePath: (path: string, field: string) => { readonly absolute: string },
 ): Promise<void> {
   if (!observed.expectedVersions?.size) return
   const paths = new Set<string>()
   for (const operation of operations) {
-    if (operation.kind === "update") paths.add(validateMemoryPath(root, operation.sourcePath))
-    paths.add(validateMemoryPath(root, operation.targetPath))
+    if (operation.kind === "update") {
+      paths.add(resolvePath(operation.sourcePath, "Update File path").absolute)
+      paths.add(resolvePath(operation.targetPath, "Move to path").absolute)
+    } else {
+      paths.add(
+        resolvePath(operation.targetPath, operation.kind === "add" ? "Add File path" : "Delete File path").absolute,
+      )
+    }
   }
   for (const path of paths) await requireCurrentMemoryRead(path, observed)
 }
@@ -75,8 +81,12 @@ export async function checkDeletedTreeVersions(
       if (!name || name === ".." || name.startsWith(`..${sep}`) || isAbsolute(name)) continue
       const target = validateRepositoryPath(root, relative(root, directory) + sep + name)
       const alias = observed.observedAliases?.get(path)
-      if (alias !== undefined && (await realpath(target).catch(() => undefined)) !== alias) {
-        throw new MemoryStaleReadError(path, expected, null)
+      if (alias !== undefined) {
+        const now = await realpath(target).catch((error: unknown) => {
+          if (!missingPath(error)) throw error
+          return undefined
+        })
+        if (now !== alias) throw new MemoryStaleReadError(path, expected, now === undefined ? null : "different target")
       }
       const regular = await stat(target).catch((error: unknown) => {
         if (!missingPath(error)) throw error

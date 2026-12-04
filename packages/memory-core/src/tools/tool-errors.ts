@@ -15,7 +15,7 @@ export class MemoryStaleReadError extends MemoryToolError {
     readonly actual: string | null,
   ) {
     super(
-      `${filePath} changed since your read (expected ${expected}, now ${actual ?? "missing"}). Re-read it and retry.`,
+      `${filePath} changed since your read (expected ${expected}, now ${actual ?? "missing"}). Re-read it before retrying, even if your own edit changed it.`,
     )
   }
 }

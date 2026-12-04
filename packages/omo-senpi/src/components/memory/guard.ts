@@ -177,7 +177,7 @@ export function registerMemoryGuard(
   // anyway. Pending checks are never released on agent_end: a nested walk from a background cell can outlive a run.
   pi.on("tool_execution_end", (payload, eventContext) => {
     if (!isRecord(payload) || typeof payload.toolCallId !== "string") return
-    if (payload.toolName === "read") {
+    if (payload.toolName === "read" && payload.isError === true) {
       void options.getContext(eventContext)?.readObservations?.finish(payload.toolCallId, false)
     }
     const sessionId = readSessionId(eventContext)

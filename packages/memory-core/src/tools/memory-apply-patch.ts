@@ -75,8 +75,7 @@ export async function runMemoryApplyPatch(options: RunMemoryApplyPatchOptions): 
     return await lock("memory-write", async () => {
       await repo.cleanCheck()
       const operations = parseMemoryPatch(params.input)
-      await checkPatchVersions(repo.dir, operations, options)
-      const applied = await applyOperations(repo.dir, operations, params.provenance?.claim)
+      const applied = await applyOperations(repo.dir, operations, params.provenance?.claim, options)
       const paths = applied.affectedPaths
       const violation = await refuseAgreementsViolation(repo, paths)
       if (violation !== undefined) throw new MemoryApplyPatchError(violation)
@@ -133,6 +132,7 @@ async function applyOperations(
   root: string,
   operations: readonly PatchOperation[],
   claim: ClaimReceipt | undefined,
+  observed: MemoryReadVersions,
 ): Promise<AppliedPatch> {
   const pendingWrites = new Map<string, string>()
   const pendingDeletes = new Set<string>()
@@ -153,6 +153,7 @@ async function applyOperations(
       throw new Error(`memory_apply_patch: ${detail}`)
     }
   }
+  await checkPatchVersions(operations, observed, resolvePath)
 
   const loadCurrent = async (path: { absolute: string; relative: string }): Promise<string> => {
     if (pendingDeletes.has(path.absolute) && !pendingWrites.has(path.absolute)) {
