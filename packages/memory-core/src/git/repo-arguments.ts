@@ -2,6 +2,20 @@ import { GitCommandError, InvalidGitPathError } from "./errors"
 import type { GitExecResult } from "./exec"
 import type { GitCommitAuthor } from "./repo-types"
 
+export const FSCK_TIMEOUT_MS = 5_000
+
+export function fsckArgs(mode: "full" | "connectivity"): string[] {
+  // Broken Git metadata must not make Git inspect a parent repository.
+  return [
+    "--git-dir=.git",
+    "fsck",
+    "--full",
+    "--no-dangling",
+    "--no-progress",
+    ...(mode === "connectivity" ? ["--connectivity-only"] : []),
+  ]
+}
+
 export function authorFlags(author: GitCommitAuthor): string[] {
   const name = author.authorName.trim() || author.agentId
   const email = author.authorEmail ?? `${author.agentId}@omo.local`

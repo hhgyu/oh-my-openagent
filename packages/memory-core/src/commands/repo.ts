@@ -34,11 +34,12 @@ export function runGit(
   deps: Pick<MemoryCommandDeps, "exec">,
   dir: string,
   argv: readonly string[],
+  timeoutMs = RAW_GIT_TIMEOUT_MS,
 ): Promise<GitExecResult> {
   const exec: GitExec = deps.exec ?? createNodeGitExec()
   return exec.run(argv, {
     cwd: dir,
-    timeoutMs: RAW_GIT_TIMEOUT_MS,
+    timeoutMs,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   })
 }

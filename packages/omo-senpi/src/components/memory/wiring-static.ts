@@ -141,6 +141,12 @@ export function registerMemoryStatic(input: {
         error: error instanceof Error ? error.message : String(error),
       })
     },
+    onProjectionFailed: (sessionId, error) => {
+      options.logger?.warn("omo-senpi memory projection failed", {
+        sessionId,
+        error: String(error).slice(0, 500),
+      })
+    },
     ...noticeInputs,
   })
   promptPrebuild.current = (context) => promptHandler.prebuild(context)
