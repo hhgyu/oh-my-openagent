@@ -39,6 +39,6 @@ export async function verifyRootTree(
     GIT_OBJECT_ID.test(revision) && GIT_OBJECT_ID.test(tree) ? objectStoreStamp(dir, revision, tree) : undefined
   await run(["--git-dir=.git", "cat-file", "-e", ref])
   if (stamp === undefined) return
-  if (verified.size >= 256) verified.clear()
+  if (!known && verified.size >= 256) verified.delete(verified.keys().next().value ?? "")
   verified.set(key, { tree, stamp })
 }
