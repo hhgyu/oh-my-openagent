@@ -4,6 +4,7 @@ import { dirname, relative } from "node:path"
 import { isMissingFrontmatterError, parseMemoryFile, renderMemoryFile } from "../memfs/frontmatter"
 import { MemoryPathError, validateMemoryPath } from "../memfs/paths"
 import type { ClaimReceipt } from "../provenance"
+import { checkPatchVersions, type MemoryReadVersions } from "./observed-versions"
 import { hasLegacyUserHeader, restampContent } from "./claim-frontmatter"
 import {
   applyMemoryPatchHunk,
@@ -20,8 +21,14 @@ export interface AppliedPatch {
   readonly strippedPaths: string[]
 }
 
-export async function applyMemoryPatch(root: string, input: string, claim?: ClaimReceipt): Promise<AppliedPatch> {
-  return applyOperations(root, parseMemoryPatch(input), claim)
+export async function applyMemoryPatch(
+  root: string,
+  input: string,
+  options: MemoryReadVersions & { readonly claim?: ClaimReceipt | undefined } = {},
+): Promise<AppliedPatch> {
+  const operations = parseMemoryPatch(input)
+  await checkPatchVersions(root, operations, options)
+  return applyOperations(root, operations, options.claim)
 }
 
 async function applyOperations(

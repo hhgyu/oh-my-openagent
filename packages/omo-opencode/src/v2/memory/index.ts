@@ -1,5 +1,6 @@
 import {
   RecallCorpusCache,
+  createMemoryReadObservations,
   isAutoAgentValue,
   migrateMemoryHooks,
   resolveAutoIdentity,
@@ -10,6 +11,7 @@ import type { OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type * as Plugin from "@opencode/plugin/promise/plugin"
 import type { Registration } from "@opencode/plugin/promise/registration"
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc"
+import { resolve } from "node:path"
 import { createMemoryBinder, describeError, type BoundMemorySession } from "./binding"
 import { createMemoryCommands } from "./commands"
 import { memoryCommandRpc, stripMemoryCommandOutputs } from "./command-output"
@@ -339,8 +341,10 @@ export async function registerMemoryComponent(
             createPalaceCommand(),
           ],
         })
+  const readObservations = new WeakMap<BoundMemorySession, ReturnType<typeof createMemoryReadObservations>>()
   const tools = createMemoryTools({
     binder,
+    readVersions: (bound) => readObservations.get(bound)?.snapshot(),
     userTurns: userTurns.turns,
     ...(options.lockWaitTimeoutMs === undefined ? {} : { lockWaitTimeoutMs: options.lockWaitTimeoutMs }),
     ...(options.lockRetryDelayMs === undefined ? {} : { lockRetryDelayMs: options.lockRetryDelayMs }),
@@ -426,7 +430,7 @@ export async function registerMemoryComponent(
       }),
     )
     registrations.push(
-      await context.tool.hook("execute.before", (event) => {
+      await context.tool.hook("execute.before", async (event) => {
         if (closed) return
         kibitzer?.onToolBefore(event)
         if (
@@ -436,32 +440,48 @@ export async function registerMemoryComponent(
         )
           return
         collector.observeToolInput(event.sessionID, event.input)
+        if (event.tool !== "read" || typeof event.input !== "object" || event.input === null) return
+        const input = event.input
+        const filePath = "filePath" in input ? input.filePath : "path" in input ? input.path : undefined
+        if (typeof filePath !== "string") return
+        const bound = await binder.resolve(event.sessionID)
+        if (closed || bound === undefined) return
+        let observations = readObservations.get(bound)
+        if (observations === undefined) {
+          observations = createMemoryReadObservations(bound.paths.repo)
+          readObservations.set(bound, observations)
+        }
+        await observations.start(event.id, resolve(bound.directory, filePath))
+      }),
+    )
+    registrations.push(
+      await context.tool.hook("execute.after", async (event) => {
+        if (closed) return
+        kibitzer?.onToolAfter(
+          event.status === "completed"
+            ? {
+                sessionID: event.sessionID,
+                tool: event.tool,
+                id: event.id,
+                status: event.status,
+                result: event.result,
+              }
+            : {
+                sessionID: event.sessionID,
+                tool: event.tool,
+                id: event.id,
+                status: event.status,
+                error: event.error,
+              },
+        )
+        if (event.tool !== "read" || isOwnedSession(event.sessionID)) return
+        const bound = await binder.resolve(event.sessionID)
+        if (!closed && bound !== undefined) {
+          await readObservations.get(bound)?.finish(event.id, event.status === "completed")
+        }
       }),
     )
     if (kibitzer !== undefined) {
-      const judge = kibitzer
-      registrations.push(
-        await context.tool.hook("execute.after", (event) => {
-          if (closed) return
-          judge.onToolAfter(
-            event.status === "completed"
-              ? {
-                  sessionID: event.sessionID,
-                  tool: event.tool,
-                  id: event.id,
-                  status: event.status,
-                  result: event.result,
-                }
-              : {
-                  sessionID: event.sessionID,
-                  tool: event.tool,
-                  id: event.id,
-                  status: event.status,
-                  error: event.error,
-                },
-          )
-        }),
-      )
       if (context.agent !== undefined) {
         const directory = context.location.directory
         registrations.push(
