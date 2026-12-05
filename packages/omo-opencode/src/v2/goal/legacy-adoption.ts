@@ -12,18 +12,21 @@
 //   writer; linked goal files and sidecars are never followed, and a linked destination sidecar is unlinked first.
 import { execFile } from "node:child_process"
 import {
+  closeSync,
   constants,
   copyFileSync,
   type Dirent,
   existsSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
+  openSync,
   renameSync,
   rmSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs"
 import { readdir } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import { goalStoreFile, isReservedGoalDirectory, physicalPath } from "./store-ref"
 
@@ -82,7 +85,15 @@ export async function findGoalStores(
   return stores
 }
 
-const isLink = (path: string) => existsSync(path) && lstatSync(path).isSymbolicLink()
+// lstat, not existsSync: a dangling link must still count as a link.
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw error
+  }
+}
 const stem = (file: string) => file.replace(/\.json$/, "")
 
 type Candidate = { readonly baseDir: string; readonly file: string; readonly goal: EngineGoal }
@@ -100,6 +111,10 @@ async function readCandidates(
     const key = physicalPath(baseDir)
     if (seen.has(key) || isReservedGoalDirectory(baseDir, home)) continue
     seen.add(key)
+    if (isLink(baseDir) || isLink(dirname(baseDir))) {
+      warn(`skipped a linked legacy goal store ${baseDir}`)
+      continue
+    }
     const file = goalStoreFile({ baseDir, threadId: ref.threadId })
     if (!existsSync(file)) continue
     if (isLink(file)) {
@@ -122,20 +137,38 @@ function copySidecar(from: string, to: string): void {
   copyFileSync(from, to)
 }
 
-// The replaced project goal and its sidecars move together into a fresh directory under their own names, so the
-// archived JSON still resolves its truncated objective; nothing is written through an existing path.
-function archiveProjectGoal(ref: GoalStoreRef): string {
+// The replaced project goal and its sidecars are copied together into a fresh directory under their own names, so the
+// archived JSON still resolves its truncated objective; nothing is written through an existing path, and the live
+// files stay in place until the new goal is written.
+function archiveProjectGoal(ref: GoalStoreRef, home: string | undefined): string {
   const target = goalStoreFile(ref)
-  const archive = join(ref.baseDir, "superseded", `${encodeURIComponent(ref.threadId)}-${Date.now()}-${process.pid}`)
-  mkdirSync(archive, { recursive: true })
+  const parent = join(ref.baseDir, "superseded")
+  if (isLink(parent) || isReservedGoalDirectory(parent, home))
+    throw Error(`the goal archive ${parent} is a link or inside the OmO home; refusing to write there`)
+  mkdirSync(parent, { recursive: true })
+  const archive = join(parent, `${encodeURIComponent(ref.threadId)}-${Date.now()}-${process.pid}`)
+  mkdirSync(archive)
   const archived = goalStoreFile({ baseDir: archive, threadId: ref.threadId })
   copyFileSync(target, archived, constants.COPYFILE_EXCL)
   for (const suffix of SIDECAR_SUFFIXES) {
     const sidecar = stem(target) + suffix
-    if (existsSync(sidecar) && !isLink(sidecar)) renameSync(sidecar, stem(archived) + suffix)
-    else if (isLink(sidecar)) rmSync(sidecar)
+    if (existsSync(sidecar)) copyFileSync(sidecar, stem(archived) + suffix, constants.COPYFILE_EXCL)
   }
   return archive
+}
+
+// Written to a private temp file, flushed, then renamed over the marker path: a crash leaves the old state or the new
+// marker, and the rename replaces a link at that path instead of writing through it.
+function writeMarker(path: string, content: unknown): void {
+  const staged = `${path}.${process.pid}.${Date.now()}.tmp`
+  const fd = openSync(staged, "wx", 0o600)
+  try {
+    writeSync(fd, `${JSON.stringify(content)}\n`)
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  renameSync(staged, path)
 }
 
 export function reconciledMarker(ref: GoalStoreRef): string {
@@ -148,31 +181,35 @@ export async function adoptLegacyGoal(
   legacyBaseDirs: readonly string[],
   options: { readonly home?: string; readonly warn?: (message: string) => void } = {},
 ): Promise<string | undefined> {
+  const target = goalStoreFile(ref)
+  const refuseLinks = () => {
+    for (const path of [target, reconciledMarker(ref), ...SIDECAR_SUFFIXES.map((suffix) => stem(target) + suffix)])
+      if (isLink(path)) throw Error(`the project goal file ${path} is a link; refusing to read or replace it`)
+  }
+  refuseLinks()
   if (existsSync(reconciledMarker(ref))) return undefined
   const candidates = await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {}))
   const newest = candidates[0]
   if (newest === undefined) return undefined
-  const target = goalStoreFile(ref)
   return store.withGoalFileLock(ref, async (held) => {
+    refuseLinks()
     if (existsSync(reconciledMarker(ref))) return undefined
     mkdirSync(ref.baseDir, { recursive: true })
-    if (isLink(target)) throw Error(`the project goal ${target} is a link; refusing to read or replace it`)
     const current = await store.readGoal(ref)
     let adopted: string | undefined
     if (current === null || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
-      if (current !== null) archiveProjectGoal(ref)
+      if (current !== null) archiveProjectGoal(ref, options.home)
+      held.assertHeld()
+      await held.write(newest.goal)
       for (const suffix of SIDECAR_SUFFIXES) {
         const destination = stem(target) + suffix
-        if (isLink(destination)) rmSync(destination)
         if (existsSync(stem(newest.file) + suffix)) copySidecar(stem(newest.file) + suffix, destination)
         else if (existsSync(destination)) rmSync(destination)
       }
-      held.assertHeld()
-      await held.write(newest.goal)
       renameSync(newest.file, `${newest.file}.adopted`)
       adopted = newest.file
     }
-    writeFileSync(reconciledMarker(ref), `${JSON.stringify({ adopted: adopted ?? null, at: Date.now() })}\n`)
+    writeMarker(reconciledMarker(ref), { adopted: adopted ?? null, at: Date.now() })
     return adopted
   })
 }

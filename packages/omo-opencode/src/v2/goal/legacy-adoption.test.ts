@@ -216,7 +216,7 @@ describe("V2 goal store across session locations", () => {
     await restarted.dispose()
   })
 
-  test("#given a project sidecar linked into the OmO desktop data #when a legacy goal with that sidecar is adopted #then the link is replaced by a copy and the desktop file is untouched", async () => {
+  test("#given a project sidecar linked into the OmO desktop data #when reconciliation runs #then it is refused, the desktop file is untouched, and the goal tools stay paused", async () => {
     // given
     const { base, repo, first, second, project } = gitProject()
     const home = join(base, "home")
@@ -235,10 +235,13 @@ describe("V2 goal store across session locations", () => {
     await current.fake.idle("ses_a")
 
     // then
+    const attempt = current.fake.call("get_goal", {}, "ses_a")
+    expect(attempt).rejects.toThrow("goal tools are paused")
+    await attempt.catch(() => undefined)
     expect(readFileSync(join(desktop, "sentinel"), "utf8")).toBe("desktop data")
-    expect(lstatSync(join(projectStore, "ses_a.history.jsonl")).isSymbolicLink()).toBe(false)
-    expect(readFileSync(join(projectStore, "ses_a.history.jsonl"), "utf8")).toBe('{"objective":"older"}\n')
-    expect(projectGoal(repo)).toMatchObject({ objective: "with history" })
+    expect(lstatSync(join(projectStore, "ses_a.history.jsonl")).isSymbolicLink()).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(0)
+    expect(projectGoal(repo)).toBeNull()
     await current.dispose()
   })
 
@@ -293,6 +296,7 @@ describe("V2 goal store across session locations", () => {
     stamp(legacyStore, 2_000)
     const replaced = files(projectStore)
     const winner = files(legacyStore)
+    const winnerId = JSON.parse(winner[0] ?? "{}").goal.id
     const current = await host(second, project)
     await workTurn(current.fake)
 
@@ -304,12 +308,12 @@ describe("V2 goal store across session locations", () => {
     expect(archives).toHaveLength(1)
     expect(files(join(projectStore, "superseded", archives[0] ?? ""))).toEqual(replaced)
     expect(files(projectStore).slice(1)).toEqual(winner.slice(1))
-    expect(projectGoal(repo)).toMatchObject({ updatedAt: expect.any(Number) })
+    expect(projectGoal(repo)).toMatchObject({ id: winnerId })
     expect(current.fake.synthetic).toHaveLength(1)
     await current.dispose()
   })
 
-  test("#given an older active project goal, a newer legacy goal and a git outage across two settles #when git recovers and the session settles again #then the outage left the project goal untouched and the newer goal wins", async () => {
+  test("#given an older active project goal, a newer legacy goal and a git outage across two settles and a user interrupt #when git recovers and the session settles again #then the outage left the project goal untouched and the newer goal wins", async () => {
     // given
     const { repo, first, second, project } = gitProject()
     writeLegacy(repo, "the stale project goal", 1_000)
@@ -323,6 +327,18 @@ describe("V2 goal store across session locations", () => {
       await workTurn(current.fake)
       await current.fake.idle("ses_a")
     }
+    const warnings: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "))
+    try {
+      await current.fake.event("session.execution.interrupted", { sessionID: "ses_a", reason: "user" })
+      const deadline = Date.now() + 10_000
+      while (!warnings.some((line) => line.includes("legacy goal not adopted")) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      console.warn = warn
+    }
+    expect(warnings.some((line) => line.includes("legacy goal not adopted"))).toBe(true)
     const during = readFileSync(join(repo, ".omo", "goal", "ses_a.json"), "utf8")
     rmSync(realGit, { recursive: true })
     renameSync(`${realGit}-off`, realGit)
@@ -335,6 +351,113 @@ describe("V2 goal store across session locations", () => {
     expect(during).toBe(before)
     expect(current.fake.synthetic).toHaveLength(1)
     expect(projectGoal(repo)).toMatchObject({ objective: "the newer worktree goal" })
+    await current.dispose()
+  })
+
+  test("#given a linked project goal and no legacy candidate #when the goal is read #then the goal tools refuse and the linked file is never read", async () => {
+    // given
+    const { base, repo, second, project } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    const sentinel = join(desktop, "sentinel.json")
+    writeFileSync(sentinel, "not a goal")
+    mkdirSync(join(repo, ".omo", "goal"), { recursive: true })
+    symlinkSync(sentinel, join(repo, ".omo", "goal", "ses_a.json"), "file")
+    writeFileSync(join(repo, ".omo", "goal", "ses_a.reconciled"), "{}\n")
+    const current = await host(second, project, home)
+
+    // when
+    const attempt = current.fake.call("get_goal", {}, "ses_a")
+
+    // then
+    expect(attempt).rejects.toThrow("is a link")
+    await attempt.catch(() => undefined)
+    expect(readFileSync(sentinel, "utf8")).toBe("not a goal")
+    await current.dispose()
+  })
+
+  test("#given a goal archive directory linked into the OmO desktop data #when a newer legacy goal replaces the project goal #then nothing is written under the desktop directory", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    writeLegacy(repo, "the older project goal", 1_000)
+    writeLegacy(first, "the newer worktree goal", 2_000)
+    symlinkSync(desktop, join(repo, ".omo", "goal", "superseded"), "junction")
+    const current = await host(second, project, home)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(readdirSync(desktop)).toEqual([])
+    expect(current.fake.synthetic).toHaveLength(0)
+    expect(projectGoal(repo)).toMatchObject({ objective: "the older project goal" })
+    await current.dispose()
+  })
+
+  test("#given a git project whose worktrees cannot be listed #when /omo:goal sets an objective #then it reports the refusal and stores nothing", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-badgit-cmd-"))
+    roots.push(base)
+    const project = { id: "prj_qa", directory: join(base, "broken-repo") }
+    const location = join(base, "wt")
+    for (const directory of [join(project.directory, ".git"), location]) mkdirSync(directory, { recursive: true })
+    const current = await host(location, project)
+
+    // when
+    await current.fake.command("omo:goal", "ses_a", "a replacement objective")
+
+    // then
+    expect(JSON.stringify(current.fake.outputs)).toContain("/omo:goal is paused")
+    expect(projectGoal(project.directory)).toBeNull()
+    expect(existsSync(join(location, ".omo", "goal", "ses_a.json"))).toBe(false)
+    await current.dispose()
+  })
+
+  test("#given a dangling link at a project sidecar path #when reconciliation runs #then it is refused and nothing is created at the link target", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const target = join(base, "home", ".omo", "desktop", "created-through-link")
+    mkdirSync(join(base, "home", ".omo", "desktop"), { recursive: true })
+    writeLegacy(first, "with a history", 2_000)
+    writeFileSync(join(first, ".omo", "goal", "ses_a.history.jsonl"), '{"objective":"older"}\n')
+    mkdirSync(join(repo, ".omo", "goal"), { recursive: true })
+    symlinkSync(target, join(repo, ".omo", "goal", "ses_a.history.jsonl"), "file")
+    const current = await host(second, project, join(base, "home"))
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(existsSync(target)).toBe(false)
+    expect(current.fake.synthetic).toHaveLength(0)
+    expect(projectGoal(repo)).toBeNull()
+    await current.dispose()
+  })
+
+  test("#given a worktree whose .omo/goal directory is a link to another directory #when the session settles elsewhere #then that store is not read or changed", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const elsewhere = join(base, "elsewhere")
+    writeLegacy(elsewhere, "goal behind a linked store", 2_000)
+    mkdirSync(join(first, ".omo"), { recursive: true })
+    symlinkSync(join(elsewhere, ".omo", "goal"), join(first, ".omo", "goal"), "junction")
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(existsSync(join(elsewhere, ".omo", "goal", "ses_a.json"))).toBe(true)
+    expect(existsSync(join(elsewhere, ".omo", "goal", "ses_a.json.adopted"))).toBe(false)
+    expect(projectGoal(repo)).toBeNull()
+    expect(current.fake.synthetic).toHaveLength(0)
     await current.dispose()
   })
 

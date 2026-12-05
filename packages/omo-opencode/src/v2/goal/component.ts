@@ -23,7 +23,7 @@ import { createGoalContinuation, type GoalTimers } from "./continuation"
 import { pumpGoalEvents } from "./events"
 import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolContext, type GoalEngine } from "./engine"
 import { createRunRecords } from "./run-record"
-import { existsSync } from "node:fs"
+import { lstatSync } from "node:fs"
 import { join } from "node:path"
 import { adoptLegacyGoal, findGoalStores, projectWorktrees } from "./legacy-adoption"
 import { goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
@@ -48,6 +48,17 @@ const realTimers: GoalTimers = {
 }
 const warn = (what: string) => (error: unknown) => console.warn(`[oh-my-openagent/v2] ${what}`, String(error))
 
+// Only a missing `.git` means "not a git project"; any other probe failure keeps worktree adoption on, so it fails and
+// retries instead of letting a new goal hide a legacy one.
+function hasGit(root: string): boolean {
+  try {
+    lstatSync(join(root, ".git"))
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT"
+  }
+}
+
 export async function registerGoal(host: GoalHost, options: GoalOptions = {}): Promise<() => Promise<void>> {
   const root = goalStoreRoot(host.location)
   goalStoreDir(root, options.home)
@@ -59,8 +70,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
   const stop = new AbortController()
   const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
   const adoptions = new Map<string, Promise<Error | undefined>>()
-  const gitProject =
-    host.location.project !== undefined && host.location.project.id !== "global" && existsSync(join(root, ".git"))
+  const gitProject = host.location.project !== undefined && host.location.project.id !== "global" && hasGit(root)
   let stores: Promise<string[]> | undefined
   const legacyDirs = (): Promise<string[]> => {
     stores ??= (async () => {
@@ -116,6 +126,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     ref,
     todoCounts: (sessionID) => todos.counts(sessionID),
     account: (sessionID) => accounting.account(ref(sessionID), "active"),
+    ready: async (sessionID) => (await prepare(sessionID)) === undefined,
     changed: (sessionID, goal) => {
       if (goal) accounting.begin(goal)
       publish(sessionID, goal)
@@ -211,8 +222,8 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       )
       registrations.push(
         await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.goal, async (input) => {
-          const run = runs.take(input.sessionID)
           if ((await prepare(input.sessionID)) !== undefined) return false
+          const run = runs.take(input.sessionID)
           const goal = await accounting.account(ref(input.sessionID), "active")
           publish(input.sessionID, goal)
           return continuation.afterIdle(input.sessionID, goal, run, input.background)

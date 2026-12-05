@@ -57,7 +57,7 @@ describe("V2 goal store location", () => {
 
       // then
       expect(samePhysicalPath(aliasStore, join(alias, ".omo", "goal"))).toBe(false)
-      expect(aliasStore.startsWith(tmpdir())).toBe(true)
+      expect(aliasStore.startsWith(join(tmpdir(), "omo-opencode-v2-goal"))).toBe(true)
       expect(reserved).toEqual([true, true, true, false])
     } finally {
       rmSync(base, { recursive: true, force: true })
@@ -78,7 +78,7 @@ describe("V2 goal store location", () => {
       const store = goalStoreDir(project, home)
 
       // then
-      expect(store.startsWith(tmpdir())).toBe(true)
+      expect(store.startsWith(join(tmpdir(), "omo-opencode-v2-goal"))).toBe(true)
       expect(isReservedGoalDirectory(join(project, ".omo", "goal"), home)).toBe(true)
       expect(readdirSync(join(home, ".omo", "desktop"))).toEqual([])
     } finally {

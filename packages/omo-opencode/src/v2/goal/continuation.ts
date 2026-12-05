@@ -33,6 +33,8 @@ export interface GoalContinuationDeps {
   /** Closes the session's accounting window and returns its goal, as Native's agent_end accounting does. */
   account(sessionID: string): Promise<EngineGoal | null>
   changed(sessionID: string, goal: EngineGoal | null): void
+  /** False while the session's goal store cannot be read safely (an unreconciled legacy goal); stores stay untouched. */
+  ready?(sessionID: string): Promise<boolean>
 }
 
 const USER_ABORT_REASON = "user interrupted the turn"
@@ -212,6 +214,7 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
       state.pending = false
       cancelTimer(state)
       if (reason !== "user") return
+      if (deps.ready !== undefined && !(await deps.ready(sessionID))) return
       const goal = await deps.account(sessionID)
       if (goal?.status !== "active") return
       changed(
