@@ -173,7 +173,7 @@ export function refuseLinkedGoalFiles(ref: GoalStoreRef): void {
     if (isLink(path)) throw Error(`the project goal file ${path} is a link; refusing to read or replace it`)
 }
 
-export function reconciledMarker(ref: GoalStoreRef): string {
+function reconciledMarker(ref: GoalStoreRef): string {
   return `${stem(goalStoreFile(ref))}.reconciled`
 }
 
@@ -198,11 +198,11 @@ export async function adoptLegacyGoal(
     let adopted: string | undefined
     // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
     // landed: finish that publication instead of treating it as reconciled.
-    for (const suffix of SIDECAR_SUFFIXES)
-      if (isLink(stem(newest.file) + suffix))
-        throw Error(`the legacy goal sidecar ${stem(newest.file) + suffix} is a link; refusing to adopt it`)
     const resuming = current !== null && current.id === newest.goal.id
     if (current === null || resuming || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
+      for (const suffix of SIDECAR_SUFFIXES)
+        if (isLink(stem(newest.file) + suffix))
+          throw Error(`the legacy goal sidecar ${stem(newest.file) + suffix} is a link; refusing to adopt it`)
       if (current !== null && !resuming) archiveProjectGoal(ref, options.home)
       held.assertHeld()
       if (!resuming) await held.write(newest.goal)

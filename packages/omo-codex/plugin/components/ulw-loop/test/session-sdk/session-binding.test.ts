@@ -31,6 +31,9 @@ test("#given documented env #when bound #then context is explicit and the host-n
 		warnings: [],
 	});
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: fallback }).goalStorePaths).toEqual([fallback]);
+	expect(
+		toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined, PI_GOAL_STORE_DISABLED: "1" }).goalStorePaths,
+	).toEqual([]);
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined }).goalStorePaths).toEqual([fallback]);
 });
 

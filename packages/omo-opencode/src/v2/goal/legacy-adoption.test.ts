@@ -19,7 +19,9 @@ import { goalStoreFile, goalStoreRef } from "./store-ref"
 import { fakeGoalHost, type FakeGoalHost } from "./test-support"
 
 const roots: string[] = []
+const consoleWarn = console.warn
 afterEach(() => {
+  console.warn = consoleWarn
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -519,24 +521,28 @@ describe("V2 goal store across session locations", () => {
     if (run.exitCode !== 0) throw Error(`git worktree add: ${run.stderr.toString()}`)
   }
 
-  test("#given a goal an earlier release left in a worktree whose name starts with a space #when the session settles in another worktree #then that goal is adopted", async () => {
-    // given
-    const { base, repo, second, project } = gitProject()
-    const spaced = join(base, " spaced-worktree")
-    extraWorktree(repo, spaced)
-    writeLegacy(spaced, "left in a spaced worktree", 2_000)
-    const current = await host(second, project)
-    await workTurn(current.fake)
+  // Windows rejects trailing spaces and newlines in file names, so these two run on POSIX only.
+  test.skipIf(process.platform === "win32")(
+    "#given a goal an earlier release left in a worktree whose name ends with a space #when the session settles in another worktree #then that goal is adopted",
+    async () => {
+      // given
+      const { base, repo, second, project } = gitProject()
+      const spaced = join(base, "spaced-worktree ")
+      extraWorktree(repo, spaced)
+      writeLegacy(spaced, "left in a spaced worktree", 2_000)
+      const current = await host(second, project)
+      await workTurn(current.fake)
 
-    // when
-    await current.fake.idle("ses_a")
+      // when
+      await current.fake.idle("ses_a")
 
-    // then
-    expect(projectGoal(repo)).toMatchObject({ objective: "left in a spaced worktree" })
-    expect(existsSync(join(spaced, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
-    expect(current.fake.synthetic).toHaveLength(1)
-    await current.dispose()
-  })
+      // then
+      expect(projectGoal(repo)).toMatchObject({ objective: "left in a spaced worktree" })
+      expect(existsSync(join(spaced, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
+      expect(current.fake.synthetic).toHaveLength(1)
+      await current.dispose()
+    },
+  )
 
   test.skipIf(process.platform === "win32")(
     "#given a goal an earlier release left in a worktree whose name contains a newline #when the session settles in another worktree #then that goal is adopted",
@@ -591,6 +597,29 @@ describe("V2 goal store across session locations", () => {
     expect(existsSync(join(projectStore, "ses_a.objective-full.txt"))).toBe(false)
     expect(existsSync(join(projectStore, "ses_a.reconciled"))).toBe(true)
     expect(readFileSync(outside, "utf8")).toBe('{"objective":"outside"}\n')
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test("#given an older legacy goal whose history sidecar is a link and a newer project goal #when the session settles #then the session reconciles to the project goal and continues", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const projectStore = writeLegacy(repo, "newer project goal", 2_000)
+    const legacyStore = writeLegacy(first, "older worktree goal", 1_000)
+    const outside = join(base, "outside-history.jsonl")
+    writeFileSync(outside, '{"objective":"outside"}\n')
+    symlinkSync(outside, join(legacyStore, "ses_a.history.jsonl"), "file")
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(existsSync(join(projectStore, "ses_a.reconciled"))).toBe(true)
+    expect(projectGoal(repo)).toMatchObject({ id: "goal-2000", objective: "newer project goal" })
+    expect(existsSync(join(projectStore, "ses_a.history.jsonl"))).toBe(false)
+    expect(existsSync(join(legacyStore, "ses_a.json"))).toBe(true)
     expect(current.fake.synthetic).toHaveLength(1)
     await current.dispose()
   })

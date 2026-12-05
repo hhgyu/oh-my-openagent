@@ -50,7 +50,8 @@ function goalStoreCandidates(env: Env, rawSessionId: string, cwd: string, warnin
 	const candidates: string[] = [];
 	const override = env["PI_GOAL_STORE_FILE"];
 	const fileName = `${encodeURIComponent(rawSessionId)}.json`;
-	// A host that names the goal file owns the goal store: no derived path can stand in for it.
+	// A host that names the goal file, or states it has none, owns the goal store: no derived path can stand in for it.
+	if (env["PI_GOAL_STORE_DISABLED"] === "1") return [];
 	if (override && isAbsolute(override)) return [override];
 	if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
 	const sessionFile = env["PI_SESSION_FILE"]?.trim();
