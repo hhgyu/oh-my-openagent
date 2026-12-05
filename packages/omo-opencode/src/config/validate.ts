@@ -151,19 +151,28 @@ const START_WORK_DEPRECATION_MESSAGE =
   'config key "start_work" is deprecated, rename to "ulw_execute" - will be removed next release'
 
 let deprecationWarningSink: (message: string) => void = log
+const announcedDeprecationWarnings = new Set<string>()
 
 export function _setDeprecationWarningSinkForTesting(sink: (message: string) => void): void {
+  announcedDeprecationWarnings.clear()
   deprecationWarningSink = sink
 }
 
 export function _resetDeprecationWarningSinkForTesting(): void {
+  announcedDeprecationWarnings.clear()
   deprecationWarningSink = log
+}
+
+function warnDeprecation(message: string): void {
+  if (announcedDeprecationWarnings.has(message)) return
+  announcedDeprecationWarnings.add(message)
+  deprecationWarningSink(message)
 }
 
 function warnLegacyUlwExecuteKey(views: readonly OmoOpenCodeConfigView[]): void {
   for (const view of views) {
     if (!Object.hasOwn(view.config, "start_work")) continue
-    deprecationWarningSink(`[config] ${shortPath(view.path)}: ${START_WORK_DEPRECATION_MESSAGE}`)
+    warnDeprecation(`[config] ${shortPath(view.path)}: ${START_WORK_DEPRECATION_MESSAGE}`)
   }
 }
 
@@ -183,7 +192,7 @@ function migrateRalphLoopConfig(config: OhMyOpenCodeConfig): OhMyOpenCodeConfig 
     typeof legacy.default_max_iterations === "number" ? legacy.default_max_iterations : undefined
   if (enabled === undefined && defaultMaxIterations === undefined) return config
 
-  log("[config] ralph_loop is deprecated and will be removed in a future release. Use goal instead.")
+  warnDeprecation("[config] ralph_loop is deprecated and will be removed in a future release. Use goal instead.")
   const existingGoal = config.goal
   return {
     ...config,
