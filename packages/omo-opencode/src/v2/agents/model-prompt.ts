@@ -70,11 +70,14 @@ function compose(presets: PromptPresetPort, context: SessionContext, role: strin
   return (standalone ? core : `${core}\n\n${framedRole}`) + source.slice(role.length)
 }
 
-let active: ((context: SessionContext) => void) | undefined
+// One renderer per live plugin instance (the host runs one per directory); a refresh only reads the tagged part and
+// the presets, so any live renderer serves it.
+const renderers = new Set<(context: SessionContext) => void>()
 
 /** Rebuilds the tagged agent prompt from the tools the context carries now; a no-op without one. */
 export function refreshAgentModelPrompt(context: SessionContext): void {
-  active?.(context)
+  const [render] = renderers
+  render?.(context)
 }
 
 export async function registerAgentModelPrompts(
@@ -110,10 +113,10 @@ export async function registerAgentModelPrompts(
     }
   }
   const registration = await session.hook("context", render)
-  active = render
+  renderers.add(render)
   return {
     dispose: async () => {
-      if (active === render) active = undefined
+      renderers.delete(render)
       await registration.dispose()
     },
   }

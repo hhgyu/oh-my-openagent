@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import type { SessionContext, SessionDomain } from "@opencode/plugin/promise/session"
 import { REFUSAL_IS_FINAL_RULE, withoutRefusalRule } from "../../agents/refusal-rule"
 import { createPromptPresetPort } from "../host/prompt-preset"
@@ -10,6 +10,11 @@ type Tools = Record<string, string>
 
 const TOOLS: Tools = { read: "Read a file from disk.\nMore detail.", shell: "Run a shell command." }
 
+const live: { dispose(): Promise<void> }[] = []
+afterEach(async () => {
+  for (const registration of live.splice(0)) await registration.dispose()
+})
+
 async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definition) => definition.id))) {
   let hook: ContextHook | undefined
   const session = {
@@ -19,6 +24,7 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
     },
   } as unknown as Pick<SessionDomain, "hook">
   const registration = await registerAgentModelPrompts(session, { stock })
+  live.push(registration)
   const presets = await createPromptPresetPort()
   const role = (id: string) => AGENT_DEFINITIONS.find((definition) => definition.id === id)?.system ?? ""
   const context = (agent: string, model: { providerID: string; id: string }, system: string[], tools = TOOLS) =>
@@ -170,6 +176,26 @@ describe("V2 agent model prompts", () => {
 
     // then
     expect(prompt).toBe(framed(core("qa-model"), role("atlas")))
+  })
+
+  test("#given two plugin instances #when the newer one is disposed #then a refresh still rebuilds through the live one", async () => {
+    // given
+    const older = await setup()
+    const newer = await setup()
+    const value = older.context("sisyphus", { providerID: "anthropic", id: "claude-opus-5-5" }, [
+      older.role("sisyphus"),
+    ])
+    await older.hook()?.(value)
+    delete value.tools["shell"]
+    await newer.registration.dispose()
+
+    // when
+    refreshAgentModelPrompt(value)
+
+    // then
+    expect(older.texts(value)).toEqual([
+      older.framed(older.core("claude-opus-5-5", { read: TOOLS["read"] ?? "" }), older.role("sisyphus")),
+    ])
   })
 
   test("#given the registration #when it is disposed #then the context hook is removed and refresh is a no-op", async () => {
