@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadGoalEngine } from "./engine"
-import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot } from "./store-ref"
+import { isReservedGoalDirectory } from "./legacy-adoption"
+import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot, samePhysicalPath } from "./store-ref"
 
 describe("V2 goal store location", () => {
   test("#given a project #when a session's store is located #then it is the project's .omo/goal, and never ~/.omo when the project is the home directory", () => {
@@ -25,6 +28,33 @@ describe("V2 goal store location", () => {
 
     // then
     expect(roots).toEqual(["/repo", "/scratch", "/scratch"])
+  })
+
+  test("#given an alias of the home directory and paths inside the OmO home #when the store and adoption candidates are checked #then the alias stores outside home and the OmO home is never a candidate", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-home-"))
+    try {
+      const home = join(base, "home")
+      mkdirSync(join(home, ".omo", "desktop"), { recursive: true })
+      const alias = join(base, "home-alias")
+      const omoAlias = join(base, "omo-alias")
+      symlinkSync(home, alias, "junction")
+      symlinkSync(join(home, ".omo"), omoAlias, "junction")
+      mkdirSync(join(base, "project"))
+
+      // when
+      const aliasStore = goalStoreDir(alias, home)
+      const reserved = [alias, join(home, ".omo", "desktop"), omoAlias, join(base, "project")].map((directory) =>
+        isReservedGoalDirectory(directory, home),
+      )
+
+      // then
+      expect(samePhysicalPath(aliasStore, join(alias, ".omo", "goal"))).toBe(false)
+      expect(aliasStore.startsWith(tmpdir())).toBe(true)
+      expect(reserved).toEqual([true, true, true, false])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
   test("#given the installed senpi engine #when the goal file path is computed #then it is the engine's own goalFilePath", async () => {

@@ -23,7 +23,9 @@ import { createGoalContinuation, type GoalTimers } from "./continuation"
 import { pumpGoalEvents } from "./events"
 import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolContext, type GoalEngine } from "./engine"
 import { createRunRecords } from "./run-record"
-import { adoptLegacyGoal, goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
+import { existsSync } from "node:fs"
+import { adoptLegacyGoal, projectWorktrees } from "./legacy-adoption"
+import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
 export type { GoalTimers } from "./continuation"
@@ -47,25 +49,33 @@ const warn = (what: string) => (error: unknown) => console.warn(`[oh-my-openagen
 
 export async function registerGoal(host: GoalHost, options: GoalOptions = {}): Promise<() => Promise<void>> {
   const root = goalStoreRoot(host.location)
-  const legacyDir = goalStoreDir(host.location.directory, options.home)
   const engine = await (options.engine ?? loadGoalEngine)()
   const todos = createTodoState()
   const runs = createRunRecords()
   const accounting = createGoalAccounting(engine.store)
   const registrations: Registration[] = []
   const stop = new AbortController()
-  const adopted = new Set<string>()
-  const ref = (sessionID: string) => {
-    const located = goalStoreRef(root, sessionID, options.home)
-    if (!adopted.has(sessionID)) {
-      adopted.add(sessionID)
-      try {
-        adoptLegacyGoal(located, legacyDir)
-      } catch (error) {
+  const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
+  const adoptions = new Map<string, Promise<void>>()
+  const legacyDirs = async () => {
+    const directories = [
+      host.location.directory,
+      ...(root === host.location.directory ? [] : await projectWorktrees(root)),
+    ]
+    return directories.map((directory) => goalStoreDir(directory, options.home))
+  }
+  const prepare = (sessionID: string): Promise<void> => {
+    const pending =
+      adoptions.get(sessionID) ??
+      (async () => {
+        if (!existsSync(goalStoreFile(ref(sessionID))))
+          adoptLegacyGoal(ref(sessionID), await legacyDirs(), options.home)
+      })().catch((error: unknown) => {
+        adoptions.delete(sessionID)
         warn("legacy goal not adopted")(error)
-      }
-    }
-    return located
+      })
+    adoptions.set(sessionID, pending)
+    return pending
   }
   const context = (sessionID: string): EngineToolContext => ({
     ref: ref(sessionID),
@@ -75,7 +85,10 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     goal === null ? undefined : rewriteCommandMentions(engine.ui.goalStatusText(goal))
   const publish = (sessionID: string, goal: EngineGoal | null) =>
     options.footer?.publishGoal(sessionID, statusText(goal))
-  options.footer?.readGoalsFrom(async (sessionID) => statusText(await engine.store.readGoal(ref(sessionID))))
+  options.footer?.readGoalsFrom(async (sessionID) => {
+    await prepare(sessionID)
+    return statusText(await engine.store.readGoal(ref(sessionID)))
+  })
 
   const continuation = createGoalContinuation({
     engine,
@@ -125,6 +138,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     input: definition.parameters as Info["input"],
     options: { codemode: false },
     async execute(input: unknown, toolContext: ToolContext): Promise<Result> {
+      await prepare(toolContext.sessionID)
       const ctx = context(toolContext.sessionID)
       try {
         if (definition.name === "update_goal" && (input as { status?: unknown } | null)?.status === "complete") {
@@ -174,6 +188,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       registrations.push(
         await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.goal, async (input) => {
           const run = runs.take(input.sessionID)
+          await prepare(input.sessionID)
           const goal = await accounting.account(ref(input.sessionID), "active")
           publish(input.sessionID, goal)
           return continuation.afterIdle(input.sessionID, goal, run, input.background)
@@ -181,6 +196,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       )
       registrations.push(
         await host.session.hook("prompt", async (input) => {
+          await prepare(input.sessionID)
           if (!isOwnContinuation(input.metadata)) await continuation.userPrompt(input.sessionID)
         }),
       )
@@ -188,7 +204,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
         registrations.push(
           ...(await registerGoalCommand(
             { command: host.command, ...(host.rpc && { rpc: host.rpc }) },
-            { engine, accounting, continuation, ref, publish, warn },
+            { engine, accounting, continuation, ref, prepare, publish, warn },
           )),
         )
     }
@@ -209,7 +225,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     interrupted: (sessionID, reason) =>
       continuation.interrupted(sessionID, reason).catch(warn("goal interrupt skipped")),
     deleted: (sessionID) => {
-      adopted.delete(sessionID)
+      adoptions.delete(sessionID)
       accounting.forget(sessionID)
       todos.forget(sessionID)
       runs.forget(sessionID)

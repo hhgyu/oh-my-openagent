@@ -314,6 +314,48 @@ describe("V2 goal continuation across session locations", () => {
     await disposeAfter()
   })
 
+  test("#given a goal an earlier release left in worktree one, with its full objective and history sidecars #when the upgraded session settles in worktree two #then the goal and sidecars move to the project store, the legacy file is kept as adopted, and the goal continues", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-moved-"))
+    roots.push(base)
+    const git = (cwd: string, ...args: string[]) =>
+      Bun.spawnSync(["git", ...args], { cwd, stdout: "ignore", stderr: "ignore" })
+    const repo = join(base, "repo")
+    mkdirSync(repo)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "-c", "user.email=qa@local", "-c", "user.name=qa", "commit", "-q", "--allow-empty", "-m", "init")
+    const first = join(base, "wt-first")
+    const second = join(base, "wt-second")
+    git(repo, "worktree", "add", "-q", "-b", "first", first)
+    git(repo, "worktree", "add", "-q", "-b", "second", second)
+    const earlier = fakeGoalHost(first)
+    const disposeEarlier = await registerGoal(earlier.host, { timers: earlier.timers })
+    await earlier.call("create_goal", { objective: "x".repeat(5000) }, "ses_a")
+    await disposeEarlier()
+    const legacyDir = join(first, ".omo", "goal")
+    writeFileSync(join(legacyDir, "ses_a.history.jsonl"), '{"objective":"older"}\n')
+    const sidecars = ["ses_a.objective-full.txt", "ses_a.history.jsonl"]
+    const legacySidecars = sidecars.map((name) => readFileSync(join(legacyDir, name), "utf8"))
+    const project = { id: "prj_qa", directory: repo }
+    const current = fakeGoalHost(second, project)
+    const dispose = await registerGoal(current.host, { timers: current.timers })
+    await workTurn(current)
+
+    // when
+    await current.idle("ses_a")
+
+    // then
+    const projectDir = join(repo, ".omo", "goal")
+    expect(current.synthetic).toHaveLength(1)
+    expect(sidecars.map((name) => readFileSync(join(projectDir, name), "utf8"))).toEqual(legacySidecars)
+    expect(existsSync(join(legacyDir, "ses_a.json"))).toBe(false)
+    expect(existsSync(join(legacyDir, "ses_a.json.adopted"))).toBe(true)
+    expect(JSON.parse(readFileSync(join(projectDir, "ses_a.json"), "utf8")).goal).toMatchObject({
+      consecutiveContinuations: 1,
+    })
+    await dispose()
+  })
+
   test("#given a goal an earlier release stored under the session directory #when that location's host settles the session #then the goal moves to the project store and continues", async () => {
     // given
     const { project, first } = worktrees()
@@ -332,6 +374,7 @@ describe("V2 goal continuation across session locations", () => {
     // then
     expect(current.synthetic).toHaveLength(1)
     expect(existsSync(legacy)).toBe(false)
+    expect(existsSync(`${legacy}.adopted`)).toBe(true)
     const file = goalStoreFile(goalStoreRef(project.directory, "ses_a"))
     expect(JSON.parse(readFileSync(file, "utf8")).goal).toMatchObject({ objective: "keep the legacy goal" })
     await dispose()

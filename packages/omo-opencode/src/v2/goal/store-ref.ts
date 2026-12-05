@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { constants, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
+import { realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { GoalStoreRef } from "./engine"
@@ -22,11 +22,26 @@ export function goalStoreRoot(location: GoalStoreLocation): string {
     : location.directory
 }
 
+// Filesystem identity: symlinks and junctions resolved, and case folded where the platform's paths are case-insensitive.
+export function physicalPath(path: string): string {
+  let resolved = resolve(path)
+  try {
+    resolved = realpathSync.native(resolved)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+  return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
+}
+
+export function samePhysicalPath(a: string, b: string): boolean {
+  return physicalPath(a) === physicalPath(b)
+}
+
 // The project's `.omo/goal` is also the cwd candidate the agent-toolkit SDK reads a driver goal from. When the project
 // directory is the home directory, `<project>/.omo` is the OmO home, which no project state may write into.
 export function goalStoreDir(projectDirectory: string, home: string = homedir()): string {
-  if (resolve(projectDirectory) === resolve(home)) {
-    const key = createHash("sha256").update(resolve(projectDirectory)).digest("hex").slice(0, 24)
+  if (samePhysicalPath(projectDirectory, home)) {
+    const key = createHash("sha256").update(physicalPath(projectDirectory)).digest("hex").slice(0, 24)
     return join(tmpdir(), "omo-opencode-v2-goal", key)
   }
   return join(projectDirectory, ".omo", "goal")
@@ -38,21 +53,4 @@ export function goalStoreRef(projectDirectory: string, sessionID: string, home?:
 
 export function goalStoreFile(ref: GoalStoreRef): string {
   return join(ref.baseDir, `${encodeURIComponent(ref.threadId)}.json`)
-}
-
-// An existing project goal wins over the legacy session-directory file; the exclusive copy never overwrites a writer.
-export function adoptLegacyGoal(ref: GoalStoreRef, legacyBaseDir: string): boolean {
-  if (resolve(legacyBaseDir) === resolve(ref.baseDir)) return false
-  const target = goalStoreFile(ref)
-  const legacy = goalStoreFile({ baseDir: legacyBaseDir, threadId: ref.threadId })
-  if (existsSync(target) || !existsSync(legacy)) return false
-  mkdirSync(ref.baseDir, { recursive: true })
-  try {
-    copyFileSync(legacy, target, constants.COPYFILE_EXCL)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
-    throw error
-  }
-  rmSync(legacy, { force: true })
-  return true
 }
