@@ -110,6 +110,7 @@ function fixture(options: { version?: string; failRpc?: boolean; mutation?: bool
       "omo-senpi-lsp-tools-enabled": options.mutation === true,
       "omo-senpi-lsp-post-edit-diagnostics-enabled": false,
       "omo-native-task-enabled": false,
+      "omo-agent-model-prompts-enabled": false,
       "omo-senpi-ultrawork-disabled": true,
       "omo-senpi-todo-fanout-reminder-disabled": true,
       "omo-senpi-question-gates-disabled": true,

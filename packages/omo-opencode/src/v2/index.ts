@@ -4,7 +4,7 @@ import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Effect, type Scope } from "effect"
 import type { Rpc } from "@opencode/plugin"
 import { z } from "zod"
-import { registerAgents } from "./agents"
+import { registerAgentModelPrompts, registerAgents } from "./agents"
 import { createMutationRuntime } from "./hooks/runtime"
 import { registerGitMasterReadHook } from "./hooks/git-master"
 import { registerCommentChecker } from "./hooks/comment-checker"
@@ -93,7 +93,8 @@ function nativeDagEnabled(options: Plugin.Context["options"] | undefined): boole
 export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners = {}): Promise<Cleanup> {
   const cleanups: Cleanup[] = []
   try {
-    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }))
+    const stockPrompts = new Set<string>()
+    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }, stockPrompts))
     cleanups.push(await registerGitMasterReadHook(context))
     const snapshot = loadRuntimeConfig({ cwd: context.location.directory })
     cleanups.push(await registerUltrawork(context, snapshot.config.keyword_detector))
@@ -223,6 +224,11 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
       const { locateSharedSkillFiles, registerSharedSkills } = await import("./skills/shared-skills")
       const sharedSkills = await registerSharedSkills(context.skill, locateSharedSkillFiles())
       if (sharedSkills) cleanups.push(() => sharedSkills.dispose())
+    }
+    // Registered after every other context hook, so the model core lists the tools left once their visibility filters ran.
+    if (context.options?.["omo-agent-model-prompts-enabled"] !== false) {
+      const modelPrompts = await registerAgentModelPrompts(context.session, { stock: stockPrompts })
+      cleanups.push(() => modelPrompts.dispose())
     }
     cleanups.push(await registerBootstrap(context.rpc))
   } catch (error) {
