@@ -1,4 +1,5 @@
-import { dirname, isAbsolute, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { normalizeUlwLoopSessionId } from "../paths.js";
 import { UlwLoopError } from "../runtime.js";
 import type { ToolkitContext } from "../sdk.js";
@@ -46,13 +47,34 @@ function bindCwd(env: Env, processCwd: () => string, warnings: string[]): { cwd:
 	return { cwd, source: "process.cwd" };
 }
 
+// A pinned goal file was resolved by the host when the kernel started; a store directory that now resolves elsewhere
+// (replaced by a link after that), or that cannot be resolved, is refused. A directory that does not exist yet holds
+// no file to read.
+function resolvesToItself(directory: string): boolean {
+	let real: string;
+	try {
+		real = realpathSync.native(directory);
+	} catch (error) {
+		return error instanceof Error && "code" in error && error.code === "ENOENT";
+	}
+	const fold = (path: string) =>
+		process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path;
+	return fold(real) === fold(resolve(directory));
+}
+
 function goalStoreCandidates(env: Env, rawSessionId: string, cwd: string, warnings: string[]): string[] {
 	const candidates: string[] = [];
 	const override = env["PI_GOAL_STORE_FILE"];
 	const fileName = `${encodeURIComponent(rawSessionId)}.json`;
 	// A host that names the goal file, or states it has none, owns the goal store: no derived path can stand in for it.
 	if (env["PI_GOAL_STORE_DISABLED"] === "1") return [];
-	if (override && isAbsolute(override)) return [override];
+	if (override && isAbsolute(override)) {
+		if (env["PI_GOAL_STORE_PINNED"] === "1" && !resolvesToItself(dirname(override))) {
+			warnings.push(`Refusing PI_GOAL_STORE_FILE: ${dirname(override)} no longer resolves to itself.`);
+			return [];
+		}
+		return [override];
+	}
 	if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
 	const sessionFile = env["PI_SESSION_FILE"]?.trim();
 	if (sessionFile && isAbsolute(sessionFile))

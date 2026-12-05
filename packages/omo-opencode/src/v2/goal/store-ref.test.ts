@@ -86,6 +86,29 @@ describe("V2 goal store location", () => {
     }
   })
 
+  test("#given a project inside the OmO home whose .omo/goal links back outside it #when its goal store is located #then the store is the temp bucket, not the linked directory", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-reserved-root-"))
+    try {
+      const home = join(base, "home")
+      const project = join(home, ".omo", "projects", "inside")
+      const outside = join(base, "outside-goal")
+      mkdirSync(join(project, ".omo"), { recursive: true })
+      mkdirSync(outside)
+      symlinkSync(outside, join(project, ".omo", "goal"), "junction")
+
+      // when
+      const store = goalStoreDir(project, home)
+
+      // then
+      expect(isReservedGoalDirectory(join(project, ".omo", "goal"), home)).toBe(false)
+      expect(store.startsWith(join(tmpdir(), "omo-opencode-v2-goal"))).toBe(true)
+      expect(readdirSync(outside)).toEqual([])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   test("#given a directory whose name starts with two dots inside the OmO home, and a temp directory inside the OmO home #when they are checked #then both are reserved and no store is chosen there", () => {
     // given
     const base = mkdtempSync(join(tmpdir(), "v2-goal-dots-"))

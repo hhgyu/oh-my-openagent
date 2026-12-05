@@ -22,24 +22,28 @@ export function goalStoreRoot(location: GoalStoreLocation): string {
     : location.directory
 }
 
-// Filesystem identity: symlinks and junctions resolved through the nearest existing ancestor, and case folded where the
-// platform's paths are case-insensitive, so a path that does not exist yet still resolves where it would be created.
-export function physicalPath(path: string): string {
-  const fold = (value: string) =>
-    process.platform === "win32" || process.platform === "darwin" ? value.toLowerCase() : value
+// Symlinks and junctions resolved through the nearest existing ancestor, so a path that does not exist yet still
+// resolves where it would be created.
+export function resolvedPath(path: string): string {
   const missing: string[] = []
   let current = resolve(path)
   for (;;) {
     try {
-      return fold(join(realpathSync.native(current), ...missing.reverse()))
+      return join(realpathSync.native(current), ...missing.reverse())
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
       const parent = dirname(current)
-      if (parent === current) return fold(resolve(path))
+      if (parent === current) return resolve(path)
       missing.push(basename(current))
       current = parent
     }
   }
+}
+
+// Filesystem identity: the resolved path, case folded where the platform's paths are case-insensitive.
+export function physicalPath(path: string): string {
+  const resolved = resolvedPath(path)
+  return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
 }
 
 export function samePhysicalPath(a: string, b: string): boolean {
@@ -56,11 +60,11 @@ export function isReservedGoalDirectory(directory: string, home: string = homedi
 
 // The project's `.omo/goal` is also the cwd candidate the agent-toolkit SDK reads a driver goal from. When the project
 // directory is the home directory, `<project>/.omo` is the OmO home, which no project state may write into; the same
-// holds when the project's `.omo/goal` resolves into the OmO home. The temp bucket key is unchanged from earlier releases,
+// holds when the project directory itself or its `.omo/goal` resolves into the OmO home. The temp bucket key is unchanged from earlier releases,
 // and the bucket is refused as well when it resolves into the OmO home: no store is better than a reserved one.
 export function goalStoreDir(projectDirectory: string, home: string = homedir()): string {
   const store = join(projectDirectory, ".omo", "goal")
-  if (!samePhysicalPath(projectDirectory, home) && !isReservedGoalDirectory(store, home)) return store
+  if (!isReservedGoalDirectory(projectDirectory, home) && !isReservedGoalDirectory(store, home)) return store
   const key = createHash("sha256").update(resolve(projectDirectory)).digest("hex").slice(0, 24)
   const bucket = join(tmpdir(), "omo-opencode-v2-goal", key)
   if (isReservedGoalDirectory(bucket, home))

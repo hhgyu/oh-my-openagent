@@ -78,11 +78,13 @@ export async function findGoalStores(
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       const path = join(directory, entry.name)
+      if (SKIPPED_DIRECTORIES.has(entry.name) || isReservedGoalDirectory(path, home)) continue
       if (entry.name === ".omo") {
         const store = join(path, "goal")
         if (existsSync(store) && !lstatSync(store).isSymbolicLink() && !isReservedGoalDirectory(store, home))
           stores.push(store)
-      } else if (!SKIPPED_DIRECTORIES.has(entry.name) && !isReservedGoalDirectory(path, home)) await walk(path)
+      }
+      await walk(path)
     }
   }
   for (const root of roots) if (!isReservedGoalDirectory(root, home)) await walk(root)

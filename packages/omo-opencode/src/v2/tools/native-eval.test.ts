@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { readDriverGoalJson } from "@oh-my-opencode/omo-codex/ulw-loop-session-sdk/driver-goal"
 import { toolkitContextFromEnv } from "@oh-my-opencode/omo-codex/ulw-loop-session-sdk/session-binding"
 import { Error as ToolError, type ToolContext } from "@opencode/plugin/promise/tool"
+import { resolvedPath } from "../goal/store-ref"
 import {
   EVAL_DENIED_AGENTS,
   NATIVE_EVAL_PERMISSION,
@@ -248,7 +249,40 @@ describe("native eval tool", () => {
       PI_SESSION_ID: "ses_root",
       PI_SESSION_CWD: "/home/user/project",
       PI_GOAL_STORE_FILE: "/home/user/project/.omo/goal/ses_root.json",
+      PI_GOAL_STORE_PINNED: "1",
     })
+  })
+
+  test("#given an eval environment built while the goal store was a plain directory #when the store directory is later replaced by a junction into desktop data #then the agent-toolkit SDK reads nothing from it", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-eval-warm-"))
+    const store = join(base, "project", ".omo", "goal")
+    mkdirSync(store, { recursive: true })
+    const goal = (objective: string) => JSON.stringify({ version: 1, goal: { objective } })
+    writeFileSync(join(store, "ses_root.json"), goal("project goal"))
+    const env = evalSessionEnvironment({
+      directory: join(base, "project"),
+      sessionID: "ses_root",
+      goalStoreFile: resolvedPath(join(store, "ses_root.json")),
+    })
+    const before = readDriverGoalJson(toolkitContextFromEnv({ ...env }).goalStorePaths)
+    const desktop = join(base, "home", ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    writeFileSync(join(desktop, "ses_root.json"), goal("desktop data"))
+    rmSync(store, { recursive: true })
+    symlinkSync(desktop, store, "junction")
+
+    try {
+      // when
+      const after = readDriverGoalJson(toolkitContextFromEnv({ ...env }).goalStorePaths)
+
+      // then
+      expect(before.codexGoalJson).toContain("project goal")
+      expect(after.codexGoalJson).toBeUndefined()
+      expect(JSON.stringify(after)).not.toContain("desktop data")
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
   test("#given no host goal store and a project goal directory junctioned into desktop data #when the agent-toolkit SDK binds the eval environment #then it reads no goal store", () => {

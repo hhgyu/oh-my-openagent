@@ -625,6 +625,23 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
+  test("#given a goal an earlier release left under a project-local .omo subdirectory of an older worktree #when the session settles in another worktree #then that goal is adopted and continues", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const legacyStore = writeLegacy(join(first, ".omo", "scratch", "app"), "started under .omo", 2_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "started under .omo" })
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
   test("#given a goal an earlier release left under a build directory of an older worktree #when the session settles in another worktree #then that goal is adopted and continues", async () => {
     // given
     const { repo, first, second, project } = gitProject()
@@ -665,8 +682,9 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
-  // Windows cannot deny listing a directory with a mode, so the never-opened proof runs on POSIX only.
-  test.skipIf(process.platform === "win32")(
+  // Windows cannot deny listing a directory with a mode, and root ignores the mode, so the never-opened proof runs on
+  // POSIX as a regular user only.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "#given an OmO home relocated into a scanned worktree whose desktop directory cannot be listed #when the session settles #then the search never tries to open it",
     async () => {
       // given

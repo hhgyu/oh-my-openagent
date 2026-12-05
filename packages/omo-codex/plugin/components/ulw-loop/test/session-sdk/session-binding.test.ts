@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toolkitContextFromEnv } from "../../src/session-sdk/session-binding.js";
@@ -35,6 +35,29 @@ test("#given documented env #when bound #then context is explicit and the host-n
 		toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined, PI_GOAL_STORE_DISABLED: "1" }).goalStorePaths,
 	).toEqual([]);
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined }).goalStorePaths).toEqual([fallback]);
+});
+
+test("#given a pinned goal file #when its directory still resolves to itself, or is later replaced by a link #then the file is the only candidate, or nothing is", () => {
+	// given
+	const root = mkdtempSync(join(tmpdir(), "sdk-binding-pinned-"));
+	roots.push(root);
+	const store = join(root, "project", ".omo", "goal");
+	mkdirSync(store, { recursive: true });
+	const file = join(store, "s1.json");
+	const pinned = { ...env, PI_GOAL_STORE_FILE: file, PI_GOAL_STORE_PINNED: "1" };
+	const intact = toolkitContextFromEnv(pinned).goalStorePaths;
+	const desktop = join(root, "home", ".omo", "desktop");
+	mkdirSync(desktop, { recursive: true });
+	rmSync(store, { recursive: true });
+	symlinkSync(desktop, store, "junction");
+
+	// when
+	const relinked = toolkitContextFromEnv(pinned);
+
+	// then
+	expect(intact).toEqual([file]);
+	expect(relinked.goalStorePaths).toEqual([]);
+	expect(relinked.warnings).toEqual([`Refusing PI_GOAL_STORE_FILE: ${store} no longer resolves to itself.`]);
 });
 
 test("#given missing or invalid session ids #when bound #then domain codes fail closed", () => {
