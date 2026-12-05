@@ -12,8 +12,15 @@ import { TypeScriptSourceParser } from "./typescript-native-source-parser"
 
 const alive = (child: childProcess.ChildProcess): boolean => child.exitCode === null && child.signalCode === null
 
-async function waitForExit(child: childProcess.ChildProcess): Promise<void> {
-  if (alive(child)) await once(child, "exit", { signal: AbortSignal.timeout(5_000) })
+async function waitForExit(child: childProcess.ChildProcess, phase: "SIGKILL" | "close"): Promise<void> {
+  if (!alive(child)) return
+  const signal = AbortSignal.timeout(5_000)
+  try {
+    await once(child, "exit", { signal })
+  } catch (error) {
+    if (!signal.aborted) throw error
+    throw new Error(`native parser process ${child.pid} did not exit within 5 s after ${phase}`, { cause: error })
+  }
 }
 
 function fixture() {
@@ -41,15 +48,18 @@ function fixture() {
       const [child] = started
       if (child === undefined) throw new Error("no native parser process started")
       expect(child.kill("SIGKILL")).toBe(true)
-      await waitForExit(child)
+      await waitForExit(child, "SIGKILL")
     },
-    async dispose(): Promise<void> {
+    async [Symbol.asyncDispose](): Promise<void> {
       try {
         await parser.close()
-        await Promise.all(children().map(waitForExit))
       } finally {
-        spawn.mockRestore()
-        rmSync(dir, { recursive: true, force: true })
+        try {
+          await Promise.all(children().map((child) => waitForExit(child, "close")))
+        } finally {
+          spawn.mockRestore()
+          rmSync(dir, { recursive: true, force: true })
+        }
       }
     },
   }
@@ -57,52 +67,40 @@ function fixture() {
 
 describe("TypeScriptSourceParser after its native process is killed", () => {
   test("#given a parse started the native process #when that process is killed as a timed-out test's child #then the next parse gets a live parser", async () => {
-    const f = fixture()
+    await using f = fixture()
     const { file, parser } = f
-    try {
-      expect([...(await parser.parse([file])).keys()]).toEqual([file])
-      await f.killNativeProcess()
-      expect([...(await parser.parse([file])).keys()]).toEqual([file])
-    } finally {
-      await f.dispose()
-    }
+    expect([...(await parser.parse([file])).keys()]).toEqual([file])
+    await f.killNativeProcess()
+    expect([...(await parser.parse([file])).keys()]).toEqual([file])
   })
 
   // #13963 review L1: two parses that fail on the same dead connection start ONE replacement, and neither closes the one
   // the other is using.
   test("#given the native process was killed #when two parses fail on its connection at once #then both get the one replacement and no process leaks", async () => {
-    const f = fixture()
+    await using f = fixture()
     const { file, parser } = f
-    try {
-      expect([...(await parser.parse([file])).keys()]).toEqual([file])
-      await f.killNativeProcess()
-      const both = await Promise.all([parser.parse([file]), parser.parse([file])])
-      expect(both.map((parsed) => [...parsed.keys()])).toEqual([[file], [file]])
-      expect(f.children()).toHaveLength(2)
-      expect(f.children().filter(alive)).toHaveLength(1)
-    } finally {
-      await f.dispose()
-    }
+    expect([...(await parser.parse([file])).keys()]).toEqual([file])
+    await f.killNativeProcess()
+    const both = await Promise.all([parser.parse([file]), parser.parse([file])])
+    expect(both.map((parsed) => [...parsed.keys()])).toEqual([[file], [file]])
+    expect(f.children()).toHaveLength(2)
+    expect(f.children().filter(alive)).toHaveLength(1)
   })
 
   // #13963 review L1 (second): close() is queued behind the parses, so a close issued during a restart closes the
   // replacement too, and a parse after close never starts a new process.
   test("#given a parse is restarting on a killed process #when close() is called before it settles #then no native process is left, and a later parse does not reopen one", async () => {
-    const f = fixture()
+    await using f = fixture()
     const { file, parser } = f
-    try {
-      expect([...(await parser.parse([file])).keys()]).toEqual([file])
-      await f.killNativeProcess()
-      const restarting = parser.parse([file])
-      await parser.close()
-      expect([...(await restarting).keys()]).toEqual([file])
-      const started = f.children()
-      expect(started).toHaveLength(2)
-      await Promise.all(started.map(waitForExit))
-      await expect(parser.parse([file])).rejects.toThrow(/^TypeScriptSourceParser is closed$/)
-      expect(f.children()).toHaveLength(started.length)
-    } finally {
-      await f.dispose()
-    }
+    expect([...(await parser.parse([file])).keys()]).toEqual([file])
+    await f.killNativeProcess()
+    const restarting = parser.parse([file])
+    await parser.close()
+    expect([...(await restarting).keys()]).toEqual([file])
+    const started = f.children()
+    expect(started).toHaveLength(2)
+    await Promise.all(started.map((child) => waitForExit(child, "close")))
+    await expect(parser.parse([file])).rejects.toThrow(/^TypeScriptSourceParser is closed$/)
+    expect(f.children()).toHaveLength(started.length)
   })
 })
