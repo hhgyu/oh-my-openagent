@@ -1,8 +1,9 @@
 // Earlier releases stored a session's goal under the directory of the plugin instance that served it, so a session that
 // moved between worktrees left its goal in an older worktree. Reconciliation moves that goal into the project store:
 // - candidates are the `.omo/goal` stores found under the session directory and, for a git project, every
-//   `git worktree list` entry of the project root, at any depth (symbolic links, dependency trees and hidden
-//   directories other than `.omo` are not entered); roots and stores inside the OmO home are never read;
+//   `git worktree list` entry of the project root, at any depth; symbolic links, `.git`, `node_modules` and any
+//   directory inside the OmO home are never entered, so no directory a session could have worked in is pruned by
+//   name, and roots and stores inside the OmO home are never read;
 // - a session is reconciled once, durably: under the engine's goal lock the newest goal by `updatedAt` among the
 //   project store and the candidates wins, a replaced project goal is archived with its sidecars under
 //   `superseded/<id>-<time>/`, a linked project goal is refused before any read, the adopted
@@ -32,7 +33,8 @@ import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import { goalStoreFile, isReservedGoalDirectory, physicalPath } from "./store-ref"
 
 const SIDECAR_SUFFIXES = [".objective-full.txt", ".history.jsonl"] as const
-const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "dist", "build", "target", "vendor"])
+// Git internals and installed dependency trees are never a session's working directory.
+const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([".git", "node_modules"])
 
 export type AdoptionStore = Pick<GoalEngine["store"], "readGoal" | "withGoalFileLock">
 
@@ -80,7 +82,7 @@ export async function findGoalStores(
         const store = join(path, "goal")
         if (existsSync(store) && !lstatSync(store).isSymbolicLink() && !isReservedGoalDirectory(store, home))
           stores.push(store)
-      } else if (!entry.name.startsWith(".") && !SKIPPED_DIRECTORIES.has(entry.name)) await walk(path)
+      } else if (!SKIPPED_DIRECTORIES.has(entry.name) && !isReservedGoalDirectory(path, home)) await walk(path)
     }
   }
   for (const root of roots) if (!isReservedGoalDirectory(root, home)) await walk(root)

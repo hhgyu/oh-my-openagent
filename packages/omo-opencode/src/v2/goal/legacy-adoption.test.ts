@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -623,6 +624,78 @@ describe("V2 goal store across session locations", () => {
     expect(current.fake.synthetic).toHaveLength(1)
     await current.dispose()
   })
+
+  test("#given a goal an earlier release left under a build directory of an older worktree #when the session settles in another worktree #then that goal is adopted and continues", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const legacyStore = writeLegacy(join(first, "build", "app"), "started in a build directory", 2_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "started in a build directory" })
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test("#given an OmO home whose .omo resolves to a plainly named directory inside a scanned worktree #when the session settles #then nothing under it is read or adopted", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const home = join(base, "home")
+    const relocated = join(first, "omo-data")
+    mkdirSync(home)
+    mkdirSync(relocated)
+    symlinkSync(relocated, join(home, ".omo"), "junction")
+    const desktopStore = writeLegacy(join(relocated, "desktop", "project"), "desktop data", 2_000)
+    const current = await host(second, project, home)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(existsSync(join(desktopStore, "ses_a.json"))).toBe(true)
+    expect(existsSync(join(desktopStore, "ses_a.json.adopted"))).toBe(false)
+    expect(projectGoal(repo)).toBeNull()
+    expect(current.fake.synthetic).toHaveLength(0)
+    await current.dispose()
+  })
+
+  // Windows cannot deny listing a directory with a mode, so the never-opened proof runs on POSIX only.
+  test.skipIf(process.platform === "win32")(
+    "#given an OmO home relocated into a scanned worktree whose desktop directory cannot be listed #when the session settles #then the search never tries to open it",
+    async () => {
+      // given
+      const { base, first, second, project } = gitProject()
+      const home = join(base, "home")
+      const relocated = join(first, "omo-data")
+      const desktop = join(relocated, "desktop")
+      mkdirSync(home)
+      mkdirSync(desktop, { recursive: true })
+      symlinkSync(relocated, join(home, ".omo"))
+      chmodSync(desktop, 0o000)
+      const warnings: string[] = []
+      console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "))
+      try {
+        const current = await host(second, project, home)
+        await workTurn(current.fake)
+
+        // when
+        await current.fake.idle("ses_a")
+
+        // then
+        expect(warnings.filter((line) => line.includes(desktop))).toEqual([])
+        expect(current.fake.synthetic).toHaveLength(0)
+        await current.dispose()
+      } finally {
+        chmodSync(desktop, 0o755)
+      }
+    },
+  )
 
   test("#given a project directory outside git #when the model sets and completes a goal #then the goal lives in that directory's store", async () => {
     // given
