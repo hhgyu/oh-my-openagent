@@ -186,7 +186,8 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
           ...(ownedTools.length > 0 && { ownedTools }),
           ...(computer?.kernelPreludes && { kernelPreludes: computer.kernelPreludes }),
           ...(goal && {
-            goalStoreFile: (sessionID: string) => goal.goalStoreFile(goal.goalStoreRef(directory, sessionID)),
+            goalStoreFile: (sessionID: string) =>
+              goal.goalStoreFile(goal.goalStoreRef(goal.goalStoreRoot(context.location), sessionID)),
           }),
         }),
       )

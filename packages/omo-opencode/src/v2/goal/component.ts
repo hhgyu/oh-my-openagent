@@ -23,7 +23,7 @@ import { createGoalContinuation, type GoalTimers } from "./continuation"
 import { pumpGoalEvents } from "./events"
 import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolContext, type GoalEngine } from "./engine"
 import { createRunRecords } from "./run-record"
-import { goalStoreRef } from "./store-ref"
+import { adoptLegacyGoal, goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
 export type { GoalTimers } from "./continuation"
@@ -46,14 +46,27 @@ const realTimers: GoalTimers = {
 const warn = (what: string) => (error: unknown) => console.warn(`[oh-my-openagent/v2] ${what}`, String(error))
 
 export async function registerGoal(host: GoalHost, options: GoalOptions = {}): Promise<() => Promise<void>> {
-  const directory = host.location.directory
+  const root = goalStoreRoot(host.location)
+  const legacyDir = goalStoreDir(host.location.directory, options.home)
   const engine = await (options.engine ?? loadGoalEngine)()
   const todos = createTodoState()
   const runs = createRunRecords()
   const accounting = createGoalAccounting(engine.store)
   const registrations: Registration[] = []
   const stop = new AbortController()
-  const ref = (sessionID: string) => goalStoreRef(directory, sessionID, options.home)
+  const adopted = new Set<string>()
+  const ref = (sessionID: string) => {
+    const located = goalStoreRef(root, sessionID, options.home)
+    if (!adopted.has(sessionID)) {
+      adopted.add(sessionID)
+      try {
+        adoptLegacyGoal(located, legacyDir)
+      } catch (error) {
+        warn("legacy goal not adopted")(error)
+      }
+    }
+    return located
+  }
   const context = (sessionID: string): EngineToolContext => ({
     ref: ref(sessionID),
     sessionManager: { getBranch: () => [] },
@@ -196,6 +209,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     interrupted: (sessionID, reason) =>
       continuation.interrupted(sessionID, reason).catch(warn("goal interrupt skipped")),
     deleted: (sessionID) => {
+      adopted.delete(sessionID)
       accounting.forget(sessionID)
       todos.forget(sessionID)
       runs.forget(sessionID)

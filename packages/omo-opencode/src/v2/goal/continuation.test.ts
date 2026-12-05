@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createBoulderState, writeBoulderState } from "@oh-my-opencode/boulder-state"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GOAL_CONTINUATION_METADATA_KEY, ULW_EXECUTE_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
@@ -273,6 +273,67 @@ describe("V2 goal continuation", () => {
     const engine = await loadGoalEngine()
     expect(emitted.at(0)).toEqual({ sessionID: "ses_a", active: false, goal: "Pursuing goal" })
     expect(emitted.at(-1)).toEqual({ sessionID: "ses_a", active: false, goal: engine.ui.goalStatusText(stored()) })
+    await dispose()
+  })
+})
+
+describe("V2 goal continuation across session locations", () => {
+  function worktrees() {
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-move-"))
+    roots.push(base)
+    const project = { id: "prj_qa", directory: join(base, "repo") }
+    const first = join(base, "wt-first")
+    const second = join(base, "wt-second")
+    for (const directory of [project.directory, first, second]) mkdirSync(directory, { recursive: true })
+    return { project, first, second }
+  }
+
+  test("#given a goal created while the session was in one worktree #when the session settles after moving to another worktree of the project #then the new location's host continues the goal", async () => {
+    // given
+    const { project, first, second } = worktrees()
+    const before = fakeGoalHost(first, project)
+    const disposeBefore = await registerGoal(before.host, { timers: before.timers })
+    await before.call("create_goal", { objective: "port across worktrees" }, "ses_a")
+    await disposeBefore()
+    const after = fakeGoalHost(second, project)
+    const disposeAfter = await registerGoal(after.host, { timers: after.timers })
+    await workTurn(after)
+
+    // when
+    await after.idle("ses_a")
+
+    // then
+    expect(after.synthetic).toEqual([
+      expect.objectContaining({ sessionID: "ses_a", metadata: { [GOAL_CONTINUATION_METADATA_KEY]: "1" } }),
+    ])
+    const file = goalStoreFile(goalStoreRef(project.directory, "ses_a"))
+    expect(JSON.parse(readFileSync(file, "utf8")).goal).toMatchObject({
+      objective: "port across worktrees",
+      consecutiveContinuations: 1,
+    })
+    await disposeAfter()
+  })
+
+  test("#given a goal an earlier release stored under the session directory #when that location's host settles the session #then the goal moves to the project store and continues", async () => {
+    // given
+    const { project, first } = worktrees()
+    const earlier = fakeGoalHost(first)
+    const disposeEarlier = await registerGoal(earlier.host, { timers: earlier.timers })
+    await earlier.call("create_goal", { objective: "keep the legacy goal" }, "ses_a")
+    await disposeEarlier()
+    const legacy = goalStoreFile(goalStoreRef(first, "ses_a"))
+    const current = fakeGoalHost(first, project)
+    const dispose = await registerGoal(current.host, { timers: current.timers })
+    await workTurn(current)
+
+    // when
+    await current.idle("ses_a")
+
+    // then
+    expect(current.synthetic).toHaveLength(1)
+    expect(existsSync(legacy)).toBe(false)
+    const file = goalStoreFile(goalStoreRef(project.directory, "ses_a"))
+    expect(JSON.parse(readFileSync(file, "utf8")).goal).toMatchObject({ objective: "keep the legacy goal" })
     await dispose()
   })
 })
