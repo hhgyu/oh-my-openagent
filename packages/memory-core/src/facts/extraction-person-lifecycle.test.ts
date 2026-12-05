@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, realpathSync } from "node:fs"
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { createNodeGitExec, GitMemoryRepo, type GitExec } from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
@@ -184,27 +184,49 @@ describe("person routing new people", () => {
     ])
   }, 30_000)
 
-  test("keeps an unreadable primary human card out of the new person path", async () => {
+  for (const { name, relative, slug } of [
+    { name: "Human", relative: "system/human.md", slug: "human-2" },
+    { name: "Mina", relative: "people/mina/card.md", slug: "mina-2" },
+  ]) {
+    test(`keeps the unparseable card at ${relative} out of the new person path`, async () => {
+      const { dir, repo } = await fixture()
+      const path = join(dir, relative)
+      const original = "Unparseable identity card.\n"
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, original)
+      await repo.commitWrite([relative], "test: seed unparseable person card", AUTHOR)
+      const result = await applyFactsBatch(
+        repo,
+        {
+          batchId: "a3333333-3333-4333-8333-333333333333",
+          records: [personRecord(name, [], `${name} reviewed the draft.`)],
+        },
+        AUTHOR,
+        { people: PEOPLE },
+      )
+      expect(result).toMatchObject({
+        outcome: "committed",
+        affectedPaths: [`people/${slug}/card.md`, `people/${slug}/observations.md`],
+      })
+      expect(await readFile(path, "utf8")).toBe(original)
+    })
+  }
+
+  test("preserves a fact in monthly notes when its new person name would exceed the identity limit", async () => {
     const { dir, repo } = await fixture()
-    const relative = "system/human.md"
-    const path = join(dir, relative)
-    const original = "Unparseable identity card.\n"
-    await writeFile(path, original)
-    await repo.commitWrite([relative], "test: seed unreadable primary human card", AUTHOR)
+    const text = "The new contributor reviewed the draft."
+    const note = "notes/facts/2026-08.md"
     const result = await applyFactsBatch(
       repo,
       {
-        batchId: "a3333333-3333-4333-8333-333333333333",
-        records: [personRecord("Human", [], "Human reviewed the draft.")],
+        batchId: "a4444444-4444-4444-8444-444444444444",
+        records: [personRecord("An Overlong Person Name", [], text)],
       },
       AUTHOR,
-      { people: PEOPLE },
+      { people: { ...PEOPLE, maxEntryChars: 16 } },
     )
-    expect(result).toMatchObject({
-      outcome: "committed",
-      affectedPaths: ["people/human-2/card.md", "people/human-2/observations.md"],
-    })
-    expect(await readFile(path, "utf8")).toBe(original)
+    expect(result).toMatchObject({ outcome: "committed", affectedPaths: [note] })
+    expect(parseMemoryFile(await readFile(join(dir, note), "utf8")).body).toContain(`- [2026-08-10] ${text}`)
   })
 
   test("#given a slug already taken by a different person #when a new person sanitizes to it #then a numeric suffix avoids the collision", async () => {

@@ -75,13 +75,12 @@ export async function planFactsRouting(
     const path = `notes/facts/${record.date.slice(0, 7)}.md`
     notes.set(path, [...(notes.get(path) ?? []), record])
   }
-  if (people?.enabled !== true) {
+  if (people?.enabled !== true || !records.some((record) => record.scope === "person")) {
     for (const record of records) addNote(record)
     return { notes, observations }
   }
 
-  const index = await readFactsPeopleIndex(repoDir)
-  const taken = new Set(["human", ...index.map((entry) => entry.slug)])
+  const { index, occupiedSlugs } = await readFactsPeopleIndex(repoDir)
   for (const record of records) {
     if (record.scope !== "person") {
       addNote(record)
@@ -89,20 +88,25 @@ export async function planFactsRouting(
     }
     let slug = resolvePersonSlug(index, record.person, onAliasTie)
     if (slug === undefined) {
-      slug = resolveSlugCollision(sanitizePersonSlug(record.person.name), taken)
-      taken.add(slug)
+      const name = record.person.name.replace(/\s+/g, " ").trim()
+      if (name.length > people.maxEntryChars) {
+        addNote(record)
+        continue
+      }
+      slug = resolveSlugCollision(sanitizePersonSlug(name), occupiedSlugs)
+      occupiedSlugs.add(slug)
       index.push({
         slug,
-        displayName: record.person.name,
-        names: [record.person.name],
+        displayName: name,
+        names: [name],
         readOnly: false,
       })
       observations.set(slug, {
         target: {
           slug,
-          displayName: record.person.name,
+          displayName: name,
           isNew: true,
-          person: { name: record.person.name, aliases: [] },
+          person: { name, aliases: [] },
         },
         records: [],
       })

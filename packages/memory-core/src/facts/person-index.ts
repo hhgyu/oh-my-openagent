@@ -14,8 +14,11 @@ export function factsPersonCardPath(slug: string): string {
   return slug === "human" ? "system/human.md" : `people/${slug}/card.md`
 }
 
-export async function readFactsPeopleIndex(repoDir: string): Promise<FactsPeopleIndexEntry[]> {
+export async function readFactsPeopleIndex(
+  repoDir: string,
+): Promise<{ readonly index: FactsPeopleIndexEntry[]; readonly occupiedSlugs: Set<string> }> {
   const index: FactsPeopleIndexEntry[] = []
+  const occupiedSlugs = new Set(["human"])
   const human = await readCardFrontmatter(join(repoDir, factsPersonCardPath("human")))
   if (human !== undefined) {
     index.push({
@@ -25,8 +28,12 @@ export async function readFactsPeopleIndex(repoDir: string): Promise<FactsPeople
       readOnly: human.readOnly,
     })
   }
-  const entries = await readdir(join(repoDir, "people"), { withFileTypes: true }).catch(() => [])
+  const entries = await readdir(join(repoDir, "people"), { withFileTypes: true }).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
+    throw error
+  })
   for (const entry of entries) {
+    occupiedSlugs.add(entry.name.toLowerCase())
     if (!entry.isDirectory() || entry.name === "human") continue
     const card = await readCardFrontmatter(join(repoDir, factsPersonCardPath(entry.name)))
     if (card === undefined) continue
@@ -37,7 +44,7 @@ export async function readFactsPeopleIndex(repoDir: string): Promise<FactsPeople
       readOnly: card.readOnly,
     })
   }
-  return index
+  return { index, occupiedSlugs }
 }
 
 async function readCardFrontmatter(

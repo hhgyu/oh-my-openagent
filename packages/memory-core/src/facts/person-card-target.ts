@@ -15,7 +15,7 @@ export async function renderFactsPersonCard(
 ): Promise<string> {
   const aliases = [...person.aliases]
   if (isNew) {
-    const name = person.name.replace(/\s+/g, " ").trim()
+    const name = person.name
     const body = serializePeopleCard({ entries: [{ prefix: "IDENTITY", content: name }] }, limits)
     return renderMemoryFile({ description: `Person - ${name}`, kind: "person", aliases }, `${body}\n`)
   }
