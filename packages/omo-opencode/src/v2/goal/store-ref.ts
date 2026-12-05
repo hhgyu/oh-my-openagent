@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { GoalStoreRef } from "./engine"
 
 export interface GoalStoreLocation {
@@ -51,19 +51,21 @@ export function samePhysicalPath(a: string, b: string): boolean {
 export function isReservedGoalDirectory(directory: string, home: string = homedir()): boolean {
   if (samePhysicalPath(directory, home)) return true
   const rel = relative(physicalPath(join(home, ".omo")), physicalPath(directory))
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 // The project's `.omo/goal` is also the cwd candidate the agent-toolkit SDK reads a driver goal from. When the project
 // directory is the home directory, `<project>/.omo` is the OmO home, which no project state may write into; the same
-// holds when the project's `.omo/goal` resolves into the OmO home. The temp bucket key is unchanged from earlier releases.
+// holds when the project's `.omo/goal` resolves into the OmO home. The temp bucket key is unchanged from earlier releases,
+// and the bucket is refused as well when it resolves into the OmO home: no store is better than a reserved one.
 export function goalStoreDir(projectDirectory: string, home: string = homedir()): string {
   const store = join(projectDirectory, ".omo", "goal")
-  if (samePhysicalPath(projectDirectory, home) || isReservedGoalDirectory(store, home)) {
-    const key = createHash("sha256").update(resolve(projectDirectory)).digest("hex").slice(0, 24)
-    return join(tmpdir(), "omo-opencode-v2-goal", key)
-  }
-  return store
+  if (!samePhysicalPath(projectDirectory, home) && !isReservedGoalDirectory(store, home)) return store
+  const key = createHash("sha256").update(resolve(projectDirectory)).digest("hex").slice(0, 24)
+  const bucket = join(tmpdir(), "omo-opencode-v2-goal", key)
+  if (isReservedGoalDirectory(bucket, home))
+    throw Error(`no goal store outside the OmO home is available for ${projectDirectory}`)
+  return bucket
 }
 
 export function goalStoreRef(projectDirectory: string, sessionID: string, home?: string): GoalStoreRef {

@@ -143,10 +143,12 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
       cleanups.push(await registerUlwExecuteContinuation(context, { idle }))
     }
     // Native's goal trio (create_goal / update_goal / get_goal) and its continuation loop over the senpi engine's goal store.
-    const goal = goalEnabled ? await import("./goal") : undefined
-    if (goal) {
+    const goalModule = goalEnabled ? await import("./goal") : undefined
+    let goal: typeof goalModule
+    if (goalModule) {
+      const loaded = goalModule
       // A goal engine that cannot load (another installed senpi version) leaves only the goal tools off.
-      const disposeGoal = await goal
+      const disposeGoal = await loaded
         .registerGoal(context, { idle, ...(footer && { footer }) })
         .catch((error: unknown) => {
           console.warn(
@@ -155,8 +157,12 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
           )
           return undefined
         })
-      if (disposeGoal) cleanups.push(disposeGoal)
+      if (disposeGoal) {
+        cleanups.push(disposeGoal)
+        goal = loaded
+      }
     }
+    const registeredGoal = goal
     if (context.options?.["omo-native-eval-enabled"] !== false) {
       // The Native thread tools stay out of the direct tool list: owned host tools of an eval cell, and the same
       // bodies as Code Mode tools for OpenCode's own `execute` cell (D-034).
@@ -185,9 +191,11 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
         await registerNativeEval(context, {
           ...(ownedTools.length > 0 && { ownedTools }),
           ...(computer?.kernelPreludes && { kernelPreludes: computer.kernelPreludes }),
-          ...(goal && {
+          ...(registeredGoal && {
             goalStoreFile: (sessionID: string) =>
-              goal.goalStoreFile(goal.goalStoreRef(goal.goalStoreRoot(context.location), sessionID)),
+              registeredGoal.goalStoreFile(
+                registeredGoal.goalStoreRef(registeredGoal.goalStoreRoot(context.location), sessionID),
+              ),
           }),
         }),
       )

@@ -24,7 +24,8 @@ import { pumpGoalEvents } from "./events"
 import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolContext, type GoalEngine } from "./engine"
 import { createRunRecords } from "./run-record"
 import { existsSync } from "node:fs"
-import { adoptLegacyGoal, projectWorktrees } from "./legacy-adoption"
+import { join } from "node:path"
+import { adoptLegacyGoal, findGoalStores, projectWorktrees } from "./legacy-adoption"
 import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
@@ -49,6 +50,7 @@ const warn = (what: string) => (error: unknown) => console.warn(`[oh-my-openagen
 
 export async function registerGoal(host: GoalHost, options: GoalOptions = {}): Promise<() => Promise<void>> {
   const root = goalStoreRoot(host.location)
+  goalStoreDir(root, options.home)
   const engine = await (options.engine ?? loadGoalEngine)()
   const todos = createTodoState()
   const runs = createRunRecords()
@@ -57,10 +59,26 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
   const stop = new AbortController()
   const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
   const adoptions = new Map<string, Promise<Error | undefined>>()
-  const repository = host.location.project !== undefined && host.location.project.id !== "global"
-  const legacyDirs = async () => {
-    const directories = [host.location.directory, ...(repository ? await projectWorktrees(root) : [])]
-    return directories.map((directory) => goalStoreDir(directory, options.home))
+  const gitProject =
+    host.location.project !== undefined && host.location.project.id !== "global" && existsSync(join(root, ".git"))
+  let stores: Promise<string[]> | undefined
+  const legacyDirs = (): Promise<string[]> => {
+    stores ??= (async () => {
+      const roots = [host.location.directory, ...(gitProject ? await projectWorktrees(root) : [])]
+      const direct = roots.flatMap((directory) => {
+        try {
+          return [goalStoreDir(directory, options.home)]
+        } catch (error) {
+          warn("legacy goal store skipped")(error)
+          return []
+        }
+      })
+      return [...direct, ...(await findGoalStores(roots))]
+    })().catch((error: unknown) => {
+      stores = undefined
+      throw error
+    })
+    return stores
   }
   const prepare = (sessionID: string): Promise<Error | undefined> => {
     const existing = adoptions.get(sessionID)

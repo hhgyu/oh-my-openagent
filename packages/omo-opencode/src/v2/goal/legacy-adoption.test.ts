@@ -128,13 +128,49 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
-  test("#given a repository project whose worktrees cannot be listed #when the model sets a new goal #then the goal tools refuse instead of creating a goal that would hide an unmigrated one", async () => {
+  test("#given a goal an earlier release left under a subdirectory of an older worktree #when the upgraded session settles in another worktree #then that goal is adopted and continues", async () => {
     // given
-    const base = mkdtempSync(join(tmpdir(), "v2-goal-nogit-"))
+    const { repo, first, second, project } = gitProject()
+    const subdirectory = join(first, "packages", "app")
+    mkdirSync(subdirectory, { recursive: true })
+    const legacyDir = await legacyGoal(subdirectory, "started in a package")
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(existsSync(join(legacyDir, "ses_a.json.adopted"))).toBe(true)
+    expect(projectGoal(repo)).toMatchObject({ objective: "started in a package", consecutiveContinuations: 1 })
+    await current.dispose()
+  })
+
+  test("#given a project directory outside git #when the model sets and completes a goal #then the goal lives in that directory's store", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-plain-"))
     roots.push(base)
-    const project = { id: "prj_qa", directory: join(base, "not-a-repo") }
+    const project = { id: "prj_plain", directory: join(base, "plain") }
+    mkdirSync(project.directory)
+    const current = await host(project.directory, project)
+
+    // when
+    await current.fake.call("create_goal", { objective: "plain directory goal" }, "ses_a")
+    await current.fake.call("update_goal", { status: "complete" }, "ses_a")
+
+    // then
+    expect(projectGoal(project.directory)).toMatchObject({ objective: "plain directory goal", status: "complete" })
+    await current.dispose()
+  })
+
+  test("#given a git project whose worktrees cannot be listed #when the model sets a new goal #then the goal tools refuse instead of creating a goal that would hide an unmigrated one", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-badgit-"))
+    roots.push(base)
+    const project = { id: "prj_qa", directory: join(base, "broken-repo") }
     const location = join(base, "wt")
-    for (const directory of [project.directory, location]) mkdirSync(directory)
+    for (const directory of [join(project.directory, ".git"), location]) mkdirSync(directory, { recursive: true })
     const current = await host(location, project)
 
     // when

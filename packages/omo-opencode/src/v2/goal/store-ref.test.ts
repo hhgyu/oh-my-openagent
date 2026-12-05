@@ -86,6 +86,34 @@ describe("V2 goal store location", () => {
     }
   })
 
+  test("#given a directory whose name starts with two dots inside the OmO home, and a temp directory inside the OmO home #when they are checked #then both are reserved and no store is chosen there", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-dots-"))
+    const saved = { TMPDIR: process.env["TMPDIR"], TEMP: process.env["TEMP"], TMP: process.env["TMP"] }
+    try {
+      const home = join(base, "home")
+      const reservedTemp = join(home, ".omo", "desktop")
+      mkdirSync(join(home, ".omo", "..cache"), { recursive: true })
+      mkdirSync(reservedTemp, { recursive: true })
+
+      // when
+      const dots = isReservedGoalDirectory(join(home, ".omo", "..cache", "goal"), home)
+      for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = reservedTemp
+      const choose = () => goalStoreDir(home, home)
+
+      // then
+      expect(dots).toBe(true)
+      expect(choose).toThrow("no goal store outside the OmO home")
+      expect(readdirSync(reservedTemp)).toEqual([])
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   test("#given the home directory written with different casing #when its temp bucket is located #then the bucket key is the one earlier releases used for that spelling", () => {
     // given
     const home = mkdtempSync(join(tmpdir(), "v2-goal-Home-"))
