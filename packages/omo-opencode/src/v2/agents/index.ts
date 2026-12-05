@@ -9,6 +9,7 @@ import { agentOverrideSchema } from "../config/agent-overrides"
 
 export { AGENT_IDS, AGENT_DEFINITIONS } from "./definitions"
 export { loadAgentsConfig } from "./config"
+export { registerAgentModelPrompts } from "./model-prompt"
 
 type Rule = ReturnType<AgentEditor["list"]>[number]["permissions"][number]
 function permissions(override: AgentOverride): Rule[] {

@@ -25,6 +25,7 @@ it("cleans agents after RPC registration failure", async () => {
         },
       }),
     },
+    session: { hook: async () => ({ dispose: async () => {} }) },
     tool: {
       hook: async () => ({
         dispose: async () => {
@@ -65,6 +66,7 @@ it("disposes RPC then agents exactly once", async () => {
         },
       }),
     },
+    session: { hook: async () => ({ dispose: async () => {} }) },
     tool: {
       hook: async () => ({
         dispose: async () => {
