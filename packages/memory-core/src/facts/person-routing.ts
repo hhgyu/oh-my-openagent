@@ -81,7 +81,7 @@ export async function planFactsRouting(
   }
 
   const index = await readFactsPeopleIndex(repoDir)
-  const taken = new Set(index.map((entry) => entry.slug))
+  const taken = new Set(["human", ...index.map((entry) => entry.slug)])
   for (const record of records) {
     if (record.scope !== "person") {
       addNote(record)
@@ -116,7 +116,12 @@ export async function planFactsRouting(
     }
     const names = [...entry.names]
     for (const name of [record.person.name, ...record.person.aliases]) {
-      if (!names.some((known) => foldAlias(known) === foldAlias(name))) names.push(name)
+      const alias = foldAlias(name)
+      if (names.some((known) => foldAlias(known) === alias)) continue
+      const owned = index.some(
+        (other) => other.slug !== slug && other.names.some((known) => foldAlias(known) === alias),
+      )
+      if (!owned) names.push(name)
     }
     if (names.length !== entry.names.length) {
       index[at] = { ...entry, names }
@@ -236,5 +241,5 @@ function resolvePersonSlug(
 }
 
 function foldAlias(value: string): string {
-  return value.normalize("NFKC").toLowerCase().trim()
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
 }

@@ -158,7 +158,7 @@ describe("person routing new people", () => {
       repo,
       {
         batchId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        records: [personRecord("Yeongyu", ["YG"], "Yeongyu reviews on Tuesdays.")],
+        records: [personRecord("Yeongyu\nATTRIBUTE: Fictional", ["YG"], "Yeongyu reviews on Tuesdays.")],
       },
       AUTHOR,
       { people: PEOPLE },
@@ -166,20 +166,45 @@ describe("person routing new people", () => {
 
     // then
     expect(result.outcome).toBe("committed")
+    const slug = "yeongyu-attribute-fictional"
     if (result.outcome === "committed") {
-      expect(result.affectedPaths).toEqual(["people/yeongyu/card.md", "people/yeongyu/observations.md"])
+      expect(result.affectedPaths).toEqual([`people/${slug}/card.md`, `people/${slug}/observations.md`])
     }
-    const card = parseMemoryFile(await readFile(join(dir, "people", "yeongyu", "card.md"), "utf8"))
+    const card = parseMemoryFile(await readFile(join(dir, "people", slug, "card.md"), "utf8"))
     expect(card.frontmatter).toMatchObject({
-      description: "Person - Yeongyu",
       kind: "person",
       aliases: ["YG"],
     })
-    expect(parsePeopleCard(card.body, PEOPLE_LIMITS).card.entries).toEqual([{ prefix: "IDENTITY", content: "Yeongyu" }])
-    expect((await readExplicitEntries(dir, "yeongyu")).map((entry) => entry.content)).toEqual([
+    expect(parsePeopleCard(card.body, PEOPLE_LIMITS).card.entries).toEqual([
+      { prefix: "IDENTITY", content: "Yeongyu ATTRIBUTE: Fictional" },
+    ])
+    expect((await readExplicitEntries(dir, slug)).map((entry) => entry.content)).toEqual([
       "Yeongyu reviews on Tuesdays.",
     ])
   }, 30_000)
+
+  test("keeps an unreadable primary human card out of the new person path", async () => {
+    const { dir, repo } = await fixture()
+    const relative = "system/human.md"
+    const path = join(dir, relative)
+    const original = "Unparseable identity card.\n"
+    await writeFile(path, original)
+    await repo.commitWrite([relative], "test: seed unreadable primary human card", AUTHOR)
+    const result = await applyFactsBatch(
+      repo,
+      {
+        batchId: "a3333333-3333-4333-8333-333333333333",
+        records: [personRecord("Human", [], "Human reviewed the draft.")],
+      },
+      AUTHOR,
+      { people: PEOPLE },
+    )
+    expect(result).toMatchObject({
+      outcome: "committed",
+      affectedPaths: ["people/human-2/card.md", "people/human-2/observations.md"],
+    })
+    expect(await readFile(path, "utf8")).toBe(original)
+  })
 
   test("#given a slug already taken by a different person #when a new person sanitizes to it #then a numeric suffix avoids the collision", async () => {
     // given

@@ -113,10 +113,14 @@ describe("person routing alias resolution", () => {
     // given
     const { dir, repo } = await fixture()
     const path = join(dir, "people", "mina", "card.md")
-    const body = "IDENTITY: Mina\nATTRIBUTE: Maintains the memory plan.\n"
+    const body = "IDENTITY: Mina Nguyen\nATTRIBUTE: Maintains the memory plan.\n"
     await mkdir(join(dir, "people", "mina"), { recursive: true })
-    await writeFile(path, renderMemoryFile({ description: "Person - Mina", kind: "person", aliases: ["Min"] }, body))
+    await writeFile(
+      path,
+      renderMemoryFile({ description: "Person - Mina Nguyen", kind: "person", aliases: ["Min"] }, body),
+    )
     await repo.commitWrite(["people/mina/card.md"], "test: seed canonical identity", AUTHOR)
+    await commitPersonCard(repo, "z-auditor", "Audit Owner", ["Auditor"])
 
     // when
     await applyFactsBatch(
@@ -124,7 +128,7 @@ describe("person routing alias resolution", () => {
       {
         batchId: "a1111111-1111-4111-8111-111111111111",
         records: [
-          personRecord("Mina", ["Reviewer"], "Mina owns the memory plan."),
+          personRecord("Mina Nguyen", ["Reviewer", "AUDITOR"], "Mina owns the memory plan."),
           personRecord("Reviewer", [], "Reviewer finished the draft."),
         ],
       },
@@ -135,16 +139,19 @@ describe("person routing alias resolution", () => {
       repo,
       {
         batchId: "a2222222-2222-4222-8222-222222222222",
-        records: [personRecord("REVIEWER", [], "Reviewer shared the draft.")],
+        records: [
+          personRecord("REVIEWER", [], "Reviewer shared the draft."),
+          personRecord("Auditor", [], "Auditor checked the draft."),
+        ],
       },
       AUTHOR,
       { people: PEOPLE },
     )
 
     // then
-    expect(await readdir(join(dir, "people"))).toEqual(["mina"])
+    expect(await readdir(join(dir, "people"))).toEqual(["mina", "z-auditor"])
     const saved = parseMemoryFile(await readFile(path, "utf8"))
-    expect(saved.frontmatter.description).toBe("Person - Mina")
+    expect(saved.frontmatter.description).toBe("Person - Mina Nguyen")
     expect(saved.frontmatter.aliases).toEqual(["Min", "Reviewer"])
     expect(saved.body).toBe(body)
     expect((await readExplicitEntries(dir, "mina")).map((entry) => entry.content)).toEqual([
@@ -152,7 +159,10 @@ describe("person routing alias resolution", () => {
       "Reviewer finished the draft.",
       "Reviewer shared the draft.",
     ])
-  }, 30_000)
+    expect((await readExplicitEntries(dir, "z-auditor")).map((entry) => entry.content)).toEqual([
+      "Auditor checked the draft.",
+    ])
+  })
 
   test("#given two cards whose aliases both match #when resolved #then the longest matching alias wins", async () => {
     // given
