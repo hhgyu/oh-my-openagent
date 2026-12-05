@@ -149,7 +149,7 @@ describe("person routing alias resolution", () => {
     )
 
     // then
-    expect(await readdir(join(dir, "people"))).toEqual(["mina", "z-auditor"])
+    expect((await readdir(join(dir, "people"))).sort()).toEqual(["mina", "z-auditor"])
     const saved = parseMemoryFile(await readFile(path, "utf8"))
     expect(saved.frontmatter.description).toBe("Person - Mina Nguyen")
     expect(saved.frontmatter.aliases).toEqual(["Min", "Reviewer"])
