@@ -81,18 +81,17 @@ type Download = Uint8Array | "not_found" | "missing" | "too_large"
 const downloader =
   (fetchRelease: FetchRelease, base: string) =>
   async (name: string, maxBytes: number): Promise<Download> => {
-    let response: Response
     try {
-      response = await fetchRelease(`${base}${name}`, { signal: AbortSignal.timeout(120_000) })
+      const response = await fetchRelease(`${base}${name}`, { signal: AbortSignal.timeout(120_000) })
+      if (response.status === 404) return "not_found"
+      if (!response.ok) return "missing"
+      const declared = Number(response.headers.get("content-length") ?? "0")
+      if (declared > maxBytes) return "too_large"
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      return bytes.length > maxBytes ? "too_large" : bytes
     } catch {
       return "missing"
     }
-    if (response.status === 404) return "not_found"
-    if (!response.ok) return "missing"
-    const declared = Number(response.headers.get("content-length") ?? "0")
-    if (declared > maxBytes) return "too_large"
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    return bytes.length > maxBytes ? "too_large" : bytes
   }
 
 const downloadRefusal = (download: "not_found" | "missing" | "too_large"): AcquireResult =>
