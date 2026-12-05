@@ -106,7 +106,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
   const publish = (sessionID: string, goal: EngineGoal | null) =>
     options.footer?.publishGoal(sessionID, statusText(goal))
   options.footer?.readGoalsFrom(async (sessionID) => {
-    await prepare(sessionID)
+    if ((await prepare(sessionID)) !== undefined) return undefined
     return statusText(await engine.store.readGoal(ref(sessionID)))
   })
 
@@ -212,7 +212,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       registrations.push(
         await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.goal, async (input) => {
           const run = runs.take(input.sessionID)
-          await prepare(input.sessionID)
+          if ((await prepare(input.sessionID)) !== undefined) return false
           const goal = await accounting.account(ref(input.sessionID), "active")
           publish(input.sessionID, goal)
           return continuation.afterIdle(input.sessionID, goal, run, input.background)
@@ -220,7 +220,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       )
       registrations.push(
         await host.session.hook("prompt", async (input) => {
-          await prepare(input.sessionID)
+          if ((await prepare(input.sessionID)) !== undefined) return
           if (!isOwnContinuation(input.metadata)) await continuation.userPrompt(input.sessionID)
         }),
       )

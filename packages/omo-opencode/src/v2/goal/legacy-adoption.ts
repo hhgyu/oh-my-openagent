@@ -4,13 +4,24 @@
 //   `git worktree list` entry of the project root, at any depth (symbolic links, dependency trees and hidden
 //   directories other than `.omo` are not entered); roots and stores inside the OmO home are never read;
 // - a session is reconciled once, durably: under the engine's goal lock the newest goal by `updatedAt` among the
-//   project store and the candidates wins, a replaced project goal is kept as `<file>.superseded`, the adopted
+//   project store and the candidates wins, a replaced project goal is archived with its sidecars under
+//   `superseded/<id>-<time>/`, a linked project goal is refused before any read, the adopted
 //   legacy file as `<file>.adopted`, and a `<id>.reconciled` marker is written last, so a goal cleared afterwards
 //   is never brought back from a leftover legacy copy;
 // - sidecars (`.objective-full.txt`, `.history.jsonl`) are copied before the goal is written with the engine's atomic
 //   writer; linked goal files and sidecars are never followed, and a linked destination sidecar is unlinked first.
 import { execFile } from "node:child_process"
-import { copyFileSync, type Dirent, existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  constants,
+  copyFileSync,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
@@ -111,6 +122,22 @@ function copySidecar(from: string, to: string): void {
   copyFileSync(from, to)
 }
 
+// The replaced project goal and its sidecars move together into a fresh directory under their own names, so the
+// archived JSON still resolves its truncated objective; nothing is written through an existing path.
+function archiveProjectGoal(ref: GoalStoreRef): string {
+  const target = goalStoreFile(ref)
+  const archive = join(ref.baseDir, "superseded", `${encodeURIComponent(ref.threadId)}-${Date.now()}-${process.pid}`)
+  mkdirSync(archive, { recursive: true })
+  const archived = goalStoreFile({ baseDir: archive, threadId: ref.threadId })
+  copyFileSync(target, archived, constants.COPYFILE_EXCL)
+  for (const suffix of SIDECAR_SUFFIXES) {
+    const sidecar = stem(target) + suffix
+    if (existsSync(sidecar) && !isLink(sidecar)) renameSync(sidecar, stem(archived) + suffix)
+    else if (isLink(sidecar)) rmSync(sidecar)
+  }
+  return archive
+}
+
 export function reconciledMarker(ref: GoalStoreRef): string {
   return `${stem(goalStoreFile(ref))}.reconciled`
 }
@@ -129,11 +156,17 @@ export async function adoptLegacyGoal(
   return store.withGoalFileLock(ref, async (held) => {
     if (existsSync(reconciledMarker(ref))) return undefined
     mkdirSync(ref.baseDir, { recursive: true })
+    if (isLink(target)) throw Error(`the project goal ${target} is a link; refusing to read or replace it`)
     const current = await store.readGoal(ref)
     let adopted: string | undefined
     if (current === null || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
-      if (current !== null) copyFileSync(target, `${target}.superseded`)
-      for (const suffix of SIDECAR_SUFFIXES) copySidecar(stem(newest.file) + suffix, stem(target) + suffix)
+      if (current !== null) archiveProjectGoal(ref)
+      for (const suffix of SIDECAR_SUFFIXES) {
+        const destination = stem(target) + suffix
+        if (isLink(destination)) rmSync(destination)
+        if (existsSync(stem(newest.file) + suffix)) copySidecar(stem(newest.file) + suffix, destination)
+        else if (existsSync(destination)) rmSync(destination)
+      }
       held.assertHeld()
       await held.write(newest.goal)
       renameSync(newest.file, `${newest.file}.adopted`)

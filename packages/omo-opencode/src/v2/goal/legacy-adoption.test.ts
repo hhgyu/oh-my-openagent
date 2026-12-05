@@ -4,7 +4,9 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -205,9 +207,10 @@ describe("V2 goal store across session locations", () => {
     // then
     expect(current.fake.synthetic).toHaveLength(1)
     expect(String(current.fake.synthetic[0]?.["text"])).toContain("the active goal")
-    expect(JSON.parse(readFileSync(join(repo, ".omo", "goal", "ses_a.json.superseded"), "utf8")).goal).toMatchObject({
-      objective: "finished long ago",
-    })
+    const archives = readdirSync(join(repo, ".omo", "goal", "superseded"))
+    expect(archives).toHaveLength(1)
+    const archived = join(repo, ".omo", "goal", "superseded", archives[0] ?? "", "ses_a.json")
+    expect(JSON.parse(readFileSync(archived, "utf8")).goal).toMatchObject({ objective: "finished long ago" })
     expect(projectGoal(repo)).toBeNull()
     expect(restarted.fake.synthetic).toHaveLength(0)
     await restarted.dispose()
@@ -236,6 +239,102 @@ describe("V2 goal store across session locations", () => {
     expect(lstatSync(join(projectStore, "ses_a.history.jsonl")).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(projectStore, "ses_a.history.jsonl"), "utf8")).toBe('{"objective":"older"}\n')
     expect(projectGoal(repo)).toMatchObject({ objective: "with history" })
+    await current.dispose()
+  })
+
+  test("#given a project goal file linked into the OmO desktop data #when reconciliation runs #then the desktop file is neither read into the store nor changed, and the goal tools stay paused", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    const sentinel = join(desktop, "sentinel.json")
+    const sentinelText = JSON.stringify({
+      version: 1,
+      goal: { id: "x", threadId: "ses_a", objective: "desktop", status: "active", tokensUsed: 0, timeUsedSeconds: 0 },
+    })
+    writeFileSync(sentinel, sentinelText)
+    writeLegacy(first, "the legacy goal", 2_000)
+    mkdirSync(join(repo, ".omo", "goal"), { recursive: true })
+    symlinkSync(sentinel, join(repo, ".omo", "goal", "ses_a.json"), "file")
+    const current = await host(second, project, home)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+    const attempt = current.fake.call("get_goal", {}, "ses_a")
+
+    // then
+    expect(attempt).rejects.toThrow("goal tools are paused")
+    await attempt.catch(() => undefined)
+    expect(current.fake.synthetic).toHaveLength(0)
+    expect(readFileSync(sentinel, "utf8")).toBe(sentinelText)
+    expect(existsSync(join(first, ".omo", "goal", "ses_a.json"))).toBe(true)
+    await current.dispose()
+  })
+
+  test("#given different long objectives and histories in the project store and a newer legacy store #when the newer goal wins #then the replaced goal is archived with its own sidecars and the project store holds the winner's", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const files = (store: string) =>
+      ["ses_a.json", "ses_a.objective-full.txt", "ses_a.history.jsonl"].map((name) =>
+        readFileSync(join(store, name), "utf8"),
+      )
+    const stamp = (store: string, updatedAt: number) => {
+      const file = join(store, "ses_a.json")
+      const parsed = JSON.parse(readFileSync(file, "utf8"))
+      writeFileSync(file, JSON.stringify({ ...parsed, goal: { ...parsed.goal, updatedAt } }))
+    }
+    const projectStore = await legacyGoal(repo, "o".repeat(5000))
+    writeFileSync(join(projectStore, "ses_a.history.jsonl"), '{"objective":"project history"}\n')
+    stamp(projectStore, 1_000)
+    const legacyStore = await legacyGoal(first, "n".repeat(6000))
+    writeFileSync(join(legacyStore, "ses_a.history.jsonl"), '{"objective":"legacy history"}\n')
+    stamp(legacyStore, 2_000)
+    const replaced = files(projectStore)
+    const winner = files(legacyStore)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    const archives = readdirSync(join(projectStore, "superseded"))
+    expect(archives).toHaveLength(1)
+    expect(files(join(projectStore, "superseded", archives[0] ?? ""))).toEqual(replaced)
+    expect(files(projectStore).slice(1)).toEqual(winner.slice(1))
+    expect(projectGoal(repo)).toMatchObject({ updatedAt: expect.any(Number) })
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test("#given an older active project goal, a newer legacy goal and a git outage across two settles #when git recovers and the session settles again #then the outage left the project goal untouched and the newer goal wins", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeLegacy(repo, "the stale project goal", 1_000)
+    writeLegacy(first, "the newer worktree goal", 2_000)
+    const current = await host(second, project)
+    const realGit = join(repo, ".git")
+    renameSync(realGit, `${realGit}-off`)
+    mkdirSync(realGit)
+    const before = readFileSync(join(repo, ".omo", "goal", "ses_a.json"), "utf8")
+    for (let settle = 0; settle < 2; settle++) {
+      await workTurn(current.fake)
+      await current.fake.idle("ses_a")
+    }
+    const during = readFileSync(join(repo, ".omo", "goal", "ses_a.json"), "utf8")
+    rmSync(realGit, { recursive: true })
+    renameSync(`${realGit}-off`, realGit)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(during).toBe(before)
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(projectGoal(repo)).toMatchObject({ objective: "the newer worktree goal" })
     await current.dispose()
   })
 
