@@ -1,2 +1,2 @@
 export { registerGoal, type GoalHost, type GoalOptions } from "./component"
-export { goalStoreFile, goalStoreRef } from "./store-ref"
+export { goalStoreFile, goalStoreRef, goalStoreRoot, pinnedGoalFile } from "./store-ref"
