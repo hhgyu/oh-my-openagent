@@ -70,10 +70,11 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
         surface: "terminal",
         appName: "OmO",
       })
-    const named = prompt
-      .replaceAll("ask_user_question", "question")
-      .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
-    return names.includes("shell") ? named.replaceAll("`bash`", "`shell`") : named
+    const prose = (text: string) => (names.includes("shell") ? text.replaceAll("`bash`", "`shell`") : text)
+    const start = prompt.indexOf("Available Tools")
+    if (start < 0) return prose(prompt)
+    const end = prompt.indexOf("\n## ", start)
+    return prose(prompt.slice(0, start)) + prompt.slice(start, end) + prose(prompt.slice(end))
   }
   const framed = (coreText: string, roleText: string) =>
     `${coreText}\n\n${coreText.includes(REFUSAL_IS_FINAL_RULE) ? withoutRefusalRule(roleText) : roleText}`
@@ -132,6 +133,31 @@ describe("V2 agent model prompts", () => {
     expect(prompt).toContain("- shell: Run a shell command.")
     expect(prompt).not.toContain("- bash:")
     expect(occurrences(prompt ?? "", REFUSAL_IS_FINAL_RULE)).toBe(1)
+  })
+
+  test("#given host tool ids that look like the Native question alias #when the core is rendered #then every inventory entry is one of the request's own tools", async () => {
+    // given
+    const { run, role } = await setup()
+    const model = { providerID: "anthropic", id: "claude-opus-5-5" }
+    const listed = (text: string) => {
+      const start = text.indexOf("Available Tools")
+      const end = text.indexOf("\n## ", start)
+      return [...text.slice(start, end).matchAll(/^- ([\w.-]+):/gm)].map((match) => match[1])
+    }
+    const plugin = {
+      question: "Ask the user.",
+      shell: "Run a shell command.",
+      "plugin-ask_user_question": "Ask via a plugin.",
+    }
+    const legacy = { ask_user_question: "Ask the user.", read: "Read a file." }
+
+    // when
+    const [withPlugin] = await run("sisyphus", model, [role("sisyphus")], plugin)
+    const [withLegacy] = await run("sisyphus", model, [role("sisyphus")], legacy)
+
+    // then
+    expect(listed(withPlugin ?? "").sort()).toEqual(Object.keys(plugin).sort())
+    expect(listed(withLegacy ?? "").sort()).toEqual(Object.keys(legacy).sort())
   })
 
   test("#given a later hook narrows an owned child's tools #when it refreshes the agent prompt #then the core's inventory follows the narrowed tools", async () => {

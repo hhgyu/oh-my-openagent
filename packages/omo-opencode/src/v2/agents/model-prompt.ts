@@ -53,11 +53,24 @@ function promptOptions(tools: SessionContext["tools"]): PromptOptions {
   }
 }
 
+// Native tool names in the core's prose are renamed to the host's; the rendered inventory already carries the request's
+// own tool names, so its lines are left exactly as rendered.
+function adaptProse(prose: string, tools: readonly string[]): string {
+  let adapted = prose
+  if (tools.includes("question") && !tools.includes("ask_user_question"))
+    adapted = adapted
+      .replaceAll(/(?<![\w-])ask_user_question(?![\w-])/g, "question")
+      .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
+  if (tools.includes("shell") && !tools.includes("bash")) adapted = adapted.replaceAll("`bash`", "`shell`")
+  return adapted
+}
+
 function adaptCore(core: string, tools: readonly string[]): string {
-  const adapted = core
-    .replaceAll(/\bask_user_question\b/g, "question")
-    .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
-  return tools.includes("shell") && !tools.includes("bash") ? adapted.replaceAll("`bash`", "`shell`") : adapted
+  const start = core.indexOf("Available Tools")
+  if (start < 0) return adaptProse(core, tools)
+  const next = core.indexOf("\n## ", start)
+  const end = next < 0 ? core.length : next
+  return adaptProse(core.slice(0, start), tools) + core.slice(start, end) + adaptProse(core.slice(end), tools)
 }
 
 function compose(presets: PromptPresetPort, context: SessionContext, role: string, source: string): string {
