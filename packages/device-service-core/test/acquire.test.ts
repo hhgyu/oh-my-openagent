@@ -242,6 +242,24 @@ describe("verified acquisition of the device service", () => {
         throw new TypeError("fetch failed")
       },
     ],
+    [
+      "a response body that fails after sending bytes",
+      async (): Promise<Response> => {
+        let sent = false
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent) {
+                controller.error(new TypeError("download interrupted"))
+                return
+              }
+              sent = true
+              controller.enqueue(new Uint8Array([1]))
+            },
+          }),
+        )
+      },
+    ],
     ["a 503", async (): Promise<Response> => new Response("unavailable", { status: 503 })],
   ])("%s is still download_failed with the connection action", async (_name, fetch) => {
     const state = stateDir()
