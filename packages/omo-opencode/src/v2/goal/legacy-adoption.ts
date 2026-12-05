@@ -1,21 +1,23 @@
 // Earlier releases stored a session's goal under the directory of the plugin instance that served it, so a session that
-// moved between worktrees left its goal in an older worktree. Adoption finds that goal in any worktree of the project
-// and publishes it, with its sidecars, into the project store:
+// moved between worktrees left its goal in an older worktree. Reconciliation moves that goal into the project store:
 // - candidates are the `.omo/goal` stores found under the session directory and, for a git project, every
-//   `git worktree list` entry of the project root (subdirectories included), never the home directory or a path inside
-//   the OmO home; a git failure in a git project is an error (retried), not an empty list;
-// - candidates are parsed by the engine's own reader; an unreadable one is skipped and the newest valid goal wins;
-// - publication runs under the engine's goal lock on the project store: an existing project goal wins, the sidecars
-//   (`.objective-full.txt`, `.history.jsonl`) are copied before the goal is written with the engine's atomic writer,
-//   and the adopted legacy goal file is renamed to `<file>.adopted`, keeping the original for recovery.
+//   `git worktree list` entry of the project root, at any depth (symbolic links, dependency trees and hidden
+//   directories other than `.omo` are not entered); roots and stores inside the OmO home are never read;
+// - a session is reconciled once, durably: under the engine's goal lock the newest goal by `updatedAt` among the
+//   project store and the candidates wins, a replaced project goal is kept as `<file>.superseded`, the adopted
+//   legacy file as `<file>.adopted`, and a `<id>.reconciled` marker is written last, so a goal cleared afterwards
+//   is never brought back from a leftover legacy copy;
+// - sidecars (`.objective-full.txt`, `.history.jsonl`) are copied before the goal is written with the engine's atomic
+//   writer; linked goal files and sidecars are never followed, and a linked destination sidecar is unlinked first.
 import { execFile } from "node:child_process"
-import { copyFileSync, type Dirent, existsSync, mkdirSync, renameSync } from "node:fs"
+import { copyFileSync, type Dirent, existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import { goalStoreFile, isReservedGoalDirectory, physicalPath } from "./store-ref"
 
 const SIDECAR_SUFFIXES = [".objective-full.txt", ".history.jsonl"] as const
+const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "dist", "build", "target", "vendor"])
 
 export type AdoptionStore = Pick<GoalEngine["store"], "readGoal" | "withGoalFileLock">
 
@@ -39,38 +41,40 @@ export function projectWorktrees(root: string): Promise<string[]> {
   )
 }
 
-const SCAN_DEPTH = 6
-const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "dist", "build", "target", "vendor"])
-
-// Every `.omo/goal` directory under the roots, so a goal created from a subdirectory of an older worktree is found too.
-// Symbolic links are not followed, hidden directories other than `.omo` and dependency trees are skipped, and the walk
-// stops SCAN_DEPTH directories below each root.
-export async function findGoalStores(roots: readonly string[]): Promise<string[]> {
+export async function findGoalStores(
+  roots: readonly string[],
+  home: string | undefined,
+  warn: (message: string) => void,
+): Promise<string[]> {
   const stores: string[] = []
-  const walk = async (directory: string, depth: number): Promise<void> => {
+  const walk = async (directory: string): Promise<void> => {
     let entries: Dirent[]
     try {
       entries = await readdir(directory, { withFileTypes: true })
     } catch (error) {
-      if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return
+      const code = (error as NodeJS.ErrnoException).code ?? ""
+      if (code === "ENOENT" || code === "ENOTDIR") return
+      if (code === "EACCES" || code === "EPERM") return warn(`goal store search skipped ${directory}: ${code}`)
       throw error
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       const path = join(directory, entry.name)
       if (entry.name === ".omo") {
-        if (existsSync(join(path, "goal"))) stores.push(join(path, "goal"))
-        continue
-      }
-      if (depth < SCAN_DEPTH && !entry.name.startsWith(".") && !SKIPPED_DIRECTORIES.has(entry.name))
-        await walk(path, depth + 1)
+        const store = join(path, "goal")
+        if (existsSync(store) && !lstatSync(store).isSymbolicLink() && !isReservedGoalDirectory(store, home))
+          stores.push(store)
+      } else if (!entry.name.startsWith(".") && !SKIPPED_DIRECTORIES.has(entry.name)) await walk(path)
     }
   }
-  for (const root of roots) await walk(root, 0)
+  for (const root of roots) if (!isReservedGoalDirectory(root, home)) await walk(root)
   return stores
 }
 
-type Candidate = { readonly baseDir: string; readonly goal: EngineGoal }
+const isLink = (path: string) => existsSync(path) && lstatSync(path).isSymbolicLink()
+const stem = (file: string) => file.replace(/\.json$/, "")
+
+type Candidate = { readonly baseDir: string; readonly file: string; readonly goal: EngineGoal }
 
 async function readCandidates(
   store: AdoptionStore,
@@ -85,14 +89,30 @@ async function readCandidates(
     const key = physicalPath(baseDir)
     if (seen.has(key) || isReservedGoalDirectory(baseDir, home)) continue
     seen.add(key)
+    const file = goalStoreFile({ baseDir, threadId: ref.threadId })
+    if (!existsSync(file)) continue
+    if (isLink(file)) {
+      warn(`skipped a linked legacy goal ${file}`)
+      continue
+    }
     try {
       const goal = await store.readGoal({ baseDir, threadId: ref.threadId })
-      if (goal !== null) candidates.push({ baseDir, goal })
+      if (goal !== null) candidates.push({ baseDir, file, goal })
     } catch (error) {
       warn(`skipped an unreadable legacy goal in ${baseDir}: ${String(error)}`)
     }
   }
   return candidates.sort((a, b) => (b.goal.updatedAt ?? 0) - (a.goal.updatedAt ?? 0))
+}
+
+function copySidecar(from: string, to: string): void {
+  if (!existsSync(from) || isLink(from)) return
+  if (isLink(to)) rmSync(to)
+  copyFileSync(from, to)
+}
+
+export function reconciledMarker(ref: GoalStoreRef): string {
+  return `${stem(goalStoreFile(ref))}.reconciled`
 }
 
 export async function adoptLegacyGoal(
@@ -101,21 +121,25 @@ export async function adoptLegacyGoal(
   legacyBaseDirs: readonly string[],
   options: { readonly home?: string; readonly warn?: (message: string) => void } = {},
 ): Promise<string | undefined> {
-  const target = goalStoreFile(ref)
-  if (existsSync(target)) return undefined
-  const newest = (await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {})))[0]
+  if (existsSync(reconciledMarker(ref))) return undefined
+  const candidates = await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {}))
+  const newest = candidates[0]
   if (newest === undefined) return undefined
-  const legacyFile = goalStoreFile({ baseDir: newest.baseDir, threadId: ref.threadId })
-  const stem = (file: string) => file.replace(/\.json$/, "")
+  const target = goalStoreFile(ref)
   return store.withGoalFileLock(ref, async (held) => {
-    if (existsSync(target)) return undefined
+    if (existsSync(reconciledMarker(ref))) return undefined
     mkdirSync(ref.baseDir, { recursive: true })
-    for (const suffix of SIDECAR_SUFFIXES) {
-      const sidecar = stem(legacyFile) + suffix
-      if (existsSync(sidecar)) copyFileSync(sidecar, stem(target) + suffix)
+    const current = await store.readGoal(ref)
+    let adopted: string | undefined
+    if (current === null || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
+      if (current !== null) copyFileSync(target, `${target}.superseded`)
+      for (const suffix of SIDECAR_SUFFIXES) copySidecar(stem(newest.file) + suffix, stem(target) + suffix)
+      held.assertHeld()
+      await held.write(newest.goal)
+      renameSync(newest.file, `${newest.file}.adopted`)
+      adopted = newest.file
     }
-    await held.write(newest.goal)
-    renameSync(legacyFile, `${legacyFile}.adopted`)
-    return legacyFile
+    writeFileSync(reconciledMarker(ref), `${JSON.stringify({ adopted: adopted ?? null, at: Date.now() })}\n`)
+    return adopted
   })
 }

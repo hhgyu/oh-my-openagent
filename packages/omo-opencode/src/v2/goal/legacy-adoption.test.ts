@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GOAL_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
@@ -30,10 +39,21 @@ function gitProject() {
   return { base, repo, first, second, project: { id: "prj_qa", directory: repo } }
 }
 
-async function host(directory: string, project?: { id: string; directory: string }) {
+async function host(directory: string, project?: { id: string; directory: string }, home?: string) {
   const fake = fakeGoalHost(directory, project)
-  const dispose = await registerGoal(fake.host, { timers: fake.timers })
+  const dispose = await registerGoal(fake.host, { timers: fake.timers, ...(home !== undefined && { home }) })
   return { fake, dispose }
+}
+
+function writeLegacy(directory: string, objective: string, updatedAt: number, status = "active") {
+  const store = join(directory, ".omo", "goal")
+  mkdirSync(store, { recursive: true })
+  const goal = { id: `goal-${updatedAt}`, threadId: "ses_a", objective, status, tokensUsed: 0, timeUsedSeconds: 0 }
+  writeFileSync(
+    join(store, "ses_a.json"),
+    JSON.stringify({ version: 1, goal: { ...goal, createdAt: updatedAt, updatedAt } }),
+  )
+  return store
 }
 
 const workTurn = (fake: FakeGoalHost) =>
@@ -144,6 +164,78 @@ describe("V2 goal store across session locations", () => {
     expect(current.fake.synthetic).toHaveLength(1)
     expect(existsSync(join(legacyDir, "ses_a.json.adopted"))).toBe(true)
     expect(projectGoal(repo)).toMatchObject({ objective: "started in a package", consecutiveContinuations: 1 })
+    await current.dispose()
+  })
+
+  test("#given a goal an earlier release left seven directories below an older worktree #when the upgraded session settles in another worktree #then it is adopted", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const deep = join(first, "a", "b", "c", "d", "e", "f", "g")
+    mkdirSync(deep, { recursive: true })
+    await legacyGoal(deep, "started deep in a worktree")
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(projectGoal(repo)).toMatchObject({ objective: "started deep in a worktree" })
+    await current.dispose()
+  })
+
+  test("#given an older completed goal in the main checkout and a newer active goal in a linked worktree #when the session settles, is cleared and the host restarts #then the newer goal wins once, the replaced one is kept, and the cleared goal stays cleared", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeLegacy(repo, "finished long ago", 1_000, "complete")
+    writeLegacy(first, "the active goal", 2_000)
+    writeLegacy(second, "an even older leftover", 500)
+    const current = await host(first, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+    await current.fake.command("omo:goal", "ses_a", "clear")
+    await current.dispose()
+    const restarted = await host(second, project)
+    await workTurn(restarted.fake)
+    await restarted.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(String(current.fake.synthetic[0]?.["text"])).toContain("the active goal")
+    expect(JSON.parse(readFileSync(join(repo, ".omo", "goal", "ses_a.json.superseded"), "utf8")).goal).toMatchObject({
+      objective: "finished long ago",
+    })
+    expect(projectGoal(repo)).toBeNull()
+    expect(restarted.fake.synthetic).toHaveLength(0)
+    await restarted.dispose()
+  })
+
+  test("#given a project sidecar linked into the OmO desktop data #when a legacy goal with that sidecar is adopted #then the link is replaced by a copy and the desktop file is untouched", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    writeFileSync(join(desktop, "sentinel"), "desktop data")
+    const legacy = writeLegacy(first, "with history", 2_000)
+    writeFileSync(join(legacy, "ses_a.history.jsonl"), '{"objective":"older"}\n')
+    const projectStore = join(repo, ".omo", "goal")
+    mkdirSync(projectStore, { recursive: true })
+    symlinkSync(join(desktop, "sentinel"), join(projectStore, "ses_a.history.jsonl"), "file")
+    const current = await host(second, project, home)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(readFileSync(join(desktop, "sentinel"), "utf8")).toBe("desktop data")
+    expect(lstatSync(join(projectStore, "ses_a.history.jsonl")).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(projectStore, "ses_a.history.jsonl"), "utf8")).toBe('{"objective":"older"}\n')
+    expect(projectGoal(repo)).toMatchObject({ objective: "with history" })
     await current.dispose()
   })
 

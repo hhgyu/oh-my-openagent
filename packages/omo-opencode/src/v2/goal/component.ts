@@ -26,7 +26,7 @@ import { createRunRecords } from "./run-record"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { adoptLegacyGoal, findGoalStores, projectWorktrees } from "./legacy-adoption"
-import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot } from "./store-ref"
+import { goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
 export type { GoalTimers } from "./continuation"
@@ -73,7 +73,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
           return []
         }
       })
-      return [...direct, ...(await findGoalStores(roots))]
+      return [...direct, ...(await findGoalStores(roots, options.home, (message) => warn("legacy goal")(message)))]
     })().catch((error: unknown) => {
       stores = undefined
       throw error
@@ -84,11 +84,10 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     const existing = adoptions.get(sessionID)
     if (existing !== undefined) return existing
     const pending = (async () => {
-      if (!existsSync(goalStoreFile(ref(sessionID))))
-        await adoptLegacyGoal(engine.store, ref(sessionID), await legacyDirs(), {
-          ...(options.home !== undefined && { home: options.home }),
-          warn: (message) => warn("legacy goal")(message),
-        })
+      await adoptLegacyGoal(engine.store, ref(sessionID), await legacyDirs(), {
+        ...(options.home !== undefined && { home: options.home }),
+        warn: (message) => warn("legacy goal")(message),
+      })
       return undefined
     })().catch((error: unknown) => {
       adoptions.delete(sessionID)
