@@ -13,10 +13,12 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { GOAL_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
 import { registerGoal } from "./component"
-import { goalStoreFile, goalStoreRef } from "./store-ref"
+import { loadGoalEngine } from "./engine"
+import { adoptLegacyGoal } from "./legacy-adoption"
+import { goalStoreDir, goalStoreFile, goalStoreRef } from "./store-ref"
 import { fakeGoalHost, type FakeGoalHost } from "./test-support"
 
 const roots: string[] = []
@@ -714,6 +716,112 @@ describe("V2 goal store across session locations", () => {
       }
     },
   )
+
+  const writeCleared = (directory: string) => {
+    const store = join(directory, ".omo", "goal")
+    mkdirSync(store, { recursive: true })
+    writeFileSync(join(store, "ses_a.json"), JSON.stringify({ version: 1, goal: null }))
+    return store
+  }
+
+  test("#given an older active goal in one worktree and a newer pre-upgrade clear in another #when the session settles #then the cleared goal is not brought back", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const legacyStore = writeLegacy(first, "cleared before the upgrade", 1_000)
+    writeCleared(second)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(existsSync(join(legacyStore, "ses_a.json"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(0)
+    await current.dispose()
+  })
+
+  test("#given a project store cleared after an older worktree goal #when the session settles #then the worktree goal is not adopted", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeCleared(repo)
+    const legacyStore = writeLegacy(first, "older than the clear", 1_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(false)
+    expect(current.fake.synthetic).toHaveLength(0)
+    await current.dispose()
+  })
+
+  test("#given an older active project goal and a newer pre-upgrade clear in a worktree #when the session settles #then the project goal is archived and cleared", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const projectStore = writeLegacy(repo, "superseded by a clear", 1_000)
+    writeCleared(first)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(readdirSync(join(projectStore, "superseded"))).toHaveLength(1)
+    expect(existsSync(join(first, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(0)
+    await current.dispose()
+  })
+
+  test("#given a git checkout inside the OmO home whose worktrees cannot be listed #when the model sets a goal #then git is never asked and the goal is stored in the temp bucket", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-reserved-git-"))
+    roots.push(base)
+    const home = join(base, "home")
+    const project = { id: "prj_reserved", directory: join(home, ".omo", "checkout") }
+    mkdirSync(join(project.directory, ".git"), { recursive: true })
+    roots.push(dirname(goalStoreDir(project.directory, home)))
+    const current = await host(project.directory, project, home)
+
+    // when
+    const created = await current.fake.call("create_goal", { objective: "kept out of the OmO home" }, "ses_a")
+
+    // then
+    expect(JSON.stringify(created)).toContain("kept out of the OmO home")
+    expect(existsSync(join(project.directory, ".omo", "goal"))).toBe(false)
+    await current.dispose()
+  })
+
+  test("#given a store ref whose directory now resolves into the OmO home #when adoption runs #then it refuses before taking the lock and the desktop data is unchanged", async () => {
+    // given
+    const { base, repo, first } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    mkdirSync(join(repo, ".omo"), { recursive: true })
+    symlinkSync(desktop, join(repo, ".omo", "goal"), "junction")
+    writeLegacy(first, "must not land in the desktop", 2_000)
+    const engine = await loadGoalEngine()
+
+    // when
+    const attempt = adoptLegacyGoal(
+      engine.store,
+      { baseDir: join(repo, ".omo", "goal"), threadId: "ses_a" },
+      [join(first, ".omo", "goal")],
+      { home },
+    )
+
+    // then
+    expect(attempt).rejects.toThrow("inside the OmO home")
+    await attempt.catch(() => undefined)
+    expect(readdirSync(desktop)).toEqual([])
+  })
 
   test("#given a project directory outside git #when the model sets and completes a goal #then the goal lives in that directory's store", async () => {
     // given

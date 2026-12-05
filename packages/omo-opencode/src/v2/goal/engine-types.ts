@@ -6,7 +6,7 @@ export interface GoalStoreRef {
 /** `goal-file-lock.js` `withGoalFileLock`: the in-process tail and cross-process file lock every goal mutation takes. */
 export interface HeldGoalLock {
   assertHeld(): void
-  write(goal: EngineGoal): Promise<void>
+  write(goal: EngineGoal | null): Promise<void>
 }
 
 export interface EngineGoal {

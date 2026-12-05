@@ -24,7 +24,7 @@ export function goalStoreRoot(location: GoalStoreLocation): string {
 
 // Symlinks and junctions resolved through the nearest existing ancestor, so a path that does not exist yet still
 // resolves where it would be created.
-export function resolvedPath(path: string): string {
+function resolvedPath(path: string): string {
   const missing: string[] = []
   let current = resolve(path)
   for (;;) {

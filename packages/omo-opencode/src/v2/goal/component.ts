@@ -26,7 +26,7 @@ import { createRunRecords } from "./run-record"
 import { lstatSync } from "node:fs"
 import { join } from "node:path"
 import { adoptLegacyGoal, findGoalStores, projectWorktrees, refuseLinkedGoalFiles } from "./legacy-adoption"
-import { goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
+import { goalStoreDir, goalStoreRef, goalStoreRoot, isReservedGoalDirectory } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
 export type { GoalTimers } from "./continuation"
@@ -70,7 +70,12 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
   const stop = new AbortController()
   const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
   const adoptions = new Map<string, Promise<Error | undefined>>()
-  const gitProject = host.location.project !== undefined && host.location.project.id !== "global" && hasGit(root)
+  // A canonical checkout inside the OmO home is never probed or asked for its worktrees.
+  const gitProject =
+    host.location.project !== undefined &&
+    host.location.project.id !== "global" &&
+    !isReservedGoalDirectory(root, options.home) &&
+    hasGit(root)
   let stores: Promise<string[]> | undefined
   const legacyDirs = (): Promise<string[]> => {
     stores ??= (async () => {
@@ -95,7 +100,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     const reconciled = await reconcile(sessionID)
     if (reconciled !== undefined) return reconciled
     try {
-      refuseLinkedGoalFiles(ref(sessionID))
+      refuseLinkedGoalFiles(ref(sessionID), options.home)
       return undefined
     } catch (error) {
       return error instanceof Error ? error : Error(String(error))
@@ -105,7 +110,9 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     const existing = adoptions.get(sessionID)
     if (existing !== undefined) return existing
     const pending = (async () => {
-      await adoptLegacyGoal(engine.store, ref(sessionID), await legacyDirs(), {
+      // The store ref is taken after discovery, so a directory replaced during the walk is judged as it is now.
+      const dirs = await legacyDirs()
+      await adoptLegacyGoal(engine.store, ref(sessionID), dirs, {
         ...(options.home !== undefined && { home: options.home }),
         warn: (message) => warn("legacy goal")(message),
       })

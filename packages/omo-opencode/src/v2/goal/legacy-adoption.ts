@@ -25,6 +25,7 @@ import {
   openSync,
   renameSync,
   rmSync,
+  statSync,
   writeSync,
 } from "node:fs"
 import { readdir } from "node:fs/promises"
@@ -102,7 +103,17 @@ function isLink(path: string): boolean {
 }
 const stem = (file: string) => file.replace(/\.json$/, "")
 
-type Candidate = { readonly baseDir: string; readonly file: string; readonly goal: EngineGoal }
+// A stored record is a goal or a persisted clear (`{ goal: null }`, written by `/goal clear`); a clear is dated by its
+// file's modification time, a goal by its `updatedAt`, so the latest action wins and a clear is never undone.
+type Candidate = {
+  readonly baseDir: string
+  readonly file: string
+  readonly goal: EngineGoal | null
+  readonly at: number
+}
+
+const recordTime = (file: string, goal: EngineGoal | null) =>
+  goal === null ? statSync(file).mtimeMs : (goal.updatedAt ?? 0)
 
 async function readCandidates(
   store: AdoptionStore,
@@ -129,12 +140,12 @@ async function readCandidates(
     }
     try {
       const goal = await store.readGoal({ baseDir, threadId: ref.threadId })
-      if (goal !== null) candidates.push({ baseDir, file, goal })
+      candidates.push({ baseDir, file, goal, at: recordTime(file, goal) })
     } catch (error) {
       warn(`skipped an unreadable legacy goal in ${baseDir}: ${String(error)}`)
     }
   }
-  return candidates.sort((a, b) => (b.goal.updatedAt ?? 0) - (a.goal.updatedAt ?? 0))
+  return candidates.sort((a, b) => b.at - a.at)
 }
 
 // The replaced project goal and its sidecars are copied together into a fresh directory under their own names, so the
@@ -171,7 +182,9 @@ function writeMarker(path: string, content: unknown): void {
   renameSync(staged, path)
 }
 
-export function refuseLinkedGoalFiles(ref: GoalStoreRef): void {
+export function refuseLinkedGoalFiles(ref: GoalStoreRef, home?: string): void {
+  if (isReservedGoalDirectory(ref.baseDir, home))
+    throw Error(`the project goal store ${ref.baseDir} resolves inside the OmO home; refusing to use it`)
   const target = goalStoreFile(ref)
   for (const path of [target, reconciledMarker(ref), ...SIDECAR_SUFFIXES.map((suffix) => stem(target) + suffix)])
     if (isLink(path)) throw Error(`the project goal file ${path} is a link; refusing to read or replace it`)
@@ -188,7 +201,7 @@ export async function adoptLegacyGoal(
   options: { readonly home?: string; readonly warn?: (message: string) => void } = {},
 ): Promise<string | undefined> {
   const target = goalStoreFile(ref)
-  const refuseLinks = () => refuseLinkedGoalFiles(ref)
+  const refuseLinks = () => refuseLinkedGoalFiles(ref, options.home)
   refuseLinks()
   if (existsSync(reconciledMarker(ref))) return undefined
   const candidates = await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {}))
@@ -199,21 +212,29 @@ export async function adoptLegacyGoal(
     if (existsSync(reconciledMarker(ref))) return undefined
     mkdirSync(ref.baseDir, { recursive: true })
     const current = await store.readGoal(ref)
+    const currentAt = existsSync(target) ? recordTime(target, current) : Number.NEGATIVE_INFINITY
     let adopted: string | undefined
     // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
     // landed: finish that publication instead of treating it as reconciled.
-    const resuming = current !== null && current.id === newest.goal.id
-    if (current === null || resuming || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
-      for (const suffix of SIDECAR_SUFFIXES)
-        if (isLink(stem(newest.file) + suffix))
-          throw Error(`the legacy goal sidecar ${stem(newest.file) + suffix} is a link; refusing to adopt it`)
-      if (current !== null && !resuming) archiveProjectGoal(ref, options.home)
+    const resuming = current !== null && newest.goal !== null && current.id === newest.goal.id
+    if (resuming || newest.at > currentAt) {
       held.assertHeld()
-      if (!resuming) await held.write(newest.goal)
-      for (const suffix of SIDECAR_SUFFIXES) {
-        const destination = stem(target) + suffix
-        if (existsSync(stem(newest.file) + suffix)) copyFileSync(stem(newest.file) + suffix, destination)
-        else if (existsSync(destination)) rmSync(destination)
+      if (newest.goal === null) {
+        if (current !== null) {
+          archiveProjectGoal(ref, options.home)
+          await held.write(null)
+        }
+      } else {
+        for (const suffix of SIDECAR_SUFFIXES)
+          if (isLink(stem(newest.file) + suffix))
+            throw Error(`the legacy goal sidecar ${stem(newest.file) + suffix} is a link; refusing to adopt it`)
+        if (current !== null && !resuming) archiveProjectGoal(ref, options.home)
+        if (!resuming) await held.write(newest.goal)
+        for (const suffix of SIDECAR_SUFFIXES) {
+          const destination = stem(target) + suffix
+          if (existsSync(stem(newest.file) + suffix)) copyFileSync(stem(newest.file) + suffix, destination)
+          else if (existsSync(destination)) rmSync(destination)
+        }
       }
       renameSync(newest.file, `${newest.file}.adopted`)
       adopted = newest.file
