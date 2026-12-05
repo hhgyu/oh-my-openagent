@@ -7,27 +7,34 @@ export interface FactsPeopleIndexEntry {
   readonly slug: string
   readonly displayName: string
   readonly names: readonly string[]
+  readonly readOnly: boolean
+}
+
+export function factsPersonCardPath(slug: string): string {
+  return slug === "human" ? "system/human.md" : `people/${slug}/card.md`
 }
 
 export async function readFactsPeopleIndex(repoDir: string): Promise<FactsPeopleIndexEntry[]> {
   const index: FactsPeopleIndexEntry[] = []
-  const human = await readCardFrontmatter(join(repoDir, "system", "human.md"))
+  const human = await readCardFrontmatter(join(repoDir, factsPersonCardPath("human")))
   if (human !== undefined) {
     index.push({
       slug: "human",
       displayName: displayNameOf(human.description, "human"),
       names: namesOf(human, "human"),
+      readOnly: human.readOnly,
     })
   }
   const entries = await readdir(join(repoDir, "people"), { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name === "human") continue
-    const card = await readCardFrontmatter(join(repoDir, "people", entry.name, "card.md"))
+    const card = await readCardFrontmatter(join(repoDir, factsPersonCardPath(entry.name)))
     if (card === undefined) continue
     index.push({
       slug: entry.name,
       displayName: displayNameOf(card.description, entry.name),
       names: namesOf(card, entry.name),
+      readOnly: card.readOnly,
     })
   }
   return index
@@ -35,12 +42,18 @@ export async function readFactsPeopleIndex(repoDir: string): Promise<FactsPeople
 
 async function readCardFrontmatter(
   path: string,
-): Promise<{ readonly description: string; readonly aliases: readonly string[] } | undefined> {
+): Promise<
+  { readonly description: string; readonly aliases: readonly string[]; readonly readOnly: boolean } | undefined
+> {
   const raw = await readFile(path, "utf8").catch(() => undefined)
   if (raw === undefined) return undefined
   try {
     const parsed = parseMemoryFile(raw)
-    return { description: parsed.frontmatter.description, aliases: parsed.frontmatter.aliases ?? [] }
+    return {
+      description: parsed.frontmatter.description,
+      aliases: parsed.frontmatter.aliases ?? [],
+      readOnly: parsed.frontmatter.read_only === "true",
+    }
   } catch {
     return undefined
   }

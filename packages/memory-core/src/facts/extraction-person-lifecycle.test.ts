@@ -175,6 +175,7 @@ describe("person routing new people", () => {
       kind: "person",
       aliases: ["YG"],
     })
+    expect(parsePeopleCard(card.body, PEOPLE_LIMITS).card.entries).toEqual([{ prefix: "IDENTITY", content: "Yeongyu" }])
     expect((await readExplicitEntries(dir, "yeongyu")).map((entry) => entry.content)).toEqual([
       "Yeongyu reviews on Tuesdays.",
     ])
