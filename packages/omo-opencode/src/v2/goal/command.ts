@@ -39,7 +39,7 @@ export interface GoalCommandDeps {
   readonly accounting: ReturnType<typeof createGoalAccounting>
   readonly continuation: GoalContinuation
   ref(sessionID: string): GoalStoreRef
-  prepare?(sessionID: string): Promise<void>
+  prepare?(sessionID: string): Promise<Error | undefined>
   publish(sessionID: string, goal: EngineGoal | null): void
   warn(what: string): (error: unknown) => void
 }
@@ -91,7 +91,15 @@ export async function registerGoalCommand(
           description,
           async execute(invocation) {
             const { sessionID } = invocation
-            await deps.prepare?.(sessionID)
+            const migration = await deps.prepare?.(sessionID)
+            if (migration !== undefined) {
+              await show(
+                sessionID,
+                "error",
+                `The session's earlier goal could not be moved to the project goal store yet; /omo:goal is paused to avoid replacing it: ${migration.message}`,
+              )
+              return
+            }
             const shown: Promise<void>[] = []
             const pending: Promise<unknown>[] = []
             queued.set(sessionID, pending)

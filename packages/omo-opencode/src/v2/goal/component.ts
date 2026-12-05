@@ -56,24 +56,27 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
   const registrations: Registration[] = []
   const stop = new AbortController()
   const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
-  const adoptions = new Map<string, Promise<void>>()
+  const adoptions = new Map<string, Promise<Error | undefined>>()
+  const repository = host.location.project !== undefined && host.location.project.id !== "global"
   const legacyDirs = async () => {
-    const directories = [
-      host.location.directory,
-      ...(root === host.location.directory ? [] : await projectWorktrees(root)),
-    ]
+    const directories = [host.location.directory, ...(repository ? await projectWorktrees(root) : [])]
     return directories.map((directory) => goalStoreDir(directory, options.home))
   }
-  const prepare = (sessionID: string): Promise<void> => {
-    const pending =
-      adoptions.get(sessionID) ??
-      (async () => {
-        if (!existsSync(goalStoreFile(ref(sessionID))))
-          adoptLegacyGoal(ref(sessionID), await legacyDirs(), options.home)
-      })().catch((error: unknown) => {
-        adoptions.delete(sessionID)
-        warn("legacy goal not adopted")(error)
-      })
+  const prepare = (sessionID: string): Promise<Error | undefined> => {
+    const existing = adoptions.get(sessionID)
+    if (existing !== undefined) return existing
+    const pending = (async () => {
+      if (!existsSync(goalStoreFile(ref(sessionID))))
+        await adoptLegacyGoal(engine.store, ref(sessionID), await legacyDirs(), {
+          ...(options.home !== undefined && { home: options.home }),
+          warn: (message) => warn("legacy goal")(message),
+        })
+      return undefined
+    })().catch((error: unknown) => {
+      adoptions.delete(sessionID)
+      warn("legacy goal not adopted")(error)
+      return error instanceof Error ? error : Error(String(error))
+    })
     adoptions.set(sessionID, pending)
     return pending
   }
@@ -138,7 +141,11 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     input: definition.parameters as Info["input"],
     options: { codemode: false },
     async execute(input: unknown, toolContext: ToolContext): Promise<Result> {
-      await prepare(toolContext.sessionID)
+      const migration = await prepare(toolContext.sessionID)
+      if (migration !== undefined)
+        throw new ToolError({
+          message: `The session's earlier goal could not be moved to the project goal store yet, so the goal tools are paused to avoid replacing it: ${migration.message}`,
+        })
       const ctx = context(toolContext.sessionID)
       try {
         if (definition.name === "update_goal" && (input as { status?: unknown } | null)?.status === "complete") {

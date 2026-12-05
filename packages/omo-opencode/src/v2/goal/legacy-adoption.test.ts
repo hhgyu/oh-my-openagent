@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { GOAL_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
+import { registerGoal } from "./component"
+import { goalStoreFile, goalStoreRef } from "./store-ref"
+import { fakeGoalHost, type FakeGoalHost } from "./test-support"
+
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function gitProject() {
+  const base = mkdtempSync(join(tmpdir(), "v2-goal-adopt-"))
+  roots.push(base)
+  const git = (cwd: string, ...args: string[]) => {
+    const run = Bun.spawnSync(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" })
+    if (run.exitCode !== 0) throw Error(`git ${args.join(" ")}: ${run.stderr.toString()}`)
+  }
+  const repo = join(base, "repo")
+  mkdirSync(repo)
+  git(repo, "init", "-q", "-b", "main")
+  git(repo, "-c", "user.email=qa@local", "-c", "user.name=qa", "commit", "-q", "--allow-empty", "-m", "init")
+  const first = join(base, "wt-first")
+  const second = join(base, "wt-second")
+  git(repo, "worktree", "add", "-q", "-b", "first", first)
+  git(repo, "worktree", "add", "-q", "-b", "second", second)
+  return { base, repo, first, second, project: { id: "prj_qa", directory: repo } }
+}
+
+async function host(directory: string, project?: { id: string; directory: string }) {
+  const fake = fakeGoalHost(directory, project)
+  const dispose = await registerGoal(fake.host, { timers: fake.timers })
+  return { fake, dispose }
+}
+
+const workTurn = (fake: FakeGoalHost) =>
+  fake.turn("ses_a", { tools: [{ tool: "bash", input: { command: "ls" }, output: "ran ls" }], text: "Worked." })
+
+async function legacyGoal(directory: string, objective: string) {
+  const earlier = await host(directory)
+  await earlier.fake.call("create_goal", { objective }, "ses_a")
+  await earlier.dispose()
+  return join(directory, ".omo", "goal")
+}
+
+const projectGoal = (repo: string) => {
+  const file = goalStoreFile(goalStoreRef(repo, "ses_a"))
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).goal : null
+}
+
+describe("V2 goal store across session locations", () => {
+  test("#given a goal created while the session was in one worktree #when the session settles after moving to another worktree #then the new location's host continues the same goal", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const before = await host(first, project)
+    await before.fake.call("create_goal", { objective: "port across worktrees" }, "ses_a")
+    await before.dispose()
+    const after = await host(second, project)
+    await workTurn(after.fake)
+
+    // when
+    await after.fake.idle("ses_a")
+
+    // then
+    expect(after.fake.synthetic).toEqual([
+      expect.objectContaining({ sessionID: "ses_a", metadata: { [GOAL_CONTINUATION_METADATA_KEY]: "1" } }),
+    ])
+    expect(projectGoal(repo)).toMatchObject({ objective: "port across worktrees", consecutiveContinuations: 1 })
+    expect(existsSync(join(first, ".omo", "goal"))).toBe(false)
+    await after.dispose()
+  })
+
+  test("#given a goal an earlier release left in worktree one, with full objective and history sidecars #when the upgraded session settles in worktree two #then the goal and sidecars move to the project store, the legacy file is kept as adopted, and the goal continues", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const legacyDir = await legacyGoal(first, "x".repeat(5000))
+    writeFileSync(join(legacyDir, "ses_a.history.jsonl"), '{"objective":"older"}\n')
+    const sidecars = ["ses_a.objective-full.txt", "ses_a.history.jsonl"]
+    const legacySidecars = sidecars.map((name) => readFileSync(join(legacyDir, name), "utf8"))
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(sidecars.map((name) => readFileSync(join(repo, ".omo", "goal", name), "utf8"))).toEqual(legacySidecars)
+    expect(existsSync(join(legacyDir, "ses_a.json"))).toBe(false)
+    expect(existsSync(join(legacyDir, "ses_a.json.adopted"))).toBe(true)
+    expect(projectGoal(repo)).toMatchObject({ consecutiveContinuations: 1 })
+    await current.dispose()
+  })
+
+  test("#given a goal an earlier release left in a linked worktree #when the upgraded session settles in the main checkout #then the main checkout's host adopts and continues it", async () => {
+    // given
+    const { repo, first, project } = gitProject()
+    await legacyGoal(first, "come back to main")
+    const current = await host(repo, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(projectGoal(repo)).toMatchObject({ objective: "come back to main", consecutiveContinuations: 1 })
+    await current.dispose()
+  })
+
+  test("#given a goal an earlier release stored under the session directory #when that location's host settles the session #then the goal moves to the project store and continues", async () => {
+    // given
+    const { repo, first, project } = gitProject()
+    const legacyDir = await legacyGoal(first, "keep the legacy goal")
+    const current = await host(first, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(current.fake.synthetic).toHaveLength(1)
+    expect(existsSync(join(legacyDir, "ses_a.json.adopted"))).toBe(true)
+    expect(projectGoal(repo)).toMatchObject({ objective: "keep the legacy goal" })
+    await current.dispose()
+  })
+
+  test("#given a repository project whose worktrees cannot be listed #when the model sets a new goal #then the goal tools refuse instead of creating a goal that would hide an unmigrated one", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-nogit-"))
+    roots.push(base)
+    const project = { id: "prj_qa", directory: join(base, "not-a-repo") }
+    const location = join(base, "wt")
+    for (const directory of [project.directory, location]) mkdirSync(directory)
+    const current = await host(location, project)
+
+    // when
+    const attempt = current.fake.call("create_goal", { objective: "replace it" }, "ses_a")
+
+    // then
+    expect(attempt).rejects.toThrow("goal tools are paused")
+    await attempt.catch(() => undefined)
+    expect(projectGoal(project.directory)).toBeNull()
+    await current.dispose()
+  })
+})

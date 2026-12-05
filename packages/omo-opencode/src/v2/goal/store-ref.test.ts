@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { loadGoalEngine } from "./engine"
-import { isReservedGoalDirectory } from "./legacy-adoption"
-import { goalStoreDir, goalStoreFile, goalStoreRef, goalStoreRoot, samePhysicalPath } from "./store-ref"
+import { createHash } from "node:crypto"
+import {
+  goalStoreDir,
+  goalStoreFile,
+  goalStoreRef,
+  goalStoreRoot,
+  isReservedGoalDirectory,
+  samePhysicalPath,
+} from "./store-ref"
 
 describe("V2 goal store location", () => {
   test("#given a project #when a session's store is located #then it is the project's .omo/goal, and never ~/.omo when the project is the home directory", () => {
@@ -54,6 +61,45 @@ describe("V2 goal store location", () => {
       expect(reserved).toEqual([true, true, true, false])
     } finally {
       rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  test("#given a project whose .omo resolves into the OmO home #when its goal store is located #then the store is the temp bucket and nothing is created under the OmO home", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-dest-"))
+    try {
+      const home = join(base, "home")
+      mkdirSync(join(home, ".omo", "desktop"), { recursive: true })
+      const project = join(base, "project")
+      mkdirSync(project)
+      symlinkSync(join(home, ".omo", "desktop"), join(project, ".omo"), "junction")
+
+      // when
+      const store = goalStoreDir(project, home)
+
+      // then
+      expect(store.startsWith(tmpdir())).toBe(true)
+      expect(isReservedGoalDirectory(join(project, ".omo", "goal"), home)).toBe(true)
+      expect(readdirSync(join(home, ".omo", "desktop"))).toEqual([])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  test("#given the home directory written with different casing #when its temp bucket is located #then the bucket key is the one earlier releases used for that spelling", () => {
+    // given
+    const home = mkdtempSync(join(tmpdir(), "v2-goal-Home-"))
+    try {
+      const spelled = process.platform === "win32" ? home.toUpperCase() : home
+
+      // when
+      const store = goalStoreDir(spelled, home)
+
+      // then
+      const key = createHash("sha256").update(resolve(spelled)).digest("hex").slice(0, 24)
+      expect(store).toBe(join(tmpdir(), "omo-opencode-v2-goal", key))
+    } finally {
+      rmSync(home, { recursive: true, force: true })
     }
   })
 
