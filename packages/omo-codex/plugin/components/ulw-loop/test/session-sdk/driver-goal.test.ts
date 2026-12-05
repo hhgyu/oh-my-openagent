@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readDriverGoalJson } from "../../src/session-sdk/driver-goal.js";
@@ -30,6 +30,24 @@ test("#given missing and invalid stores #when read #then first valid snapshot wi
 	expect(result.warnings).toHaveLength(2);
 	expect(readdirSync(root).sort()).toEqual(["0.json", "1.json", "2.json"]);
 	expect(paths.map((path) => readFileSync(path, "utf8"))).toEqual(bodies);
+});
+
+test("#given a linked first store pointing into a reserved directory #when read #then it is refused, the target is not read, and no fallback stands in", () => {
+	// given
+	const { root, paths } = fixture([JSON.stringify({ version: 1, goal: { objective: "fallback" } })]);
+	const desktop = join(root, "home", ".omo", "desktop");
+	mkdirSync(desktop, { recursive: true });
+	const sentinel = join(desktop, "goal.json");
+	writeFileSync(sentinel, JSON.stringify({ version: 1, goal: { objective: "desktop data" } }));
+	const linked = join(root, "linked.json");
+	symlinkSync(sentinel, linked, "file");
+
+	// when
+	const result = readDriverGoalJson([linked, ...paths]);
+
+	// then
+	expect(result.codexGoalJson).toBeUndefined();
+	expect(result.warnings).toEqual([`Refusing linked driver goal store: ${linked}`]);
 });
 
 test("#given authoritative goal null #when a fallback contains a stale goal #then reading stops", () => {

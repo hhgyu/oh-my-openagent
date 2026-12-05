@@ -20,14 +20,14 @@ function sessionFile(lines: string[]): { dir: string; file: string } {
 	return { dir, file };
 }
 
-test("#given documented env #when bound #then context and ordered candidates are explicit", () => {
+test("#given documented env #when bound #then context is explicit and the host-named goal file is the only candidate", () => {
 	expect(toolkitContextFromEnv(env)).toEqual({
 		cwd: "/w",
 		cwdSource: "PI_SESSION_CWD",
 		sessionId: "s1",
 		rawSessionId: "s1",
 		surface: "omo-senpi",
-		goalStorePaths: ["/g/s1.json", fallback],
+		goalStorePaths: ["/g/s1.json"],
 		warnings: [],
 	});
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: fallback }).goalStorePaths).toEqual([fallback]);

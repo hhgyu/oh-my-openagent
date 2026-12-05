@@ -50,13 +50,12 @@ function goalStoreCandidates(env: Env, rawSessionId: string, cwd: string, warnin
 	const candidates: string[] = [];
 	const override = env["PI_GOAL_STORE_FILE"];
 	const fileName = `${encodeURIComponent(rawSessionId)}.json`;
-	if (override && isAbsolute(override)) candidates.push(override);
-	else {
-		if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
-		const sessionFile = env["PI_SESSION_FILE"]?.trim();
-		if (sessionFile && isAbsolute(sessionFile))
-			candidates.push(join(dirname(sessionFile), "extensions", "goal", fileName));
-	}
+	// A host that names the goal file owns the goal store: no derived path can stand in for it.
+	if (override && isAbsolute(override)) return [override];
+	if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
+	const sessionFile = env["PI_SESSION_FILE"]?.trim();
+	if (sessionFile && isAbsolute(sessionFile))
+		candidates.push(join(dirname(sessionFile), "extensions", "goal", fileName));
 	candidates.push(join(cwd, ".omo", "goal", fileName));
 	return [...new Set(candidates)];
 }

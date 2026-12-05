@@ -313,7 +313,7 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
-  test("#given an older active project goal, a newer legacy goal and a git outage across two settles and a user interrupt #when git recovers and the session settles again #then the outage left the project goal untouched and the newer goal wins", async () => {
+  test("#given an older active project goal, a newer legacy goal and a git outage across two settles and a user interrupt #when git recovers and the session settles again #then the outage left the project goal untouched, the newer goal wins and the interrupt blocks it", async () => {
     // given
     const { repo, first, second, project } = gitProject()
     writeLegacy(repo, "the stale project goal", 1_000)
@@ -327,18 +327,18 @@ describe("V2 goal store across session locations", () => {
       await workTurn(current.fake)
       await current.fake.idle("ses_a")
     }
-    const warnings: string[] = []
     const warn = console.warn
-    console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "))
+    const refused = new Promise<void>((resolve) => {
+      console.warn = (...args: unknown[]) => {
+        if (args.map(String).join(" ").includes("legacy goal not adopted")) resolve()
+      }
+    })
     try {
       await current.fake.event("session.execution.interrupted", { sessionID: "ses_a", reason: "user" })
-      const deadline = Date.now() + 10_000
-      while (!warnings.some((line) => line.includes("legacy goal not adopted")) && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 10))
+      await refused
     } finally {
       console.warn = warn
     }
-    expect(warnings.some((line) => line.includes("legacy goal not adopted"))).toBe(true)
     const during = readFileSync(join(repo, ".omo", "goal", "ses_a.json"), "utf8")
     rmSync(realGit, { recursive: true })
     renameSync(`${realGit}-off`, realGit)
@@ -349,8 +349,8 @@ describe("V2 goal store across session locations", () => {
 
     // then
     expect(during).toBe(before)
-    expect(current.fake.synthetic).toHaveLength(1)
-    expect(projectGoal(repo)).toMatchObject({ objective: "the newer worktree goal" })
+    expect(current.fake.synthetic).toHaveLength(0)
+    expect(projectGoal(repo)).toMatchObject({ objective: "the newer worktree goal", status: "blocked" })
     await current.dispose()
   })
 
@@ -510,6 +510,87 @@ describe("V2 goal store across session locations", () => {
     expect(sidecars.map((name) => readFileSync(join(projectStore, name), "utf8"))).toEqual(legacySidecars)
     expect(existsSync(join(projectStore, "ses_a.reconciled"))).toBe(true)
     expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  const extraWorktree = (repo: string, path: string) => {
+    const run = Bun.spawnSync(["git", "worktree", "add", "-q", "-b", "extra", path], { cwd: repo, stderr: "pipe" })
+    if (run.exitCode !== 0) throw Error(`git worktree add: ${run.stderr.toString()}`)
+  }
+
+  test("#given a goal an earlier release left in a worktree whose name starts with a space #when the session settles in another worktree #then that goal is adopted", async () => {
+    // given
+    const { base, repo, second, project } = gitProject()
+    const spaced = join(base, " spaced-worktree")
+    extraWorktree(repo, spaced)
+    writeLegacy(spaced, "left in a spaced worktree", 2_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "left in a spaced worktree" })
+    expect(existsSync(join(spaced, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test.skipIf(process.platform === "win32")(
+    "#given a goal an earlier release left in a worktree whose name contains a newline #when the session settles in another worktree #then that goal is adopted",
+    async () => {
+      // given
+      const { base, repo, second, project } = gitProject()
+      const broken = join(base, "line\nbreak")
+      extraWorktree(repo, broken)
+      writeLegacy(broken, "left in a newline worktree", 2_000)
+      const current = await host(second, project)
+      await workTurn(current.fake)
+
+      // when
+      await current.fake.idle("ses_a")
+
+      // then
+      expect(projectGoal(repo)).toMatchObject({ objective: "left in a newline worktree" })
+      expect(existsSync(join(broken, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
+      await current.dispose()
+    },
+  )
+
+  test("#given a newer legacy goal whose history sidecar is a link #when the session settles, then the link is replaced by a regular file #then nothing is published until the retry, which completes with the winner's sidecar", async () => {
+    // given
+    const { base, repo, first, second, project } = gitProject()
+    const projectStore = writeLegacy(repo, "older canonical goal", 1_000)
+    writeFileSync(join(projectStore, "ses_a.objective-full.txt"), "older full objective")
+    const canonicalBefore = readFileSync(join(projectStore, "ses_a.json"), "utf8")
+    const legacyStore = writeLegacy(first, "newer worktree goal", 2_000)
+    const outside = join(base, "outside-history.jsonl")
+    writeFileSync(outside, '{"objective":"outside"}\n')
+    symlinkSync(outside, join(legacyStore, "ses_a.history.jsonl"), "file")
+    const current = await host(second, project)
+    await workTurn(current.fake)
+    await current.fake.idle("ses_a")
+    const afterRefusal = {
+      canonical: readFileSync(join(projectStore, "ses_a.json"), "utf8"),
+      marker: existsSync(join(projectStore, "ses_a.reconciled")),
+      synthetic: current.fake.synthetic.length,
+    }
+    rmSync(join(legacyStore, "ses_a.history.jsonl"))
+    writeFileSync(join(legacyStore, "ses_a.history.jsonl"), '{"objective":"winner history"}\n')
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(afterRefusal).toEqual({ canonical: canonicalBefore, marker: false, synthetic: 0 })
+    expect(projectGoal(repo)).toMatchObject({ id: "goal-2000", objective: "newer worktree goal" })
+    expect(readFileSync(join(projectStore, "ses_a.history.jsonl"), "utf8")).toBe('{"objective":"winner history"}\n')
+    expect(existsSync(join(projectStore, "ses_a.objective-full.txt"))).toBe(false)
+    expect(existsSync(join(projectStore, "ses_a.reconciled"))).toBe(true)
+    expect(readFileSync(outside, "utf8")).toBe('{"objective":"outside"}\n')
     expect(current.fake.synthetic).toHaveLength(1)
     await current.dispose()
   })

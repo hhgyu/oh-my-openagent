@@ -8,8 +8,9 @@
 //   `superseded/<id>-<time>/`, a linked project goal is refused before any read, the adopted
 //   legacy file as `<file>.adopted`, and a `<id>.reconciled` marker is written last, so a goal cleared afterwards
 //   is never brought back from a leftover legacy copy;
-// - sidecars (`.objective-full.txt`, `.history.jsonl`) are copied before the goal is written with the engine's atomic
-//   writer; linked goal files and sidecars are never followed, and a linked destination sidecar is unlinked first.
+// - the winning goal is written with the engine's atomic writer and its sidecars (`.objective-full.txt`,
+//   `.history.jsonl`) are copied after it; an attempt that stopped in between is resumed before the marker is written;
+//   a linked goal file or sidecar on either side is refused and leaves the session unreconciled.
 import { execFile } from "node:child_process"
 import {
   closeSync,
@@ -39,15 +40,16 @@ export function projectWorktrees(root: string): Promise<string[]> {
   return new Promise((done, fail) =>
     execFile(
       "git",
-      ["-C", root, "worktree", "list", "--porcelain"],
+      ["-C", root, "worktree", "list", "--porcelain", "-z"],
       { windowsHide: true, timeout: 10_000 },
       (error, stdout) => {
         if (error) return fail(Error(`git worktree list failed in ${root}: ${error.message}`))
+        // NUL-separated fields keep a worktree path verbatim, including newlines and surrounding spaces.
         done(
           String(stdout)
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith("worktree "))
-            .map((line) => line.slice("worktree ".length).trim())
+            .split("\0")
+            .filter((field) => field.startsWith("worktree "))
+            .map((field) => field.slice("worktree ".length))
             .filter((path) => path.length > 0),
         )
       },
@@ -131,12 +133,6 @@ async function readCandidates(
   return candidates.sort((a, b) => (b.goal.updatedAt ?? 0) - (a.goal.updatedAt ?? 0))
 }
 
-function copySidecar(from: string, to: string): void {
-  if (!existsSync(from) || isLink(from)) return
-  if (isLink(to)) rmSync(to)
-  copyFileSync(from, to)
-}
-
 // The replaced project goal and its sidecars are copied together into a fresh directory under their own names, so the
 // archived JSON still resolves its truncated objective; nothing is written through an existing path, and the live
 // files stay in place until the new goal is written.
@@ -202,6 +198,9 @@ export async function adoptLegacyGoal(
     let adopted: string | undefined
     // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
     // landed: finish that publication instead of treating it as reconciled.
+    for (const suffix of SIDECAR_SUFFIXES)
+      if (isLink(stem(newest.file) + suffix))
+        throw Error(`the legacy goal sidecar ${stem(newest.file) + suffix} is a link; refusing to adopt it`)
     const resuming = current !== null && current.id === newest.goal.id
     if (current === null || resuming || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
       if (current !== null && !resuming) archiveProjectGoal(ref, options.home)
@@ -209,7 +208,7 @@ export async function adoptLegacyGoal(
       if (!resuming) await held.write(newest.goal)
       for (const suffix of SIDECAR_SUFFIXES) {
         const destination = stem(target) + suffix
-        if (existsSync(stem(newest.file) + suffix)) copySidecar(stem(newest.file) + suffix, destination)
+        if (existsSync(stem(newest.file) + suffix)) copyFileSync(stem(newest.file) + suffix, destination)
         else if (existsSync(destination)) rmSync(destination)
       }
       renameSync(newest.file, `${newest.file}.adopted`)

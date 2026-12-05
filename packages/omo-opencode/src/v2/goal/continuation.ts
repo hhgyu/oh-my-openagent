@@ -51,6 +51,8 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
   const { engine } = deps
   const engineContinuation = engine.continuation
   const sessions = new Map<string, ContinuationState>()
+  // A user interrupt that arrived while the store could not be read safely; it blocks the goal on the next safe access.
+  const pendingAborts = new Set<string>()
   const stateOf = (sessionID: string) => {
     let state = sessions.get(sessionID)
     if (!state) sessions.set(sessionID, (state = createContinuationState()))
@@ -67,6 +69,17 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
       cancelTimer(state)
       resetContinuationState(state)
     }
+  }
+
+  async function applyPendingAbort(sessionID: string): Promise<boolean> {
+    if (!pendingAborts.delete(sessionID)) return false
+    const goal = await engine.store.readGoal(deps.ref(sessionID))
+    if (goal?.status === "active")
+      changed(
+        sessionID,
+        await engine.store.updateGoal(deps.ref(sessionID), { status: "blocked", reason: USER_ABORT_REASON }, "model"),
+      )
+    return true
   }
 
   const verdictInput = (sessionID: string, goal: EngineGoal, path: GoalContinuationPath, run: EndedRun) =>
@@ -144,6 +157,11 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
   return {
     async afterIdle(sessionID: string, settled: EngineGoal | null, run: EndedRun, background: readonly unknown[]) {
       const state = stateOf(sessionID)
+      if (await applyPendingAbort(sessionID)) {
+        cancelTimer(state)
+        resetContinuationState(state)
+        return false
+      }
       if (settled?.id !== state.goalId) resetContinuationState(state)
       state.goalId = settled?.id
       state.lastRun = run
@@ -186,6 +204,7 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
     /** Native `queueGoalContinuation` after `/goal <objective>` or `/goal resume`: continue now when idle. */
     async queue(sessionID: string, goal: EngineGoal): Promise<boolean> {
       const state = stateOf(sessionID)
+      pendingAborts.delete(sessionID)
       if (goal.status !== "active" || state.busy) return false
       if (goal.id !== state.goalId) {
         resetContinuationState(state)
@@ -198,6 +217,7 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
       cancelTimer(state)
       state.userInitiated = true
       resetContinuationState(state)
+      await applyPendingAbort(sessionID)
       const ref = deps.ref(sessionID)
       const goal = await engine.store.readGoal(ref)
       if (goal?.status === "blocked" && engine.recovery.isMechanicalContinuationBlock(goal.blockedReason)) {
@@ -215,7 +235,11 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
       state.pending = false
       cancelTimer(state)
       if (reason !== "user") return
-      if (deps.ready !== undefined && !(await deps.ready(sessionID))) return
+      if (deps.ready !== undefined && !(await deps.ready(sessionID))) {
+        pendingAborts.add(sessionID)
+        return
+      }
+      pendingAborts.delete(sessionID)
       const goal = await deps.account(sessionID)
       if (goal?.status !== "active") return
       changed(
@@ -240,10 +264,12 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
       const state = sessions.get(sessionID)
       if (state) cancelTimer(state)
       sessions.delete(sessionID)
+      pendingAborts.delete(sessionID)
     },
     dispose(): void {
       for (const state of sessions.values()) cancelTimer(state)
       sessions.clear()
+      pendingAborts.clear()
     },
   }
 }
