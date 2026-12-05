@@ -109,6 +109,61 @@ describe("person routing alias resolution", () => {
     expect(await readdir(join(dir, "people"))).toEqual(["mina"])
   }, 30_000)
 
+  test("routes a newly learned alias to the same card in this batch and after reloading it", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const path = join(dir, "people", "mina", "card.md")
+    const body = "IDENTITY: Mina Nguyen\nATTRIBUTE: Maintains the memory plan.\n"
+    await mkdir(join(dir, "people", "mina"), { recursive: true })
+    await writeFile(
+      path,
+      renderMemoryFile({ description: "Person - Mina Nguyen", kind: "person", aliases: ["Min"] }, body),
+    )
+    await repo.commitWrite(["people/mina/card.md"], "test: seed canonical identity", AUTHOR)
+    await commitPersonCard(repo, "z-auditor", "Audit Owner", ["Auditor"])
+
+    // when
+    await applyFactsBatch(
+      repo,
+      {
+        batchId: "a1111111-1111-4111-8111-111111111111",
+        records: [
+          personRecord("Mina Nguyen", ["Reviewer", "AUDITOR"], "Mina owns the memory plan."),
+          personRecord("Reviewer", [], "Reviewer finished the draft."),
+        ],
+      },
+      AUTHOR,
+      { people: PEOPLE },
+    )
+    await applyFactsBatch(
+      repo,
+      {
+        batchId: "a2222222-2222-4222-8222-222222222222",
+        records: [
+          personRecord("REVIEWER", [], "Reviewer shared the draft."),
+          personRecord("Auditor", [], "Auditor checked the draft."),
+        ],
+      },
+      AUTHOR,
+      { people: PEOPLE },
+    )
+
+    // then
+    expect(await readdir(join(dir, "people"))).toEqual(["mina", "z-auditor"])
+    const saved = parseMemoryFile(await readFile(path, "utf8"))
+    expect(saved.frontmatter.description).toBe("Person - Mina Nguyen")
+    expect(saved.frontmatter.aliases).toEqual(["Min", "Reviewer"])
+    expect(saved.body).toBe(body)
+    expect((await readExplicitEntries(dir, "mina")).map((entry) => entry.content)).toEqual([
+      "Mina owns the memory plan.",
+      "Reviewer finished the draft.",
+      "Reviewer shared the draft.",
+    ])
+    expect((await readExplicitEntries(dir, "z-auditor")).map((entry) => entry.content)).toEqual([
+      "Auditor checked the draft.",
+    ])
+  })
+
   test("#given two cards whose aliases both match #when resolved #then the longest matching alias wins", async () => {
     // given
     const { dir, repo } = await fixture()
@@ -135,11 +190,11 @@ describe("person routing alias resolution", () => {
     ).toBeUndefined()
   }, 30_000)
 
-  test("#given two cards with equal-length matching aliases #when resolved #then the smallest slug wins and the tie is logged", async () => {
+  test("#given aliases that have equal length after whitespace normalization #when resolved #then the smallest slug wins and the tie is logged", async () => {
     // given
     const { dir, repo } = await fixture()
-    await commitPersonCard(repo, "bbb-min", "Min Bbb", ["Min"])
-    await commitPersonCard(repo, "aaa-min", "Min Aaa", ["Min"])
+    await commitPersonCard(repo, "bbb-min", "Min Bbb", ["Min   K"])
+    await commitPersonCard(repo, "aaa-min", "Min Aaa", ["Min K"])
     const ties: { alias: string; slugs: readonly string[]; chosen: string }[] = []
 
     // when
@@ -147,7 +202,7 @@ describe("person routing alias resolution", () => {
       repo,
       {
         batchId: "66666666-6666-4666-8666-666666666666",
-        records: [personRecord("Min", [], "Min joined the platform guild.")],
+        records: [personRecord("Min K", [], "Min joined the platform guild.")],
       },
       AUTHOR,
       { people: PEOPLE, onAliasTie: (tie) => ties.push(tie) },
@@ -157,36 +212,56 @@ describe("person routing alias resolution", () => {
     expect((await readExplicitEntries(dir, "aaa-min")).map((entry) => entry.content)).toEqual([
       "Min joined the platform guild.",
     ])
-    expect(ties).toEqual([{ alias: "Min", slugs: ["aaa-min", "bbb-min"], chosen: "aaa-min" }])
+    expect(ties).toEqual([{ alias: "Min K", slugs: ["aaa-min", "bbb-min"], chosen: "aaa-min" }])
   }, 30_000)
 
-  test("#given the primary human card carries an alias #when a fact names it #then it routes to the human ledger without a new card", async () => {
-    // given
-    const { dir, repo } = await fixture()
-    await writeFile(
-      join(dir, "system", "human.md"),
-      renderMemoryFile({ description: "Person - Human", kind: "person", aliases: ["Lo"] }, ""),
-      "utf8",
-    )
-    await repo.commitWrite(["system/human.md"], "test: alias the human", AUTHOR)
+  test.each([
+    ["writable", false, ["people/human/observations.md", "system/human.md"], ["Lo", "Reviewer"]],
+    ["read-only", true, ["people/human/observations.md"], ["Lo"]],
+  ] as const)(
+    "routes facts to the %s primary human card without creating another card",
+    async (_label, readOnly, paths, aliases) => {
+      // given
+      const { dir, repo } = await fixture()
+      const path = join(dir, "system", "human.md")
+      const body = "IDENTITY: Human\n"
+      const original = renderMemoryFile(
+        { description: "Person - Human", kind: "person", aliases: ["Lo"], ...(readOnly ? { read_only: "true" } : {}) },
+        body,
+      )
+      await writeFile(path, original, "utf8")
+      await repo.commitWrite(["system/human.md"], "test: alias the human", AUTHOR)
 
-    // when
-    const result = await applyFactsBatch(
-      repo,
-      {
-        batchId: "77777777-7777-4777-8777-777777777777",
-        records: [personRecord("Lo", [], "Lo prefers dark themes.")],
-      },
-      AUTHOR,
-      { people: PEOPLE },
-    )
+      // when
+      const result = await applyFactsBatch(
+        repo,
+        {
+          batchId: "77777777-7777-4777-8777-777777777777",
+          records: [
+            personRecord("Lo", ["Reviewer"], "Lo prefers dark themes."),
+            personRecord("Reviewer", [], "Reviewer proofread the draft."),
+          ],
+        },
+        AUTHOR,
+        { people: PEOPLE },
+      )
 
-    // then
-    expect(result.outcome).toBe("committed")
-    if (result.outcome === "committed") {
-      expect(result.affectedPaths).toEqual(["people/human/observations.md"])
-    }
-    expect((await readExplicitEntries(dir, "human")).map((entry) => entry.content)).toEqual(["Lo prefers dark themes."])
-    expect(existsSync(join(dir, "people", "human", "card.md"))).toBe(false)
-  }, 30_000)
+      // then
+      expect(result.outcome).toBe("committed")
+      if (result.outcome === "committed") {
+        expect(result.affectedPaths).toEqual(paths)
+      }
+      expect((await readExplicitEntries(dir, "human")).map((entry) => entry.content)).toEqual([
+        "Lo prefers dark themes.",
+        "Reviewer proofread the draft.",
+      ])
+      const raw = await readFile(path, "utf8")
+      if (readOnly) expect(raw).toBe(original)
+      const saved = parseMemoryFile(raw)
+      expect(saved.frontmatter.aliases).toEqual(aliases)
+      expect(saved.body).toBe(body)
+      expect(existsSync(join(dir, "people", "human", "card.md"))).toBe(false)
+    },
+    30_000,
+  )
 })

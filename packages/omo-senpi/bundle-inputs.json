@@ -263,6 +263,7 @@
     "packages/memory-core/src/facts/parked.ts",
     "packages/memory-core/src/facts/payload-cap.ts",
     "packages/memory-core/src/facts/people-payload.ts",
+    "packages/memory-core/src/facts/person-card-target.ts",
     "packages/memory-core/src/facts/person-index.ts",
     "packages/memory-core/src/facts/person-routing.ts",
     "packages/memory-core/src/facts/queue-lead.ts",
