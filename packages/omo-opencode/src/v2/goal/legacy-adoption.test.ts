@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -717,10 +718,12 @@ describe("V2 goal store across session locations", () => {
     },
   )
 
-  const writeCleared = (directory: string) => {
+  // A clear is dated by its file time in whole seconds, the unit of the engine's updatedAt.
+  const writeCleared = (directory: string, atSeconds: number) => {
     const store = join(directory, ".omo", "goal")
     mkdirSync(store, { recursive: true })
     writeFileSync(join(store, "ses_a.json"), JSON.stringify({ version: 1, goal: null }))
+    utimesSync(join(store, "ses_a.json"), atSeconds, atSeconds)
     return store
   }
 
@@ -728,7 +731,7 @@ describe("V2 goal store across session locations", () => {
     // given
     const { repo, first, second, project } = gitProject()
     const legacyStore = writeLegacy(first, "cleared before the upgrade", 1_000)
-    writeCleared(second)
+    writeCleared(second, 2_000)
     const current = await host(second, project)
     await workTurn(current.fake)
 
@@ -745,7 +748,7 @@ describe("V2 goal store across session locations", () => {
   test("#given a project store cleared after an older worktree goal #when the session settles #then the worktree goal is not adopted", async () => {
     // given
     const { repo, first, second, project } = gitProject()
-    writeCleared(repo)
+    writeCleared(repo, 2_000)
     const legacyStore = writeLegacy(first, "older than the clear", 1_000)
     const current = await host(second, project)
     await workTurn(current.fake)
@@ -764,7 +767,7 @@ describe("V2 goal store across session locations", () => {
     // given
     const { repo, first, second, project } = gitProject()
     const projectStore = writeLegacy(repo, "superseded by a clear", 1_000)
-    writeCleared(first)
+    writeCleared(first, 2_000)
     const current = await host(second, project)
     await workTurn(current.fake)
 
@@ -777,6 +780,100 @@ describe("V2 goal store across session locations", () => {
     expect(existsSync(join(first, ".omo", "goal", "ses_a.json.adopted"))).toBe(true)
     expect(current.fake.synthetic).toHaveLength(0)
     await current.dispose()
+  })
+
+  test("#given an older clear in a worktree and a newer active project goal #when the session settles #then the project goal stays and continues", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeLegacy(repo, "newer than the clear", 2_000)
+    writeCleared(first, 1_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "newer than the clear", status: "active" })
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test("#given a clear and an active goal from the same second in two worktrees #when the session settles #then the clear wins", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeLegacy(first, "same second as the clear", 1_500)
+    writeCleared(second, 1_500)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(current.fake.synthetic).toHaveLength(0)
+    await current.dispose()
+  })
+
+  test("#given a winning legacy clear whose publication stopped before the marker #when a restarted host settles #then the older goal elsewhere is still not adopted", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    writeCleared(first, 2_000)
+    const olderStore = writeLegacy(second, "older than the clear", 1_000)
+    const before = await host(second, project)
+    await workTurn(before.fake)
+    await before.fake.idle("ses_a")
+    await before.dispose()
+    rmSync(join(repo, ".omo", "goal", "ses_a.reconciled"))
+    const after = await host(second, project)
+    await workTurn(after.fake)
+
+    // when
+    await after.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(existsSync(join(olderStore, "ses_a.json.adopted"))).toBe(false)
+    expect(after.fake.synthetic).toHaveLength(0)
+    await after.dispose()
+  })
+
+  test("#given a project store moved into desktop data while candidates are read #when adoption reaches the lock #then it refuses and writes no lock there", async () => {
+    // given
+    const { base, repo, first } = gitProject()
+    const home = join(base, "home")
+    const desktop = join(home, ".omo", "desktop")
+    mkdirSync(desktop, { recursive: true })
+    const projectStore = join(repo, ".omo", "goal")
+    mkdirSync(projectStore, { recursive: true })
+    const legacyStore = writeLegacy(first, "read while the store moves", 2_000)
+    const engine = await loadGoalEngine()
+    const desktopDuringLock: string[][] = []
+    const store: Parameters<typeof adoptLegacyGoal>[0] = {
+      withGoalFileLock: (ref, fn) =>
+        engine.store.withGoalFileLock(ref, async (held) => {
+          desktopDuringLock.push(readdirSync(desktop))
+          return fn(held)
+        }),
+      async readGoal(ref) {
+        const goal = await engine.store.readGoal(ref)
+        if (ref.baseDir === legacyStore && !lstatSync(projectStore).isSymbolicLink()) {
+          rmSync(projectStore, { recursive: true })
+          symlinkSync(desktop, projectStore, "junction")
+        }
+        return goal
+      },
+    }
+
+    // when
+    const attempt = adoptLegacyGoal(store, { baseDir: projectStore, threadId: "ses_a" }, [legacyStore], { home })
+
+    // then
+    expect(attempt).rejects.toThrow("inside the OmO home")
+    await attempt.catch(() => undefined)
+    expect(desktopDuringLock).toEqual([])
+    expect(readdirSync(desktop)).toEqual([])
   })
 
   test("#given a git checkout inside the OmO home whose worktrees cannot be listed #when the model sets a goal #then git is never asked and the goal is stored in the temp bucket", async () => {

@@ -103,8 +103,9 @@ function isLink(path: string): boolean {
 }
 const stem = (file: string) => file.replace(/\.json$/, "")
 
-// A stored record is a goal or a persisted clear (`{ goal: null }`, written by `/goal clear`); a clear is dated by its
-// file's modification time, a goal by its `updatedAt`, so the latest action wins and a clear is never undone.
+// A stored record is a goal or a persisted clear (`{ goal: null }`, written by `/goal clear`). Both are dated in the
+// engine's whole seconds: a goal by its `updatedAt`, a clear by its file's modification time. The latest record wins,
+// and within one second a clear wins, so a cleared goal is never brought back.
 type Candidate = {
   readonly baseDir: string
   readonly file: string
@@ -113,7 +114,9 @@ type Candidate = {
 }
 
 const recordTime = (file: string, goal: EngineGoal | null) =>
-  goal === null ? statSync(file).mtimeMs : (goal.updatedAt ?? 0)
+  goal === null ? Math.floor(statSync(file).mtimeMs / 1000) : (goal.updatedAt ?? 0)
+const isNewer = (a: { at: number; clear: boolean }, b: { at: number; clear: boolean }) =>
+  a.at > b.at || (a.at === b.at && a.clear && !b.clear)
 
 async function readCandidates(
   store: AdoptionStore,
@@ -145,7 +148,7 @@ async function readCandidates(
       warn(`skipped an unreadable legacy goal in ${baseDir}: ${String(error)}`)
     }
   }
-  return candidates.sort((a, b) => b.at - a.at)
+  return candidates.sort((a, b) => b.at - a.at || Number(b.goal === null) - Number(a.goal === null))
 }
 
 // The replaced project goal and its sidecars are copied together into a fresh directory under their own names, so the
@@ -207,23 +210,28 @@ export async function adoptLegacyGoal(
   const candidates = await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {}))
   const newest = candidates[0]
   if (newest === undefined) return undefined
+  // Checked again after the candidate reads and with no await before the lock is taken, so a store directory moved
+  // into the OmO home during those reads gets no lock file.
+  refuseLinks()
   return store.withGoalFileLock(ref, async (held) => {
     refuseLinks()
     if (existsSync(reconciledMarker(ref))) return undefined
     mkdirSync(ref.baseDir, { recursive: true })
     const current = await store.readGoal(ref)
-    const currentAt = existsSync(target) ? recordTime(target, current) : Number.NEGATIVE_INFINITY
+    const currentRecord = existsSync(target)
+      ? { at: recordTime(target, current), clear: current === null }
+      : { at: Number.NEGATIVE_INFINITY, clear: false }
     let adopted: string | undefined
     // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
     // landed: finish that publication instead of treating it as reconciled.
     const resuming = current !== null && newest.goal !== null && current.id === newest.goal.id
-    if (resuming || newest.at > currentAt) {
+    if (resuming || isNewer({ at: newest.at, clear: newest.goal === null }, currentRecord)) {
       held.assertHeld()
       if (newest.goal === null) {
-        if (current !== null) {
-          archiveProjectGoal(ref, options.home)
-          await held.write(null)
-        }
+        // The clear is persisted at the project path before its source is retired, so an interrupted publication
+        // still finds it there and never adopts an older goal in its place.
+        if (current !== null) archiveProjectGoal(ref, options.home)
+        await held.write(null)
       } else {
         for (const suffix of SIDECAR_SUFFIXES)
           if (isLink(stem(newest.file) + suffix))
