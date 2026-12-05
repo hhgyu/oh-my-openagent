@@ -93,9 +93,10 @@ function nativeDagEnabled(options: Plugin.Context["options"] | undefined): boole
 export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners = {}): Promise<Cleanup> {
   const cleanups: Cleanup[] = []
   try {
-    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }))
+    const stockPrompts = new Set<string>()
+    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }, stockPrompts))
     if (context.options?.["omo-agent-model-prompts-enabled"] !== false) {
-      const modelPrompts = await registerAgentModelPrompts(context.session)
+      const modelPrompts = await registerAgentModelPrompts(context.session, { stock: stockPrompts })
       cleanups.push(() => modelPrompts.dispose())
     }
     cleanups.push(await registerGitMasterReadHook(context))

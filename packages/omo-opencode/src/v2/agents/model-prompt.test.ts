@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionContext, SessionDomain } from "@opencode/plugin/promise/session"
+import { REFUSAL_IS_FINAL_RULE, withoutRefusalRule } from "../../agents/refusal-rule"
 import { createPromptPresetPort } from "../host/prompt-preset"
 import { AGENT_DEFINITIONS } from "./definitions"
-import { registerAgentModelPrompts } from "./model-prompt"
+import { refreshAgentModelPrompt, registerAgentModelPrompts } from "./model-prompt"
 
 type ContextHook = (context: SessionContext) => void | Promise<void>
+type Tools = Record<string, string>
 
-async function setup() {
+const TOOLS: Tools = { read: "Read a file from disk.\nMore detail.", shell: "Run a shell command." }
+
+async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definition) => definition.id))) {
   let hook: ContextHook | undefined
   const session = {
     hook: async (name: string, callback: ContextHook) => {
@@ -14,137 +18,171 @@ async function setup() {
       return { dispose: async () => void (hook = undefined) }
     },
   } as unknown as Pick<SessionDomain, "hook">
-  const registration = await registerAgentModelPrompts(session)
+  const registration = await registerAgentModelPrompts(session, { stock })
   const presets = await createPromptPresetPort()
   const role = (id: string) => AGENT_DEFINITIONS.find((definition) => definition.id === id)?.system ?? ""
-  const run = async (
-    agent: string,
-    model: { providerID: string; id: string },
-    system: string,
-    tools = ["read", "shell"],
-  ) => {
-    const context = {
+  const context = (agent: string, model: { providerID: string; id: string }, system: string[], tools = TOOLS) =>
+    ({
       sessionID: "ses_a",
       agent,
       model,
-      system: [{ type: "text", text: system }],
+      system: system.map((text) => ({ type: "text", text })),
       messages: [],
       options: {},
-      tools: Object.fromEntries(tools.map((name) => [name, { description: name, input: {} }])),
-    } as unknown as SessionContext
-    await hook?.(context)
-    const part = context.system[0]
-    return part?.type === "text" ? part.text : ""
+      tools: Object.fromEntries(Object.entries(tools).map(([name, description]) => [name, { description, input: {} }])),
+    }) as unknown as SessionContext
+  const texts = (value: SessionContext) => value.system.map((part) => (part.type === "text" ? part.text : ""))
+  const run = async (agent: string, model: { providerID: string; id: string }, system: string[], tools = TOOLS) => {
+    const value = context(agent, model, system, tools)
+    await hook?.(value)
+    return texts(value)
   }
-  const core = (id: string, tools = ["read", "bash"]) =>
-    presets.resolvePreset(
-      { provider: "openai", id },
-      { promptPreset: "auto" },
-      {
+  const core = (id: string, tools: Tools = TOOLS) => {
+    const native = (name: string) => (name === "shell" ? "bash" : name === "question" ? "ask_user_question" : name)
+    const names = Object.keys(tools)
+    const prompt =
+      presets.resolvePreset(
+        { provider: "qa", id },
+        { promptPreset: "auto" },
+        {
+          cwd: "",
+          selectedTools: names.map(native),
+          toolSnippets: Object.fromEntries(names.map((name) => [native(name), tools[name]?.split("\n")[0] ?? ""])),
+          promptGuidelines: [],
+          contextFiles: [],
+          skills: [],
+          surface: "terminal",
+          appName: "OmO",
+        },
+      )?.prompt ??
+      presets.buildDynamicSystemPrompt({
         cwd: "",
-        selectedTools: tools,
-        toolSnippets: {},
+        selectedTools: names.map(native),
+        toolSnippets: Object.fromEntries(names.map((name) => [native(name), tools[name]?.split("\n")[0] ?? ""])),
         promptGuidelines: [],
         contextFiles: [],
         skills: [],
         surface: "terminal",
         appName: "OmO",
-      },
-    )?.prompt ?? ""
-  return { registration, run, role, core, isRegistered: () => hook !== undefined }
+      })
+    const named = prompt
+      .replaceAll("ask_user_question", "question")
+      .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
+    return names.includes("shell") ? named.replaceAll("`bash`", "`shell`") : named
+  }
+  const framed = (coreText: string, roleText: string) =>
+    `${coreText}\n\n${coreText.includes(REFUSAL_IS_FINAL_RULE) ? withoutRefusalRule(roleText) : roleText}`
+  return {
+    registration,
+    run,
+    context,
+    texts,
+    role,
+    core,
+    framed,
+    isRegistered: () => hook !== undefined,
+    hook: () => hook,
+  }
 }
 
-const onHost = (core: string, shell = true) => {
-  const named = core
-    .replaceAll("ask_user_question", "question")
-    .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
-  return shell ? named.replaceAll("`bash`", "`shell`") : named
-}
+const occurrences = (text: string, needle: string) => text.split(needle).length - 1
 
 describe("V2 agent model prompts", () => {
-  test("#given Hephaestus on gpt-6.2-sol #when a request is built #then its prompt is the Senpi gpt-6.2 core alone, with `bash` named as the host's `shell`", async () => {
+  test("#given Hephaestus on gpt-6.2-sol #when a request is built #then its prompt is the Senpi gpt-6.2 core alone, with the refusal rule once", async () => {
     // given
     const { run, role, core } = await setup()
 
     // when
-    const prompt = await run("hephaestus", { providerID: "openai", id: "gpt-6.2-sol" }, role("hephaestus"))
+    const [prompt] = await run("hephaestus", { providerID: "openai", id: "gpt-6.2-sol" }, [role("hephaestus")])
 
     // then
-    expect(core("gpt-6.2-sol").length).toBeGreaterThan(0)
-    expect(prompt).toBe(onHost(core("gpt-6.2-sol")))
+    expect(prompt).toBe(core("gpt-6.2-sol"))
+    expect(occurrences(prompt ?? "", REFUSAL_IS_FINAL_RULE)).toBe(1)
   })
 
-  test("#given Hephaestus switched to a model whose preset does not stand alone #when a request is built #then the core is followed by the role", async () => {
+  test("#given Hephaestus switched to a model whose preset does not stand alone #when a request is built #then the core is followed by the role and the refusal rule appears once", async () => {
     // given
-    const { run, role, core } = await setup()
+    const { run, role, core, framed } = await setup()
 
     // when
-    const prompt = await run("hephaestus", { providerID: "openai", id: "gpt-6-astra" }, role("hephaestus"))
+    const [prompt] = await run("hephaestus", { providerID: "openai", id: "gpt-6-astra" }, [role("hephaestus")])
 
     // then
-    expect(prompt).toBe(`${onHost(core("gpt-6-astra"))}\n\n${role("hephaestus")}`)
+    expect(prompt).toBe(framed(core("gpt-6-astra"), role("hephaestus")))
+    expect(occurrences(prompt ?? "", REFUSAL_IS_FINAL_RULE)).toBe(1)
   })
 
-  test("#given Sisyphus with a prompt_append #when a request is built on a Claude model #then the Claude core precedes the role and the append stays after it", async () => {
+  test("#given Sisyphus with a prompt_append on a Claude model #when a request is built #then the core lists the request's tools, the role keeps the refusal rule, and the append stays last", async () => {
     // given
-    const { run, role, core } = await setup()
+    const { run, role, core, framed } = await setup()
 
     // when
-    const prompt = await run(
-      "sisyphus",
-      { providerID: "anthropic", id: "claude-opus-5-5" },
+    const [prompt] = await run("sisyphus", { providerID: "anthropic", id: "claude-opus-5-5" }, [
       `${role("sisyphus")}\n\nuser append`,
-      ["read", "bash"],
-    )
+    ])
 
     // then
-    expect(prompt).toBe(`${onHost(core("claude-opus-5-5"), false)}\n\n${role("sisyphus")}\n\nuser append`)
+    expect(prompt).toBe(`${framed(core("claude-opus-5-5"), role("sisyphus"))}\n\nuser append`)
+    expect(prompt).toContain("- read: Read a file from disk.")
+    expect(occurrences(prompt ?? "", REFUSAL_IS_FINAL_RULE)).toBe(1)
   })
 
-  test("#given explore, a user prompt override, and an agent outside OmO #when requests are built #then their prompts are left as registered", async () => {
+  test("#given a later hook narrows an owned child's tools #when it refreshes the agent prompt #then the core's inventory follows the narrowed tools", async () => {
     // given
-    const { run, role } = await setup()
+    const { context, texts, role, core, framed, hook } = await setup()
+    const value = context("sisyphus", { providerID: "anthropic", id: "claude-opus-5-5" }, [role("sisyphus")])
+    await hook()?.(value)
+    delete value.tools["shell"]
+
+    // when
+    refreshAgentModelPrompt(value)
+
+    // then
+    expect(texts(value)).toEqual([framed(core("claude-opus-5-5", { read: TOOLS["read"] ?? "" }), role("sisyphus"))])
+  })
+
+  test("#given explore, a prompt override that quotes the stock role, a second system part carrying the role, and a non-OmO agent #when requests are built #then none of them is rewritten", async () => {
+    // given
+    const stock = new Set(AGENT_DEFINITIONS.map((definition) => definition.id))
+    stock.delete("sisyphus")
+    const { run, role } = await setup(stock)
     const model = { providerID: "openai", id: "gpt-6.2-sol" }
 
     // when
-    const explore = await run("explore", model, role("explore"))
-    const overridden = await run("sisyphus", model, "custom system")
-    const foreign = await run("build", model, role("hephaestus"))
+    const explore = await run("explore", model, [role("explore")])
+    const overridden = await run("sisyphus", model, [`${role("sisyphus")}\n\nmy own rules`])
+    const quoted = await run("atlas", model, ["instructions", `Notes: ${role("atlas")}`])
+    const foreign = await run("build", model, [role("hephaestus")])
 
     // then
-    expect([explore, overridden, foreign]).toEqual([role("explore"), "custom system", role("hephaestus")])
+    expect(explore).toEqual([role("explore")])
+    expect(overridden).toEqual([`${role("sisyphus")}\n\nmy own rules`])
+    expect(quoted).toEqual(["instructions", `Notes: ${role("atlas")}`])
+    expect(foreign).toEqual([role("hephaestus")])
   })
 
   test("#given a model without a Senpi preset #when Atlas's request is built #then the Senpi dynamic prompt is the core before the role", async () => {
     // given
-    const { run, role } = await setup()
-    const presets = await createPromptPresetPort()
-    const dynamic = presets.buildDynamicSystemPrompt({
-      cwd: "",
-      selectedTools: ["read"],
-      toolSnippets: {},
-      promptGuidelines: [],
-      contextFiles: [],
-      skills: [],
-      surface: "terminal",
-      appName: "OmO",
-    })
+    const { run, role, core, framed } = await setup()
 
     // when
-    const prompt = await run("atlas", { providerID: "local", id: "qa-model" }, role("atlas"), ["read"])
+    const [prompt] = await run("atlas", { providerID: "local", id: "qa-model" }, [role("atlas")])
 
     // then
-    expect(prompt).toBe(`${onHost(dynamic, false)}\n\n${role("atlas")}`)
+    expect(prompt).toBe(framed(core("qa-model"), role("atlas")))
   })
 
-  test("#given the registration #when it is disposed #then the context hook is removed", async () => {
+  test("#given the registration #when it is disposed #then the context hook is removed and refresh is a no-op", async () => {
     // given
-    const { registration, isRegistered } = await setup()
+    const { registration, isRegistered, context, texts, role } = await setup()
+    const value = context("sisyphus", { providerID: "anthropic", id: "claude-opus-5-5" }, [role("sisyphus")])
 
     // when
     await registration.dispose()
+    refreshAgentModelPrompt(value)
 
     // then
     expect(isRegistered()).toBe(false)
+    expect(texts(value)).toEqual([role("sisyphus")])
   })
 })

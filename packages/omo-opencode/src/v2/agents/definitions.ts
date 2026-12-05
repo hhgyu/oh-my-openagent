@@ -1,4 +1,5 @@
 import type { AgentEditor } from "@opencode/plugin/promise/agent"
+import { REFUSAL_IS_FINAL_RULE } from "../../agents/refusal-rule"
 
 type PermissionRule = ReturnType<AgentEditor["list"]>[number]["permissions"][number]
 
@@ -46,7 +47,7 @@ function role(
     name,
     description,
     mode,
-    system: `You are ${name}, an OmO ${description}.\n\n${directive}\n\n${execution}\n\n${capabilities}`,
+    system: `You are ${name}, an OmO ${description}.\n\n${directive}\n\n${execution}\n\n${capabilities}\n\n${REFUSAL_IS_FINAL_RULE}`,
     restrictions,
   }
 }
