@@ -172,6 +172,7 @@ describe("person routing new people", () => {
     }
     const card = parseMemoryFile(await readFile(join(dir, "people", slug, "card.md"), "utf8"))
     expect(card.frontmatter).toMatchObject({
+      description: "Person - Yeongyu ATTRIBUTE: Fictional",
       kind: "person",
       aliases: ["YG"],
     })

@@ -221,10 +221,11 @@ function resolvePersonSlug(
   const matches = new Map<string, { length: number; alias: string }>()
   for (const entry of index) {
     for (const name of entry.names) {
-      if (!inputs.includes(foldAlias(name))) continue
+      const normalized = foldAlias(name)
+      if (!inputs.includes(normalized)) continue
       const current = matches.get(entry.slug)
-      if (current === undefined || name.length > current.length) {
-        matches.set(entry.slug, { length: name.length, alias: name })
+      if (current === undefined || normalized.length > current.length) {
+        matches.set(entry.slug, { length: normalized.length, alias: name })
       }
     }
   }

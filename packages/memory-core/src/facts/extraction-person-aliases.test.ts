@@ -190,11 +190,11 @@ describe("person routing alias resolution", () => {
     ).toBeUndefined()
   }, 30_000)
 
-  test("#given two cards with equal-length matching aliases #when resolved #then the smallest slug wins and the tie is logged", async () => {
+  test("#given aliases that have equal length after whitespace normalization #when resolved #then the smallest slug wins and the tie is logged", async () => {
     // given
     const { dir, repo } = await fixture()
-    await commitPersonCard(repo, "bbb-min", "Min Bbb", ["Min"])
-    await commitPersonCard(repo, "aaa-min", "Min Aaa", ["Min"])
+    await commitPersonCard(repo, "bbb-min", "Min Bbb", ["Min   K"])
+    await commitPersonCard(repo, "aaa-min", "Min Aaa", ["Min K"])
     const ties: { alias: string; slugs: readonly string[]; chosen: string }[] = []
 
     // when
@@ -202,7 +202,7 @@ describe("person routing alias resolution", () => {
       repo,
       {
         batchId: "66666666-6666-4666-8666-666666666666",
-        records: [personRecord("Min", [], "Min joined the platform guild.")],
+        records: [personRecord("Min K", [], "Min joined the platform guild.")],
       },
       AUTHOR,
       { people: PEOPLE, onAliasTie: (tie) => ties.push(tie) },
@@ -212,7 +212,7 @@ describe("person routing alias resolution", () => {
     expect((await readExplicitEntries(dir, "aaa-min")).map((entry) => entry.content)).toEqual([
       "Min joined the platform guild.",
     ])
-    expect(ties).toEqual([{ alias: "Min", slugs: ["aaa-min", "bbb-min"], chosen: "aaa-min" }])
+    expect(ties).toEqual([{ alias: "Min K", slugs: ["aaa-min", "bbb-min"], chosen: "aaa-min" }])
   }, 30_000)
 
   test.each([
