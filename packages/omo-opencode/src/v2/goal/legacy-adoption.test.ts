@@ -61,6 +61,7 @@ function writeLegacy(directory: string, objective: string, updatedAt: number, st
     join(store, "ses_a.json"),
     JSON.stringify({ version: 1, goal: { ...goal, createdAt: updatedAt, updatedAt } }),
   )
+  utimesSync(join(store, "ses_a.json"), updatedAt, updatedAt)
   return store
 }
 
@@ -293,6 +294,7 @@ describe("V2 goal store across session locations", () => {
       const file = join(store, "ses_a.json")
       const parsed = JSON.parse(readFileSync(file, "utf8"))
       writeFileSync(file, JSON.stringify({ ...parsed, goal: { ...parsed.goal, updatedAt } }))
+      utimesSync(file, updatedAt, updatedAt)
     }
     const projectStore = await legacyGoal(repo, "o".repeat(5000))
     writeFileSync(join(projectStore, "ses_a.history.jsonl"), '{"objective":"project history"}\n')
@@ -796,6 +798,28 @@ describe("V2 goal store across session locations", () => {
     // then
     expect(projectGoal(repo)).toMatchObject({ objective: "newer than the clear", status: "active" })
     expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
+  test("#given an active goal whose updatedAt the engine advanced past the wall clock and a clear written after it #when the session settles #then the later clear wins", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const goalStore = writeLegacy(first, "updated rapidly before the clear", 1_000)
+    const file = join(goalStore, "ses_a.json")
+    const parsed = JSON.parse(readFileSync(file, "utf8"))
+    writeFileSync(file, JSON.stringify({ ...parsed, goal: { ...parsed.goal, updatedAt: 1_003 } }))
+    utimesSync(file, 1_000, 1_000)
+    writeCleared(second, 1_001)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toBeNull()
+    expect(existsSync(join(goalStore, "ses_a.json.adopted"))).toBe(false)
+    expect(current.fake.synthetic).toHaveLength(0)
     await current.dispose()
   })
 

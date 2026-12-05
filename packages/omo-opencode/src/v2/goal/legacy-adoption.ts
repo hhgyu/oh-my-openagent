@@ -103,9 +103,10 @@ function isLink(path: string): boolean {
 }
 const stem = (file: string) => file.replace(/\.json$/, "")
 
-// A stored record is a goal or a persisted clear (`{ goal: null }`, written by `/goal clear`). Both are dated in the
-// engine's whole seconds: a goal by its `updatedAt`, a clear by its file's modification time. The latest record wins,
-// and within one second a clear wins, so a cleared goal is never brought back.
+// A stored record is a goal or a persisted clear (`{ goal: null }`, written by `/goal clear`). Records are ordered by
+// when their file was last written, in whole seconds: the engine's `updatedAt` can run ahead of the wall clock (each
+// accounting write advances it by at least a second), so it cannot be compared with a clear. Within one second a
+// clear wins, so a cleared goal is never brought back.
 type Candidate = {
   readonly baseDir: string
   readonly file: string
@@ -113,8 +114,7 @@ type Candidate = {
   readonly at: number
 }
 
-const recordTime = (file: string, goal: EngineGoal | null) =>
-  goal === null ? Math.floor(statSync(file).mtimeMs / 1000) : (goal.updatedAt ?? 0)
+const recordTime = (file: string) => Math.floor(statSync(file).mtimeMs / 1000)
 const isNewer = (a: { at: number; clear: boolean }, b: { at: number; clear: boolean }) =>
   a.at > b.at || (a.at === b.at && a.clear && !b.clear)
 
@@ -143,7 +143,7 @@ async function readCandidates(
     }
     try {
       const goal = await store.readGoal({ baseDir, threadId: ref.threadId })
-      candidates.push({ baseDir, file, goal, at: recordTime(file, goal) })
+      candidates.push({ baseDir, file, goal, at: recordTime(file) })
     } catch (error) {
       warn(`skipped an unreadable legacy goal in ${baseDir}: ${String(error)}`)
     }
@@ -219,7 +219,7 @@ export async function adoptLegacyGoal(
     mkdirSync(ref.baseDir, { recursive: true })
     const current = await store.readGoal(ref)
     const currentRecord = existsSync(target)
-      ? { at: recordTime(target, current), clear: current === null }
+      ? { at: recordTime(target), clear: current === null }
       : { at: Number.NEGATIVE_INFINITY, clear: false }
     let adopted: string | undefined
     // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
