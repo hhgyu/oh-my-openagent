@@ -69,8 +69,9 @@ export function loadGoalEngine(resolveRoot: () => string = resolveEngineRoot): P
       throw Error(`${SENPI_PACKAGE} ${version} is installed; the V2 goal tools need ${GOAL_ENGINE_VERSION}`)
     const load = (file: string) =>
       import(pathToFileURL(join(root, GOAL_EXTENSION_DIR, file)).href) as Promise<Record<string, unknown>>
-    const [store, tools, command, gate, continuation, prompt, recovery, cacheWarm, ui] = await Promise.all([
+    const [store, goalLock, tools, command, gate, continuation, prompt, recovery, cacheWarm, ui] = await Promise.all([
       load("store.js"),
+      load("goal-file-lock.js"),
       load("tool-registration.js"),
       load("command-registration.js"),
       load("todo-gate.js"),
@@ -86,6 +87,7 @@ export function loadGoalEngine(resolveRoot: () => string = resolveEngineRoot): P
       store: {
         goalFilePath: storeFn("goalFilePath"),
         readGoal: storeFn("readGoal"),
+        withGoalFileLock: member<GoalEngine["store"]["withGoalFileLock"]>(goalLock, "withGoalFileLock"),
         accountGoalUsage: storeFn("accountGoalUsage"),
         updateGoal: storeFn("updateGoal"),
         recordContinuationDelivered: storeFn("recordContinuationDelivered"),
