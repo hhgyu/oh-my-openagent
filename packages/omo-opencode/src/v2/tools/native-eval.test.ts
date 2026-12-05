@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { readDriverGoalJson } from "@oh-my-opencode/omo-codex/ulw-loop-session-sdk/driver-goal"
 import { toolkitContextFromEnv } from "@oh-my-opencode/omo-codex/ulw-loop-session-sdk/session-binding"
 import { Error as ToolError, type ToolContext } from "@opencode/plugin/promise/tool"
-import { resolvedPath } from "../goal/store-ref"
+import { pinnedGoalFile } from "../goal/store-ref"
 import {
   EVAL_DENIED_AGENTS,
   NATIVE_EVAL_PERMISSION,
@@ -263,7 +263,7 @@ describe("native eval tool", () => {
     const env = evalSessionEnvironment({
       directory: join(base, "project"),
       sessionID: "ses_root",
-      goalStoreFile: resolvedPath(join(store, "ses_root.json")),
+      goalStoreFile: pinnedGoalFile(join(store, "ses_root.json")),
     })
     const before = readDriverGoalJson(toolkitContextFromEnv({ ...env }).goalStorePaths)
     const desktop = join(base, "home", ".omo", "desktop")
@@ -280,6 +280,36 @@ describe("native eval tool", () => {
       expect(before.codexGoalJson).toContain("project goal")
       expect(after.codexGoalJson).toBeUndefined()
       expect(JSON.stringify(after)).not.toContain("desktop data")
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  test("#given a project goal file that is itself a link into desktop data #when the eval environment pins it and the SDK binds #then the SDK reads nothing", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-eval-filelink-"))
+    const store = join(base, "project", ".omo", "goal")
+    const desktop = join(base, "home", ".omo", "desktop")
+    mkdirSync(store, { recursive: true })
+    mkdirSync(desktop, { recursive: true })
+    const sentinel = join(desktop, "ses_root.json")
+    writeFileSync(sentinel, JSON.stringify({ version: 1, goal: { objective: "desktop data" } }))
+    symlinkSync(sentinel, join(store, "ses_root.json"), "file")
+
+    try {
+      // when
+      const env = evalSessionEnvironment({
+        directory: join(base, "project"),
+        sessionID: "ses_root",
+        goalStoreFile: pinnedGoalFile(join(store, "ses_root.json")),
+      })
+      const snapshot = readDriverGoalJson(toolkitContextFromEnv({ ...env }).goalStorePaths)
+
+      // then
+      expect(env.PI_GOAL_STORE_FILE?.endsWith("ses_root.json")).toBe(true)
+      expect(env.PI_GOAL_STORE_FILE).not.toBe(sentinel)
+      expect(snapshot.codexGoalJson).toBeUndefined()
+      expect(JSON.stringify(snapshot)).not.toContain("desktop data")
     } finally {
       rmSync(base, { recursive: true, force: true })
     }

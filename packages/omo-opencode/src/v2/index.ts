@@ -194,7 +194,7 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
           ...(computer?.kernelPreludes && { kernelPreludes: computer.kernelPreludes }),
           ...(registeredGoal && {
             goalStoreFile: (sessionID: string) =>
-              registeredGoal.resolvedPath(
+              registeredGoal.pinnedGoalFile(
                 registeredGoal.goalStoreFile(
                   registeredGoal.goalStoreRef(registeredGoal.goalStoreRoot(context.location), sessionID),
                 ),

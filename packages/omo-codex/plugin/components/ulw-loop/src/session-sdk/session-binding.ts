@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { normalizeUlwLoopSessionId } from "../paths.js";
 import { UlwLoopError } from "../runtime.js";
@@ -48,14 +48,22 @@ function bindCwd(env: Env, processCwd: () => string, warnings: string[]): { cwd:
 }
 
 // A pinned goal file was resolved by the host when the kernel started; a store directory that now resolves elsewhere
-// (replaced by a link after that), or that cannot be resolved, is refused. A directory that does not exist yet holds
-// no file to read.
+// (replaced by a link after that), or that cannot be resolved, is refused. A missing directory is accepted only when no
+// link stands at its path (a dangling one could later point anywhere) and its parent still resolves to itself.
 function resolvesToItself(directory: string): boolean {
 	let real: string;
 	try {
 		real = realpathSync.native(directory);
 	} catch (error) {
-		return error instanceof Error && "code" in error && error.code === "ENOENT";
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return false;
+		try {
+			lstatSync(directory);
+			return false;
+		} catch (missing) {
+			if (!(missing instanceof Error && "code" in missing && missing.code === "ENOENT")) return false;
+		}
+		const parent = dirname(directory);
+		return parent === directory || resolvesToItself(parent);
 	}
 	const fold = (path: string) =>
 		process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path;

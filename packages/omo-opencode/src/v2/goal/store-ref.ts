@@ -40,6 +40,12 @@ export function resolvedPath(path: string): string {
   }
 }
 
+// The goal file an eval kernel is pinned to: its directory resolved, its own name kept, so a goal file that is itself a
+// link stays visible as a link to the SDK's refusal.
+export function pinnedGoalFile(file: string): string {
+  return join(resolvedPath(dirname(file)), basename(file))
+}
+
 // Filesystem identity: the resolved path, case folded where the platform's paths are case-insensitive.
 export function physicalPath(path: string): string {
   const resolved = resolvedPath(path)
