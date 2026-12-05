@@ -26,6 +26,7 @@ it("normal root v2 setup registers a native agent transform and status RPC", asy
         return { dispose: async () => {} }
       },
     },
+    session: { hook: async () => ({ dispose: async () => {} }) },
     tool: {
       hook: async () => {
         hooks++
