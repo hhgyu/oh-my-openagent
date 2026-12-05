@@ -95,10 +95,6 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
   try {
     const stockPrompts = new Set<string>()
     cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }, stockPrompts))
-    if (context.options?.["omo-agent-model-prompts-enabled"] !== false) {
-      const modelPrompts = await registerAgentModelPrompts(context.session, { stock: stockPrompts })
-      cleanups.push(() => modelPrompts.dispose())
-    }
     cleanups.push(await registerGitMasterReadHook(context))
     const snapshot = loadRuntimeConfig({ cwd: context.location.directory })
     cleanups.push(await registerUltrawork(context, snapshot.config.keyword_detector))
@@ -228,6 +224,11 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
       const { locateSharedSkillFiles, registerSharedSkills } = await import("./skills/shared-skills")
       const sharedSkills = await registerSharedSkills(context.skill, locateSharedSkillFiles())
       if (sharedSkills) cleanups.push(() => sharedSkills.dispose())
+    }
+    // Registered after every other context hook, so the model core lists the tools left once their visibility filters ran.
+    if (context.options?.["omo-agent-model-prompts-enabled"] !== false) {
+      const modelPrompts = await registerAgentModelPrompts(context.session, { stock: stockPrompts })
+      cleanups.push(() => modelPrompts.dispose())
     }
     cleanups.push(await registerBootstrap(context.rpc))
   } catch (error) {

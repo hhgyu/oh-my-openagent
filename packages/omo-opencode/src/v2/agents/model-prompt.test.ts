@@ -44,7 +44,6 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
     return texts(value)
   }
   const core = (id: string, tools: Tools = TOOLS) => {
-    const native = (name: string) => (name === "shell" ? "bash" : name === "question" ? "ask_user_question" : name)
     const names = Object.keys(tools)
     const prompt =
       presets.resolvePreset(
@@ -52,8 +51,8 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
         { promptPreset: "auto" },
         {
           cwd: "",
-          selectedTools: names.map(native),
-          toolSnippets: Object.fromEntries(names.map((name) => [native(name), tools[name]?.split("\n")[0] ?? ""])),
+          selectedTools: names,
+          toolSnippets: Object.fromEntries(names.map((name) => [name, tools[name]?.split("\n")[0] ?? ""])),
           promptGuidelines: [],
           contextFiles: [],
           skills: [],
@@ -63,8 +62,8 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
       )?.prompt ??
       presets.buildDynamicSystemPrompt({
         cwd: "",
-        selectedTools: names.map(native),
-        toolSnippets: Object.fromEntries(names.map((name) => [native(name), tools[name]?.split("\n")[0] ?? ""])),
+        selectedTools: names,
+        toolSnippets: Object.fromEntries(names.map((name) => [name, tools[name]?.split("\n")[0] ?? ""])),
         promptGuidelines: [],
         contextFiles: [],
         skills: [],
@@ -130,6 +129,8 @@ describe("V2 agent model prompts", () => {
     // then
     expect(prompt).toBe(`${framed(core("claude-opus-5-5"), role("sisyphus"))}\n\nuser append`)
     expect(prompt).toContain("- read: Read a file from disk.")
+    expect(prompt).toContain("- shell: Run a shell command.")
+    expect(prompt).not.toContain("- bash:")
     expect(occurrences(prompt ?? "", REFUSAL_IS_FINAL_RULE)).toBe(1)
   })
 
@@ -196,6 +197,29 @@ describe("V2 agent model prompts", () => {
     expect(older.texts(value)).toEqual([
       older.framed(older.core("claude-opus-5-5", { read: TOOLS["read"] ?? "" }), older.role("sisyphus")),
     ])
+  })
+
+  test("#given an untagged stock prompt and a part another registration tagged #when a live registration refreshes them #then neither is rewritten", async () => {
+    // given
+    const disabled = await setup(new Set())
+    const enabled = await setup()
+    const model = { providerID: "anthropic", id: "claude-opus-5-5" }
+    const untagged = enabled.context("sisyphus", model, [enabled.role("sisyphus")])
+    const foreign = disabled.context("sisyphus", model, [enabled.role("sisyphus")])
+    foreign.system[0] = {
+      type: "text",
+      text: "rebuilt elsewhere",
+      metadata: { "omo.agent-model-prompt": { agent: "sisyphus", source: enabled.role("sisyphus"), owner: "other" } },
+    }
+
+    // when
+    refreshAgentModelPrompt(untagged)
+    refreshAgentModelPrompt(foreign)
+    await enabled.hook()?.(foreign)
+
+    // then
+    expect(enabled.texts(untagged)).toEqual([enabled.role("sisyphus")])
+    expect(enabled.texts(foreign)).toEqual(["rebuilt elsewhere"])
   })
 
   test("#given the registration #when it is disposed #then the context hook is removed and refresh is a no-op", async () => {

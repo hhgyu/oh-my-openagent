@@ -3,11 +3,13 @@
 // system prompt from the agent config on every request, so the `context` hook sees the model that will serve it.
 // - only an agent registered with its stock prompt is rebuilt, and only the system part that starts with that prompt;
 //   a user `prompt` override stays as written, and `prompt_append` stays after the rebuilt text;
-// - the core's tool inventory is the request's own tools; a later hook that narrows the tools (an owned task child)
-//   calls `refreshAgentModelPrompt` so the inventory follows the narrowed set;
+// - the hook is registered after every other context hook, so the core's inventory lists the request's final tools under
+//   their host names; a per-child hook that narrows tools later (an owned task child) calls `refreshAgentModelPrompt`,
+//   which rebuilds only a part the same registration tagged;
 // - the refusal rule is stated once: by the core when it states it, else by the role (V1 #14186);
 // - Hephaestus on a preset that is the whole deep-work prompt (`gpt-6.2`) gets the core alone (V1 #14186);
 // - explore, librarian and multimodal-looker keep their roles without a core, as in V1.
+import { randomUUID } from "node:crypto"
 import type { Registration } from "@opencode/plugin/promise/registration"
 import type { SessionContext, SessionDomain } from "@opencode/plugin/promise/session"
 import { REFUSAL_IS_FINAL_RULE, withoutRefusalRule } from "../../agents/refusal-rule"
@@ -25,10 +27,9 @@ const CORE_AGENTS: ReadonlySet<string> = new Set<AgentId>([
   "momus",
 ])
 const STANDALONE_HEPHAESTUS_PRESETS: ReadonlySet<string> = new Set(["gpt-6.2"])
-const NATIVE_TOOL_NAMES: Readonly<Record<string, string>> = { question: "ask_user_question", shell: "bash" }
 const MARK = "omo.agent-model-prompt"
 
-type Mark = { readonly agent: string; readonly source: string }
+type Mark = { readonly agent: string; readonly source: string; readonly owner: string }
 
 export interface AgentModelPromptOptions {
   readonly presets?: () => Promise<PromptPresetPort>
@@ -40,9 +41,9 @@ function promptOptions(tools: SessionContext["tools"]): PromptOptions {
   const names = Object.keys(tools)
   return {
     cwd: "",
-    selectedTools: names.map((name) => NATIVE_TOOL_NAMES[name] ?? name),
+    selectedTools: names,
     toolSnippets: Object.fromEntries(
-      names.map((name) => [NATIVE_TOOL_NAMES[name] ?? name, (tools[name]?.description ?? "").split("\n")[0] ?? ""]),
+      names.map((name) => [name, (tools[name]?.description ?? "").split("\n")[0] ?? ""]),
     ),
     promptGuidelines: [],
     contextFiles: [],
@@ -70,14 +71,14 @@ function compose(presets: PromptPresetPort, context: SessionContext, role: strin
   return (standalone ? core : `${core}\n\n${framedRole}`) + source.slice(role.length)
 }
 
-// One renderer per live plugin instance (the host runs one per directory); a refresh only reads the tagged part and
-// the presets, so any live renderer serves it.
-const renderers = new Set<(context: SessionContext) => void>()
+// The host runs one plugin instance per directory; a tagged part names the registration that rebuilt it, and only that
+// live registration rebuilds it again.
+const rebuilders = new Map<string, (context: SessionContext) => void>()
 
-/** Rebuilds the tagged agent prompt from the tools the context carries now; a no-op without one. */
+/** Rebuilds an agent prompt this plugin already tagged from the tools the context carries now; a no-op otherwise. */
 export function refreshAgentModelPrompt(context: SessionContext): void {
-  const [render] = renderers
-  render?.(context)
+  const mark = context.system.find((part) => part.metadata?.[MARK] !== undefined)?.metadata?.[MARK] as Mark | undefined
+  if (mark !== undefined) rebuilders.get(mark.owner)?.(context)
 }
 
 export async function registerAgentModelPrompts(
@@ -88,24 +89,26 @@ export async function registerAgentModelPrompts(
   const roles = new Map(
     AGENT_DEFINITIONS.filter((definition) => CORE_AGENTS.has(definition.id)).map((d) => [d.id, d.system] as const),
   )
+  const owner = randomUUID()
+  const rebuild = (context: SessionContext): boolean => {
+    const role = roles.get(context.agent)
+    const tagged = context.system.findIndex((part) => part.metadata?.[MARK] !== undefined)
+    if (role === undefined || tagged < 0) return tagged >= 0
+    const part = context.system[tagged]
+    const mark = part?.metadata?.[MARK] as Mark | undefined
+    if (part?.type === "text" && mark?.agent === context.agent && mark.owner === owner)
+      context.system[tagged] = { ...part, text: compose(presets, context, role, mark.source) }
+    return true
+  }
   const render = (context: SessionContext) => {
     const role = roles.get(context.agent)
-    if (role === undefined) return
-    const tagged = context.system.findIndex((part) => part.metadata?.[MARK] !== undefined)
-    if (tagged >= 0) {
-      const part = context.system[tagged]
-      const mark = part?.metadata?.[MARK] as Mark | undefined
-      if (part?.type !== "text" || mark?.agent !== context.agent) return
-      context.system[tagged] = { ...part, text: compose(presets, context, role, mark.source) }
-      return
-    }
-    if (!options.stock.has(context.agent)) return
+    if (role === undefined || rebuild(context) || !options.stock.has(context.agent)) return
     const index = context.system.findIndex(
       (part) => part.type === "text" && (part.text === role || part.text.startsWith(`${role}\n\n`)),
     )
     const part = context.system[index]
     if (part === undefined || part.type !== "text") return
-    const mark: Mark = { agent: context.agent, source: part.text }
+    const mark: Mark = { agent: context.agent, source: part.text, owner }
     context.system[index] = {
       ...part,
       text: compose(presets, context, role, part.text),
@@ -113,10 +116,10 @@ export async function registerAgentModelPrompts(
     }
   }
   const registration = await session.hook("context", render)
-  renderers.add(render)
+  rebuilders.set(owner, (context) => void rebuild(context))
   return {
     dispose: async () => {
-      renderers.delete(render)
+      rebuilders.delete(owner)
       await registration.dispose()
     },
   }
