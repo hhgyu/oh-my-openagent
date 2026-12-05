@@ -3,6 +3,12 @@ export interface GoalStoreRef {
   readonly baseDir: string
   readonly threadId: string
 }
+/** `goal-file-lock.js` `withGoalFileLock`: the in-process tail and cross-process file lock every goal mutation takes. */
+export interface HeldGoalLock {
+  assertHeld(): void
+  write(goal: EngineGoal | null): Promise<void>
+}
+
 export interface EngineGoal {
   readonly id: string
   readonly threadId: string
@@ -10,6 +16,7 @@ export interface EngineGoal {
   readonly status: string
   readonly tokensUsed: number
   readonly timeUsedSeconds: number
+  readonly updatedAt?: number
   readonly consecutiveContinuations?: number
   readonly unattendedContinuations?: number
   readonly noProgressContinuations?: number
@@ -135,6 +142,7 @@ export interface GoalEngine {
   readonly store: {
     goalFilePath(ref: GoalStoreRef): string
     readGoal(ref: GoalStoreRef): Promise<EngineGoal | null>
+    withGoalFileLock<T>(ref: GoalStoreRef, fn: (held: HeldGoalLock) => Promise<T>): Promise<T>
     accountGoalUsage(
       ref: GoalStoreRef,
       usage: GoalUsage,

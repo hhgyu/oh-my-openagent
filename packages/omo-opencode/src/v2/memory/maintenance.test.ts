@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -225,27 +225,53 @@ describe("runtime retention, size cap and transient sweep in V2 maintenance (fol
     const home = f.env.OMO_MEMORY_HOME ?? ""
     await seededRoot(f)
     const crashed = await crashedTransientRun(home, "first")
-    const first = await registerMemoryComponent(f.host, f.options({ maintenance: { delayMs: 60_000 } }))
+    const deferMs = 1_337
+    const sweeps: (() => void)[] = []
+    const realSetTimeout = globalThis.setTimeout
+    // Hold only the sweep: context projection also awaits Git, which can outlast a real timer.
+    const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign((callback: Parameters<typeof setTimeout>[0], delay?: number, ...args: unknown[]) => {
+        if (delay !== deferMs || typeof callback !== "function") return realSetTimeout(callback, delay, ...args)
+        sweeps.push(() => callback(...args))
+        return realSetTimeout(() => undefined)
+      }, realSetTimeout),
+    )
 
     // when
-    await f.context("root")
-    const presentAtBind = existsSync(crashed)
-    await until(() => !existsSync(crashed), 30_000)
-    await first()
-    const again = await crashedTransientRun(home, "again")
-    f.addSession("second")
-    const second = await registerMemoryComponent(
-      f.host,
-      f.options({ maintenance: { delayMs: 0, transientSweepDeferMs: 0 } }),
-    )
-    const repo = new GitMemoryRepo({ dir: join(identityRoot(home), "repo"), agentId: "fixture" })
-    await f.context("second")
-    await until(async () => (await repo.configGet("omo.retentionAt")) !== null, 30_000)
-    await second()
+    try {
+      const first = await registerMemoryComponent(
+        f.host,
+        f.options({ maintenance: { delayMs: 60_000, transientSweepDeferMs: deferMs } }),
+      )
+      try {
+        await f.context("root")
+        expect(sweeps).toHaveLength(1)
+        expect(existsSync(crashed)).toBe(true)
+        sweeps[0]?.()
+        await until(() => !existsSync(crashed), 30_000)
+      } finally {
+        await first()
+      }
+      const again = await crashedTransientRun(home, "again")
+      f.addSession("second")
+      const second = await registerMemoryComponent(
+        f.host,
+        f.options({ maintenance: { delayMs: 0, transientSweepDeferMs: deferMs } }),
+      )
+      try {
+        const repo = new GitMemoryRepo({ dir: join(identityRoot(home), "repo"), agentId: "fixture" })
+        await f.context("second")
+        await until(async () => (await repo.configGet("omo.retentionAt")) !== null, 30_000)
+      } finally {
+        await second()
+      }
 
-    // then
-    expect(presentAtBind).toBe(true)
-    expect(existsSync(crashed)).toBe(false)
-    expect(existsSync(again)).toBe(true)
+      // then
+      expect(sweeps).toHaveLength(1)
+      expect(existsSync(crashed)).toBe(false)
+      expect(existsSync(again)).toBe(true)
+    } finally {
+      timer.mockRestore()
+    }
   })
 })

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeFileAtomically } from "@oh-my-opencode/utils"
 
 import { RpcProcessRunner } from "../../rpc-process"
 import { type ConsoleAttachment, consoleAttachment, mainWindowHandle } from "./windows-console-inspection"
@@ -176,7 +177,7 @@ async function runParent(mode: ProbeMode, root: string): Promise<void> {
 
   try {
     await handle.steer("stdio-round-trip")
-    writeFileSync(
+    writeFileAtomically(
       readyPath,
       `${JSON.stringify({
         pid: handle.pid,
