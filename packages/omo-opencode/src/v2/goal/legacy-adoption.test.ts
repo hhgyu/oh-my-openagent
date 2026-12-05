@@ -461,6 +461,59 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
+  test("#given a goal read successfully once #when its file is replaced by a link in the same host #then the next read is refused", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-relink-"))
+    roots.push(base)
+    const project = { id: "prj_plain", directory: join(base, "plain") }
+    mkdirSync(project.directory)
+    const sentinel = join(base, "sentinel.json")
+    writeFileSync(sentinel, "outside the store")
+    const current = await host(project.directory, project)
+    await current.fake.call("create_goal", { objective: "read me twice" }, "ses_a")
+    await current.fake.call("get_goal", {}, "ses_a")
+    const file = join(project.directory, ".omo", "goal", "ses_a.json")
+    rmSync(file)
+    symlinkSync(sentinel, file, "file")
+
+    // when
+    const attempt = current.fake.call("get_goal", {}, "ses_a")
+
+    // then
+    expect(attempt).rejects.toThrow("is a link")
+    await attempt.catch(() => undefined)
+    expect(readFileSync(sentinel, "utf8")).toBe("outside the store")
+    await current.dispose()
+  })
+
+  test("#given a sidecar copy that fails once after the winning goal is written #when the session settles again #then the publication resumes, restoring both sidecars before the marker", async () => {
+    // given
+    const { repo, first, second, project } = gitProject()
+    const legacyStore = await legacyGoal(first, "r".repeat(5000))
+    writeFileSync(join(legacyStore, "ses_a.history.jsonl"), '{"objective":"legacy history"}\n')
+    const sidecars = ["ses_a.objective-full.txt", "ses_a.history.jsonl"]
+    const legacySidecars = sidecars.map((name) => readFileSync(join(legacyStore, name), "utf8"))
+    const projectStore = join(repo, ".omo", "goal")
+    mkdirSync(join(projectStore, "ses_a.history.jsonl"), { recursive: true })
+    const current = await host(second, project)
+    await workTurn(current.fake)
+    await current.fake.idle("ses_a")
+    const markerAfterFailure = existsSync(join(projectStore, "ses_a.reconciled"))
+    rmSync(join(projectStore, "ses_a.history.jsonl"), { recursive: true })
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(markerAfterFailure).toBe(false)
+    expect(sidecars.map((name) => readFileSync(join(projectStore, name), "utf8"))).toEqual(legacySidecars)
+    expect(existsSync(join(projectStore, "ses_a.reconciled"))).toBe(true)
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    expect(current.fake.synthetic).toHaveLength(1)
+    await current.dispose()
+  })
+
   test("#given a project directory outside git #when the model sets and completes a goal #then the goal lives in that directory's store", async () => {
     // given
     const base = mkdtempSync(join(tmpdir(), "v2-goal-plain-"))

@@ -25,7 +25,7 @@ import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolCo
 import { createRunRecords } from "./run-record"
 import { lstatSync } from "node:fs"
 import { join } from "node:path"
-import { adoptLegacyGoal, findGoalStores, projectWorktrees } from "./legacy-adoption"
+import { adoptLegacyGoal, findGoalStores, projectWorktrees, refuseLinkedGoalFiles } from "./legacy-adoption"
 import { goalStoreDir, goalStoreRef, goalStoreRoot } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
@@ -90,7 +90,18 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     })
     return stores
   }
-  const prepare = (sessionID: string): Promise<Error | undefined> => {
+  // Reconciliation completes once per session; the link policy is checked on every store access after it.
+  const prepare = async (sessionID: string): Promise<Error | undefined> => {
+    const reconciled = await reconcile(sessionID)
+    if (reconciled !== undefined) return reconciled
+    try {
+      refuseLinkedGoalFiles(ref(sessionID))
+      return undefined
+    } catch (error) {
+      return error instanceof Error ? error : Error(String(error))
+    }
+  }
+  const reconcile = (sessionID: string): Promise<Error | undefined> => {
     const existing = adoptions.get(sessionID)
     if (existing !== undefined) return existing
     const pending = (async () => {

@@ -171,6 +171,12 @@ function writeMarker(path: string, content: unknown): void {
   renameSync(staged, path)
 }
 
+export function refuseLinkedGoalFiles(ref: GoalStoreRef): void {
+  const target = goalStoreFile(ref)
+  for (const path of [target, reconciledMarker(ref), ...SIDECAR_SUFFIXES.map((suffix) => stem(target) + suffix)])
+    if (isLink(path)) throw Error(`the project goal file ${path} is a link; refusing to read or replace it`)
+}
+
 export function reconciledMarker(ref: GoalStoreRef): string {
   return `${stem(goalStoreFile(ref))}.reconciled`
 }
@@ -182,10 +188,7 @@ export async function adoptLegacyGoal(
   options: { readonly home?: string; readonly warn?: (message: string) => void } = {},
 ): Promise<string | undefined> {
   const target = goalStoreFile(ref)
-  const refuseLinks = () => {
-    for (const path of [target, reconciledMarker(ref), ...SIDECAR_SUFFIXES.map((suffix) => stem(target) + suffix)])
-      if (isLink(path)) throw Error(`the project goal file ${path} is a link; refusing to read or replace it`)
-  }
+  const refuseLinks = () => refuseLinkedGoalFiles(ref)
   refuseLinks()
   if (existsSync(reconciledMarker(ref))) return undefined
   const candidates = await readCandidates(store, ref, legacyBaseDirs, options.home, options.warn ?? (() => {}))
@@ -197,10 +200,13 @@ export async function adoptLegacyGoal(
     mkdirSync(ref.baseDir, { recursive: true })
     const current = await store.readGoal(ref)
     let adopted: string | undefined
-    if (current === null || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
-      if (current !== null) archiveProjectGoal(ref, options.home)
+    // The same goal already in the project store means an earlier attempt wrote it and stopped before its sidecars
+    // landed: finish that publication instead of treating it as reconciled.
+    const resuming = current !== null && current.id === newest.goal.id
+    if (current === null || resuming || (newest.goal.updatedAt ?? 0) > (current.updatedAt ?? 0)) {
+      if (current !== null && !resuming) archiveProjectGoal(ref, options.home)
       held.assertHeld()
-      await held.write(newest.goal)
+      if (!resuming) await held.write(newest.goal)
       for (const suffix of SIDECAR_SUFFIXES) {
         const destination = stem(target) + suffix
         if (existsSync(stem(newest.file) + suffix)) copySidecar(stem(newest.file) + suffix, destination)

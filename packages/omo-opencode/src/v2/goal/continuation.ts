@@ -134,6 +134,7 @@ export function createGoalContinuation(deps: GoalContinuationDeps) {
     state.timer = deps.timers.set(async () => {
       delete state.timer
       if (state.busy) return
+      if (deps.ready !== undefined && !(await deps.ready(sessionID))) return
       const goal = await engine.store.readGoal(deps.ref(sessionID))
       if (goal?.status !== "active") return
       await admit(sessionID, goal, kind === "monitor" ? "monitorDelayed" : "userGrace", state.lastRun)
