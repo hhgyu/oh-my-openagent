@@ -12,6 +12,7 @@
 import { randomUUID } from "node:crypto"
 import type { Registration } from "@opencode/plugin/promise/registration"
 import type { SessionContext, SessionDomain } from "@opencode/plugin/promise/session"
+import { isStandaloneHephaestusPreset } from "../../agents/hephaestus/model-support"
 import { REFUSAL_IS_FINAL_RULE, withoutRefusalRule } from "../../agents/refusal-rule"
 import { createPromptPresetPort, type PromptOptions, type PromptPresetPort } from "../host/prompt-preset"
 import { AGENT_DEFINITIONS, type AgentId } from "./definitions"
@@ -26,7 +27,6 @@ const CORE_AGENTS: ReadonlySet<string> = new Set<AgentId>([
   "metis",
   "momus",
 ])
-const STANDALONE_HEPHAESTUS_PRESETS: ReadonlySet<string> = new Set(["gpt-6.2"])
 const MARK = "omo.agent-model-prompt"
 
 type Mark = { readonly agent: string; readonly source: string; readonly owner: string }
@@ -78,8 +78,7 @@ function compose(presets: PromptPresetPort, context: SessionContext, role: strin
   const identity = { provider: String(context.model.providerID), id: String(context.model.id) }
   const preset = presets.resolvePreset(identity, { promptPreset: "auto" }, options)
   const core = adaptCore(preset?.prompt ?? presets.buildDynamicSystemPrompt(options), Object.keys(context.tools))
-  const standalone =
-    context.agent === "hephaestus" && preset !== undefined && STANDALONE_HEPHAESTUS_PRESETS.has(preset.name)
+  const standalone = context.agent === "hephaestus" && isStandaloneHephaestusPreset(preset?.name)
   const framedRole = core.includes(REFUSAL_IS_FINAL_RULE) ? withoutRefusalRule(role) : role
   return (standalone ? core : `${core}\n\n${framedRole}`) + source.slice(role.length)
 }

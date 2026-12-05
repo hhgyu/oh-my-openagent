@@ -70,7 +70,15 @@ async function setup(stock: Set<string> = new Set(AGENT_DEFINITIONS.map((definit
         surface: "terminal",
         appName: "OmO",
       })
-    const prose = (text: string) => (names.includes("shell") ? text.replaceAll("`bash`", "`shell`") : text)
+    const prose = (text: string) => {
+      const asked =
+        names.includes("question") && !names.includes("ask_user_question")
+          ? text
+              .replaceAll(/(?<![\w-])ask_user_question(?![\w-])/g, "question")
+              .replaceAll(" (waitForAnswer true when the next step depends on the answer)", "")
+          : text
+      return names.includes("shell") ? asked.replaceAll("`bash`", "`shell`") : asked
+    }
     const start = prompt.indexOf("Available Tools")
     if (start < 0) return prose(prompt)
     const end = prompt.indexOf("\n## ", start)
@@ -137,7 +145,7 @@ describe("V2 agent model prompts", () => {
 
   test("#given host tool ids that look like the Native question alias #when the core is rendered #then every inventory entry is one of the request's own tools", async () => {
     // given
-    const { run, role } = await setup()
+    const { run, role, core, framed } = await setup()
     const model = { providerID: "anthropic", id: "claude-opus-5-5" }
     const listed = (text: string) => {
       const start = text.indexOf("Available Tools")
@@ -158,6 +166,10 @@ describe("V2 agent model prompts", () => {
     // then
     expect(listed(withPlugin ?? "").sort()).toEqual(Object.keys(plugin).sort())
     expect(listed(withLegacy ?? "").sort()).toEqual(Object.keys(legacy).sort())
+    expect(withPlugin).toBe(framed(core("claude-opus-5-5", plugin), role("sisyphus")))
+    expect(withLegacy).toBe(framed(core("claude-opus-5-5", legacy), role("sisyphus")))
+    expect(withPlugin).not.toContain("waitForAnswer")
+    expect(withLegacy).toContain("ask_user_question")
   })
 
   test("#given a later hook narrows an owned child's tools #when it refreshes the agent prompt #then the core's inventory follows the narrowed tools", async () => {
