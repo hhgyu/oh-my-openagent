@@ -186,7 +186,7 @@ describe("V2 memory sync lifecycle", () => {
     expect(record.acquired).toEqual([session.paths.repo])
     // One release balances the failed start, one is the close.
     expect(record.released).toEqual([session.paths.repo, session.paths.repo])
-    expect(shutdowns).toEqual([undefined, expect.any(Number)])
+    expect(shutdowns).toEqual([undefined, 10_000])
   })
 
   test("#given the sync host fails to load once #when the next settle edge arrives #then the load is retried and the repo is acquired", async () => {
