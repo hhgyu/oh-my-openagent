@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { buildIdentityPaths } from "../../identity/layout"
-import { GIT_TEST_TIMEOUT, gitRepo, ManualClock } from "../engine/engine-harness.test-support"
+import { ACCOUNT, GIT_TEST_TIMEOUT, gitRepo, makeDevice, ManualClock } from "../engine/engine-harness.test-support"
 import { FAKE_SPACE, FakeSealer, FakeVerifier } from "../engine/fake-crypto.test-support"
 import { FakeSyncServer } from "../engine/fake-server.test-support"
 import { type DeviceSync, openDeviceSync } from "../engine/open"
@@ -41,6 +41,7 @@ test.each(["accepted", "rejected"] as const)(
     const finish = Promise.withResolvers<void>()
     const closed = Promise.withResolvers<void>()
     let first: DeviceSync | undefined
+    let successor: DeviceSync | undefined
     let release: Promise<void> | undefined
     let acquire: Promise<void> | undefined
     const diagnostics: unknown[] = []
@@ -56,13 +57,17 @@ test.each(["accepted", "rejected"] as const)(
       },
       resolveSession: async () => ({
         transport: server.transport("device:fixture"),
-        verifier: new FakeVerifier("acct"),
-        sealer: new FakeSealer("acct"),
+        verifier: new FakeVerifier(ACCOUNT),
+        sealer: new FakeSealer(ACCOUNT),
         space: FAKE_SPACE,
       }),
       open: async (options) => {
         const device = await openDeviceSync(options)
-        if (device === null || first !== undefined) return device
+        if (device === null) return null
+        if (first !== undefined) {
+          successor = device
+          return device
+        }
         first = device
         return {
           ...device,
@@ -88,9 +93,11 @@ test.each(["accepted", "rejected"] as const)(
       if (first === undefined) throw new Error("The original writer did not start")
       await first.engine.runCycle()
       expect(await runner.status(paths.repo)).not.toBeNull()
+      const initialHead = server.head
       await mkdir(join(paths.repo, "notes"))
       const key = "notes/committed-on-exit.md"
-      await writeFile(join(paths.repo, key), "---\ndescription: local note\n---\nSaved before shutdown.\n")
+      const note = "---\ndescription: local note\n---\nSaved before shutdown.\n"
+      await writeFile(join(paths.repo, key), note)
       await repo.commit([key], "Save memory before shutdown")
       server.beforeNextAppend = async () => {
         publishing.resolve()
@@ -118,8 +125,19 @@ test.each(["accepted", "rejected"] as const)(
 
       finish.resolve()
       await closed.promise
+      expect(server.head).toBe(initialHead + (outcome === "accepted" ? 1 : 0))
       await runner.resumeIdle()
       expect(await runner.status(paths.repo)).not.toBeNull()
+      if (successor === undefined) throw new Error("The successor did not start")
+      await successor.engine.runCycle()
+      expect(server.head).toBe(initialHead + 1)
+      const peer = await makeDevice(server, "shutdown-reader", undefined, { realStore: true })
+      try {
+        await peer.engine.runCycle()
+        expect(await peer.read(key)).toBe(note)
+      } finally {
+        await peer.dispose()
+      }
     } finally {
       finish.resolve()
       await Promise.allSettled([release, acquire])

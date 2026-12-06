@@ -80,8 +80,8 @@ export class SyncEngine {
   private heldKey: string | null = null
   /** The held key the running cycle recorded, adopted when it succeeds. */
   private nextHeldKey: string | null = null
-  // Only a successful cycle can mark its locked capture current.
-  private capturedHead: string | null = null
+  // Undefined means no successful capture yet; null is a captured unborn HEAD.
+  private capturedHead: string | null | undefined
   private nextCapturedHead: string | null = null
   /**
    * An offline gap, open until a refusal-free cycle closes it; `applied` adds up the memories the cycles since it
@@ -165,7 +165,7 @@ export class SyncEngine {
   }
 
   private async localWorkOwed(): Promise<boolean> {
-    if (this.capturedHead === null) return true
+    if (this.capturedHead === undefined) return true
     const pending = await this.journal.pending()
     if (pending.items.length > 0 || pending.outgoing !== null) return true
     return (await this.deps.repo.head()) !== this.capturedHead

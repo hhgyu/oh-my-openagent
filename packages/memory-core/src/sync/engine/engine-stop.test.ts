@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { execFileSync } from "node:child_process"
 import { GIT_TEST_TIMEOUT, makeDevice } from "./engine-harness.test-support"
 import { FakeSyncServer } from "./fake-server.test-support"
 
@@ -73,12 +74,16 @@ test(
   GIT_TEST_TIMEOUT,
 )
 
-test(
-  "#given the engine has no pending writes #when it stops with local flushing #then it does not start another cycle",
-  async () => {
+test.each(["seeded", "unborn"] as const)(
+  "#given a %s branch with no pending writes #when the engine stops with local flushing #then it does not start another cycle",
+  async (branch) => {
     const server = new FakeSyncServer()
     const device = await makeDevice(server, "stop-already-current")
     try {
+      if (branch === "unborn") {
+        execFileSync("git", ["update-ref", "-d", "HEAD"], { cwd: device.repo.root, timeout: GIT_TEST_TIMEOUT })
+        expect(await device.repo.head()).toBeNull()
+      }
       await device.engine.runCycle()
       const beforeStop = device.engine.cyclesRun
       await device.engine.stop({ flushLocal: true })
