@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, onTestFinished, test } from "bun:test"
 import { appendFile, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { getProcessStartIdentity } from "@oh-my-opencode/memory-core/process-identity"
@@ -83,6 +83,15 @@ test("#given a lock handed to a live child #when anyone tries to take or reap it
   await writeFile(logPath, "")
   const child = spawnChild()
   let contenders: Promise<number[]> = Promise.resolve([])
+  onTestFinished(async () => {
+    child.stdin.end()
+    try {
+      await child.exited
+      await contenders
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 
   // when
   const during = await withLock(
@@ -113,9 +122,6 @@ test("#given a lock handed to a live child #when anyone tries to take or reap it
   const released = log.indexOf("release")
   expect(log.indexOf("handover")).toBeLessThan(released)
   expect(log.slice(0, released).some((line) => line.startsWith("enter "))).toBe(false)
-  child.stdin.end()
-  await child.exited
-  await rm(root, { recursive: true, force: true })
 }, 60_000)
 
 test("#given a lock handed to a child #when the record changes before restore #then restore aborts with LockLeaseLostError and the other record is kept", async () => {
