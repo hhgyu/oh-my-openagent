@@ -14,11 +14,13 @@ const GoalBaseSchema = z.object({
   id: z.string(),
   title: z.string(),
   status: z.string(),
+  steeringStatus: z.string().optional(),
 })
 
 const CurrentLoopSchema = z.object({
   version: z.literal(1),
   activeGoalId: z.string().optional(),
+  aggregateCompletion: z.object({ status: z.string() }).optional(),
   goals: z.array(
     GoalBaseSchema.extend({
       successCriteria: z.array(CriterionSchema),
@@ -38,11 +40,13 @@ type ParsedGoal = {
   readonly id: string
   readonly title: string
   readonly status: string
+  readonly steeringStatus?: string
   readonly criteria: readonly z.infer<typeof CriterionSchema>[]
 }
 
 type ParsedLoop = {
   readonly activeGoalId: string | null
+  readonly aggregateComplete: boolean
   readonly goals: readonly ParsedGoal[]
 }
 
@@ -63,6 +67,39 @@ export function readActiveLoop(projectDir: string): LoopState {
     .sort((left, right) => right.mtimeMs - left.mtimeMs)
 
   return liveCandidates[0]?.state ?? { kind: "none" }
+}
+
+export function readSessionLoop(projectDir: string, sessionID: string): LoopState {
+  const normalized = normalizeLoopSessionID(sessionID)
+  if (normalized === null) return { kind: "none" }
+
+  const loop = readParsedLoop(join(projectDir, ".omo", "ulw-loop", normalized, "goals.json"))
+  if (loop === null || loop.aggregateComplete || !loop.goals.some(isIncompleteGoal)) return { kind: "none" }
+
+  return computeLoopLive(loop)
+}
+
+function normalizeLoopSessionID(sessionID: string): string | null {
+  const trimmed = sessionID.trim()
+  if (trimmed.length === 0) return null
+
+  const segments = trimmed
+    .split(/[\\/]+/)
+    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+  const candidate = (segments.length > 0 ? segments.join("-") : trimmed)
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^\.+/, "")
+    .replace(/^[.-]+|[.-]+$/g, "")
+
+  return candidate.length > 0 ? candidate : null
+}
+
+function isIncompleteGoal(goal: ParsedGoal): boolean {
+  if (goal.steeringStatus === "superseded" || goal.steeringStatus === "blocked") return false
+  if (goal.status !== "pending" && goal.status !== "in_progress") return false
+  if (goal.criteria.length === 0) return true
+  return goal.criteria.some((criterion) => criterion.status !== "pass")
 }
 
 function enumerateCandidates(projectDir: string): readonly LoopCandidate[] {
@@ -132,10 +169,12 @@ function readParsedLoop(path: string): ParsedLoop | null {
   if (current.success) {
     return {
       activeGoalId: current.data.activeGoalId ?? null,
+      aggregateComplete: current.data.aggregateCompletion?.status === "complete",
       goals: current.data.goals.map((goal) => ({
         id: goal.id,
         title: goal.title,
         status: goal.status,
+        ...(goal.steeringStatus === undefined ? {} : { steeringStatus: goal.steeringStatus }),
         criteria: goal.successCriteria,
       })),
     }
@@ -145,10 +184,12 @@ function readParsedLoop(path: string): ParsedLoop | null {
   if (legacy.success) {
     return {
       activeGoalId: null,
+      aggregateComplete: false,
       goals: legacy.data.goals.map((goal) => ({
         id: goal.id,
         title: goal.title,
         status: goal.status,
+        ...(goal.steeringStatus === undefined ? {} : { steeringStatus: goal.steeringStatus }),
         criteria: goal.criteria,
       })),
     }
@@ -202,5 +243,9 @@ function activeGoalTitle(loop: ParsedLoop): string | null {
     return byId.title
   }
 
-  return loop.goals.find((goal) => goal.status === "in_progress")?.title ?? null
+  return (
+    loop.goals.find((goal) => goal.status === "in_progress")?.title ??
+    loop.goals.find((goal) => goal.status === "pending")?.title ??
+    null
+  )
 }
