@@ -5,7 +5,7 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { join } from "node:path"
 import { fakeHostTransport } from "../../../../senpi-task/src/runners/rpc-host/__fixtures__/fake-host-transport"
 import type { ThreadToolName, ThreadToolResult } from "@oh-my-opencode/thread-core/contracts"
-import { createLiveThreadSurface, HOST_ENDPOINTS_CACHE_TTL_MS, parseHostStatusAll, type HostEndpointReport } from "./live-surface"
+import { createLiveThreadSurface, HOST_ENDPOINTS_CACHE_TTL_MS, parseHostStatusAll, type HostEndpointReport, type LiveThreadSurface } from "./live-surface"
 import { createGatewayStore } from "@oh-my-opencode/thread-core/gateway/store"
 import { createThreadTools } from "./tools"
 import { testBudgetSignal } from "../../../../../test-support/test-deadline"
@@ -88,6 +88,7 @@ type World = {
   readonly shard: string
   readonly dialed: string[]
   readonly statusCalls: { count: number }
+  readonly listView: LiveThreadSurface["listView"]
   readonly run: (name: ThreadToolName, args: unknown) => Promise<ThreadToolResult>
 }
 
@@ -112,6 +113,7 @@ function world(options: { readonly reports: () => readonly HostEndpointReport[] 
     shard: options.shard,
     dialed,
     statusCalls,
+    listView: surface.listView,
     run: async (name, args) => {
       const tool = tools.find((candidate) => candidate.name === name)
       if (tool === undefined) throw new Error(`${name} is not registered`)
@@ -157,10 +159,14 @@ describe("thread tools across host endpoints", () => {
     const w = world({ legacy, shard, reports: () => [report(legacy, true), report(shard, true)] })
 
     // when
+    const view = await w.listView()
     const listed = await w.run("thread_list", { all_scope: true })
     const read = await w.run("thread_read", { thread: "dur-worker" })
 
     // then
+    const liveWorker = view.sessions.find((session) => session.durableSessionId === "dur-worker")
+    expect(liveWorker).toMatchObject({ sessionId: "rpc-worker" })
+    expect(liveWorker).not.toHaveProperty("context")
     if (listed.kind !== "ok" || !("threads" in listed)) throw new Error("Expected a thread listing")
     expect(listed.threads.map((thread) => [thread.thread, thread.surface, thread.status]).sort()).toEqual([
       ["dur-desktop", "desktop", "live"],
