@@ -27,12 +27,15 @@ test.skipIf(process.platform !== "win32")(
         const original = await readFile(lock, "utf8")
         await lease.handOver(child.pid)
         const handed = await readFile(lock, "utf8")
-        const reader = Bun.spawn(["pwsh", "-NoProfile", "-NonInteractive", "-Command", HOLD_WITHOUT_DELETE_SHARING], {
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "inherit",
-          env: { ...process.env, OMO_LOCK_FIXTURE: lock },
-        })
+        const reader = Bun.spawn(
+          ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", HOLD_WITHOUT_DELETE_SHARING],
+          {
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "inherit",
+            env: { ...process.env, OMO_LOCK_FIXTURE: lock },
+          },
+        )
         const stdout = reader.stdout.getReader()
         let restore: Promise<void> | undefined
         try {
@@ -58,9 +61,13 @@ test.skipIf(process.platform !== "win32")(
           expect(early).toBe("pending")
           expect(await readFile(lock, "utf8")).toBe(handed)
         } finally {
-          reader.stdin.end()
-          await reader.exited
-          stdout.releaseLock()
+          try {
+            reader.stdin.end()
+            await reader.exited
+          } finally {
+            stdout.releaseLock()
+            if (restore) await Promise.allSettled([restore])
+          }
         }
         await restore
         expect(reader.exitCode).toBe(0)
