@@ -575,6 +575,7 @@
     "packages/memory-core/src/sync/engine/push.ts",
     "packages/memory-core/src/sync/engine/receive.ts",
     "packages/memory-core/src/sync/engine/status-tracker.ts",
+    "packages/memory-core/src/sync/engine/watch-head-log.ts",
     "packages/memory-core/src/sync/engine/working-tree.ts",
     "packages/memory-core/src/sync/genesis/bridge.ts",
     "packages/memory-core/src/sync/genesis/build.ts",
