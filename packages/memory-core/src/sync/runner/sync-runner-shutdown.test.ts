@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { buildIdentityPaths } from "../../identity/layout"
-import { ACCOUNT, GIT_TEST_TIMEOUT, gitRepo, makeDevice, ManualClock } from "../engine/engine-harness.test-support"
+import { ACCOUNT, gitRepo, makeDevice, ManualClock } from "../engine/engine-harness.test-support"
 import { FAKE_SPACE, FakeSealer, FakeVerifier } from "../engine/fake-crypto.test-support"
 import { FakeSyncServer } from "../engine/fake-server.test-support"
 import { type DeviceSync, openDeviceSync } from "../engine/open"
@@ -146,5 +146,4 @@ test.each(["accepted", "rejected"] as const)(
       await rm(root, { recursive: true, force: true })
     }
   },
-  GIT_TEST_TIMEOUT,
 )
