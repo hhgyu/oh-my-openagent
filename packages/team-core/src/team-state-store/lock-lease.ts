@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { open, readdir, readFile, rename, rm } from "node:fs/promises"
+import { open, readdir, readFile, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import { rename } from "@oh-my-opencode/memory-core/fs"
 
 import { lockProcessStartLine } from "./lock-record"
 import { withRecordGuard } from "./lock-reclaim"
