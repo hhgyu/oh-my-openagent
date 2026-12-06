@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -15,9 +15,19 @@ import {
   type SyncRunnerTimers,
 } from "./sync-runner"
 
+let template: string | undefined
+beforeAll(async () => {
+  template = await mkdtemp(join(tmpdir(), "omo-sync-shutdown-template-"))
+  await gitRepo(template)
+})
+afterAll(async () => {
+  if (template !== undefined) await rm(template, { recursive: true, force: true })
+})
+
 test.each(["accepted", "rejected"] as const)(
   "#given a final publication is pending before it is %s #when both deadlines expire #then a successor cannot write until the old lease closes",
   async (outcome) => {
+    if (template === undefined) throw new Error("The Git fixture did not initialize")
     const root = await mkdtemp(join(tmpdir(), "omo-sync-shutdown-"))
     const paths = buildIdentityPaths(root, "agent")
     const server = new FakeSyncServer()
@@ -86,7 +96,8 @@ test.each(["accepted", "rejected"] as const)(
     })
     try {
       await mkdir(paths.repo, { recursive: true })
-      const repo = await gitRepo(paths.repo)
+      await cp(template, paths.repo, { recursive: true })
+      const repo = await gitRepo(paths.repo, true)
       await runner.acquire("agent", paths, { enabled: true })
       await runner.acquire("agent", paths, { enabled: true })
       await runner.release(paths.repo, { flushWithinMs: 10 })
@@ -131,7 +142,7 @@ test.each(["accepted", "rejected"] as const)(
       if (successor === undefined) throw new Error("The successor did not start")
       await successor.engine.runCycle()
       expect(server.head).toBe(initialHead + 1)
-      const peer = await makeDevice(server, "shutdown-reader", undefined, { realStore: true })
+      const peer = await makeDevice(server, "shutdown-reader", undefined, { memoryFrom: template, realStore: true })
       try {
         await peer.engine.runCycle()
         expect(await peer.read(key)).toBe(note)
