@@ -147,18 +147,20 @@ describe("V2 memory sync lifecycle", () => {
     expect(record.loads).toBe(0)
   })
 
-  test("#given the first acquire throws #when the next settle edge arrives #then the failed attempt released its slot and the retry acquires", async () => {
+  test("#given the first acquire throws #when a retry succeeds and the runtime closes #then only established shutdown requests publication", async () => {
     // given
     const root = memoryRoot()
     const record = emptyRecord()
+    const shutdowns: (number | undefined)[] = []
     let failures = 1
     const host: SyncHost = {
       acquire: async (_identity, paths) => {
         if (failures-- > 0) throw new Error("space resolution failed")
         record.acquired.push(paths.repo)
       },
-      release: async (repo) => {
+      release: async (repo, shutdown) => {
         record.released.push(repo)
+        shutdowns.push(shutdown?.flushWithinMs)
       },
       rpcSync: async () => undefined,
       call: async () => ({ kind: "unavailable" }),
@@ -184,6 +186,7 @@ describe("V2 memory sync lifecycle", () => {
     expect(record.acquired).toEqual([session.paths.repo])
     // One release balances the failed start, one is the close.
     expect(record.released).toEqual([session.paths.repo, session.paths.repo])
+    expect(shutdowns).toEqual([undefined, expect.any(Number)])
   })
 
   test("#given the sync host fails to load once #when the next settle edge arrives #then the load is retried and the repo is acquired", async () => {

@@ -73,7 +73,7 @@ export function createSyncHost(options: SyncHostOptions): SyncHost {
   )
   return {
     acquire: (identity, paths, space) => runner.acquire(identity, paths, { enabled: true }, space),
-    release: (repo) => runner.release(repo),
+    release: (repo, shutdown) => runner.release(repo, shutdown),
     rpcSync: (repo) =>
       readRpcSync(
         () => runner.status(repo),
