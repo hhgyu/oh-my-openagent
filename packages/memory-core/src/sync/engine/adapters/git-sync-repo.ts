@@ -11,6 +11,7 @@ import { join } from "node:path"
 
 import { existsSync, mkdir, rm } from "../../../fs/resilient"
 import { createNodeGitExec, type GitExec } from "../../../git/exec"
+import { readHeadFromFiles } from "../../../git/repo-head"
 import { withStrandedGitLockRecovery } from "../../../git/repo-lock-sweep"
 import { STABLE_LOG_OUTPUT } from "../../../git/stable-log-output"
 import type { SyncRepo } from "../ports"
@@ -54,6 +55,8 @@ export function createGitSyncRepo(options: GitSyncRepoOptions): SyncRepo {
     return result.stdout.trim()
   }
   const head = async (): Promise<string | null> => {
+    const cached = options.exec === undefined ? readHeadFromFiles(root) : undefined
+    if (cached !== undefined) return cached
     const result = await exec.run(["rev-parse", "--verify", "-q", "HEAD"], { cwd: root, timeoutMs: TIMEOUT_MS })
     return result.code === 0 ? result.stdout.trim() : null
   }

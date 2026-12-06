@@ -247,15 +247,19 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Omo
           syncSessionId = undefined
         }
         // The drain runs BEFORE the session is released: its steps read the bound identity.
+        const deadlineAt = shutdownDeadlineAt(now)
         await wiring.onSessionShutdown({
           reason: readShutdownReason(payload),
           sessionId,
-          deadlineAt: shutdownDeadlineAt(now),
+          deadlineAt,
           now,
         })
         wiring.clearStatus(eventCtx)
         const state = sessions.get(sessionId)
-        const syncRelease = state?.syncRepo === undefined ? undefined : syncRunner.release(state.syncRepo)
+        const syncRelease =
+          state?.syncRepo === undefined
+            ? undefined
+            : syncRunner.release(state.syncRepo, { flushWithinMs: Math.max(0, deadlineAt - now()) })
         releaseSession(state)
         sessions.delete(sessionId)
         await syncRelease

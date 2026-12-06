@@ -10,6 +10,7 @@ export {
   openDeviceSync,
   repoHasCommit,
   resolveSpace,
+  watchHeadLog,
 } from "@oh-my-opencode/memory-core/sync-engine"
 export {
   acknowledgePhraseVoid,

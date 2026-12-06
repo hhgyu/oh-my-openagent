@@ -27,6 +27,7 @@ export type { AccountHttp } from "../account/http"
 export type { DeviceSyncOff, PairingHttp } from "../account/pairing-http"
 export type { SyncOperationAuthority, SyncOperationOptions } from "../operation-authority"
 export { type DeviceSync, openDeviceSync, type OpenDeviceSyncOptions, type SyncSession } from "./open"
+export { watchHeadLog } from "./watch-head-log"
 export type { RefusalCode, Sealer, Transport, Verifier } from "./ports"
 export { deviceKeyringFromMaterial } from "../account/device-keyring"
 export type {
