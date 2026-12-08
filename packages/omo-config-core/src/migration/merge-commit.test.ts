@@ -3,7 +3,7 @@ import { runMigration } from "../index"
 import { MemoryMigrationFileSystem, migrationFixture, parseFile } from "./migration-test-support"
 
 describe("runMigration", () => {
-  test("#given a legacy value collides with a target value #when migrating #then the target wins and the diagnostic names only the setting", () => {
+  test("#given a legacy value collides with a target value #when migrating #then the diagnostic names the kept setting without values", () => {
     // given
     const fileSystem = new MemoryMigrationFileSystem()
     fileSystem.files.set(migrationFixture.sourcePath, `{"task":{"default_concurrency":3}}`)
@@ -23,9 +23,7 @@ describe("runMigration", () => {
     // then
     expect(result.status).toBe("migrated")
     expect(parseFile(fileSystem, migrationFixture.targetPath).task).toEqual({ default_concurrency: 5 })
-    expect(result.diagnostics).toHaveLength(1)
-    expect(result.diagnostics[0]).toMatch(/^skipped: task\.default_concurrency\b/u)
-    expect(result.diagnostics[0]).not.toMatch(/\b(?:3|5)\b/u)
+    expect(result.diagnostics).toEqual(["skipped: task.default_concurrency kept existing value"])
   })
 
   test("#given a user target marker #when a project target is discovered later #then the project target migrates independently", () => {

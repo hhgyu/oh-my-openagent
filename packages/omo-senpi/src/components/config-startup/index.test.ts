@@ -277,13 +277,10 @@ describe("createConfigStartupComponent", () => {
         type: "info",
       },
       {
-        message: expect.stringMatching(
-          /^OmO Native: configuration migration: skipped: \[opencode\]\.model_fallback\b/u,
-        ),
+        message: "OmO Native: configuration migration: skipped: [opencode].model_fallback kept existing value",
         type: "warning",
       },
     ])
-    expect(notifications[1]?.message).not.toMatch(/\b(?:true|false)\b/u)
     expect(logs).toEqual([])
   })
 
