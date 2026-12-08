@@ -36,6 +36,42 @@ export function redactSensitiveData(input: string): string {
   return result
 }
 
+export function redactHttpUrl(urlStr: string): string {
+  try {
+    const u = new URL(urlStr)
+    for (const key of u.searchParams.keys()) {
+      if (
+        key.toLowerCase().includes("key") ||
+        key.toLowerCase().includes("token") ||
+        key.toLowerCase().includes("secret")
+      ) {
+        u.searchParams.set(key, "***REDACTED***")
+      }
+    }
+    return u.toString()
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    return urlStr
+  }
+}
+
+export function redactHttpErrorMessage(message: string): string {
+  const sensitiveHeaderKey =
+    "(?:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key|api-key|x-auth-token|auth-token|x-access-token|access-token)"
+  const messageWithRedactedHeaders = message
+    .replace(/(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+/gi, "$1[REDACTED]")
+    .replace(new RegExp(`("${sensitiveHeaderKey}"\\s*:\\s*")([^"]*)(")`, "gi"), "$1[REDACTED]$3")
+    .replace(new RegExp(`('${sensitiveHeaderKey}'\\s*:\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
+    .replace(
+      new RegExp(`(\\b${sensitiveHeaderKey}\\s*[:=]\\s*\\\\?")((?:\\\\.|[^"\\\\])*)(\\\\?")`, "gi"),
+      "$1[REDACTED]$3",
+    )
+    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*[:=]\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
+    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*:\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
+    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*=\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
+  return redactSensitiveData(messageWithRedactedHeaders).replace(/https?:\/\/[^\s"'<>)}\]]+/g, redactHttpUrl)
+}
+
 /**
  * Redacts sensitive data from an Error object, returning a new Error.
  * Preserves the stack trace but redacts the message.

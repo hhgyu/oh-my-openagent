@@ -113,6 +113,8 @@ test("a JSON-labelled plain-text HTTP 400 retains the diagnostic without retryin
   const methods: string[] = []
   const diagnostic = "Synthetic diagnostic: input is not connected to a dataset"
   const token = "syntheticMcpFixtureCredential"
+  const basic = Buffer.from("fixture:synthetic-password").toString("base64")
+  const cookies = ["syntheticPrimaryCookie", "syntheticSecondaryCookie"]
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -131,10 +133,18 @@ test("a JSON-labelled plain-text HTTP 400 retains the diagnostic without retryin
           },
         })
       }
-      return new Response(`${diagnostic}\nAuthorization: Bearer ${token}`, {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      })
+      return new Response(
+        [
+          diagnostic,
+          `Authorization: Bearer ${token}`,
+          `Authorization: Basic ${basic}`,
+          `Cookie: session=${cookies[0]}; secondary=${cookies[1]}`,
+        ].join("\n"),
+        {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        },
+      )
     },
   })
   const manager = new SkillMcpManager()
@@ -145,9 +155,43 @@ test("a JSON-labelled plain-text HTTP 400 retains the diagnostic without retryin
       "inspect",
       {},
     )
-    await expect(result).rejects.toMatchObject({ code: 400, message: expect.stringContaining(diagnostic) })
-    await expect(result).rejects.not.toThrow(token)
+    const error = await result.catch((reason: unknown) => reason)
+    if (!(error instanceof Error)) throw new Error("Expected an HTTP error")
+    const message = error.message
+    expect(error).toHaveProperty("code", 400)
+    expect(message).toContain(diagnostic)
+    for (const credential of [token, basic, ...cookies]) expect(message).not.toContain(credential)
     expect(methods).toEqual(["server/discover", "tools/call"])
+  } finally {
+    await manager.disconnectAll()
+    await server.stop(true)
+  }
+})
+
+test("an HTTP 400 during legacy initialization keeps the status and does not reconnect", async () => {
+  const methods: string[] = []
+  const diagnostic = "Synthetic diagnostic: input is not connected to a dataset"
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method === "GET") return new Response(null, { status: 405 })
+      const { method } = (await request.json()) as { method: string }
+      methods.push(method)
+      if (method === "server/discover") return new Response(null, { status: 404 })
+      return new Response(diagnostic, { status: 400 })
+    },
+  })
+  const manager = new SkillMcpManager()
+  try {
+    const result = manager.callTool(
+      { serverName: "legacy-bad-request", skillName: "test", sessionID: "http" },
+      { skillName: "test", config: { url: server.url.href } },
+      "inspect",
+      {},
+    )
+    await expect(result).rejects.toMatchObject({ code: 400, message: expect.stringContaining(diagnostic) })
+    expect(methods).toEqual(["server/discover", "initialize"])
   } finally {
     await manager.disconnectAll()
     await server.stop(true)
