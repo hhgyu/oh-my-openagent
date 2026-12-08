@@ -69,7 +69,11 @@ export function redactHttpErrorMessage(message: string): string {
     )
     .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*[:=]\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
     .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*:\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
-    .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*=\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
+    // Match a standalone field, not a query parameter in a URL already handled above.
+    .replace(
+      new RegExp(`((?:^|[\\s,;({\\['"])${SENSITIVE_HTTP_HEADER}\\s*=\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"),
+      "$1[REDACTED]",
+    )
   return redactSensitiveData(messageWithRedactedHeaders)
 }
 
