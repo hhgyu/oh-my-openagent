@@ -39,13 +39,6 @@ const SECRET_VALUE_TAIL = "[^\\s\"'<>,}\\])]"
 const VALUE_END = "(?![^\\s\"'<>,}\\])])"
 
 /**
- * One opening quote before an assignment value. The pre-commit hook screens a value that opens with a quote
- * (memfs/hooks-scripts.ts), so this screen must refuse it too, before the write lands (#9982). The reference
- * exclusion still applies to the quoted value, as the hook's exclusion allows one opening quote.
- */
-const OPENING_QUOTE = "[\"']?"
-
-/**
  * An assignment whose value only REFERS to a secret (an environment lookup, a shell variable, a template
  * slot, an already-masked `[FILTERED]`, the `Bearer` scheme word, a literal such as null or example) holds no
  * credential, so describing credentials in notes and scripts is not a hit. Each reference must be the WHOLE
@@ -67,11 +60,24 @@ const REFERENCE_TOKEN = [
 
 const REFERENCE_VALUE = `(?!(?:${REFERENCE_TOKEN})${VALUE_END})`
 
+/**
+ * A quoted value runs to its matching closing quote, so a value holding spaces or the other quote is masked whole and
+ * the closing quote ends it. The reference exclusion holds for the whole quoted value; an empty or blank value, or one
+ * that opens with `<` (a `<placeholder>`), is no hit, as an unquoted value starting there is none. An opening quote
+ * with no closing quote on the line falls back to the unquoted tail.
+ */
+const quotedValue = (quote: string, minLength: number): string =>
+  `${quote}(?!(?:${REFERENCE_TOKEN})${quote})[^\\s<${quote}][^${quote}\\r\\n]{${minLength - 1},255}${quote}`
+
+/** The value of an assignment-style class: double-quoted, single-quoted, or a bare tail (after an unclosed quote). */
+const assignedValue = (minLength: number): string =>
+  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|["']?${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${minLength},256})`
+
 export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass, string, string]> = [
   ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", ""],
   [
     "credential_assignment",
-    `\\b(?:bearer|token|api[_-]?key|secret|password|passwd|pwd)\\s*[=:]\\s*${OPENING_QUOTE}${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{1,256}`,
+    `\\b(?:bearer|token|api[_-]?key|secret|password|passwd|pwd)\\s*[=:]\\s*${assignedValue(1)}`,
     "i",
   ],
   ["authorization_header", `\\bAuthorization\\s*:\\s*Bearer\\s+${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{1,256}`, "i"],
@@ -84,7 +90,7 @@ export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass,
  * which the unsplit class cannot match. Applied only where no plain match
  * covers the span, so a normal assignment is never double-reported.
  */
-const SPLIT_CREDENTIAL_ASSIGNMENT_SOURCE = `(?:a\\s*u\\s*t\\s*h\\s*o\\s*r\\s*i\\s*z\\s*a\\s*t\\s*i\\s*o\\s*n|p\\s*a\\s*s\\s*s\\s*w\\s*(?:o\\s*r\\s*)?d|s\\s*e\\s*c\\s*r\\s*e\\s*t|t\\s*o\\s*k\\s*e\\s*n|a\\s*p\\s*i\\s*[_-]?\\s*k\\s*e\\s*y)\\s*[:=]\\s*(?:["']${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{5,256}|${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{6,256})`
+const SPLIT_CREDENTIAL_ASSIGNMENT_SOURCE = `(?:a\\s*u\\s*t\\s*h\\s*o\\s*r\\s*i\\s*z\\s*a\\s*t\\s*i\\s*o\\s*n|p\\s*a\\s*s\\s*s\\s*w\\s*(?:o\\s*r\\s*)?d|s\\s*e\\s*c\\s*r\\s*e\\s*t|t\\s*o\\s*k\\s*e\\s*n|a\\s*p\\s*i\\s*[_-]?\\s*k\\s*e\\s*y)\\s*[:=]\\s*${assignedValue(6)}`
 
 const FORMAT_CHARACTER = /\p{Cf}/u
 
