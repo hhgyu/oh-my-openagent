@@ -70,6 +70,9 @@ export function removeAbandonedRunRoots(
 }
 
 const osTempDir = tmpdir()
+// The OS temp dir outlives every run root. Fixtures that start MSYS2/Git Bash hand it to the child as TMP: Cygwin
+// maps /tmp from TMP once per user session, so a TMP that a run or case later removes leaves /tmp missing (#16448).
+process.env.OMO_TEST_OS_TMPDIR ??= osTempDir
 // Pinned before TMPDIR moves into the run root below, so the cache outlives the run and is shared by its processes.
 pinBunRuntimeTranspilerCache(process.env, osTempDir)
 const tempEnvironment = ["TMPDIR", "TEMP", "TMP"].map((name) => [name, process.env[name]] as const)
