@@ -108,3 +108,48 @@ test("HTTP 400 UnsupportedProtocolVersion falls back to legacy initialization", 
     await server.stop(true)
   }
 })
+
+test("a JSON-labelled plain-text HTTP 400 retains the diagnostic without retrying the tool", async () => {
+  const methods: string[] = []
+  const diagnostic = "Synthetic diagnostic: input is not connected to a dataset"
+  const token = "syntheticMcpFixtureCredential"
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method === "GET") return new Response(null, { status: 405 })
+      const message = (await request.json()) as { id: number | string; method: string }
+      methods.push(message.method)
+      if (message.method === "server/discover") {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            resultType: "complete",
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+          },
+        })
+      }
+      return new Response(`${diagnostic}\nAuthorization: Bearer ${token}`, {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      })
+    },
+  })
+  const manager = new SkillMcpManager()
+  try {
+    const result = manager.callTool(
+      { serverName: "malformed", skillName: "test", sessionID: "http" },
+      { skillName: "test", config: { url: server.url.href } },
+      "inspect",
+      {},
+    )
+    await expect(result).rejects.toMatchObject({ code: 400, message: expect.stringContaining(diagnostic) })
+    await expect(result).rejects.not.toThrow(token)
+    expect(methods).toEqual(["server/discover", "tools/call"])
+  } finally {
+    await manager.disconnectAll()
+    await server.stop(true)
+  }
+})

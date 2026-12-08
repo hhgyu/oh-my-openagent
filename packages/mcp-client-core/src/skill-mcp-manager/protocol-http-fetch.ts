@@ -1,4 +1,6 @@
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
+import { redactSensitiveData } from "./error-redaction"
 
 export const protocolHttpFetch: FetchLike = async (input, init) => {
   if (typeof init?.body !== "string") return fetch(input, init)
@@ -23,7 +25,14 @@ export const protocolHttpFetch: FetchLike = async (input, init) => {
   }
   const response = await fetch(input, { ...init, headers })
   if (response.status === 400 && response.headers.get("content-type")?.includes("application/json")) {
-    const body: unknown = await response.clone().json()
+    let body: unknown
+    try {
+      body = await response.clone().json()
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      const diagnostic = redactSensitiveData(await response.text())
+      throw new StreamableHTTPError(response.status, `HTTP ${response.status}: ${diagnostic}`)
+    }
     if (
       typeof body === "object" &&
       body !== null &&
