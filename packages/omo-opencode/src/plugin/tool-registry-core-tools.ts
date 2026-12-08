@@ -118,6 +118,7 @@ export function createCoreTools(args: {
     pluginsEnabled: pluginConfig.claude_code?.plugins ?? true,
     enabledPluginsOverride: pluginConfig.claude_code?.plugins_override,
   })
+  const enabledSkillNames = Array.isArray(pluginConfig.skills) ? pluginConfig.skills : pluginConfig.skills?.enable
   const skillTool = factories.createSkillTool({
     directory: ctx.directory,
     commands,
@@ -128,6 +129,7 @@ export function createCoreTools(args: {
     gitMasterConfig: pluginConfig.git_master,
     browserProvider: skillContext.browserProvider,
     disabledSkills: skillContext.disabledSkills,
+    enabledNativeSkills: new Set(enabledSkillNames),
     teamModeEnabled: pluginConfig.team_mode?.enabled ?? false,
     nativeSkills,
     pluginsEnabled: pluginConfig.claude_code?.plugins ?? true,

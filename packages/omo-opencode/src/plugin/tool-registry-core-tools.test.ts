@@ -1,5 +1,10 @@
 import { describe, expect, mock, test } from "bun:test"
 import { tool } from "@opencode-ai/plugin"
+import type { ToolContext } from "@opencode-ai/plugin/tool"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { createSkillTool } from "../tools/skill"
 import type { SkillLoadOptions } from "../tools/skill/types"
 import type { ToolRegistryFactories } from "./tool-registry-factories"
 
@@ -166,4 +171,78 @@ describe("#given core skill tools are registered", () => {
 
     expect(createDelegateTask.mock.calls[0]?.[0].taskCleanupDelayMs).toBe(120000)
   })
+})
+
+describe("#given native skills in the registered legacy skill tool", () => {
+  const allowed = "qa-allowed-skill"
+  const excluded = "qa-excluded-skill"
+
+  test.each([
+    { label: "explicit allowlist", skills: { enable: [allowed] }, includesExcluded: false },
+    { label: "array shorthand", skills: [allowed], includesExcluded: false },
+    { label: "empty allowlist", skills: { enable: [] }, includesExcluded: true },
+    { label: "omitted allowlist", skills: undefined, includesExcluded: true },
+  ])(
+    "#when invoking with $label #then native skills respect the configured names",
+    async ({ skills, includesExcluded }) => {
+      // given
+      const directory = mkdtempSync(join(tmpdir(), "omo-legacy-native-skill-"))
+      try {
+        const entries = [allowed, excluded].map((name) => {
+          const location = join(directory, ".agents", "skills", name, "SKILL.md")
+          const description = "Inert fixture skill"
+          const content = `---\nname: ${name}\ndescription: ${description}\n---\n\nFixture body for ${name}.\n`
+          mkdirSync(dirname(location), { recursive: true })
+          writeFileSync(location, content)
+          return { name, description, location, content }
+        })
+        const { skill } = createCoreTools({
+          ctx: unsafeTestValue({
+            directory,
+            client: { config: { get: async () => ({ data: {} }) } },
+            skills: {
+              all: () => entries,
+              get: (name: string) => entries.find((entry) => entry.name === name),
+              dirs: () => [],
+            },
+          }),
+          pluginConfig: { disabled_agents: ["multimodal-looker"], skills },
+          managers: unsafeTestValue({}),
+          skillContext: {
+            mergedSkills: [],
+            availableSkills: [],
+            browserProvider: "playwright",
+            disabledSkills: new Set(),
+          },
+          availableCategories: [],
+          factories: createFactories(createSkillTool),
+        })
+        if (!skill) throw new Error("Expected the registered legacy skill tool")
+        const permissions: string[][] = []
+        const context: ToolContext = {
+          sessionID: "legacy-native-fixture",
+          messageID: "message",
+          agent: "test-agent",
+          directory,
+          worktree: directory,
+          abort: new AbortController().signal,
+          metadata: () => {},
+          ask: async ({ patterns }) => {
+            permissions.push(patterns)
+          },
+        }
+
+        // when / then
+        expect(await skill.execute({ name: allowed }, context)).toContain(`Fixture body for ${allowed}.`)
+        if (includesExcluded) {
+          expect(await skill.execute({ name: excluded }, context)).toContain(`Fixture body for ${excluded}.`)
+        } else {
+          await expect(skill.execute({ name: excluded }, context)).rejects.toThrow(/not found/)
+        }
+        expect(permissions).toEqual(includesExcluded ? [[allowed], [excluded]] : [[allowed]])
+      } finally {
+        rmSync(directory, { recursive: true })
+      }
+    },
+  )
 })
