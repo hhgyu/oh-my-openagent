@@ -21,6 +21,9 @@ const SENSITIVE_PATTERNS: RegExp[] = [
 ]
 
 const REDACTION_MARKER = "[REDACTED]"
+const HTTP_CREDENTIAL_FIELD = "(?:credential|key|password|secret|token)"
+const SENSITIVE_QUERY_KEY = new RegExp(`${HTTP_CREDENTIAL_FIELD}|^auth(?:orization)?$`, "i")
+const SENSITIVE_HTTP_HEADER = `(?:[a-z0-9_-]*${HTTP_CREDENTIAL_FIELD}[a-z0-9_-]*|auth|(?:proxy-)?authorization|(?:set-)?cookie)`
 
 /**
  * Redacts sensitive tokens from a string.
@@ -39,37 +42,35 @@ export function redactSensitiveData(input: string): string {
 export function redactHttpUrl(urlStr: string): string {
   try {
     const u = new URL(urlStr)
+    u.username = ""
+    u.password = ""
     for (const key of u.searchParams.keys()) {
-      if (
-        key.toLowerCase().includes("key") ||
-        key.toLowerCase().includes("token") ||
-        key.toLowerCase().includes("secret")
-      ) {
+      if (SENSITIVE_QUERY_KEY.test(key)) {
         u.searchParams.set(key, "***REDACTED***")
       }
     }
     return u.toString()
   } catch (error) {
     if (!(error instanceof Error)) throw error
-    return urlStr
+    return "[REDACTED URL]"
   }
 }
 
 export function redactHttpErrorMessage(message: string): string {
-  const sensitiveHeaderKey =
-    "(?:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key|api-key|x-auth-token|auth-token|x-access-token|access-token)"
   const messageWithRedactedHeaders = message
+    .replace(/https?:\/\/[^\s"'<>)}\]]+/g, redactHttpUrl)
+    .replace(new RegExp(`^([ \\t]*${SENSITIVE_HTTP_HEADER}[ \\t]*:[ \\t]*)[^\\r\\n]+`, "gim"), "$1[REDACTED]")
     .replace(/(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+/gi, "$1[REDACTED]")
-    .replace(new RegExp(`("${sensitiveHeaderKey}"\\s*:\\s*")([^"]*)(")`, "gi"), "$1[REDACTED]$3")
-    .replace(new RegExp(`('${sensitiveHeaderKey}'\\s*:\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
+    .replace(new RegExp(`("${SENSITIVE_HTTP_HEADER}"\\s*:\\s*")([^"]*)(")`, "gi"), "$1[REDACTED]$3")
+    .replace(new RegExp(`('${SENSITIVE_HTTP_HEADER}'\\s*:\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
     .replace(
-      new RegExp(`(\\b${sensitiveHeaderKey}\\s*[:=]\\s*\\\\?")((?:\\\\.|[^"\\\\])*)(\\\\?")`, "gi"),
+      new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*[:=]\\s*\\\\?")((?:\\\\.|[^"\\\\])*)(\\\\?")`, "gi"),
       "$1[REDACTED]$3",
     )
-    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*[:=]\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
-    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*:\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
-    .replace(new RegExp(`(\\b${sensitiveHeaderKey}\\s*=\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
-  return redactSensitiveData(messageWithRedactedHeaders).replace(/https?:\/\/[^\s"'<>)}\]]+/g, redactHttpUrl)
+    .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*[:=]\\s*')([^']*)(')`, "gi"), "$1[REDACTED]$3")
+    .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*:\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
+    .replace(new RegExp(`(\\b${SENSITIVE_HTTP_HEADER}\\s*=\\s*)([^\\s'"\\n,;}][^\\n,;}'"]*)`, "gi"), "$1[REDACTED]")
+  return redactSensitiveData(messageWithRedactedHeaders)
 }
 
 /**
