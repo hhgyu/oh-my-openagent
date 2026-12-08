@@ -6364,6 +6364,11 @@
          "display": "mock-model",
          "source": "category"
         },
+        "route": {
+         "provider": "mock",
+         "model": "mock-model",
+         "gateway": "<model-server-host>"
+        },
         "effective_model": {
          "provider": "mock",
          "model_id": "mock-model",
@@ -6411,6 +6416,11 @@
          "model_id": "mock-model",
          "display": "mock-model",
          "source": "category"
+        },
+        "route": {
+         "provider": "mock",
+         "model": "mock-model",
+         "gateway": "<model-server-host>"
         },
         "effective_model": {
          "provider": "mock",
