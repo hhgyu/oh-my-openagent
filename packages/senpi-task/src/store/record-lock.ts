@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import {
   closeSync,
   linkSync,
-  mkdirSync,
   openSync,
   readFileSync,
   renameSync,
@@ -14,6 +13,7 @@ import {
 import { dirname } from "node:path"
 
 import { formatLockBody, isLockOwnerProvenDead, parseLockOwner } from "./lock-owner"
+import { ensurePrivateDirectory } from "./private-directory"
 
 const LOCK_RETRY_MS = 10
 // A waiter gives up only when ONE holder keeps the lock this long. Holders that each finish promptly
@@ -46,7 +46,7 @@ export class TaskRecordLockTimeout extends Error {
 
 export function withTaskRecordLock<T>(recordPath: string, operation: () => T, options: TaskRecordLockOptions = {}): T {
   const lockPath = `${recordPath}.lock`
-  mkdirSync(dirname(lockPath), { recursive: true })
+  ensurePrivateDirectory(dirname(lockPath))
   const token = acquireLock(lockPath, options.holderWaitMs ?? LOCK_HOLDER_WAIT_MS)
   try {
     return operation()
@@ -66,7 +66,7 @@ export async function withTaskRecordLockAsync<T>(
   options: TaskRecordLockOptions = {},
 ): Promise<T> {
   const lockPath = `${recordPath}.lock`
-  mkdirSync(dirname(lockPath), { recursive: true })
+  ensurePrivateDirectory(dirname(lockPath))
   const token = await acquireLockAsync(lockPath, options.holderWaitMs ?? LOCK_HOLDER_WAIT_MS)
   const heartbeat = setInterval(() => refreshLock(lockPath), LOCK_STALE_MS / 2)
   heartbeat.unref()
