@@ -157,6 +157,9 @@ export type InProcessRunnerOptions = {
   readonly kernelToolBindings?: KernelToolBindingRegistry
   // The parent's UI for the child's select/confirm/input/editor (#6189 F2d); absent, the child has no UI.
   readonly dialogs?: ChildDialogForwarder
+  // omo.json task.allowedProviders: every provider request a child sends, follow-ups and in-session fallbacks of a
+  // resident child included, is refused outside the list read at that request (omo#10378).
+  readonly allowedProviders?: () => readonly string[] | undefined
 }
 
 export class InProcessRunner {
@@ -166,9 +169,11 @@ export class InProcessRunner {
   readonly #createSession: CreateChildSession
   readonly #kernelToolBindings: KernelToolBindingRegistry | undefined
   readonly #dialogs: ChildDialogForwarder | undefined
+  readonly #allowedProviders: (() => readonly string[] | undefined) | undefined
 
   constructor(options: InProcessRunnerOptions = {}) {
     this.#dialogs = options.dialogs
+    this.#allowedProviders = options.allowedProviders
     this.#sharedParentTools = options.sharedParentTools ?? []
     this.#uiOnlyToolNames = [...(options.uiOnlyToolNames ?? [])]
     this.#depthPolicy = options.depthPolicy ?? { maxDepth: DEFAULT_MAX_CHILD_DEPTH }
@@ -218,6 +223,7 @@ export class InProcessRunner {
         ),
         sharedParentTools: this.#sharedParentTools,
         uiOnlyToolNames: this.#uiOnlyToolNames,
+        ...(this.#allowedProviders === undefined ? {} : { allowedProviders: this.#allowedProviders }),
         ...(this.#kernelToolBindings === undefined ? {} : { kernelToolBindings: this.#kernelToolBindings }),
       })
       session = await this.#createSession(options, this.#dialogBinding(spec.taskId))
@@ -314,6 +320,7 @@ export class InProcessRunner {
         sessionManager: SessionManager.open(sessionPath, requireChildSessionDir(spec), spec.cwd),
         sharedParentTools: this.#sharedParentTools,
         uiOnlyToolNames: this.#uiOnlyToolNames,
+        ...(this.#allowedProviders === undefined ? {} : { allowedProviders: this.#allowedProviders }),
         revivedSessionPath: sessionPath,
         ...(this.#kernelToolBindings === undefined ? {} : { kernelToolBindings: this.#kernelToolBindings }),
       })
