@@ -48,16 +48,34 @@ function formatNumber(value: number): string {
   return value.toLocaleString("en-US")
 }
 
-function sessionLabels(context: Context, info: UsageFooterSession | undefined): UsageFooterLabels {
+type LabelSource = {
+  readonly data: {
+    readonly location: {
+      readonly model: Pick<Context["data"]["location"]["model"], "list">
+      readonly provider: Pick<Context["data"]["location"]["provider"], "list">
+    }
+  }
+}
+
+function listOrEmpty<Value>(kind: string, list: () => readonly Value[] | undefined): readonly Value[] {
+  try {
+    return list() ?? []
+  } catch (error) {
+    console.warn(`[oh-my-openagent/v2] ${kind} names unavailable for the usage footer`, String(error))
+    return []
+  }
+}
+
+export function sessionLabels(context: LabelSource, info: UsageFooterSession | undefined): UsageFooterLabels {
   if (info?.model === undefined) return {}
   const modelID = info.model.id
   const providerID = info.model.providerID
-  const models = context.data.location.model.list(info.location)
-  const model = models?.find((candidate) => candidate.id === modelID && candidate.providerID === providerID)
-  const fallbackModel = models?.find(
-    (candidate) => candidate.modelID === modelID && candidate.providerID === providerID,
+  const models = listOrEmpty("model", () => context.data.location.model.list(info.location))
+  const model = models.find((candidate) => candidate.id === modelID && candidate.providerID === providerID)
+  const fallbackModel = models.find((candidate) => candidate.modelID === modelID && candidate.providerID === providerID)
+  const provider = listOrEmpty("provider", () => context.data.location.provider.list(info.location)).find(
+    (candidate) => candidate.id === providerID,
   )
-  const provider = context.data.location.provider.list(info.location)?.find((candidate) => candidate.id === providerID)
   return { model: (model ?? fallbackModel)?.name, provider: provider?.name }
 }
 

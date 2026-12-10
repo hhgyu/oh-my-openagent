@@ -1,6 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 
-import { usageFooterLines } from "./usage-footer"
+import { sessionLabels, usageFooterLines } from "./usage-footer"
 
 function info(
   model: { readonly id: string; readonly providerID: string } | undefined,
@@ -70,6 +70,42 @@ describe("usage footer lines", () => {
 
     // when
     const lines = usageFooterLines(session, { model: "", provider: "" })
+
+    // then
+    expect(lines).toEqual(["gpt-6.2-sol (openai)", "0 tok"])
+  })
+})
+
+describe("usage footer session labels", () => {
+  const session = info({ id: "gpt-6.2-sol", providerID: "openai" }, emptyTokens)
+
+  it("#given the model and provider lookups throw #when labels are resolved #then the footer falls back to the raw ids", () => {
+    // given
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined)
+    const fail = () => {
+      throw new Error("location not synced")
+    }
+    const context = { data: { location: { model: { list: fail }, provider: { list: fail } } } }
+
+    // when
+    const result = (() => {
+      try {
+        return { lines: usageFooterLines(session, sessionLabels(context, session)), warnings: warn.mock.calls.length }
+      } finally {
+        warn.mockRestore()
+      }
+    })()
+
+    // then
+    expect(result).toEqual({ lines: ["gpt-6.2-sol (openai)", "0 tok"], warnings: 2 })
+  })
+
+  it("#given the lookups return nothing #when labels are resolved #then the footer falls back to the raw ids", () => {
+    // given
+    const context = { data: { location: { model: { list: () => undefined }, provider: { list: () => undefined } } } }
+
+    // when
+    const lines = usageFooterLines(session, sessionLabels(context, session))
 
     // then
     expect(lines).toEqual(["gpt-6.2-sol (openai)", "0 tok"])
