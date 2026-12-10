@@ -77,8 +77,8 @@ export interface NativeEvalOptions {
   readonly home?: string
   /** Directory holding the built agent-toolkit `sdk.js`; defaults to the copy staged next to this bundle. */
   readonly agentToolkitSdkRoot?: string
-  /** The session's goal file (the Native goal store), exposed to cells as PI_GOAL_STORE_FILE like Native. */
-  readonly goalStoreFile?: (sessionID: string) => string
+  /** The session's goal file (the Native goal store) with links resolved, exposed to cells as PI_GOAL_STORE_FILE. */
+  readonly goalStoreFile?: (sessionID: string) => string | undefined
   readonly createTimeoutMs?: number
   readonly disposeTimeoutMs?: number
 }
@@ -112,7 +112,11 @@ export function evalSessionEnvironment(input: {
     PI_SESSION_ID: input.sessionID,
     PI_SESSION_CWD: input.directory,
     ...(input.agentToolkitSdkRoot !== undefined && { OMO_AGENT_TOOLKIT_SDK_ROOT: input.agentToolkitSdkRoot }),
-    ...(input.goalStoreFile !== undefined && { PI_GOAL_STORE_FILE: input.goalStoreFile }),
+    // Without a host goal store the SDK must not derive one from the session directory.
+    // The file is passed resolved and pinned: a kernel that outlives a change of its store directory reads nothing.
+    ...(input.goalStoreFile !== undefined
+      ? { PI_GOAL_STORE_FILE: input.goalStoreFile, PI_GOAL_STORE_PINNED: "1" }
+      : { PI_GOAL_STORE_DISABLED: "1" }),
   }
 }
 

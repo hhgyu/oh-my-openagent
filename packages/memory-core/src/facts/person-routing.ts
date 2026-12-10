@@ -2,7 +2,7 @@
  * Person routing for facts extraction (IC-7, IC-14, IC-15).
  *
  * Routes person-scoped records to people/<slug>/observations.md ledgers,
- * minting a card skeleton when the person is new and confidently named.
+ * creating a card with an identity when the person is new and confidently named.
  * Alias matching is case-insensitive, longest-alias-wins, with a
  * lexicographic slug tie-break that is logged. Reinforcement equality is
  * NFKC textual, never semantic. The primary human's aliases route to
@@ -25,7 +25,8 @@ import {
 } from "../people"
 import { factDisplayText, stripReceiptSuffix } from "./display"
 import type { FactsExtractionRecord, FactsPersonReference } from "./extraction"
-import { readFactsPeopleIndex, type FactsPeopleIndexEntry } from "./person-index"
+import { factsPersonCardPath, readFactsPeopleIndex, type FactsPeopleIndexEntry } from "./person-index"
+import { renderFactsPersonCard } from "./person-card-target"
 
 export interface FactsPeopleRouting {
   readonly enabled: boolean
@@ -58,7 +59,7 @@ export interface FactsRoutingPlan {
 }
 
 type MutableObservationBucket = {
-  readonly target: FactsPersonTarget
+  target: FactsPersonTarget
   records: FactsExtractionRecord[]
 }
 
@@ -74,13 +75,12 @@ export async function planFactsRouting(
     const path = `notes/facts/${record.date.slice(0, 7)}.md`
     notes.set(path, [...(notes.get(path) ?? []), record])
   }
-  if (people?.enabled !== true) {
+  if (people?.enabled !== true || !records.some((record) => record.scope === "person")) {
     for (const record of records) addNote(record)
     return { notes, observations }
   }
 
-  const index = await readFactsPeopleIndex(repoDir)
-  const taken = new Set(index.map((entry) => entry.slug))
+  const { index, occupiedSlugs } = await readFactsPeopleIndex(repoDir)
   for (const record of records) {
     if (record.scope !== "person") {
       addNote(record)
@@ -88,25 +88,50 @@ export async function planFactsRouting(
     }
     let slug = resolvePersonSlug(index, record.person, onAliasTie)
     if (slug === undefined) {
-      slug = resolveSlugCollision(sanitizePersonSlug(record.person.name), taken)
-      taken.add(slug)
+      const name = record.person.name.replace(/\s+/g, " ").trim()
+      if (name.length > people.maxEntryChars) {
+        addNote(record)
+        continue
+      }
+      slug = resolveSlugCollision(sanitizePersonSlug(name), occupiedSlugs)
+      occupiedSlugs.add(slug)
       index.push({
         slug,
-        displayName: record.person.name,
-        names: [record.person.name, ...record.person.aliases],
+        displayName: name,
+        names: [name],
+        readOnly: false,
       })
       observations.set(slug, {
-        target: { slug, displayName: record.person.name, isNew: true, person: record.person },
+        target: {
+          slug,
+          displayName: name,
+          isNew: true,
+          person: { name, aliases: [] },
+        },
         records: [],
       })
     }
-    const bucket = observations.get(slug) ?? {
-      target: {
-        slug,
-        displayName: index.find((entry) => entry.slug === slug)?.displayName ?? slug,
-        isNew: false,
-      },
+    const at = index.findIndex((entry) => entry.slug === slug)
+    const entry = index[at]
+    if (entry === undefined) throw new Error(`Person target lacks index entry: ${slug}`)
+    const bucket: MutableObservationBucket = observations.get(slug) ?? {
+      target: { slug, displayName: entry.displayName, isNew: false },
       records: [],
+    }
+    const names = [...entry.names]
+    for (const name of [record.person.name, ...record.person.aliases]) {
+      const alias = foldAlias(name)
+      if (names.some((known) => foldAlias(known) === alias)) continue
+      const owned = index.some(
+        (other) => other.slug !== slug && other.names.some((known) => foldAlias(known) === alias),
+      )
+      if (!owned) names.push(name)
+    }
+    if (names.length !== entry.names.length) {
+      index[at] = { ...entry, names }
+      if (!entry.readOnly) {
+        bucket.target = { ...bucket.target, person: { name: entry.displayName, aliases: names.slice(1) } }
+      }
     }
     bucket.records.push(record)
     observations.set(slug, bucket)
@@ -118,7 +143,7 @@ export function factsRoutingPaths(plan: FactsRoutingPlan): readonly string[] {
   const paths = [...plan.notes.keys()]
   for (const [slug, bucket] of plan.observations) {
     paths.push(`people/${slug}/observations.md`)
-    if (bucket.target.isNew) paths.push(`people/${slug}/card.md`)
+    if (bucket.target.person !== undefined) paths.push(factsPersonCardPath(slug))
   }
   return paths.sort()
 }
@@ -130,7 +155,10 @@ export async function renderPersonTargets(
 ): Promise<ReadonlyMap<string, string>> {
   const content = new Map<string, string>()
   for (const [slug, bucket] of plan.observations) {
-    if (bucket.target.isNew) content.set(`people/${slug}/card.md`, renderCardSkeleton(bucket.target))
+    if (bucket.target.person !== undefined) {
+      const path = factsPersonCardPath(slug)
+      content.set(path, await renderFactsPersonCard(repoDir, path, bucket.target.person, bucket.target.isNew, limits))
+    }
     content.set(
       `people/${slug}/observations.md`,
       await renderExplicitObservations(repoDir, slug, bucket.target.displayName, bucket.records, limits),
@@ -143,18 +171,6 @@ export function normalizeObservationText(text: string): string {
   const collapsed = text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
   const uncommented = collapsed.replace(/<!--[\s\S]*?-->\s*$/, "").trim()
   return uncommented.replace(/[\p{P}]+$/u, "").trim()
-}
-
-function renderCardSkeleton(target: FactsPersonTarget): string {
-  if (target.person === undefined) throw new Error(`New person target lacks identity: ${target.slug}`)
-  return renderMemoryFile(
-    {
-      description: `Person - ${target.person.name}`,
-      kind: "person",
-      aliases: [...target.person.aliases],
-    },
-    "",
-  )
 }
 
 async function renderExplicitObservations(
@@ -209,10 +225,11 @@ function resolvePersonSlug(
   const matches = new Map<string, { length: number; alias: string }>()
   for (const entry of index) {
     for (const name of entry.names) {
-      if (!inputs.includes(foldAlias(name))) continue
+      const normalized = foldAlias(name)
+      if (!inputs.includes(normalized)) continue
       const current = matches.get(entry.slug)
-      if (current === undefined || name.length > current.length) {
-        matches.set(entry.slug, { length: name.length, alias: name })
+      if (current === undefined || normalized.length > current.length) {
+        matches.set(entry.slug, { length: normalized.length, alias: name })
       }
     }
   }
@@ -229,5 +246,5 @@ function resolvePersonSlug(
 }
 
 function foldAlias(value: string): string {
-  return value.normalize("NFKC").toLowerCase().trim()
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
 }

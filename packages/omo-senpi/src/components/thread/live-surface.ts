@@ -726,16 +726,17 @@ export function createLiveThreadSurface(
       )
     try {
       const [{ sessions }, commands] = await Promise.all([
-        callOn<{ sessions: ThreadHostSession[] }>(
+        callOn<{ sessions: readonly (ThreadHostSession & { readonly context?: unknown })[] }>(
           endpoint.socket,
           "list_sessions",
-          tui ? {} : OBSERVE,
+          tui ? {} : { ...OBSERVE, include_workers: true },
           tui ? TUI_REQUEST_TIMEOUT_MS : ENDPOINT_LIST_TIMEOUT_MS,
         ),
         tui ? learnTuiCommands(endpoint.socket).catch(() => LEGACY_TUI_COMMANDS) : Promise.resolve(undefined),
       ])
       const controls = acceptedControls(endpoint.kind, commands)
-      const tagged = sessions.map((session) => ({
+      // Opted-in census rows can carry private engine context; it is not part of the shared thread view.
+      const tagged = sessions.map(({ context: _context, ...session }) => ({
         ...session,
         socket: endpoint.socket,
         endpoint_kind: endpoint.kind,

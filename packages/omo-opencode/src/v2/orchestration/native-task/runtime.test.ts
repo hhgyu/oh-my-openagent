@@ -693,6 +693,44 @@ test("same Native manager category reaches real Native record store and existing
   })
 })
 
+test("a task the same runtime started and the TTL sweep expunged leaves no custody row behind", async () => {
+  await fixture(
+    async (runtime) => {
+      // given a completed task of this runtime with its custody row
+      const started = await runtime.start({ category: "qa", prompt: "controlled task" })
+      if (started.kind !== "started") throw Error(JSON.stringify(started))
+      expect((await runtime.wait(started.task_id, AbortSignal.timeout(2000))).status).toBe("completed")
+      const custody = () => {
+        const db = new Database(join(runtime.store.stateDir, "owned-children.sqlite"), { readonly: true })
+        try {
+          return db
+            .query<{ key: string }, [string]>("SELECT key FROM children WHERE key LIKE ?")
+            .all(`${started.task_id}:%`)
+            .map((row) => row.key)
+        } finally {
+          db.close()
+        }
+      }
+      expect(custody()).toHaveLength(1)
+
+      // when the running runtime's TTL sweep expunges its record
+      const deadline = Date.now() + 5000
+      while ((runtime.store.load(started.task_id) || custody().length) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+
+      // then the record and its custody row are both gone
+      expect(runtime.store.load(started.task_id)).toBeNull()
+      expect(custody()).toEqual([])
+    },
+    {
+      config: () => ({
+        categories: { qa: { model: "qa/model" } },
+        task: OmoTaskSettingsSchema.parse({ max_depth: 2, ttl_ms: 800, resident_idle_timeout_ms: 250 }),
+      }),
+    },
+  )
+})
+
 test("original Native admission planned denial prevents record and child before any stage", async () => {
   const failure = Error("controlled original planned permission denial")
   let checks = 0

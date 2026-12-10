@@ -27,7 +27,7 @@ async function hookedRepo(): Promise<GitMemoryRepo> {
   tempDirs.push(dir)
   const memory = new GitMemoryRepo({ dir, agentId: AUTHOR.agentId })
   await memory.init({ seedFiles: buildDefaultSeedFiles() })
-  installHooks(dir, {
+  await installHooks(dir, {
     checker: { execPath: process.execPath, script: join(import.meta.dir, "../memfs/memory-hook-cli.ts") },
   })
   return memory

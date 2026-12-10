@@ -69,7 +69,6 @@ async function readLocalConfig(run: RepoGitRunner): Promise<ReadonlyMap<string, 
 async function restoreConvertedCheckouts(dir: string, run: RepoGitRunner): Promise<boolean> {
   // A plain repository with no index file tracks nothing (a fresh init), so there is no checkout to list.
   if (
-    process.env.GIT_INDEX_FILE === undefined &&
     (await stat(join(dir, ".git")).catch(() => undefined))?.isDirectory() &&
     (await stat(join(dir, ".git", "index")).catch((error: NodeJS.ErrnoException) => error.code)) === "ENOENT"
   )

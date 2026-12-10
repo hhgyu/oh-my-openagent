@@ -1,3 +1,4 @@
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Prompt, Resource, Tool } from "@modelcontextprotocol/sdk/types.js"
 import type { ClaudeCodeMcpServer } from "@oh-my-opencode/claude-code-compat-core/claude-code-mcp-loader/types"
 import { McpOAuthProvider } from "../mcp-oauth/provider"
@@ -228,6 +229,7 @@ export class SkillMcpManager {
       } catch (error) {
         if (options?.signal?.aborted) throw options.signal.reason
         lastError = error instanceof Error ? error : new Error(String(error))
+        if (lastError instanceof StreamableHTTPError && lastError.code === 400) throw lastError
         const errorMessage = lastError.message.toLowerCase()
 
         const stepUpHandled = await handleStepUpIfNeeded({

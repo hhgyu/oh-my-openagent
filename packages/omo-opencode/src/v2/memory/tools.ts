@@ -2,6 +2,7 @@ import {
   MemoryToolError,
   runMemoryTool,
   type GitMemoryRepo,
+  type MemoryReadVersions,
   type MemoryToolLock,
   type MemoryToolParams,
 } from "@oh-my-opencode/memory-core"
@@ -48,6 +49,7 @@ const APPLY_PATCH_DESCRIPTION = "Apply a Codex-style patch to the omo memory rep
 
 export interface MemoryToolsDeps {
   readonly binder: MemoryBinder
+  readonly readVersions?: (bound: BoundMemorySession) => MemoryReadVersions | undefined
   /** Writer-lock wait budget before contention is reported; defaults to 5000ms. */
   readonly lockWaitTimeoutMs?: number
   readonly lockRetryDelayMs?: number
@@ -61,6 +63,7 @@ export function createMemoryTools(
   const run = async (tool: string, caller: ToolContext, params: Omit<MemoryToolParams, "author">): Promise<Result> => {
     const bound = await deps.binder.resolve(caller.sessionID)
     if (bound === undefined) throw new ToolError({ message: `${tool}: ${UNBOUND_MEMORY_MESSAGE}` })
+    const observed = deps.readVersions?.(bound)
     try {
       const { repo, lock } = await prepareWrite(bound, caller.sessionID, deps)
       const provenance = deps.userTurns
@@ -69,6 +72,7 @@ export function createMemoryTools(
       const result = await runMemoryTool({
         repo,
         lock,
+        ...observed,
         params: { ...params, author: { agentId: bound.identity, authorName: bound.identity }, ...provenance },
       })
       return {

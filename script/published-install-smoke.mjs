@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { hasThinWrapperShape } from "./published-install-smoke-wrapper.mjs"
 
 // The published payload is the only artifact a user installs, and `npm pack --dry-run` cannot prove
 // it installs: oh-my-openagent@5.0.0-beta.43 shipped without the prompts-core directive and
@@ -125,7 +126,21 @@ export function registryWaitFromEnv(env) {
   }
 }
 
-function packPublishedTarball(packageSpec, workingDirectory) {
+const THIN_WRAPPER_NAME = "oh-my-openagent"
+
+// oh-my-openagent is a thin wrapper that ships no Codex installer of its own: it pins the oh-my-opencode payload
+// exactly, and that payload is what a wrapper install runs. Null for a package that carries its own payload.
+// Fork deviation: upstream follows the pin for any package other than oh-my-opencode. Here only the package named
+// oh-my-openagent is followed, so lazycodex-ai or any other dependent of oh-my-opencode must ship its own installer.
+export function wrappedPayloadSpec(manifest) {
+  const pin = manifest?.dependencies?.["oh-my-opencode"]
+  if (manifest?.name !== THIN_WRAPPER_NAME || typeof pin !== "string") return null
+  const spec = `oh-my-opencode@${pin}`
+  return /^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(pin) && isSupportedPackageSpec(spec) ? spec : null
+}
+
+/** Packs `packageSpec` into `workingDirectory` and returns the path of the one tarball it wrote. */
+async function packPublishedTarball(packageSpec, workingDirectory) {
   if (!isSupportedPackageSpec(packageSpec)) {
     throw new Error(`refusing to pack an unrecognized package spec: ${packageSpec}`)
   }
@@ -134,12 +149,23 @@ function packPublishedTarball(packageSpec, workingDirectory) {
     stdio: ["ignore", "inherit", "inherit"],
     shell: process.platform === "win32",
   })
+  const packed = (await readdir(workingDirectory)).filter((entry) => entry.endsWith(".tgz"))
+  if (packed.length !== 1)
+    throw new Error(`npm pack ${packageSpec} produced ${packed.length} tarballs; expected exactly 1`)
+  return join(workingDirectory, packed[0])
 }
 
 async function extractTarball(tarballPath, workingDirectory) {
   const extractedRoot = join(workingDirectory, "extracted")
   await mkdir(extractedRoot, { recursive: true })
-  execFileSync("tar", ["-xzf", tarballPath, "-C", extractedRoot], { stdio: ["ignore", "inherit", "inherit"] })
+  // Fork deviation: tar gets no path arguments. GNU tar under Git Bash on Windows reads an archive name with ':'
+  // as host:path and unquotes backslash escapes in -C, so the archive is streamed on stdin into the cwd instead.
+  const archive = openSync(tarballPath, "r")
+  try {
+    execFileSync("tar", ["-xzf", "-"], { cwd: extractedRoot, stdio: [archive, "inherit", "inherit"] })
+  } finally {
+    closeSync(archive)
+  }
   return join(extractedRoot, "package")
 }
 
@@ -162,16 +188,22 @@ async function runSmoke(argv) {
     let tarballPath = args.tarballPath === null ? null : resolve(args.tarballPath)
     if (tarballPath === null) {
       const packageSpec = await resolveCommittedLatestSpec(args.packageSpec, registryWaitFromEnv(process.env))
-      packPublishedTarball(packageSpec, sandbox)
-      const packed = (await readdir(sandbox)).filter((entry) => entry.endsWith(".tgz"))
-      if (packed.length !== 1) {
-        console.error(`npm pack ${args.packageSpec} produced ${packed.length} tarballs; expected exactly 1`)
-        return 1
-      }
-      tarballPath = join(sandbox, packed[0])
+      tarballPath = await packPublishedTarball(packageSpec, sandbox)
     }
 
-    const packageRoot = await extractTarball(tarballPath, sandbox)
+    let packageRoot = await extractTarball(tarballPath, sandbox)
+    const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"))
+    let payloadSpec = wrappedPayloadSpec(manifest)
+    if (payloadSpec !== null && !hasThinWrapperShape(packageRoot, manifest)) {
+      console.log(`[smoke] ${manifest.name} pins ${payloadSpec} but is not a thin wrapper; checking its own payload`)
+      payloadSpec = null
+    }
+    if (payloadSpec !== null) {
+      console.log(`[smoke] ${args.packageSpec ?? tarballPath} wraps ${payloadSpec}; smoking that payload`)
+      const payloadDir = join(sandbox, "payload")
+      await mkdir(payloadDir, { recursive: true })
+      packageRoot = await extractTarball(await packPublishedTarball(payloadSpec, payloadDir), payloadDir)
+    }
     const installerPath = join(packageRoot, "packages", "omo-codex", "scripts", "install-dist", "install-local.mjs")
     if (!existsSync(installerPath)) {
       console.error(`published payload has no Codex installer at ${installerPath}`)

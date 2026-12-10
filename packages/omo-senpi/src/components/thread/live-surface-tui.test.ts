@@ -324,6 +324,7 @@ describe("thread tools over a terminal (tui) endpoint", () => {
     expect(terminal.rejected.count).toBe(0)
     expect(terminal.frames.map((frame) => frame.type).sort()).toEqual(["get_protocol_info", "list_sessions"])
     expect(terminal.frames.some((frame) => "observe" in frame)).toBe(false)
+    expect(terminal.frames.some((frame) => "include_workers" in frame)).toBe(false)
     expect(host.frames.every((frame) => frame.type !== "list_sessions" || frame.observe === true)).toBe(true)
   })
 

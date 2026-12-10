@@ -196,9 +196,12 @@ describe("getCodexOmoConfig", () => {
           warning.endsWith("/.omo/config.jsonc"),
       ),
     ).toBe(true)
-    expect(result.warnings).toContain(
-      "omo-codex: configuration migration: skipped: [codex].telemetry.enabled legacy=false kept=true",
+    const conflict = result.warnings.find((warning) =>
+      warning.startsWith("omo-codex: configuration migration: skipped: [codex].telemetry.enabled"),
     )
+    expect(conflict).toBeDefined()
+    expect(conflict).not.toMatch(/\b(?:false|true)\b/u)
+    expect(readOmoJson(homeDir)["[codex]"]).toEqual({ telemetry: { enabled: true } })
   })
 
   it("#given overlapping [omo] and [senpi] blocks in legacy config #when Codex migrates #then the transform conflict is reported", () => {

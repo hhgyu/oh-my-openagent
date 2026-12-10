@@ -65,7 +65,7 @@ export async function createRepo(options: Parameters<typeof installHooks>[1] = {
   // removeTempDirs cannot reap it, and it can still write into the repo while teardown removes it (#10945). The
   // production memory repos turn auto-maintenance off for the same reason (#10177).
   disableFixtureAutoMaintenance(dir)
-  installHooks(dir, options)
+  await installHooks(dir, options)
   return dir
 }
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, realpathSync } from "node:fs"
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { createNodeGitExec, GitMemoryRepo, type GitExec } from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
@@ -158,7 +158,7 @@ describe("person routing new people", () => {
       repo,
       {
         batchId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        records: [personRecord("Yeongyu", ["YG"], "Yeongyu reviews on Tuesdays.")],
+        records: [personRecord("Yeongyu\nATTRIBUTE: Fictional", ["YG"], "Yeongyu reviews on Tuesdays.")],
       },
       AUTHOR,
       { people: PEOPLE },
@@ -166,19 +166,68 @@ describe("person routing new people", () => {
 
     // then
     expect(result.outcome).toBe("committed")
+    const slug = "yeongyu-attribute-fictional"
     if (result.outcome === "committed") {
-      expect(result.affectedPaths).toEqual(["people/yeongyu/card.md", "people/yeongyu/observations.md"])
+      expect(result.affectedPaths).toEqual([`people/${slug}/card.md`, `people/${slug}/observations.md`])
     }
-    const card = parseMemoryFile(await readFile(join(dir, "people", "yeongyu", "card.md"), "utf8"))
+    const card = parseMemoryFile(await readFile(join(dir, "people", slug, "card.md"), "utf8"))
     expect(card.frontmatter).toMatchObject({
-      description: "Person - Yeongyu",
+      description: "Person - Yeongyu ATTRIBUTE: Fictional",
       kind: "person",
       aliases: ["YG"],
     })
-    expect((await readExplicitEntries(dir, "yeongyu")).map((entry) => entry.content)).toEqual([
+    expect(parsePeopleCard(card.body, PEOPLE_LIMITS).card.entries).toEqual([
+      { prefix: "IDENTITY", content: "Yeongyu ATTRIBUTE: Fictional" },
+    ])
+    expect((await readExplicitEntries(dir, slug)).map((entry) => entry.content)).toEqual([
       "Yeongyu reviews on Tuesdays.",
     ])
   }, 30_000)
+
+  for (const { name, relative, slug } of [
+    { name: "Human", relative: "system/human.md", slug: "human-2" },
+    { name: "Mina", relative: "people/mina/card.md", slug: "mina-2" },
+  ]) {
+    test(`keeps the unparseable card at ${relative} out of the new person path`, async () => {
+      const { dir, repo } = await fixture()
+      const path = join(dir, relative)
+      const original = "Unparseable identity card.\n"
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, original)
+      await repo.commitWrite([relative], "test: seed unparseable person card", AUTHOR)
+      const result = await applyFactsBatch(
+        repo,
+        {
+          batchId: "a3333333-3333-4333-8333-333333333333",
+          records: [personRecord(name, [], `${name} reviewed the draft.`)],
+        },
+        AUTHOR,
+        { people: PEOPLE },
+      )
+      expect(result).toMatchObject({
+        outcome: "committed",
+        affectedPaths: [`people/${slug}/card.md`, `people/${slug}/observations.md`],
+      })
+      expect(await readFile(path, "utf8")).toBe(original)
+    })
+  }
+
+  test("preserves a fact in monthly notes when its new person name would exceed the identity limit", async () => {
+    const { dir, repo } = await fixture()
+    const text = "The new contributor reviewed the draft."
+    const note = "notes/facts/2026-08.md"
+    const result = await applyFactsBatch(
+      repo,
+      {
+        batchId: "a4444444-4444-4444-8444-444444444444",
+        records: [personRecord("An Overlong Person Name", [], text)],
+      },
+      AUTHOR,
+      { people: { ...PEOPLE, maxEntryChars: 16 } },
+    )
+    expect(result).toMatchObject({ outcome: "committed", affectedPaths: [note] })
+    expect(parseMemoryFile(await readFile(join(dir, note), "utf8")).body).toContain(`- [2026-08-10] ${text}`)
+  })
 
   test("#given a slug already taken by a different person #when a new person sanitizes to it #then a numeric suffix avoids the collision", async () => {
     // given

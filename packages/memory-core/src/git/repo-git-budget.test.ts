@@ -91,7 +91,9 @@ describe("GitMemoryRepo git process budget", () => {
       dir,
       agentId: "agent",
       exec: counting.exec,
-      installHooks: (path) => void installHooks(path),
+      installHooks: async (path) => {
+        await installHooks(path)
+      },
     })
     await repo.init()
     await writeFile(join(dir, "system.md"), "note\n")

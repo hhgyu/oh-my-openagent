@@ -1,18 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import {
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-  chmodSync,
-} from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync, mkdirSync, chmodSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { spawn, spawnSync } from "node:child_process"
 import { dirname, join } from "node:path"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
+import { removeTree } from "../../../../../test-support/remove-tree"
 import { createFormatterExecutor, FormatterExecutionError } from "./formatter-executor"
 
 function defined<T>(value: T): NonNullable<T> {
@@ -34,8 +26,8 @@ function isRunning(pid: number): boolean {
 }
 
 const roots: string[] = []
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+afterEach(async () => {
+  for (const root of roots.splice(0)) await removeTree(root)
 })
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omo-format-test-")))

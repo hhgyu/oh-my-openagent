@@ -19,6 +19,7 @@ import type { OwnedChildToolGuard, ChildGuardApproval, ChildGuardBinding } from 
 import { checkHostGrantTarget, type PreparedHostTaskGrant } from "./host-grant"
 import type { createOwnedTaskPlanner } from "./planner"
 import { createOwnedTaskHandle, type OwnedTaskControl } from "./owned-handle"
+import { refreshAgentModelPrompt } from "../../agents/model-prompt"
 import { ownedChildTitle } from "./owned-child-title"
 import { createGuardCustody, type GuardClaim } from "./owned-guard-custody"
 import {
@@ -419,6 +420,7 @@ export function createOwnedManagedRunner(options: OwnedRunnerOptions) {
         backend.observationGuard(ownedChild)()
         if (spec.instructions) context.system.push({ type: "text", text: spec.instructions })
         for (const name of Object.keys(context.tools)) if (!tools.includes(name)) delete context.tools[name]
+        refreshAgentModelPrompt(context)
       })
       firstInput()
       const currentRow = await options.journal.read(journalKey)

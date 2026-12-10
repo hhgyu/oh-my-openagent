@@ -8,6 +8,8 @@ export class GitError extends Error {
 }
 
 export class GitCommandError extends GitError {
+  readonly detail: string
+
   constructor(
     readonly argv: readonly string[],
     readonly code: number,
@@ -17,6 +19,15 @@ export class GitCommandError extends GitError {
   ) {
     const detail = stderr.trim() || stdout.trim() || silentExitDetail(code, termination)
     super(`git ${argv.join(" ")} failed: ${detail}`)
+    this.detail = detail
+  }
+}
+
+/** Git returned a failure from commit without advancing HEAD. */
+export class GitCommitRejectedError extends GitCommandError {
+  constructor(error: GitCommandError) {
+    super(error.argv, error.code, error.stdout, error.stderr, error.termination)
+    this.cause = error
   }
 }
 

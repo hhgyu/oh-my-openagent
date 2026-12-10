@@ -240,6 +240,12 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
                 looseObjectsBefore: result.looseObjectsBefore,
                 looseObjectsAfter: result.looseObjectsAfter,
               })
+            } else if (result.packsBefore !== result.packsAfter) {
+              options.logger?.info(`${prefix} repo packs folded`, {
+                identity: context.identity,
+                packsBefore: result.packsBefore,
+                packsAfter: result.packsAfter,
+              })
             }
           }
           const retention = options.retention

@@ -4,6 +4,7 @@ import { win32 } from "node:path"
 import { GitAbortedError, GitNotFoundError, GitTimeoutError } from "./errors"
 import { memoryGitEnvironment } from "./exec-environment"
 import { holdGitActivityShared } from "./git-activity-lock"
+import { resolveHooksDir } from "./git-dir"
 import { armGitStallRecord } from "./stall-diagnostics"
 import type { GitTreeStopper } from "./stop-git-tree"
 import { recordGitTimeout } from "./timeout-diagnostics"
@@ -13,6 +14,8 @@ export interface GitExecOptions {
   cwd: string
   timeoutMs: number
   env?: NodeJS.ProcessEnv
+  /** Explicit index for this invocation. An index inherited through env is ignored. */
+  indexFile?: string
   stdin?: string | Buffer
   /** Stops the git process (SIGTERM, so git removes its own lock and temp files) and rejects. */
   signal?: AbortSignal
@@ -280,9 +283,11 @@ export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
 
   return {
     async run(callerArgv, options) {
-      const argv = [...NO_FSMONITOR, ...callerArgv]
+      const argv = [...NO_FSMONITOR, "-c", `core.hooksPath=${resolveHooksDir(options.cwd)}`, ...callerArgv]
       // Never the caller's raw environment: an inherited GIT_CONFIG_* or GIT_DIR would redirect this git (#12354).
-      const environment = memoryGitEnvironment(options.env ?? process.env, platform)
+      const filtered = memoryGitEnvironment(options.env ?? process.env, platform)
+      const environment =
+        options.indexFile === undefined ? filtered : { ...filtered, GIT_INDEX_FILE: options.indexFile }
       try {
         return await runCommand("git", argv, options, environment)
       } catch (error) {

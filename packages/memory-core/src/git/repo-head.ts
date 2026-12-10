@@ -9,7 +9,7 @@ interface CachedFile {
 // Repo instances are recreated for each prompt. Bound the process cache, not an instance cache.
 const files = new Map<string, CachedFile>()
 const FILE_CACHE_SIZE = 256
-const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+export const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const REPO_ENV = [
   "GIT_DIR",
   "GIT_COMMON_DIR",
@@ -77,7 +77,7 @@ export function readHeadFromFiles(repoDir: string): string | null | undefined {
     let found: string | undefined
     for (const line of packed.split(/\r?\n/)) {
       if (line === "" || line.startsWith("#")) continue
-      if (line.startsWith("^") && OBJECT_ID.test(line.slice(1))) continue
+      if (line.startsWith("^") && GIT_OBJECT_ID.test(line.slice(1))) continue
       const entry = /^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)$/.exec(line)
       if (entry === null) return undefined
       if (entry[2] === ref) {
@@ -96,7 +96,7 @@ export function readHeadFromFiles(repoDir: string): string | null | undefined {
 
 function objectId(text: string): string | undefined {
   const value = text.replace(/\r?\n$/, "")
-  return OBJECT_ID.test(value) ? value : undefined
+  return GIT_OBJECT_ID.test(value) ? value : undefined
 }
 
 function stamp(stats: BigIntStats): string {

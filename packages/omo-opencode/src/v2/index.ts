@@ -4,7 +4,7 @@ import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Effect, type Scope } from "effect"
 import type { Rpc } from "@opencode/plugin"
 import { z } from "zod"
-import { registerAgents } from "./agents"
+import { registerAgentModelPrompts, registerAgents } from "./agents"
 import { createMutationRuntime } from "./hooks/runtime"
 import { registerGitMasterReadHook } from "./hooks/git-master"
 import { registerCommentChecker } from "./hooks/comment-checker"
@@ -93,7 +93,8 @@ function nativeDagEnabled(options: Plugin.Context["options"] | undefined): boole
 export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners = {}): Promise<Cleanup> {
   const cleanups: Cleanup[] = []
   try {
-    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }))
+    const stockPrompts = new Set<string>()
+    cleanups.push(await registerAgents(context.agent, { cwd: context.location.directory }, stockPrompts))
     cleanups.push(await registerGitMasterReadHook(context))
     const snapshot = loadRuntimeConfig({ cwd: context.location.directory })
     cleanups.push(await registerUltrawork(context, snapshot.config.keyword_detector))
@@ -143,10 +144,12 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
       cleanups.push(await registerUlwExecuteContinuation(context, { idle }))
     }
     // Native's goal trio (create_goal / update_goal / get_goal) and its continuation loop over the senpi engine's goal store.
-    const goal = goalEnabled ? await import("./goal") : undefined
-    if (goal) {
+    const goalModule = goalEnabled ? await import("./goal") : undefined
+    let goal: typeof goalModule
+    if (goalModule) {
+      const loaded = goalModule
       // A goal engine that cannot load (another installed senpi version) leaves only the goal tools off.
-      const disposeGoal = await goal
+      const disposeGoal = await loaded
         .registerGoal(context, { idle, ...(footer && { footer }) })
         .catch((error: unknown) => {
           console.warn(
@@ -155,8 +158,12 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
           )
           return undefined
         })
-      if (disposeGoal) cleanups.push(disposeGoal)
+      if (disposeGoal) {
+        cleanups.push(disposeGoal)
+        goal = loaded
+      }
     }
+    const registeredGoal = goal
     if (context.options?.["omo-native-eval-enabled"] !== false) {
       // The Native thread tools stay out of the direct tool list: owned host tools of an eval cell, and the same
       // bodies as Code Mode tools for OpenCode's own `execute` cell (D-034).
@@ -185,8 +192,13 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
         await registerNativeEval(context, {
           ...(ownedTools.length > 0 && { ownedTools }),
           ...(computer?.kernelPreludes && { kernelPreludes: computer.kernelPreludes }),
-          ...(goal && {
-            goalStoreFile: (sessionID: string) => goal.goalStoreFile(goal.goalStoreRef(directory, sessionID)),
+          ...(registeredGoal && {
+            goalStoreFile: (sessionID: string) =>
+              registeredGoal.pinnedGoalFile(
+                registeredGoal.goalStoreFile(
+                  registeredGoal.goalStoreRef(registeredGoal.goalStoreRoot(context.location), sessionID),
+                ),
+              ),
           }),
         }),
       )
@@ -223,6 +235,11 @@ export async function setupV2Host(context: Plugin.Context, owners: V2HostOwners 
       const { locateSharedSkillFiles, registerSharedSkills } = await import("./skills/shared-skills")
       const sharedSkills = await registerSharedSkills(context.skill, locateSharedSkillFiles())
       if (sharedSkills) cleanups.push(() => sharedSkills.dispose())
+    }
+    // Registered after every other context hook, so the model core lists the tools left once their visibility filters ran.
+    if (context.options?.["omo-agent-model-prompts-enabled"] !== false) {
+      const modelPrompts = await registerAgentModelPrompts(context.session, { stock: stockPrompts })
+      cleanups.push(() => modelPrompts.dispose())
     }
     cleanups.push(await registerBootstrap(context.rpc))
   } catch (error) {
