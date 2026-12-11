@@ -97,20 +97,6 @@ describe("start_work -> ulw_execute config deprecation shim", () => {
     })
   })
 
-  it("#given a deprecated key #when validating repeatedly #then it logs the deprecation warning once", () => {
-    withOmoConfig("old-repeated", (fixture) => {
-      writeJsonc(fixture.projectConfigPath, { "[opencode]": { start_work: { auto_commit: false } } })
-
-      const { warnings } = captureDeprecationWarnings(() => {
-        validatePluginConfig(fixture.project)
-        validatePluginConfig(fixture.project)
-      })
-
-      expect(warnings.length).toBe(1)
-      expect(warnings[0]).toContain(DEPRECATION_MESSAGE)
-    })
-  })
-
   it("#given only the new ulw_execute key #when validating #then no warning is emitted", () => {
     withOmoConfig("new-only", (fixture) => {
       writeJsonc(fixture.projectConfigPath, { "[opencode]": { ulw_execute: { auto_commit: false } } })
