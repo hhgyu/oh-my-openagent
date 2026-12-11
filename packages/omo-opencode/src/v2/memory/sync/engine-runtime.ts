@@ -13,6 +13,7 @@ export {
   listRemotes,
   openAccountSession,
   openDeviceSync,
+  watchHeadLog,
   repoHasCommit,
   resolveSpace,
 } from "@oh-my-opencode/memory-core/sync-engine"

@@ -1,6 +1,9 @@
 // Read-only views of committed history: HEAD, trees, blobs and the commit log at a revision.
 
+import { join } from "node:path"
+import { existsSync } from "../fs/resilient"
 import type { GitExecResult } from "./exec"
+import { FSCK_TIMEOUT_MS, fsckArgs } from "./repo-arguments"
 import { readHeadFromFiles } from "./repo-head"
 import { parseLogOutput, parseLogOutputWithPaths } from "./repo-log"
 import { parseLsTreeBlobs, parseLsTreeSized, readCatFileBatch } from "./repo-tree"
@@ -18,12 +21,17 @@ export interface GitRevisionRunner {
 export class GitRevisionReads {
   constructor(private readonly git: GitRevisionRunner) {}
 
-  async head(): Promise<string | null> {
-    const cached = this.git.dir === undefined ? undefined : readHeadFromFiles(this.git.dir)
+  async head(mode?: "verify-unborn"): Promise<string | null> {
+    const dir = this.git.dir
+    const cached = dir === undefined ? undefined : readHeadFromFiles(dir)
     if (cached !== undefined) return cached
-    const result = await this.git.result(["rev-parse", "--verify", "HEAD"])
-    if (result.code !== 0) return null
-    return result.stdout.trim() || null
+    const scoped = dir !== undefined && mode === "verify-unborn"
+    if (scoped && !existsSync(join(dir, ".git"))) return null
+    const revParse = ["rev-parse", "--verify", "HEAD"]
+    const result = await this.git.result(scoped ? ["--git-dir=.git", ...revParse] : revParse)
+    if (result.code === 0) return result.stdout.trim() || null
+    if (scoped) await this.git.run(fsckArgs("connectivity"), FSCK_TIMEOUT_MS)
+    return null
   }
 
   async headCommitTimestamp(): Promise<number | null> {

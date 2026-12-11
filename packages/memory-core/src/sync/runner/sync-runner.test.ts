@@ -7,6 +7,7 @@ import { join } from "node:path"
 
 import { buildIdentityPaths } from "../../identity/layout"
 import type { DeviceSync, EngineStatus, OpenDeviceSyncOptions, SyncSession } from "../engine"
+import { watchHeadLog } from "../engine/watch-head-log"
 
 import {
   SYNC_CLOSE_WAIT_EXCEEDED,
@@ -15,7 +16,6 @@ import {
   SYNC_IDLE_TURNED_OFF,
   SYNC_UNAVAILABLE,
   createSyncRunner,
-  watchHeadLog,
 } from "./sync-runner"
 import { remainingTestTime } from "../../../../../test-support/test-deadline"
 
@@ -128,20 +128,21 @@ test("a commit seen by the HEAD reflog watch starts a local-commit cycle, and on
   let watched = ""
   let closed = false
   const runner = createSyncRunner({
-    loadRuntime: noRuntime,
     logger,
     resolveSession: async () => session,
-    open: fake.open,
-    watchHead: (gitDir, listener, warn) =>
-      watchHeadLog(gitDir, listener, warn, (path, _options, fire) => {
-        watched = path
-        onChange = fire
-        return Object.assign(new EventEmitter(), {
-          close: () => {
-            closed = true
-          },
-        }) as unknown as FSWatcher
-      }),
+    loadRuntime: async () => ({
+      openDeviceSync: fake.open,
+      watchHeadLog: (gitDir, listener, warn) =>
+        watchHeadLog(gitDir, listener, warn, (path, _options, fire) => {
+          watched = path
+          onChange = fire
+          return Object.assign(new EventEmitter(), {
+            close: () => {
+              closed = true
+            },
+          }) as unknown as FSWatcher
+        }),
+    }),
   })
   await runner.acquire("agent", paths, { enabled: true })
   expect(watched).toBe(join(paths.repo, ".git", "logs", "HEAD"))

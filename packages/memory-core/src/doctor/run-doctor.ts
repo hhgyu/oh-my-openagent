@@ -1,7 +1,7 @@
 // /doctor: deterministic memory health checks plus the skill frontmatter repair, moved here from
 // omo-senpi `components/memory/commands/doctor-runtime.ts` so every host renders the same report.
 //
-// Checks: repository presence, frontmatter validity sweep, persona presence, soul seed, stale locks,
+// Checks: repository presence and integrity, frontmatter validity sweep, persona presence, soul seed, stale locks,
 // orphaned reflection worktrees, abandoned and quarantined runs, receipts, the ghost reservation, the
 // host's reflection health, the compile-warn token advisory, the external projection, the structural
 // audit and the facts advisory. Output is read-only and never enters model context.
@@ -30,7 +30,6 @@ import {
   checkAbandonedRuns,
   checkFrontmatter,
   checkLocks,
-  checkRepository,
   checkRuntimeSize,
   checkSoulSeed,
   checkTokens,
@@ -42,6 +41,8 @@ import {
 import { checkProjection } from "./projection"
 import { checkQuarantinedRuns, checkReceipts, type QuarantinedRun, type ReceiptSummaries } from "./receipts"
 import { checkGhostReservation } from "./reservation"
+import { checkRepository } from "./repository"
+import { checkRepositoryIntegrity } from "./repository-integrity"
 
 /** What the host resolves for one bound identity, read only once its repository exists. */
 export interface DoctorHostSettings {
@@ -158,7 +159,7 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
       : []
 
   const repoDir = identity.identityPaths.repo
-  const repository = checkRepository(identity)
+  const repository = await checkRepository(deps, identity)
   const checks: DoctorCheck[] = [repository]
   const extra: string[] = fixLines.map((line) => `[fix] ${line}`)
   let audit: MemoryAuditReport | null = null
@@ -167,7 +168,9 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
   let quarantinedRuns: readonly QuarantinedRun[] = []
   let runtimeSize: RuntimeSizeReport | null = null
 
-  if (repository.level === "ok") {
+  if (repository.level !== "fail") {
+    const integrity = await checkRepositoryIntegrity(deps, repoDir)
+    checks.push(integrity)
     const settings = deps.doctorSettings(identity)
     const warnTokens = settings.warnTokens
     const now = deps.now?.() ?? Date.now()
@@ -203,8 +206,12 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
       await checkTokens(repoDir, warnTokens, systemTokens),
       ...(runtime === undefined ? [] : [runtime.check]),
     )
-    const projection = await checkProjection(repoDir, identity.identity, settings.projectionLimits)
-    if (projection !== undefined) checks.push(projection)
+    if (integrity.level === "ok") {
+      const projection = await checkProjection(repoDir, identity.identity, settings.projectionLimits)
+      if (projection !== undefined) checks.push(projection)
+    } else {
+      extra.push("[info] projection: skipped because Git integrity could not be verified")
+    }
     checks.push(...auditChecks(audit))
 
     const facts = await checkFacts(deps, identity.identityPaths)
@@ -212,27 +219,20 @@ export async function runDoctor(deps: DoctorDeps, ctx: MemoryCommandContext, arg
 
     if (deps.skillRepair === false) {
       extra.push("[info] skills: frontmatter repair is not run by this host's /doctor (read-only)")
-      return report(ctx, parsed.flags.has("json"), {
-        identity,
-        checks,
-        extra,
-        audit,
-        skills,
-        receipts,
-        quarantinedRuns,
-        runtimeSize: deps.runtimeSize === undefined ? undefined : runtimeSize,
-      })
+    } else if (integrity.level !== "ok") {
+      extra.push("[info] skills: frontmatter repair skipped because Git integrity could not be verified")
+    } else {
+      const repaired = await repairMissingSkillNameFrontmatter(repoDir)
+      skills = { scanned: repaired.scanned, repaired: repaired.repaired.length }
+      const repairReport = formatSkillNameFrontmatterRepairReport(repaired)
+      extra.push(
+        `[info] skills: scanned ${repaired.scanned} skill file${repaired.scanned === 1 ? "" : "s"}`,
+        ...repairReport
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line) => `[info] skills: ${line}`),
+      )
     }
-    const repaired = await repairMissingSkillNameFrontmatter(repoDir)
-    skills = { scanned: repaired.scanned, repaired: repaired.repaired.length }
-    const repairReport = formatSkillNameFrontmatterRepairReport(repaired)
-    extra.push(
-      `[info] skills: scanned ${repaired.scanned} skill file${repaired.scanned === 1 ? "" : "s"}`,
-      ...repairReport
-        .split("\n")
-        .filter((line) => line.length > 0)
-        .map((line) => `[info] skills: ${line}`),
-    )
   }
 
   return report(ctx, parsed.flags.has("json"), {

@@ -16,7 +16,6 @@ import {
 } from "@oh-my-opencode/memory-core/sync-runner"
 import { hostAccountSource } from "./account-source"
 import { createSyncRpcClaims } from "./claims"
-import { watchHeadLog } from "./head-watch"
 import { runnerLogger, type SyncHost, type SyncHostOptions } from "./ports"
 import { readRpcSync } from "./status-field"
 
@@ -32,17 +31,22 @@ export function createSyncHost(options: SyncHostOptions): SyncHost {
     hostAccountSource({ env: options.env, pinDir, logger: { warn: (line) => options.logger.warn(line) } })
   const runner = createSyncRunner({
     logger,
-    loadRuntime: loadEngine,
+    loadRuntime: async () => {
+      const { openDeviceSync, watchHeadLog } = await loadEngine()
+      return {
+        openDeviceSync,
+        watchHeadLog: (gitDir, onChange, warn) =>
+          watchHeadLog(
+            gitDir,
+            () => {
+              onChange()
+              options.onHeadChange(dirname(gitDir))
+            },
+            warn,
+          ),
+      }
+    },
     onStatusChange: options.onStatusChange,
-    watchHead: (gitDir, onChange, warn) =>
-      watchHeadLog(
-        gitDir,
-        () => {
-          onChange()
-          options.onHeadChange(dirname(gitDir))
-        },
-        warn,
-      ),
     resolveSession: createDeviceSessionResolver({ source, pinDir, loadRuntime: loadEngine }),
   })
   const handlers = new Map<string, Handler>()
@@ -73,7 +77,7 @@ export function createSyncHost(options: SyncHostOptions): SyncHost {
   )
   return {
     acquire: (identity, paths, space) => runner.acquire(identity, paths, { enabled: true }, space),
-    release: (repo) => runner.release(repo),
+    release: (repo, shutdown) => runner.release(repo, shutdown),
     rpcSync: (repo) =>
       readRpcSync(
         () => runner.status(repo),

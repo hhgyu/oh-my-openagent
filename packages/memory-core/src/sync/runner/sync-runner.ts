@@ -6,7 +6,6 @@
 // memory tools, reflection merges, a person's git commit - reach the engine through a watch on the
 // repository's HEAD reflog.
 
-import { watch } from "../../fs/resilient"
 import { join } from "node:path"
 
 import type { MemoryIdentityPaths } from "../../identity/layout"
@@ -30,6 +29,7 @@ export const SYNC_IDLE_NO_DEVICE_SESSION = "sync idle: no device session"
 /** The error code a runner logs when a previous engine for the repo did not close within the bound. */
 export const SYNC_CLOSE_WAIT_EXCEEDED = "sync-close-wait-exceeded"
 const CLOSE_WAIT_MS = 10_000
+export const SYNC_SHUTDOWN_FLUSH_EXCEEDED = "sync-shutdown-flush-exceeded"
 
 /** The status of a repo whose sync engine could not be loaded (the packaged sidecar is missing or broken). */
 export const SYNC_UNAVAILABLE = "sync-unavailable"
@@ -99,28 +99,6 @@ export const noAccountSession: SyncSessionResolver = async () => null
 
 type HeadWatch = (gitDir: string, onChange: () => void, warn: (message: string) => void) => () => void
 
-type FSWatcher = ReturnType<typeof watch>
-type WatchFile = (path: string, options: { readonly persistent: boolean }, listener: () => void) => FSWatcher
-
-export function watchHeadLog(
-  gitDir: string,
-  onChange: () => void,
-  warn: (message: string) => void,
-  watchFile: WatchFile = watch,
-): () => void {
-  let watcher: FSWatcher
-  try {
-    watcher = watchFile(join(gitDir, "logs", "HEAD"), { persistent: false }, onChange)
-  } catch (error) {
-    warn(
-      `memory sync: cannot watch ${join(gitDir, "logs", "HEAD")} for local commits (${String(error)}); local edits sync on the next stream event or restart`,
-    )
-    return () => undefined
-  }
-  watcher.on("error", (error) => warn(`memory sync: the HEAD reflog watch stopped (${String(error)})`))
-  return () => watcher.close()
-}
-
 export interface SyncRunnerOptions {
   readonly logger: SyncRunnerLogger
   readonly resolveSession?: SyncSessionResolver
@@ -174,7 +152,8 @@ export interface SyncRunner {
     settings: { readonly enabled: boolean },
     space?: SyncSpaceInputs,
   ): Promise<void>
-  release(repo: string): Promise<void>
+  /** An established shutdown may flush on last release. Its caller's deadline does not cancel physical close. */
+  release(repo: string, options?: { readonly flushWithinMs: number }): Promise<void>
   /**
    * Closes the engine of every repo whose device was turned off (#14093), reports each as a status change, and keeps
    * the repo held but idle, so its sessions release normally; sync starts again on the first bind after it is turned
@@ -196,8 +175,6 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   const timers = options.timers ?? PROCESS_TIMERS
   // The engine (and the Loro wasm under it) loads only once a device has an account session.
   const { loadRuntime } = options
-  const open = options.open ?? (async (o: OpenDeviceSyncOptions) => (await loadRuntime()).openDeviceSync(o))
-  const watchHead = options.watchHead ?? watchHeadLog
   const { logger } = options
   const repos = new Map<string, Held>()
   // Device-name lookups of the sessions resolved so far, by identity (principals are per account).
@@ -292,21 +269,21 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
     if (session.deviceName !== undefined) nameLookups.set(identity, session.deviceName)
     hooks.stage("engine open")
     if (hooks.replaced()) return null
-    if (options.open === undefined) {
+    let { open, watchHead } = options
+    if (open === undefined || watchHead === undefined) {
       // A missing or unloadable sidecar is an install defect, not a sync failure: report it as a
       // typed status and keep the session running without sync.
-      const loaded = await loadRuntime().then(
-        () => null,
-        (error: unknown) => String(error),
-      )
-      if (loaded !== null) {
-        logger.warn("memory sync unavailable: the sync engine sidecar could not be loaded", {
+      const loaded = await loadRuntime().catch((error: unknown) => String(error))
+      if (typeof loaded === "string") {
+        logger.warn("memory sync unavailable: engine sidecar failed to load", {
           identity,
           code: SYNC_UNAVAILABLE,
           reason: loaded,
         })
         return { kind: SYNC_UNAVAILABLE, reason: loaded }
       }
+      open ??= loaded.openDeviceSync
+      watchHead ??= loaded.watchHeadLog
     }
     const device = await open({
       repoDir: paths.repo,
@@ -407,7 +384,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       repos.set(paths.repo, launched)
       await launched.ready
     },
-    async release(repo) {
+    async release(repo, shutdown) {
       const held = repos.get(repo)
       if (held === undefined) return
       held.users -= 1
@@ -417,14 +394,26 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
         const running = await held.ready
         if (running === null || !("device" in running)) return
         running.unwatch()
-        await running.device.close()
+        await running.device.close(shutdown === undefined ? undefined : { flushLocal: true })
       })()
       const settled = done.catch(() => undefined)
       closing.set(repo, settled)
-      try {
-        await done
-      } finally {
+      void settled.then(() => {
         if (closing.get(repo) === settled) closing.delete(repo)
+      })
+      if (shutdown === undefined) return done
+      if ((await raceDeadline(done, shutdown.flushWithinMs, timers)) === "timeout") {
+        logger.warn("memory sync: shutdown flush timed out", {
+          identity: held.identity,
+          code: SYNC_SHUTDOWN_FLUSH_EXCEEDED,
+          waitMs: shutdown.flushWithinMs,
+        })
+        void done.catch((error: unknown) =>
+          logger.warn("memory sync: late close failed", {
+            identity: held.identity,
+            error: String(error),
+          }),
+        )
       }
     },
     async idleTurnedOff() {

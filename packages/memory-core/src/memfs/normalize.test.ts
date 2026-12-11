@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { realpathSync } from "node:fs"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
@@ -43,6 +43,20 @@ async function strictFrontmatter(repo: GitMemoryRepo, path: string): Promise<Rec
 }
 
 describe("normalizeMemoryFrontmatter", () => {
+  it("#given a tracked memory alias #when normalizing #then the alias target outside the repository is unchanged", async () => {
+    const repo = await fixture({ "reference/note.md": CLEAN })
+    const outside = join(repo.dir, "..", "external.md")
+    await writeFile(outside, LEGACY_NOTE)
+    await symlink(outside, join(repo.dir, "reference", "alias.md"), "file")
+    const head = await repo.commitWrite(["reference/alias.md"], "track alias", AUTHOR)
+
+    const result = await normalizeMemoryFrontmatter(repo, AUTHOR)
+
+    expect(result.rewritten).toEqual([])
+    expect(await readFile(outside, "utf8")).toBe(LEGACY_NOTE)
+    expect(await repo.head()).toBe(head.sha)
+  })
+
   it("#given legacy files beside a clean one #when normalized #then only the legacy files are rewritten in one commit and content is preserved", async () => {
     // #given
     const repo = await fixture({
@@ -50,7 +64,7 @@ describe("normalizeMemoryFrontmatter", () => {
       "skills/deploy/SKILL.md": LEGACY_SKILL,
       "system/clean.md": CLEAN,
     })
-    installHooks(repo.dir)
+    await installHooks(repo.dir)
     const before = {
       note: parseMemoryFile(LEGACY_NOTE),
       skill: parseMemoryFile(LEGACY_SKILL),

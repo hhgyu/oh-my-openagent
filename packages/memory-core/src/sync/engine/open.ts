@@ -47,7 +47,7 @@ export interface DeviceSync {
   readonly engine: SyncEngine
   status(): Promise<EngineStatus>
   notifyLocalCommit(): void
-  close(): Promise<void>
+  close(options?: Parameters<SyncEngine["stop"]>[0]): Promise<void>
 }
 
 const systemClock: Clock = {
@@ -100,11 +100,14 @@ export async function openDeviceSync(options: OpenDeviceSyncOptions): Promise<De
       engine,
       status: () => engine.status(),
       notifyLocalCommit: () => engine.notifyLocalCommit(),
-      async close() {
+      async close(options) {
         if (closed) return
         closed = true
-        await engine.stop()
-        await releaseLock(leasePath, lease)
+        try {
+          await engine.stop(options)
+        } finally {
+          await releaseLock(leasePath, lease)
+        }
       },
     }
   } catch (error) {

@@ -32,6 +32,10 @@ setDefaultTimeout(90_000)
 // memory-write lock after the lock protocol proved the recorded previous owner dead.
 
 const roots: string[] = []
+async function installFixtureHooks(dir: string): Promise<void> {
+  await installHooks(dir)
+}
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -101,7 +105,7 @@ describe("stranded git lock sweep vs LIVE writers (omo #10199 review)", () => {
       const root = realpathSync.native(await mkdtemp(join(tmpdir(), "memory-live-commit-msg-")))
       roots.push(root)
       const dir = join(root, "repo")
-      const repo = new GitMemoryRepo({ dir, agentId: "live-commit-msg", installHooks: (d) => void installHooks(d) })
+      const repo = new GitMemoryRepo({ dir, agentId: "live-commit-msg", installHooks: installFixtureHooks })
       await repo.init()
       disableFixtureAutoMaintenance(dir)
       const sentinel = join(root, "commit-msg-started")
@@ -156,7 +160,7 @@ describe("stranded git lock sweep vs LIVE writers (omo #10199 review)", () => {
       const root = realpathSync.native(await mkdtemp(join(tmpdir(), "memory-live-ref-txn-")))
       roots.push(root)
       const dir = join(root, "repo")
-      const repo = new GitMemoryRepo({ dir, agentId: "live-ref-txn", installHooks: (d) => void installHooks(d) })
+      const repo = new GitMemoryRepo({ dir, agentId: "live-ref-txn", installHooks: installFixtureHooks })
       await repo.init()
       disableFixtureAutoMaintenance(dir)
       const states = join(root, "ref-txn-states")
@@ -217,7 +221,7 @@ describe("stranded git lock sweep vs LIVE writers (omo #10199 review)", () => {
       const root = realpathSync.native(await mkdtemp(join(tmpdir(), "memory-sweep-unknown-owner-")))
       roots.push(root)
       const dir = join(root, "repo")
-      const repo = new GitMemoryRepo({ dir, agentId: "unknown-owner", installHooks: (d) => void installHooks(d) })
+      const repo = new GitMemoryRepo({ dir, agentId: "unknown-owner", installHooks: installFixtureHooks })
       await repo.init()
       const lockPath = join(dir, ".git", "index.lock")
       const holder = spawn("git", ["-C", dir, "update-index", "--stdin"], {
@@ -246,7 +250,7 @@ describe("stranded git lock sweep vs LIVE writers (omo #10199 review)", () => {
       const root = realpathSync.native(await mkdtemp(join(tmpdir(), "memory-write-unknown-owner-")))
       roots.push(root)
       const dir = join(root, "repo")
-      const repo = new GitMemoryRepo({ dir, agentId: "unknown-owner-write", installHooks: (d) => void installHooks(d) })
+      const repo = new GitMemoryRepo({ dir, agentId: "unknown-owner-write", installHooks: installFixtureHooks })
       await repo.init()
       const lockPath = join(dir, ".git", "index.lock")
       const holder = spawn("git", ["-C", dir, "update-index", "--stdin"], {

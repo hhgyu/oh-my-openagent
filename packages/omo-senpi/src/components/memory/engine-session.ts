@@ -68,8 +68,8 @@ export async function prepareMemoryEngineSession(
       if (existsSync(join(identityPaths.repo, ".git"))) return false
       await repo.init({
         seedFiles: buildDefaultSeedFiles(),
-        installHooks: (dir) => {
-          installHooks(dir, { checker: memoryHookChecker() })
+        installHooks: async (dir) => {
+          await installHooks(dir, { checker: memoryHookChecker() })
         },
       })
       return true
@@ -89,7 +89,7 @@ export async function prepareMemoryEngineSession(
   }
   try {
     const normalization = await lock("memory-write", async () => {
-      installHooks(identityPaths.repo, { checker: memoryHookChecker() })
+      await installHooks(identityPaths.repo, { checker: memoryHookChecker() })
       return normalizeMemoryFrontmatter(repo, author)
     })
     normalizedRepos.add(identityPaths.repo)

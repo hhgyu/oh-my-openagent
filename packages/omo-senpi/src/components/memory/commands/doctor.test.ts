@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
 
-import { FactsFailureStore, GitMemoryRepo, measureRuntimeSize, memoryWriterLockPath } from "@oh-my-opencode/memory-core"
+import {
+  createNodeGitExec,
+  FactsFailureStore,
+  GitMemoryRepo,
+  GitTimeoutError,
+  measureRuntimeSize,
+  memoryWriterLockPath,
+} from "@oh-my-opencode/memory-core"
 
 import { MemoryFakeExtensionAPI, memorySettings } from "../memory.test-support"
 import {
@@ -99,9 +106,105 @@ describe("/doctor", () => {
     const report = JSON.parse(text)
     expect(report.audit.version).toBe(1)
     expect(report.identity).toBe(identity.identity)
-    expect(report.checks.find((check: { name: string }) => check.name === "repository").level).toBe("ok")
+    expect(report.checks.find((check: { name: string }) => check.name === "repository")).toMatchObject({
+      level: "ok",
+      detail: expect.stringContaining("(git packs: 0)"),
+    })
     expect(report.skills).toEqual({ scanned: 0, repaired: 0 })
     expect(ctx.ui.notifications.at(-1)?.message).toBe(text)
+  })
+  test("#given Git cannot count packs #when doctor runs #then it warns without dropping the remaining checks", async () => {
+    const git = createNodeGitExec()
+    const { pi, ctx } = await harness({
+      deps: {
+        exec: {
+          run: (argv, options) =>
+            argv[0] === "count-objects"
+              ? Promise.resolve({ code: 1, stdout: "", stderr: "pack index could not be read" })
+              : git.run(argv, options),
+        },
+      },
+    })
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+    expect(report.level).toBe("warn")
+    expect(report.checks).toContainEqual({
+      name: "repository",
+      level: "warn",
+      detail: expect.stringContaining("pack index could not be read"),
+    })
+    expect(report.audit.version).toBe(1)
+  })
+  test("#given a valid HEAD with a missing tree #when doctor runs #then it reports repository damage without repairing Git", async () => {
+    const { pi, ctx, identity } = await harness()
+    const repo = identity.identityPaths.repo
+    const git = createNodeGitExec()
+    const result = await git.run(["rev-parse", "HEAD^{tree}"], { cwd: repo, timeoutMs: 5_000 })
+    expect(result.code).toBe(0)
+    const tree = result.stdout.trim()
+    expect(tree).toMatch(/^[0-9a-f]{40,64}$/)
+    const headPath = join(repo, ".git", "HEAD")
+    const head = await readFile(headPath, "utf8")
+    const treePath = join(repo, ".git", "objects", tree.slice(0, 2), tree.slice(2))
+    await unlink(treePath)
+    const skill = "---\ndescription: Unrepaired fixture\n---\nSkill body\n"
+    await mkdir(join(repo, "skills", "test-skill"), { recursive: true })
+    const skillPath = join(repo, "skills", "test-skill", "SKILL.md")
+    await writeFile(skillPath, skill)
+
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+
+    expect(report.level).toBe("fail")
+    expect(report.checks).toContainEqual(expect.objectContaining({ name: "repository-integrity", level: "fail" }))
+    expect(report.audit.version).toBe(1)
+    expect(await readFile(skillPath, "utf8")).toBe(skill)
+    expect(await readFile(headPath, "utf8")).toBe(head)
+    await expect(readFile(treePath)).rejects.toHaveProperty("code", "ENOENT")
+  })
+  test("#given an unborn branch #when doctor runs #then Git integrity passes without a projection", async () => {
+    const { pi, ctx, identity } = await harness({ seeded: false })
+    const cwd = identity.identityPaths.repo
+    await mkdir(cwd, { recursive: true })
+    const initialized = await createNodeGitExec().run(["init"], { cwd, timeoutMs: 5_000 })
+    expect(initialized.code).toBe(0)
+
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+
+    expect(report.checks).toContainEqual(expect.objectContaining({ name: "repository-integrity", level: "ok" }))
+    expect(report.checks).not.toContainEqual(expect.objectContaining({ name: "projection" }))
+  })
+  test("#given Git diagnostics time out and fail to spawn #when doctor runs #then it warns and still audits memory", async () => {
+    const git = createNodeGitExec()
+    const { pi, ctx } = await harness({
+      deps: {
+        exec: {
+          run: async (argv, options) => {
+            if (argv[0] === "count-objects") throw new GitTimeoutError(argv, options.timeoutMs)
+            if (argv.includes("fsck") && !argv.includes("--connectivity-only")) {
+              throw new GitTimeoutError(argv, options.timeoutMs)
+            }
+            if (argv[0] === "worktree") throw new Error("process spawn failed")
+            return git.run(argv, options)
+          },
+        },
+      },
+    })
+    const report = JSON.parse(await invoke(pi, "doctor", "--json", ctx))
+    expect(report.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "repository", level: "warn", detail: expect.stringContaining("timed out") }),
+        expect.objectContaining({
+          name: "repository-integrity",
+          level: "warn",
+          detail: expect.stringContaining("connectivity passed"),
+        }),
+        expect.objectContaining({
+          name: "worktrees",
+          level: "warn",
+          detail: expect.stringContaining("process spawn failed"),
+        }),
+      ]),
+    )
+    expect(report.audit.version).toBe(1)
   })
 
   test("#given legacy secrets #when JSON is requested #then audit redaction preserves counts", async () => {

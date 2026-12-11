@@ -2,7 +2,13 @@ import { readFile } from "../fs/resilient"
 import { join } from "node:path"
 
 import { refuseAgreementsViolation } from "./agreements-write-guard"
-import { NoEffectiveChangesError, MemorySecretError, type GitCommitAuthor, type GitMemoryRepo } from "../git"
+import {
+  GitCommitRejectedError,
+  MemorySecretError,
+  NoEffectiveChangesError,
+  type GitCommitAuthor,
+  type GitMemoryRepo,
+} from "../git"
 import { StrandedGitLockError } from "../git/repo-lock-sweep"
 import { SOUL_EDIT_RESULT_LINE, touchesSoulPath } from "../soul"
 import type { LockDomain } from "../locks"
@@ -10,6 +16,7 @@ import { claimReceiptTrailers } from "../provenance"
 import type { MemoryToolProvenance } from "./memory"
 import { provenanceStrippedTrailers } from "./claim-frontmatter"
 import { undoBehindKeptLock } from "./rollback-behind-lock"
+import { rollbackRejectedMemoryCommit } from "./rollback-rejected-commit"
 import { MemoryToolError } from "./tool-errors"
 
 export interface CommitMemoryWriteOptions {
@@ -41,12 +48,24 @@ export interface MemoryWriteCommit {
   readonly affectedPaths: readonly string[]
 }
 
-export async function commitMemoryWrite(options: CommitMemoryWriteOptions): Promise<MemoryWriteCommit> {
+export interface MemoryWriteNoop {
+  readonly noop: true
+  readonly message: string
+}
+
+type MaybeNoopOptions = Omit<CommitMemoryWriteOptions, "apply"> & {
+  readonly apply: () => Promise<AppliedWrite | MemoryWriteNoop>
+}
+
+export function commitMemoryWrite(options: CommitMemoryWriteOptions): Promise<MemoryWriteCommit>
+export function commitMemoryWrite(options: MaybeNoopOptions): Promise<MemoryWriteCommit | MemoryWriteNoop>
+export async function commitMemoryWrite(options: MaybeNoopOptions): Promise<MemoryWriteCommit | MemoryWriteNoop> {
   const { repo, lock, reason, author, provenance, successLabel, noChangesMessage } = options
   const writer = options.writer ?? "memory-tool"
   return lock("memory-write", async () => {
     await repo.cleanCheck()
     const applied = await options.apply()
+    if ("noop" in applied) return applied
     const paths = applied.affectedPaths
     if (paths.length === 0) throw new MemoryToolError(noChangesMessage ?? "made no changes")
     const violation = writer === "memory-tool" ? await refuseAgreementsViolation(repo, paths) : undefined
@@ -67,6 +86,10 @@ export async function commitMemoryWrite(options: CommitMemoryWriteOptions): Prom
         throw new MemoryToolError(error.message, { cause: error })
       }
       if (error instanceof StrandedGitLockError) return undoBehindKeptLock(repo, paths, error)
+      if (error instanceof GitCommitRejectedError) {
+        const rejection = await rollbackRejectedMemoryCommit(repo, paths, error)
+        throw new MemoryToolError(rejection.message, { cause: rejection })
+      }
       throw error
     }
     const shortSha = result.sha.slice(0, 7)

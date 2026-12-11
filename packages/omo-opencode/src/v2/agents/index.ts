@@ -5,10 +5,11 @@ import { CURATED_READONLY_AGENT_NAMES } from "@oh-my-opencode/senpi-task/agents-
 import { AGENT_DEFINITIONS } from "./definitions"
 import { loadAgentsConfig, type AgentsConfig, type AgentOverride } from "./config"
 import { nativeAgentIdentities } from "./native-identities"
-import { agentOverrideSchema } from "../config/agent-overrides"
+import { agentOverrideSchema, overrideModel } from "../config/agent-overrides"
 
 export { AGENT_IDS, AGENT_DEFINITIONS } from "./definitions"
 export { loadAgentsConfig } from "./config"
+export { registerAgentModelPrompts } from "./model-prompt"
 
 type Rule = ReturnType<AgentEditor["list"]>[number]["permissions"][number]
 function permissions(override: AgentOverride): Rule[] {
@@ -70,7 +71,7 @@ export function applyAgents(
     }
     const override = converted.success ? converted.data : {}
     const first = override.models?.[0]
-    const model = typeof first === "string" ? first : (first?.model ?? override.model)
+    const model = overrideModel(override)
     let modelRef: ReturnType<typeof Model.Ref.parse> | undefined
     if (model !== undefined) {
       try {
@@ -134,16 +135,25 @@ export function applyAgents(
 export async function registerAgents(
   domain: Pick<AgentDomain, "transform">,
   options: LoadOmoConfigOptions,
+  stock?: Set<string>,
 ): Promise<() => Promise<void>> {
   // Reload replays this transform and rereads unified config; disposing removes its ownership.
   let previous = new Set<string>()
   const registration = await domain.transform((editor) => {
     const current = new Set<string>()
-    applyAgents(editor, loadAgentsConfig(options), (message) => {
+    const config = loadAgentsConfig(options)
+    applyAgents(editor, config, (message) => {
       current.add(message)
       if (!previous.has(message)) console.warn(message)
     })
     previous = current
+    if (stock !== undefined) {
+      stock.clear()
+      for (const definition of AGENT_DEFINITIONS) {
+        const prompt = { ...config.nativeAgents?.[definition.id], ...config.agents[definition.id] }.prompt
+        if (prompt === undefined && editor.get(definition.id) !== undefined) stock.add(definition.id)
+      }
+    }
   })
   return () => registration.dispose()
 }

@@ -4,6 +4,7 @@ import {
   MemoryBlockCache,
   markMemoryBlock,
   replaceMemoryBlock,
+  stripMemoryBlock,
   type AgreementItem,
   type ExternalProjectionLimits,
 } from "@oh-my-opencode/memory-core"
@@ -19,6 +20,7 @@ import {
 } from "./projection-pin"
 import { renderMemoryNotice } from "./prompt-notice"
 import { estimateSystemTokensCached, MEMORY_PRESSURE_SOFT_RATIO } from "./status"
+import { readUi } from "./wiring-context"
 
 export {
   MEMORY_AGREEMENT_METADATA_TOKEN,
@@ -62,6 +64,7 @@ export interface MemoryPromptInjectionOptions {
    * that notice; the failure is reported here, never thrown into the extension (#9667).
    */
   readonly onNoticeInputFailed?: (input: "nudge" | "soul" | "agreements", sessionId: string, error: unknown) => void
+  readonly onProjectionFailed?: (sessionId: string, error: unknown) => void
 }
 
 /**
@@ -84,6 +87,7 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
   const pins = options.pins ?? createProjectionPins()
   const recordPin = options.recordPin ?? (() => undefined)
   const createRepo = options.createRepo ?? defaultCreateRepo
+  const projectionWarnings = new Set<string>()
   // The pressure estimate is a pure function of the commit, like the compiled block above it. Without
   // this memo every prompt listed the tree and read every system blob again (one git process each):
   // 45 git spawns between Enter and the provider request in a 2.7k-commit identity.
@@ -128,6 +132,34 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
     const projection = options.resolveProjectionLimits?.(context.identity)
     return { agentId: context.identity, ...(projection === undefined ? {} : { projection }) }
   }
+  async function project(
+    repo: GitMemoryRepo,
+    session: MemoryPromptSession,
+    context: MemoryIdentityContext,
+    preview: boolean,
+  ) {
+    const pinInput = { repo, sessionId: session.id, branch: session.branch, head: await repo.head() }
+    const compose = async (turn: ProjectionTurn) => {
+      if (turn.revision !== null) await repo.verifyRootTree(turn.revision)
+      const { block, expiries } = await cache.compileWithExpiries(
+        repo,
+        `${MEMORY_PROMPT_TEMPLATE}:${context.identity}`,
+        blockOptions(context),
+        turn.revision,
+        turn.asOfMs,
+      )
+      const pressureBlock = await addMemoryPressureMetadata(
+        block,
+        turn.revision,
+        options.resolveCompileWarnTokens?.(context.identity),
+        (revision) => estimatePressure(repo, revision),
+      )
+      return { turn, expiries, pressureBlock }
+    }
+    return preview
+      ? compose(await previewTurn(pins, pinInput))
+      : pins.advance({ ...pinInput, record: recordPin }, compose)
+  }
   const handler = async (payload: unknown, eventCtx?: unknown): Promise<BeforeAgentStartEventResult | undefined> => {
     const preview = isRecord(payload) && payload.preview === true
     const systemPrompt = readSystemPrompt(payload)
@@ -141,6 +173,24 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
     // a git process (about 10 ms). Each consumer bounds its git ranges by this HEAD, so a commit that lands
     // during the prompt is seen by the next prompt instead of half-seen by this one.
     const repo = withHeadReadOnce(createRepo(context))
+    const projection = await project(repo, session, context, preview).catch(async (error: unknown) => {
+      if (!preview && !projectionWarnings.has(session.id)) {
+        projectionWarnings.add(session.id)
+        await Promise.allSettled([
+          Promise.resolve().then(() => options.onProjectionFailed?.(session.id, error)),
+          Promise.resolve().then(() =>
+            readUi(eventCtx)?.notify(
+              "Memory projection is unavailable. Run /doctor for repository diagnostics.",
+              "warning",
+            ),
+          ),
+        ])
+      }
+      return undefined
+    })
+    if (projection === undefined) return { systemPrompt: stripMemoryBlock(systemPrompt) }
+    const { turn, expiries, pressureBlock } = projection
+    if (!preview) projectionWarnings.delete(session.id)
     // A preview (senpi's prompt-cache prewarm) keeps only the systemPrompt: compose at the revision the
     // real turn will use, and record no pin, consume no watermark, announce no repin. The notice inputs
     // only feed the message a preview discards, so their reads (a git log each) are skipped too.
@@ -155,18 +205,7 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
       : await noticeInput("agreements", session.id, () =>
           options.resolveAgreementsNotice?.(repo, session.id, context.identity),
         )
-    const pinInput = { repo, sessionId: session.id, branch: session.branch, head: await repo.head() }
-    const turn: ProjectionTurn = preview
-      ? await previewTurn(pins, pinInput)
-      : await pins.advance({ ...pinInput, record: recordPin })
     if (turn.repinned !== undefined && turn.repinned !== "first-turn") options.onRepin?.(session.id, turn.repinned)
-    const { block, expiries } = await cache.compileWithExpiries(
-      repo,
-      `${MEMORY_PROMPT_TEMPLATE}:${context.identity}`,
-      blockOptions(context),
-      turn.revision,
-      turn.asOfMs,
-    )
     const expired = preview
       ? []
       : newlyExpired(expiries, {
@@ -175,12 +214,6 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
           nowMs: turn.nowMs,
         })
     if (expired.length > 0) pins.noticeExpiries({ sessionId: session.id, throughMs: turn.nowMs, record: recordPin })
-    const pressureBlock = await addMemoryPressureMetadata(
-      block,
-      turn.revision,
-      options.resolveCompileWarnTokens?.(context.identity),
-      (revision) => estimatePressure(repo, revision),
-    )
     const notice = renderMemoryNotice({
       compactedMessageCount: session.compactedMessageCount,
       nudgeTurns,
@@ -294,11 +327,7 @@ function withHeadReadOnce(repo: GitMemoryRepo): GitMemoryRepo {
   return new Proxy(repo, {
     get(target, property, receiver) {
       if (property === "head") {
-        return () =>
-          (head ??= target.head().catch((error: unknown) => {
-            head = undefined
-            throw error
-          }))
+        return () => (head ??= target.head("verify-unborn"))
       }
       const value = Reflect.get(target, property, receiver)
       return typeof value === "function" ? value.bind(target) : value

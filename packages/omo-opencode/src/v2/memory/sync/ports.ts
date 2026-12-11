@@ -7,6 +7,7 @@ import type {
   DeviceAccountSource,
   MemoryRpcSync,
   SyncRpcContext,
+  SyncRunner,
   SyncSpaceInputs,
 } from "@oh-my-opencode/memory-core/sync-runner"
 import type { BoundMemorySession } from "../binding"
@@ -38,7 +39,7 @@ export interface SyncHostOptions {
 /** The lazily loaded half: the memory-core sync runner, the CLI account source and the RPC coordinator. */
 export interface SyncHost {
   acquire(identity: string, paths: MemoryIdentityPaths, space: SyncSpaceInputs): Promise<void>
-  release(repo: string): Promise<void>
+  release: SyncRunner["release"]
   /** The repo's `sync` snapshot field; undefined while this device does not sync it. */
   rpcSync(repo: string): Promise<MemoryRpcSync | undefined>
   call(verb: SyncRpcVerb, data: unknown, owner: SyncRpcContext): Promise<unknown>

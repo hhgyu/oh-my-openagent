@@ -1,4 +1,4 @@
-import { GitTimeoutError } from "./errors"
+import { GitCommandError, GitCommitRejectedError, GitTimeoutError } from "./errors"
 import type { GitExecResult } from "./exec"
 import { STABLE_LOG_OUTPUT } from "./stable-log-output"
 
@@ -38,6 +38,9 @@ export async function commitJudgedByOutcome(
     await commit()
     return undefined
   } catch (error) {
+    if (error instanceof GitCommandError && (await reads.head()) === headBefore) {
+      throw new GitCommitRejectedError(error)
+    }
     if (!(error instanceof GitTimeoutError)) throw error
     const landed = await landedAfterTimeout(reads, headBefore, message)
     if (landed === null) throw error

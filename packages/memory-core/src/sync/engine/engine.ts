@@ -80,6 +80,9 @@ export class SyncEngine {
   private heldKey: string | null = null
   /** The held key the running cycle recorded, adopted when it succeeds. */
   private nextHeldKey: string | null = null
+  // Undefined means no successful capture yet; null is a captured unborn HEAD.
+  private capturedHead: string | null | undefined
+  private nextCapturedHead: string | null = null
   /**
    * An offline gap, open until a refusal-free cycle closes it; `applied` adds up the memories the cycles since it
    * opened updated from received entries. A gap opens in exactly two cases, both read from what the engine records:
@@ -138,18 +141,38 @@ export class SyncEngine {
     this.request()
   }
 
-  async stop(): Promise<void> {
+  async stop(options?: { readonly flushLocal?: boolean }): Promise<void> {
+    const requested = this.cancelDebounce !== null || this.rerun
+    this.stopped = true
     this.unsubscribe?.()
     this.unsubscribe = null
     this.stopPolling()
     this.cancelDebounce?.()
-    this.stopped = true
+    this.cancelDebounce = null
     this.rerun = false
     this.rerunOnEvent = false
     while (this.running !== null) await this.running.catch(() => undefined)
+    if (options?.flushLocal !== true || !(requested || (await this.localWorkOwed()))) return
+    const uploaded = await this.runCycle().then(
+      async () => !(await this.localWorkOwed()),
+      () => false,
+    )
+    if (!uploaded)
+      this.deps.log?.(
+        "sync: local changes were not uploaded before shutdown; they remain available for the next start",
+        "warn",
+      )
+  }
+
+  private async localWorkOwed(): Promise<boolean> {
+    if (this.capturedHead === undefined) return true
+    const pending = await this.journal.pending()
+    if (pending.items.length > 0 || pending.outgoing !== null) return true
+    return (await this.deps.repo.head()) !== this.capturedHead
   }
 
   notifyLocalCommit(): void {
+    if (this.stopped) return
     this.cancelDebounce?.()
     this.cancelDebounce = this.deps.clock.after(LOCAL_DEBOUNCE_MS, () => {
       this.cancelDebounce = null
@@ -177,6 +200,7 @@ export class SyncEngine {
     void run.then(
       (report) => {
         this.tracker.succeeded()
+        this.capturedHead = this.nextCapturedHead
         this.heldKey = this.nextHeldKey
         this.announceIfChanged(keyAtStart)
         for (const w of waiters) w.resolve(report)
@@ -291,6 +315,7 @@ export class SyncEngine {
           this.stage = "capture"
           holds = await capture(deps, journal)
         }
+        this.nextCapturedHead = await deps.repo.head()
         return appliedNow
       })
       applied += done.batches

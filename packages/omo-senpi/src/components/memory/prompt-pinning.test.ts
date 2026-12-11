@@ -134,6 +134,32 @@ describe("session-pinned memory projection", () => {
     expect(third?.message).toBeUndefined()
   }, 30_000)
 
+  test("#given a projection failure after another writer commits #when projection recovers #then the missed change is announced once", async () => {
+    const { repo, context } = await fixture()
+    let failProjection = false
+    const { dispatch, records } = pinnedHandler(repo, context, {
+      resolveCompileWarnTokens: () => {
+        if (failProjection) throw new Error("pressure estimate unavailable")
+        return 30_000
+      },
+    })
+    const healthy = await dispatch(liveBranch(1))
+    expect(records).toHaveLength(1)
+    await commitAs(repo, "other-session", "reference/retry.md", "new")
+    failProjection = true
+    const failed = await dispatch(liveBranch(2))
+    expect(records).toHaveLength(1)
+    failProjection = false
+    const recovered = await dispatch(liveBranch(3))
+    const later = await dispatch(liveBranch(4))
+
+    expect(failed?.systemPrompt).toBe("BASE PROMPT")
+    expect(records).toHaveLength(2)
+    expect(recovered?.systemPrompt).toBe(healthy?.systemPrompt)
+    expect(recovered?.message?.content).toContain("added reference/retry.md")
+    expect(later?.message).toBeUndefined()
+  })
+
   test("#given a commit this session wrote itself #when the next turn runs #then nothing is announced and the prompt keeps its bytes", async () => {
     // given
     const { repo, context } = await fixture()
