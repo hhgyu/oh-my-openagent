@@ -18,7 +18,7 @@ import { dirname, join } from "node:path"
 import { GOAL_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
 import { registerGoal } from "./component"
 import { loadGoalEngine } from "./engine"
-import { adoptLegacyGoal } from "./legacy-adoption"
+import { adoptLegacyGoal, findGoalStores } from "./legacy-adoption"
 import { goalStoreDir, goalStoreFile, goalStoreRef } from "./store-ref"
 import { fakeGoalHost, type FakeGoalHost } from "./test-support"
 
@@ -647,6 +647,25 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
+  test("#given a goal an earlier release left below a worktree nested under the main checkout's node_modules #when the session settles in another worktree #then that worktree is still searched and the goal is adopted", async () => {
+    // given
+    const { repo, second, project } = gitProject()
+    const nested = join(repo, "node_modules", "wt-nested")
+    const run = Bun.spawnSync(["git", "worktree", "add", "-q", "-b", "nested", nested], { cwd: repo, stderr: "pipe" })
+    if (run.exitCode !== 0) throw Error(run.stderr.toString())
+    const legacyStore = writeLegacy(join(nested, "app"), "started in a nested worktree", 2_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "started in a nested worktree" })
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    await current.dispose()
+  })
+
   test("#given a goal an earlier release left under a build directory of an older worktree #when the session settles in another worktree #then that goal is adopted and continues", async () => {
     // given
     const { repo, first, second, project } = gitProject()
@@ -716,6 +735,89 @@ describe("V2 goal store across session locations", () => {
         await current.dispose()
       } finally {
         chmodSync(desktop, 0o755)
+      }
+    },
+  )
+
+  test("#given an earlier root that is a project-local .omo directory #when a later root containing it is searched #then that .omo directory's own goal store is still found", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-omo-root-"))
+    roots.push(base)
+    const repo = join(base, "repo")
+    const store = writeLegacy(join(repo, "pkg"), "stored beside the session's .omo root", 2_000)
+    const omoRoot = join(repo, "pkg", ".omo")
+
+    // when
+    const found = await findGoalStores([omoRoot, repo], join(base, "home"), () => {})
+
+    // then
+    expect(found).toContain(store)
+  })
+
+  test.skipIf(process.platform === "win32")(
+    "#given a home whose .omo is a link loop #when the home itself and an ordinary root are searched #then the home is skipped as reserved and the ordinary root fails on the loop",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-home-loop-"))
+      roots.push(base)
+      const home = join(base, "home")
+      const project = join(base, "project")
+      mkdirSync(home)
+      mkdirSync(project)
+      symlinkSync(join(home, ".omo"), join(home, ".omo"))
+
+      // when
+      const atHome = await findGoalStores([home], home, () => {})
+      const elsewhere = findGoalStores([project], home, () => {})
+
+      // then
+      expect(atHome).toEqual([])
+      await expect(elsewhere).rejects.toMatchObject({ code: "ELOOP" })
+    },
+  )
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "#given a listed directory whose child cannot be resolved #when stores are searched #then the search fails instead of returning a partial set",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-unresolved-"))
+      roots.push(base)
+      const outer = join(base, "outer")
+      const locked = join(outer, "locked")
+      writeLegacy(join(locked, "child"), "behind an unsearchable directory", 2_000)
+      writeLegacy(join(outer, "sibling"), "in a readable sibling", 2_000)
+      chmodSync(locked, 0o644)
+      try {
+        // when
+        const search = findGoalStores([outer], join(base, "home"), () => {})
+
+        // then
+        await expect(search).rejects.toMatchObject({ code: "EACCES" })
+      } finally {
+        chmodSync(locked, 0o755)
+      }
+    },
+  )
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "#given a later root nested under a directory the earlier root's walk cannot list #when stores are searched #then the nested root is still walked",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-unread-"))
+      roots.push(base)
+      const outer = join(base, "outer")
+      const locked = join(outer, "locked")
+      const inner = join(locked, "inner")
+      const store = writeLegacy(join(inner, "app"), "behind an unreadable directory", 2_000)
+      chmodSync(locked, 0o311)
+      try {
+        // when
+        const found = await findGoalStores([outer, inner], join(base, "home"), () => {})
+
+        // then
+        expect(found).toContain(store)
+      } finally {
+        chmodSync(locked, 0o755)
       }
     },
   )
