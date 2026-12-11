@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readFileSync, rmSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 
 import { GitAbortedError } from "./errors"
 import { createNodeGitExec } from "./exec"
@@ -30,12 +30,19 @@ async function waitFor(condition: () => boolean, budgetMs: number): Promise<void
   }
 }
 
+function processState(pid: number): string {
+  const state = spawnSync("sh", ["-c", 'command -p ps -o stat= -p "$1"', "ps", String(pid)], { encoding: "utf8" })
+  if (state.error !== undefined) throw state.error
+  return state.stdout.trim()
+}
+
 describe("git child abort", () => {
   test("#given a git whose own child still works in the repository #when the call is aborted #then it settles only after nothing holds the repository", async () => {
     // given
     const dir = await initRepo()
     const controller = new AbortController()
     const started = join(dir, "started.txt")
+    const failedSample = join(dir, "ps.failed")
     const windows = process.platform === "win32"
     const exec = createNodeGitExec()
     let env: NodeJS.ProcessEnv | undefined
@@ -60,10 +67,22 @@ describe("git child abort", () => {
         join(dir, "git"),
         `#!/bin/sh
 if [ "$1" = pack-objects ]; then
+  trap '' TERM
   printf '%s\\n' "$$" > "$OMO_TEST_GIT_HELPER_PID"
   exec sleep 60 >/dev/null 2>&1
 fi
 exec "$OMO_TEST_REAL_GIT" "$@"
+`,
+        { mode: 0o700 },
+      )
+      await writeFile(
+        join(dir, "ps"),
+        `#!/bin/sh
+if [ ! -e "\${0%/*}/ps.failed" ]; then
+  : > "\${0%/*}/ps.failed"
+  exit 1
+fi
+command -p ps "$@"
 `,
         { mode: 0o700 },
       )
@@ -77,15 +96,23 @@ exec "$OMO_TEST_REAL_GIT" "$@"
         cwd: dir,
         timeoutMs: 120_000,
         signal: controller.signal,
-        ...(env === undefined ? {} : { env }),
+        ...(env === undefined ? {} : { env, killGraceMs: 500 }),
       },
     )
     const settled = run.then(
       () => undefined,
       (error: unknown) => error,
     )
+    const originalPath = process.env.PATH
+    let helperPid: number | undefined
     try {
       await waitFor(() => existsSync(started) && readFileSync(started, "utf8").endsWith("\n"), 30_000)
+      if (!windows) {
+        const pid = Number(readFileSync(started, "utf8").trim())
+        if (!Number.isInteger(pid) || pid < 2) throw new Error("invalid Git helper PID")
+        helperPid = pid
+        process.env.PATH = [dir, originalPath].filter(Boolean).join(delimiter)
+      }
 
       // when
       controller.abort()
@@ -93,22 +120,20 @@ exec "$OMO_TEST_REAL_GIT" "$@"
 
       // then
       expect(error).toBeInstanceOf(GitAbortedError)
-      if (!windows) {
-        const pid = Number(readFileSync(started, "utf8").trim())
-        if (!Number.isInteger(pid) || pid < 2) throw new Error("invalid Git helper PID")
-        const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
-        if (state.error !== undefined) throw state.error
-        const status = state.stdout.trim()
-        try {
-          expect(status).toMatch(/^(?:$|Z)/u)
-        } finally {
-          if (status !== "" && !status.startsWith("Z")) process.kill(pid, "SIGKILL")
-        }
+      if (helperPid !== undefined) {
+        expect(processState(helperPid)).toMatch(/^(?:$|Z)/u)
+        helperPid = undefined
+        expect(existsSync(failedSample)).toBe(true)
       }
       expect(() => rmSync(dir, { recursive: true, force: true })).not.toThrow()
     } finally {
       controller.abort()
       await settled
+      if (!windows) {
+        if (originalPath === undefined) delete process.env.PATH
+        else process.env.PATH = originalPath
+        if (helperPid !== undefined && !/^(?:$|Z)/u.test(processState(helperPid))) process.kill(helperPid, "SIGKILL")
+      }
     }
   })
 })

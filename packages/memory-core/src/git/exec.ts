@@ -109,6 +109,7 @@ const NO_FSMONITOR = ["-c", "core.fsmonitor=false"] as const
 
 export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
   const platform = runtime.platform ?? process.platform
+  // Memory Git is a background operation. A private POSIX group deliberately has no controlling TTY.
   const ownProcessGroup = platform !== "win32" && runtime.treeStopper === undefined
   const runWithTreeStop: NonNullable<NodeGitExecRuntime["runCommand"]> = async (
     executable,
