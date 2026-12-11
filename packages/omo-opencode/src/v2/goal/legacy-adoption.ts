@@ -28,8 +28,8 @@ import {
   statSync,
   writeSync,
 } from "node:fs"
-import { lstat, readdir } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { readdir, realpath } from "node:fs/promises"
+import { dirname, join, sep } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import {
   foldedPath,
@@ -75,19 +75,20 @@ export async function findGoalStores(
 ): Promise<string[]> {
   const reservedPhysical = reservedPhysicalPath(home)
   const reserved = (real: string) => reservedPhysical(foldedPath(real))
-  // Links are never followed, so a visited directory's resolved path is its parent's plus its name: no realpath per
-  // directory, which on a large checkout blocked the event loop for over a minute. A directory is lstat-ed again
-  // right before it is read, so one replaced by a link after its parent was listed is not entered. Sibling subtrees
-  // are read concurrently and joined in directory order, so the result order is the depth-first order of a serial
-  // walk. Paths keep their case here; only the reserved check folds it.
+  // Each directory is resolved with an async realpath inside its read slot and read through that resolved path, so
+  // the reserved check judges its current target as the serial walk did, without the per-directory synchronous
+  // realpath that blocked the event loop for over a minute on a large checkout. Sibling subtrees are read
+  // concurrently and joined in directory order, so the result order is the depth-first order of a serial walk.
+  // Resolved paths keep their case and are compared exactly; only the reserved check folds case.
   let reading = 0
   const queued: (() => void)[] = []
-  const list = async (directory: string, isRoot: boolean): Promise<Dirent[]> => {
+  const list = async (directory: string): Promise<{ real: string; entries: Dirent[] } | undefined> => {
     if (reading < READDIR_CONCURRENCY) reading++
     else await new Promise<void>((resume) => queued.push(resume))
     try {
-      if (!isRoot && !(await lstat(directory)).isDirectory()) return []
-      return await readdir(directory, { withFileTypes: true })
+      const real = await realpath(directory)
+      if (reserved(real)) return undefined
+      return { real, entries: await readdir(real, { withFileTypes: true }) }
     } finally {
       const next = queued.shift()
       if (next) next()
@@ -100,45 +101,52 @@ export async function findGoalStores(
   // between.
   const covered = (real: string) =>
     walked.some((outer) => {
-      const rel = relative(outer, real)
-      if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return rel === ""
+      if (real === outer) return true
+      const prefix = outer.endsWith(sep) ? outer : outer + sep
+      if (!real.startsWith(prefix) || unread.has(outer)) return false
       let current = outer
-      if (unread.has(current)) return false
-      return rel.split(sep).every((segment) => {
-        current = join(current, segment)
-        return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current) && !unread.has(current)
-      })
+      return real
+        .slice(prefix.length)
+        .split(sep)
+        .every((segment) => {
+          current = join(current, segment)
+          return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current) && !unread.has(current)
+        })
     })
-  const ownStore = (directory: string, real: string): string[] => {
-    const store = join(directory, "goal")
-    return existsSync(store) && !lstatSync(store).isSymbolicLink() && !reserved(join(real, "goal")) ? [store] : []
+  const ownStore = (omo: string): string[] => {
+    if (isReservedGoalDirectory(omo, home)) return []
+    const store = join(omo, "goal")
+    return existsSync(store) && !lstatSync(store).isSymbolicLink() && !isReservedGoalDirectory(store, home)
+      ? [store]
+      : []
   }
-  const walk = async (directory: string, real: string, isRoot: boolean): Promise<string[]> => {
-    let entries: Dirent[]
+  const walk = async (directory: string, expected: string): Promise<string[]> => {
+    let listed: { real: string; entries: Dirent[] } | undefined
     try {
-      entries = await list(directory, isRoot)
+      listed = await list(directory)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? ""
       if (code === "ENOENT" || code === "ENOTDIR") {
-        unread.add(real)
+        unread.add(expected)
         return []
       }
       if (code === "EACCES" || code === "EPERM") {
-        unread.add(real)
+        unread.add(expected)
         warn(`goal store search skipped ${directory}: ${code}`)
         return []
       }
       throw error
     }
+    if (listed === undefined) return []
+    const { real, entries } = listed
     const subtrees = await Promise.all(
       entries.map(async (entry) => {
         if (!entry.isDirectory() || SKIPPED_DIRECTORIES.has(entry.name)) return []
         const path = join(directory, entry.name)
         const childReal = join(real, entry.name)
-        if (reserved(childReal)) return []
-        const own = entry.name === ".omo" ? ownStore(path, childReal) : []
+        const own = entry.name === ".omo" ? ownStore(path) : []
         if (walked.includes(childReal)) return own
-        return [...own, ...(await walk(path, childReal, false))]
+        return [...own, ...(await walk(path, childReal))]
       }),
     )
     return subtrees.flat()
@@ -148,7 +156,7 @@ export async function findGoalStores(
     const real = resolvedPath(root)
     if (reserved(real) || covered(real)) continue
     walked.push(real)
-    stores.push(...(await walk(root, real, true)))
+    stores.push(...(await walk(root, real)))
   }
   return stores
 }
