@@ -755,6 +755,29 @@ describe("V2 goal store across session locations", () => {
   })
 
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "#given a listed directory whose child cannot be resolved #when stores are searched #then the search fails instead of returning a partial set",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-unresolved-"))
+      roots.push(base)
+      const outer = join(base, "outer")
+      const locked = join(outer, "locked")
+      writeLegacy(join(locked, "child"), "behind an unsearchable directory", 2_000)
+      writeLegacy(join(outer, "sibling"), "in a readable sibling", 2_000)
+      chmodSync(locked, 0o644)
+      try {
+        // when
+        const search = findGoalStores([outer], join(base, "home"), () => {})
+
+        // then
+        await expect(search).rejects.toMatchObject({ code: "EACCES" })
+      } finally {
+        chmodSync(locked, 0o755)
+      }
+    },
+  )
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "#given a later root nested under a directory the earlier root's walk cannot list #when stores are searched #then the nested root is still walked",
     async () => {
       // given

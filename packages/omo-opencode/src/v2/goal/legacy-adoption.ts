@@ -29,15 +29,17 @@ import {
   writeSync,
 } from "node:fs"
 import { readdir, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, join, sep } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import {
   foldedPath,
   goalStoreFile,
   isReservedGoalDirectory,
+  isReservedPhysical,
   physicalPath,
-  reservedPhysicalPath,
   resolvedPath,
+  resolvedPathAsync,
 } from "./store-ref"
 
 const SIDECAR_SUFFIXES = [".objective-full.txt", ".history.jsonl"] as const
@@ -73,22 +75,45 @@ export async function findGoalStores(
   home: string | undefined,
   warn: (message: string) => void,
 ): Promise<string[]> {
-  const reservedPhysical = reservedPhysicalPath(home)
-  const reserved = (real: string) => reservedPhysical(foldedPath(real))
-  // Each directory is resolved with an async realpath inside its read slot and read through that resolved path, so
-  // the reserved check judges its current target as the serial walk did, without the per-directory synchronous
-  // realpath that blocked the event loop for over a minute on a large checkout. Sibling subtrees are read
-  // concurrently and joined in directory order, so the result order is the depth-first order of a serial walk.
-  // Resolved paths keep their case and are compared exactly; only the reserved check folds case.
+  const homeDirectory = home ?? homedir()
+  // Each directory and the home paths are resolved with async realpath inside the directory's read slot, and the
+  // directory is read through its resolved path, so the reserved check judges the current targets as the serial walk
+  // did, without the per-directory synchronous realpath that blocked the event loop for over a minute on a large
+  // checkout. Errors keep the serial walk's boundary: resolving a path that vanished skips it, any other resolution
+  // failure rejects the search, and only listing errors are skipped. Sibling subtrees are read concurrently and
+  // joined in directory order, so the result order is the depth-first order of a serial walk. Resolved paths keep
+  // their case and are compared exactly; only the reserved check folds case.
+  type Listing = { readonly real: string; readonly entries: Dirent[] } | "reserved" | "unread"
   let reading = 0
   const queued: (() => void)[] = []
-  const list = async (directory: string): Promise<{ real: string; entries: Dirent[] } | undefined> => {
+  const list = async (directory: string): Promise<Listing> => {
     if (reading < READDIR_CONCURRENCY) reading++
     else await new Promise<void>((resume) => queued.push(resume))
     try {
-      const real = await realpath(directory)
-      if (reserved(real)) return undefined
-      return { real, entries: await readdir(real, { withFileTypes: true }) }
+      let resolved: [string, string, string]
+      try {
+        resolved = await Promise.all([
+          realpath(directory),
+          resolvedPathAsync(homeDirectory),
+          resolvedPathAsync(join(homeDirectory, ".omo")),
+        ])
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "unread"
+        throw error
+      }
+      const [real, homeReal, omoHomeReal] = resolved
+      if (isReservedPhysical(foldedPath(real), foldedPath(homeReal), foldedPath(omoHomeReal))) return "reserved"
+      try {
+        return { real, entries: await readdir(real, { withFileTypes: true }) }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? ""
+        if (code === "ENOENT" || code === "ENOTDIR") return "unread"
+        if (code === "EACCES" || code === "EPERM") {
+          warn(`goal store search skipped ${directory}: ${code}`)
+          return "unread"
+        }
+        throw error
+      }
     } finally {
       const next = queued.shift()
       if (next) next()
@@ -97,20 +122,21 @@ export async function findGoalStores(
   }
   const walked: string[] = []
   const unread = new Set<string>()
-  // A root inside an earlier root was already read through it unless a skipped, reserved or unreadable directory lies
-  // between.
+  // A root inside an earlier root was already read through it unless the earlier root itself, or a skipped, reserved
+  // or unreadable directory between them, was not read.
   const covered = (real: string) =>
     walked.some((outer) => {
+      if (unread.has(outer)) return false
       if (real === outer) return true
       const prefix = outer.endsWith(sep) ? outer : outer + sep
-      if (!real.startsWith(prefix) || unread.has(outer)) return false
+      if (!real.startsWith(prefix)) return false
       let current = outer
       return real
         .slice(prefix.length)
         .split(sep)
         .every((segment) => {
           current = join(current, segment)
-          return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current) && !unread.has(current)
+          return !SKIPPED_DIRECTORIES.has(segment) && !isReservedGoalDirectory(current, home) && !unread.has(current)
         })
     })
   const ownStore = (omo: string): string[] => {
@@ -121,23 +147,12 @@ export async function findGoalStores(
       : []
   }
   const walk = async (directory: string, expected: string): Promise<string[]> => {
-    let listed: { real: string; entries: Dirent[] } | undefined
-    try {
-      listed = await list(directory)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? ""
-      if (code === "ENOENT" || code === "ENOTDIR") {
-        unread.add(expected)
-        return []
-      }
-      if (code === "EACCES" || code === "EPERM") {
-        unread.add(expected)
-        warn(`goal store search skipped ${directory}: ${code}`)
-        return []
-      }
-      throw error
+    const listed = await list(directory)
+    if (listed === "reserved") return []
+    if (listed === "unread") {
+      unread.add(expected)
+      return []
     }
-    if (listed === undefined) return []
     const { real, entries } = listed
     const subtrees = await Promise.all(
       entries.map(async (entry) => {
@@ -145,7 +160,7 @@ export async function findGoalStores(
         const path = join(directory, entry.name)
         const childReal = join(real, entry.name)
         const own = entry.name === ".omo" ? ownStore(path) : []
-        if (walked.includes(childReal)) return own
+        if (walked.includes(childReal) && !unread.has(childReal)) return own
         return [...own, ...(await walk(path, childReal))]
       }),
     )
@@ -154,7 +169,7 @@ export async function findGoalStores(
   const stores: string[] = []
   for (const root of roots) {
     const real = resolvedPath(root)
-    if (reserved(real) || covered(real)) continue
+    if (isReservedGoalDirectory(root, home) || covered(real)) continue
     walked.push(real)
     stores.push(...(await walk(root, real)))
   }

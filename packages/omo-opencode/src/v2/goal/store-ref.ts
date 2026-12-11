@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
+import { realpath } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { GoalStoreRef } from "./engine"
@@ -64,17 +65,30 @@ export function samePhysicalPath(a: string, b: string): boolean {
 // `<home>/.omo` is the OmO home (its `desktop*` entries are the desktop app's live data): no project goal is read from
 // or written to the home directory itself or anything that resolves inside the OmO home.
 export function isReservedGoalDirectory(directory: string, home: string = homedir()): boolean {
-  return reservedPhysicalPath(home)(physicalPath(directory))
+  return isReservedPhysical(physicalPath(directory), physicalPath(home), physicalPath(join(home, ".omo")))
 }
 
-// The same rule over already-resolved physical paths, with the home paths resolved once for many candidates.
-export function reservedPhysicalPath(home: string = homedir()): (physical: string) => boolean {
-  const homePhysical = physicalPath(home)
-  const omoHome = physicalPath(join(home, ".omo"))
-  return (physical) => {
-    if (physical === homePhysical) return true
-    const rel = relative(omoHome, physical)
-    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+// The same rule over physical paths the caller already resolved, for a walk that resolves them asynchronously.
+export function isReservedPhysical(physical: string, homePhysical: string, omoHomePhysical: string): boolean {
+  if (physical === homePhysical) return true
+  const rel = relative(omoHomePhysical, physical)
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+// `resolvedPath` without blocking: async realpath through the nearest existing ancestor.
+export async function resolvedPathAsync(path: string): Promise<string> {
+  const missing: string[] = []
+  let current = resolve(path)
+  for (;;) {
+    try {
+      return join(await realpath(current), ...missing.reverse())
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      const parent = dirname(current)
+      if (parent === current) return resolve(path)
+      missing.push(basename(current))
+      current = parent
+    }
   }
 }
 
