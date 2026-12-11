@@ -133,6 +133,20 @@ describe("createSisyphusAgent", () => {
     })
   })
 
+  test.each([
+    ["xai/grok-4.7", "high", undefined],
+    ["cursor/grok-4.7", "high", undefined],
+    ["xai/grok-4.70", undefined, { type: "enabled", budgetTokens: 32000 }],
+  ] as const)(
+    "#given the model %s #when creating Sisyphus #then uses its reasoning settings",
+    (model, effort, thinking) => {
+      const agent = createSisyphusAgent(model)
+
+      expect(agent.reasoningEffort).toBe(effort)
+      expect(agent.thinking).toEqual(thinking)
+    },
+  )
+
   describe("#given a Gemini model", () => {
     test("#when creating the agent #then uses the Gemini-corrected prompt with thinking enabled", () => {
       // given
