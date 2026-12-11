@@ -26,6 +26,7 @@ import {
   type IdleContinuationChain,
 } from "../hooks/idle-continuation-chain"
 import { locateStagedSkillFile, registerStagedSkill } from "../skills/staged-skill"
+import { loopProgress } from "./progress"
 import { createUlwLoopStatusRpc, type UlwLoopStatusRpc } from "./status-rpc"
 
 export type UlwLoopHost = Pick<Plugin.Context, "session" | "tool" | "rpc" | "skill" | "location" | "event">
@@ -69,7 +70,7 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
       const { status, ignored } = await readStatus(cwd, sessionID)
       if (ignored && !(ignored.reason === "non-zero-exit" && ignored.errorCode === "ULW_LOOP_PLAN_MISSING"))
         console.warn(`${LOG} status ignored`, ignored)
-      footer.publish(sessionID, status.active)
+      footer.publish(sessionID, status.active, status.active ? loopProgress(status) : undefined)
       return status
     } catch (error) {
       console.warn(`${LOG} status ignored`, { reason: "read-status-failed", error: String(error) })

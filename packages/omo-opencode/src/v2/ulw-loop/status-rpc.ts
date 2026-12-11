@@ -1,6 +1,6 @@
 import type { Registration } from "@opencode/plugin/promise/registration"
 import type { RpcHandlers, RpcRegistration } from "@opencode/plugin/promise/rpc"
-import { ulwLoopStatusRpc, type UlwLoopStatus } from "../rpc/ulw-loop"
+import { ulwLoopStatusRpc, type UlwLoopProgress, type UlwLoopStatus } from "../rpc/ulw-loop"
 
 export interface UlwLoopStatusRpcPort {
   register(
@@ -13,7 +13,7 @@ type GoalSource = (sessionID: string) => Promise<string | undefined>
 
 // Native's footer carries two statuses, the ulw-loop frames and the goal UI text; V2 serves both on one RPC.
 export function createUlwLoopStatusRpc() {
-  const states = new Map<string, { active: boolean; goal?: string; goalKnown: boolean }>()
+  const states = new Map<string, { active: boolean; goal?: string; goalKnown: boolean; progress?: UlwLoopProgress }>()
   let events: RpcRegistration<typeof ulwLoopStatusRpc>["events"] | undefined
   let goalSource: GoalSource | undefined
   const stateOf = (sessionID: string) => {
@@ -27,6 +27,7 @@ export function createUlwLoopStatusRpc() {
       sessionID,
       active: state?.active ?? false,
       ...(state?.goal !== undefined && { goal: state.goal }),
+      ...(state?.progress !== undefined && { progress: state.progress }),
     }
   }
   const emit = (sessionID: string) => {
@@ -56,10 +57,11 @@ export function createUlwLoopStatusRpc() {
     readGoalsFrom(source: GoalSource): void {
       goalSource = source
     },
-    publish(sessionID: string, isActive: boolean): void {
+    publish(sessionID: string, isActive: boolean, progress?: UlwLoopProgress): void {
       const state = stateOf(sessionID)
-      if (state.active === isActive) return
+      if (state.active === isActive && JSON.stringify(state.progress) === JSON.stringify(progress)) return
       state.active = isActive
+      state.progress = progress
       emit(sessionID)
     },
     publishGoal(sessionID: string, goal: string | undefined): void {
