@@ -37,6 +37,7 @@ import {
   goalStoreFile,
   isReservedGoalDirectory,
   isInsideOmoHome,
+  isSearchableUnreadableDirectory,
   physicalPath,
   resolvedPath,
   resolvedPathAsync,
@@ -79,9 +80,9 @@ export async function findGoalStores(
   // Each directory and the home paths are resolved with async realpath inside the directory's read slot, and the
   // directory is read through its resolved path, so the reserved check judges the current targets as the serial walk
   // did, without the per-directory synchronous realpath that blocked the event loop for over a minute on a large
-  // checkout. Errors keep the serial walk's boundary: resolving a path that vanished skips it, any other resolution
-  // failure rejects the search, and only listing errors are skipped. Sibling subtrees are read concurrently and
-  // joined in directory order, so the result order is the depth-first order of a serial walk. Resolved paths keep
+  // checkout. Resolution failures reject the search except for vanished or proven unreadable directories.
+  // Sibling subtrees are read concurrently and joined in directory order, so the result order is the depth-first
+  // order of a serial walk. Resolved paths keep
   // their case and are compared exactly; only the reserved check folds case.
   type Listing = { readonly real: string; readonly entries: Dirent[] } | "reserved" | "unread"
   let reading = 0
@@ -92,7 +93,24 @@ export async function findGoalStores(
     try {
       let real: string
       try {
-        const [resolved, homeReal] = await Promise.all([realpath(directory), resolvedPathAsync(homeDirectory)])
+        const [resolved, homeReal] = await Promise.all([
+          realpath(directory).catch(async (error: unknown) => {
+            // Bun's Darwin realpath opens the directory for reading before it can resolve the path.
+            if (
+              process.platform !== "win32" &&
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "EACCES" &&
+              (await isSearchableUnreadableDirectory(directory))
+            ) {
+              warn(`goal store search skipped ${directory}: ${error.code}`)
+              return undefined
+            }
+            throw error
+          }),
+          resolvedPathAsync(homeDirectory),
+        ])
+        if (resolved === undefined) return "unread"
         if (foldedPath(resolved) === foldedPath(homeReal)) return "reserved"
         const omoHomeReal = await resolvedPathAsync(join(homeDirectory, ".omo"))
         if (isInsideOmoHome(foldedPath(resolved), foldedPath(omoHomeReal))) return "reserved"

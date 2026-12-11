@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { constants, realpathSync } from "node:fs"
+import { access, lstat, realpath } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { GoalStoreRef } from "./engine"
@@ -11,6 +11,24 @@ export interface GoalStoreLocation {
 }
 
 const GLOBAL_PROJECT_ID = "global"
+
+async function hasDirectoryAccess(directory: string, mode: number): Promise<boolean> {
+  try {
+    await access(directory, mode)
+    return true
+  } catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM")) return false
+    throw error
+  }
+}
+
+export async function isSearchableUnreadableDirectory(directory: string): Promise<boolean> {
+  return (
+    (await hasDirectoryAccess(directory, constants.X_OK)) &&
+    (await lstat(directory)).isDirectory() &&
+    !(await hasDirectoryAccess(directory, constants.R_OK))
+  )
+}
 
 // A session keeps one goal while it moves between the worktrees of its project. The host serves each directory from
 // its own plugin instance, so a store under the instance directory loses the goal at the first location switch. The
