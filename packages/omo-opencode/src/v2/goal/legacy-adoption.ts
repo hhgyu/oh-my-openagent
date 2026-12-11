@@ -84,25 +84,32 @@ export async function findGoalStores(
     }
   }
   const walked: string[] = []
-  // A root inside an earlier root was already read through it unless a skipped or reserved directory lies between.
+  // A root inside an earlier root was already read through it unless a skipped, reserved or unreadable directory lies
+  // between.
   const covered = (physical: string) =>
     walked.some((outer) => {
       const rel = relative(outer, physical)
       if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return rel === ""
       let current = outer
+      if (unread.has(current)) return false
       return rel.split(sep).every((segment) => {
         current = join(current, segment)
-        return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current)
+        return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current) && !unread.has(current)
       })
     })
+  const unread = new Set<string>()
   const walk = async (directory: string, physical: string): Promise<string[]> => {
     let entries: Dirent[]
     try {
       entries = await list(directory)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? ""
-      if (code === "ENOENT" || code === "ENOTDIR") return []
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        unread.add(physical)
+        return []
+      }
       if (code === "EACCES" || code === "EPERM") {
+        unread.add(physical)
         warn(`goal store search skipped ${directory}: ${code}`)
         return []
       }

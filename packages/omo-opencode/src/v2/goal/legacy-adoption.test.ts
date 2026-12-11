@@ -18,7 +18,7 @@ import { dirname, join } from "node:path"
 import { GOAL_CONTINUATION_METADATA_KEY } from "../hooks/continuation-metadata"
 import { registerGoal } from "./component"
 import { loadGoalEngine } from "./engine"
-import { adoptLegacyGoal } from "./legacy-adoption"
+import { adoptLegacyGoal, findGoalStores } from "./legacy-adoption"
 import { goalStoreDir, goalStoreFile, goalStoreRef } from "./store-ref"
 import { fakeGoalHost, type FakeGoalHost } from "./test-support"
 
@@ -735,6 +735,29 @@ describe("V2 goal store across session locations", () => {
         await current.dispose()
       } finally {
         chmodSync(desktop, 0o755)
+      }
+    },
+  )
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "#given a later root nested under a directory the earlier root's walk cannot list #when stores are searched #then the nested root is still walked",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-unread-"))
+      roots.push(base)
+      const outer = join(base, "outer")
+      const locked = join(outer, "locked")
+      const inner = join(locked, "inner")
+      const store = writeLegacy(join(inner, "app"), "behind an unreadable directory", 2_000)
+      chmodSync(locked, 0o311)
+      try {
+        // when
+        const found = await findGoalStores([outer, inner], join(base, "home"), () => {})
+
+        // then
+        expect(found).toContain(store)
+      } finally {
+        chmodSync(locked, 0o755)
       }
     },
   )
