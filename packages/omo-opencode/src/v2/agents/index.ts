@@ -5,7 +5,7 @@ import { CURATED_READONLY_AGENT_NAMES } from "@oh-my-opencode/senpi-task/agents-
 import { AGENT_DEFINITIONS } from "./definitions"
 import { loadAgentsConfig, type AgentsConfig, type AgentOverride } from "./config"
 import { nativeAgentIdentities } from "./native-identities"
-import { agentOverrideSchema } from "../config/agent-overrides"
+import { agentOverrideSchema, overrideModel } from "../config/agent-overrides"
 
 export { AGENT_IDS, AGENT_DEFINITIONS } from "./definitions"
 export { loadAgentsConfig } from "./config"
@@ -71,7 +71,7 @@ export function applyAgents(
     }
     const override = converted.success ? converted.data : {}
     const first = override.models?.[0]
-    const model = typeof first === "string" ? first : (first?.model ?? override.model)
+    const model = overrideModel(override)
     let modelRef: ReturnType<typeof Model.Ref.parse> | undefined
     if (model !== undefined) {
       try {
