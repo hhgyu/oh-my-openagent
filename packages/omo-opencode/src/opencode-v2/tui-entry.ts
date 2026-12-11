@@ -144,6 +144,7 @@ export const opencodeV2Tui = Plugin.define({
         import("../v2/tui/dag-panel"),
         import("../v2/tui/models-panel"),
         import("../v2/tui/ulw-loop-footer"),
+        import("../v2/tui/usage-footer"),
         import("../v2/tui/thread-open-button"),
       ])
         .then(
@@ -151,23 +152,29 @@ export const opencodeV2Tui = Plugin.define({
             { registerDagStatusPanel },
             { registerModelsPanel },
             { registerUlwLoopFooter },
+            { registerUsageFooter },
             { registerThreadOpenButton },
           ]) => {
             const closeDag = registerDagStatusPanel(context)
             let closeModels: (() => void) | undefined
             let closeFooter: (() => void) | undefined
+            let closeUsage: (() => void) | undefined
             let closeThreadButton: (() => void) | undefined
             const closeTui = () => {
               try {
-                closeModels?.()
+                closeUsage?.()
               } finally {
                 try {
-                  closeThreadButton?.()
+                  closeModels?.()
                 } finally {
                   try {
-                    closeFooter?.()
+                    closeThreadButton?.()
                   } finally {
-                    closeDag()
+                    try {
+                      closeFooter?.()
+                    } finally {
+                      closeDag()
+                    }
                   }
                 }
               }
@@ -179,6 +186,7 @@ export const opencodeV2Tui = Plugin.define({
             }
             try {
               closeFooter = registerUlwLoopFooter(context)
+              closeUsage = registerUsageFooter(context)
               if (typeof context.markdown?.registerCodeBlockRenderer === "function")
                 closeThreadButton = registerThreadOpenButton(context)
             } catch (error) {
