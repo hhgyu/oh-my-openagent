@@ -3,9 +3,8 @@ import type { AgentEditor, AgentDomain } from "@opencode/plugin/promise/agent"
 import type { LoadOmoConfigOptions } from "@oh-my-opencode/omo-config-core"
 import { CURATED_READONLY_AGENT_NAMES } from "@oh-my-opencode/senpi-task/agents-builtin"
 import { AGENT_DEFINITIONS } from "./definitions"
+import { resolveAgentApplications } from "./applications"
 import { loadAgentsConfig, type AgentsConfig, type AgentOverride } from "./config"
-import { nativeAgentIdentities } from "./native-identities"
-import { agentOverrideSchema, overrideModel } from "../config/agent-overrides"
 
 export { AGENT_IDS, AGENT_DEFINITIONS } from "./definitions"
 export { loadAgentsConfig } from "./config"
@@ -49,43 +48,14 @@ export function applyAgents(
   config: AgentsConfig,
   warn: (message: string) => void = (message) => console.warn(message),
 ): void {
-  const disabled = new Set(config.disabled_agents)
-  for (const definition of [...AGENT_DEFINITIONS, ...nativeAgentIdentities(config)]) {
-    const input = { ...config.nativeAgents?.[definition.id], ...config.agents[definition.id] }
-    if (disabled.has(definition.id) || input.disable === true) {
+  for (const application of resolveAgentApplications(config, warn)) {
+    const { definition } = application
+    if (application.kind === "remove") {
       editor.remove(definition.id)
       continue
     }
-    const converted = agentOverrideSchema.safeParse(input)
-    if (!converted.success) {
-      const fields = [
-        ...new Set(converted.error.issues.map((issue) => `agents.${definition.id}.${issue.path.join(".")}`)),
-      ]
-      warn(
-        `[oh-my-openagent/v2] Ignoring invalid agent override: ${fields.join(", ")}. Fix these fields and reload OmO.${definition.hidden ? " Identity skipped." : " Using stock defaults."}`,
-      )
-      if (definition.hidden) {
-        editor.remove(definition.id)
-        continue
-      }
-    }
-    const override = converted.success ? converted.data : {}
+    const { override, model: modelRef } = application
     const first = override.models?.[0]
-    const model = overrideModel(override)
-    let modelRef: ReturnType<typeof Model.Ref.parse> | undefined
-    if (model !== undefined) {
-      try {
-        modelRef = Model.Ref.parse(model)
-      } catch {
-        warn(
-          `[oh-my-openagent/v2] Ignoring invalid model reference at agents.${definition.id}.${first === undefined ? "model" : "models.0"}: expected provider/model.${definition.hidden ? " Identity skipped; fix the field and reload OmO." : ""}`,
-        )
-        if (definition.hidden) {
-          editor.remove(definition.id)
-          continue
-        }
-      }
-    }
     editor.update(definition.id, (agent) => {
       agent.name = Agent.Name.make(override.displayName ?? definition.name)
       agent.description = override.description ?? definition.description

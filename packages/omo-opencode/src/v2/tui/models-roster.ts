@@ -1,7 +1,6 @@
 import type { LoadOmoConfigOptions } from "@oh-my-opencode/omo-config-core"
 import type { RosterRow } from "../../features/tui-sidebar/state-types"
-import { AGENT_DEFINITIONS } from "../agents/definitions"
-import { agentOverrideSchema, overrideModel } from "../config/agent-overrides"
+import { resolveAgentApplications } from "../agents/applications"
 import { loadRuntimeConfig, type RuntimeConfigSnapshot } from "../config/runtime"
 import { declaredCategoryModels } from "../memory/facts-model"
 
@@ -11,14 +10,12 @@ function modelLabel(model: string): string {
 }
 
 function agentRows({ agents }: RuntimeConfigSnapshot): RosterRow[] {
-  const disabled = new Set(agents.disabled_agents)
-  return AGENT_DEFINITIONS.flatMap(({ id }): RosterRow[] => {
-    const input = { ...agents.nativeAgents?.[id], ...agents.agents[id] }
-    const parsed = agentOverrideSchema.safeParse(input)
-    if (disabled.has(id) || !parsed.success || parsed.data.disable === true) return []
-    const model = overrideModel(parsed.data)
-    return model?.includes("/") ? [{ label: id, model: modelLabel(model) }] : []
-  })
+  // Agent registration reports invalid overrides; the roster only mirrors what it applies.
+  return resolveAgentApplications(agents, () => undefined).flatMap((application): RosterRow[] =>
+    application.kind === "update" && application.model !== undefined
+      ? [{ label: application.definition.id, model: application.model.id }]
+      : [],
+  )
 }
 
 function categoryRows({ config }: RuntimeConfigSnapshot): RosterRow[] {
