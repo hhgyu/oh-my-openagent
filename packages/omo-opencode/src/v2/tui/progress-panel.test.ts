@@ -1,416 +1,282 @@
 import { describe, expect, it } from "bun:test"
 
-import type { Context } from "@opencode/plugin/tui/context"
-import { buildViewNodes, describeView } from "../../features/tui-sidebar/render-view"
-import type { LoopState } from "../../features/tui-sidebar/state-types"
-import { materialize, panelTheme, type MaterializeFactory } from "./panel-runtime"
-import { progressView, readAgents, registerProgressPanel } from "./progress-panel"
+import { describeView } from "../../features/tui-sidebar/render-view"
+import type { RosterRow } from "../../features/tui-sidebar/state-types"
+import { loopState, mountProgressPanel, progressView, readAgents } from "./progress-panel"
+import { createFakePanelHost, createFakeUlwFeed, type FakePanelHost } from "./test-support"
 
-const theme = {
-  text: "text",
-  textMuted: "muted",
-  info: "info",
-  success: "success",
-  error: "error",
-  warning: "warning",
-  accent: "accent",
-  borderSubtle: "border",
-}
+const roster: readonly RosterRow[] = [{ label: "oracle", model: "gpt-6.2-sol" }]
+const progress = { goalsDone: 1, goalsTotal: 3, pass: 2, fail: 1, pending: 4, blocked: 0, activeGoal: "Render panel" }
 
-type SolidNode = {
-  readonly tag: string
-  readonly props: Record<string, unknown>
-  readonly children: unknown[]
-}
-
-const factory: MaterializeFactory = {
-  createElement: (tag) =>
-    ({ tag, props: {}, children: [] }) as unknown as ReturnType<MaterializeFactory["createElement"]>,
-  insert: (parent, child) => {
-    ;(parent as unknown as SolidNode).children.push(child)
-  },
-  setProp: (node, name, value) => {
-    ;(node as unknown as { props: Record<string, unknown> }).props[name] = value
-  },
-}
-
-function textValues(node: unknown): string[] {
-  if (typeof node === "string") return [node]
-  if (node === null || typeof node !== "object") return []
-  const children = (node as { readonly children?: readonly unknown[] }).children ?? []
-  return children.flatMap(textValues)
-}
-
-type FakeMessage = {
-  readonly type: string
-  readonly finish?: string
-  readonly error?: { readonly type?: string }
-  readonly time?: { readonly created?: number }
-}
-
-type FakeSession = {
-  family(sessionID: string): readonly string[]
-  status(sessionID: string): "idle" | "running"
-  get(
-    sessionID: string,
-  ):
-    { readonly agent?: string; readonly title?: string; readonly location?: { readonly directory: string } } | undefined
-  readonly messages?: (sessionID: string) => readonly FakeMessage[]
-}
-
-type Claim = {
-  readonly append?: string
-  render(input: { readonly sessionID: string }): () => unknown
-}
-
-function contextWith(
-  options: {
-    readonly session?: FakeSession
-    readonly agents?: readonly { readonly id: string; readonly name: string }[]
-  } = {},
-): { readonly context: Context; readonly claims: Claim[] } {
-  const claims: Claim[] = []
-  const memory = { revision: 0 }
-  const context = {
-    location: { directory: "/repo/base" },
-    ui: {
-      slot: (claim: Claim) => {
-        claims.push(claim)
-        return () => undefined
-      },
+function manualSchedule() {
+  const schedule = { tick: () => undefined as void, stopped: false }
+  return {
+    schedule,
+    option: (refresh: () => void) => {
+      schedule.tick = refresh
+      return () => {
+        schedule.stopped = true
+      }
     },
-    storage: {
-      memory: () => [
-        memory,
-        (update: (draft: { revision: number }) => void) => {
-          update(memory)
-        },
-      ],
-    },
-    theme: {
-      text: {
-        base: "text",
-        muted: "muted",
-        action: { primary: { base: "accent" } },
-        feedback: {
-          error: { base: "error" },
-          warning: { base: "warning" },
-          success: { base: "success" },
-          info: { base: "info" },
-        },
-      },
-      border: { base: "border" },
-    },
-    data: {
-      session: options.session,
-      location: { agent: { list: () => options.agents } },
-    },
-  } as unknown as Context
-  return { context, claims }
+  }
+}
+
+function mount(host: FakePanelHost, options: { loadModels?: (directory: string) => readonly RosterRow[] } = {}) {
+  const feed = createFakeUlwFeed()
+  const { schedule, option } = manualSchedule()
+  const warnings: string[] = []
+  const close = mountProgressPanel(host, {
+    ulw: feed.connect,
+    loadModels: options.loadModels ?? (() => roster),
+    schedule: option,
+    warn: (message) => warnings.push(message),
+    render: (view, theme) => `${describeView(view)} | fg=${String(theme.text)}`,
+    renderEmpty: () => "empty",
+  })
+  return { feed, schedule, warnings, close }
+}
+
+async function renderSettled(host: FakePanelHost, sessionID: string): Promise<unknown> {
+  host.render(sessionID)
+  await Promise.resolve()
+  return host.render(sessionID)
 }
 
 describe("v2 progress panel", () => {
   it("#given running agents #when building the view #then the active view replaces the Models roster", () => {
-    // given
-    const view = progressView({
-      models: [{ label: "oracle", model: "gpt-6.2-sol" }],
-      agents: [{ name: "oracle", status: "running" }],
-      loop: { kind: "none" },
-    })
-
     // when
-    const description = describeView(view)
+    const description = describeView(
+      progressView({ models: roster, agents: [{ name: "explore", status: "running" }], loop: { kind: "none" } }),
+    )
 
     // then
-    expect(description).toContain("Agents")
-    expect(description).toContain("oracle running")
-    expect(description).not.toContain("Models")
+    expect(description).toContain("explore")
+    expect(description).not.toContain("oracle gpt-6.2-sol")
+  })
+
+  it("#given no running agents or loop #when building the view #then it falls back to the Models roster", () => {
+    // when
+    const description = describeView(progressView({ models: roster, agents: [], loop: { kind: "none" } }))
+
+    // then
+    expect(description).toContain("oracle gpt-6.2-sol")
+  })
+
+  it("#given an active ULW status with progress #when building the view #then it renders the goal counters", () => {
+    // when
+    const loop = loopState({ sessionID: "ses_a", active: true, progress })
+    const inactive = loopState({ sessionID: "ses_a", active: false, progress })
+    const description = describeView(progressView({ models: roster, agents: [], loop }))
+
+    // then
+    expect(inactive).toEqual({ kind: "none" })
+    expect(description).toContain("goals 1/3")
+    expect(description).toContain("pass 2")
+    expect(description).toContain("Render panel")
   })
 
   it("#given a session family #when reading agents #then each running session is listed without dedupe", () => {
     // given
-    const reader = {
-      family: () => ["root", "child-a", "child-b", "child-c"] as const,
-      status: (id: string): "idle" | "running" => (id === "root" ? "idle" : "running"),
-      get: (id: string) => ({ agent: id === "child-c" ? "librarian" : "oracle" }),
-    }
+    const host = createFakePanelHost()
+    host.families.set("root", ["root", "child-a", "child-b", "child-c"])
+    host.sessions.set("root", { status: "running", agent: "sisyphus" })
+    host.sessions.set("child-a", { status: "running", agent: "explore" })
+    host.sessions.set("child-b", { status: "running", agent: "explore" })
+    host.sessions.set("child-c", { status: "idle", agent: "oracle" })
 
     // when
-    const agents = readAgents(reader, "root")
+    const agents = readAgents(host.data.session, "root", (info, id) => info?.agent ?? id)
 
     // then
-    expect(agents).toEqual([
-      { name: "librarian", status: "running" },
-      { name: "oracle", status: "running" },
-      { name: "oracle", status: "running" },
-    ])
+    expect(agents.map((agent) => agent.name)).toEqual(["explore", "explore", "sisyphus"])
   })
 
   it("#given an interrupted child still reported as running #when reading agents #then it is not listed", () => {
     // given
-    const reader: FakeSession = {
-      family: () => ["active", "aborted"],
-      status: () => "running",
-      get: (id) => ({ agent: id }),
-      messages: (id) =>
-        id === "aborted"
-          ? [{ type: "assistant", finish: "error", error: { type: "aborted" }, time: { created: 2 } }]
-          : [{ type: "assistant", finish: "tool-calls", time: { created: 1 } }],
-    }
-
-    // when
-    const agents = readAgents(reader, "root")
-
-    // then
-    expect(agents).toEqual([{ name: "active", status: "running" }])
-  })
-
-  it("#given a live ULW loop #when building the view #then it renders the goal counters", () => {
-    // given
-    const loop: LoopState = {
-      kind: "live",
-      goalsDone: 1,
-      goalsTotal: 2,
-      pass: 3,
-      fail: 1,
-      pending: 2,
-      blocked: 0,
-      activeGoal: "Port the panel",
-    }
-
-    // when
-    const description = describeView(progressView({ models: [], agents: [], loop }))
-
-    // then
-    expect(description).toContain("ULW")
-    expect(description).toContain("goals 1/2")
-    expect(description).toContain("active Port the panel")
-  })
-
-  it("#given no running agents or loop #when building the view #then it falls back to the Models roster", () => {
-    // given
-    const view = progressView({
-      models: [{ label: "oracle", model: "gpt-6.2-sol" }],
-      agents: [],
-      loop: { kind: "none" },
+    const host = createFakePanelHost()
+    host.families.set("root", ["root", "child"])
+    host.sessions.set("root", { status: "running", agent: "sisyphus" })
+    host.sessions.set("child", {
+      status: "running",
+      agent: "explore",
+      messages: [
+        { type: "user", time: { created: 1 } },
+        { type: "assistant", finish: "error", time: { created: 2 } },
+      ],
     })
 
     // when
-    const [root] = buildViewNodes(view, theme)
+    const agents = readAgents(host.data.session, "root", (info, id) => info?.agent ?? id)
 
     // then
-    expect(root?.children?.[0]?.text).toBe("Models")
-    expect(describeView(view)).toContain("oracle gpt-6.2-sol")
+    expect(agents.map((agent) => agent.name)).toEqual(["sisyphus"])
   })
 
-  it("#given the slot surface #when registering #then it claims sidebar content once", () => {
+  it("#given the slot surface #when the panel registers and closes #then it claims sidebar content once and releases everything", () => {
     // given
-    const claims: string[] = []
-    const context = {
-      location: { directory: "/tmp/omo-progress-test" },
-      ui: {
-        slot: (claim: { readonly append?: string }) => {
-          claims.push(claim.append ?? "other")
-          return () => undefined
-        },
-      },
-      storage: { memory: () => [{ revision: 0 }, () => undefined] },
-      theme: { text: { base: "white" } },
-    } as unknown as Context
+    const host = createFakePanelHost()
+    const { feed, schedule, close } = mount(host)
 
     // when
-    const close = registerProgressPanel(context, {
-      loadModels: () => [],
-      loadAgents: () => [],
-      loadLoop: () => ({ kind: "none" }),
-    })
+    close()
     close()
 
     // then
-    expect(claims).toEqual(["sidebar.content"])
+    expect(host.claims.map((claim) => claim.append)).toEqual(["sidebar.content"])
+    expect(schedule.stopped).toBe(true)
+    expect(feed.closed()).toBe(true)
+    expect(host.released()).toBe(1)
   })
 
-  it("#given the v2 theme tokens #when mapping the panel theme #then it uses feedback, action, and border tokens", () => {
+  it("#given an idle session #when the panel renders #then it shows the Models roster with the current theme", async () => {
     // given
-    const { context } = contextWith()
+    const theme = { text: { base: "first" } }
+    const host = createFakePanelHost(theme)
+    const { close } = mount(host)
 
     // when
-    const mapped = panelTheme(context)
+    const first = await renderSettled(host, "ses_a")
+    theme.text.base = "second"
+    const second = host.render("ses_a")
 
     // then
-    expect(mapped).toEqual({
-      text: "text",
-      textMuted: "muted",
-      info: "info",
-      success: "success",
-      error: "error",
-      warning: "warning",
-      accent: "accent",
-      borderSubtle: "border",
-    })
+    expect(first).toContain("oracle gpt-6.2-sol")
+    expect(first).toContain("fg=first")
+    expect(second).toContain("fg=second")
+    close()
   })
 
-  it("#given an empty agent id #when reading agents #then it falls back to a non-empty label", () => {
+  it("#given a running child agent #when the poll runs #then the panel switches to the agents view and back when it stops", async () => {
     // given
-    const reader: FakeSession = {
-      family: () => ["session"],
-      status: () => "running",
-      get: () => ({ agent: "", title: "Fallback" }),
-    }
+    const host = createFakePanelHost()
+    host.agentNames.list = () => [{ id: "explore", name: "Explore" }]
+    host.families.set("ses_a", ["ses_a", "child"])
+    const { schedule, close } = mount(host)
+    await renderSettled(host, "ses_a")
 
     // when
-    const agents = readAgents(reader, "session")
+    host.sessions.set("child", { status: "running", agent: "explore" })
+    schedule.tick()
+    const running = host.render("ses_a")
+    host.sessions.set("child", { status: "idle", agent: "explore" })
+    schedule.tick()
+    const idle = host.render("ses_a")
 
     // then
-    expect(agents).toEqual([{ name: "Fallback", status: "running" }])
+    expect(running).toContain("Explore")
+    expect(running).not.toContain("oracle gpt-6.2-sol")
+    expect(idle).toContain("oracle gpt-6.2-sol")
+    close()
   })
 
-  it("#given a running session A and an idle session B #when switching #then B never renders A's agents", async () => {
+  it("#given a ULW update for the selected session #when it arrives #then the panel shows the loop and falls back when it ends", async () => {
     // given
-    const session: FakeSession = {
-      family: (id) => [id],
-      status: (id) => (id === "A" ? "running" : "idle"),
-      get: (id) => ({
-        agent: id === "A" ? "oracle" : "librarian",
-        location: { directory: id === "A" ? "/repo/a" : "/repo/b" },
-      }),
-    }
-    const { context, claims } = contextWith({ session, agents: [{ id: "oracle", name: "Oracle" }] })
-    const close = registerProgressPanel(context, {
-      loadModels: (directory) =>
-        directory === "/repo/b" ? [{ label: "librarian", model: "glm" }] : [{ label: "oracle", model: "sol" }],
-      loadLoop: () => ({ kind: "none" }),
-      render: (view) => describeView(view),
-      renderEmpty: () => "",
-    })
+    const host = createFakePanelHost()
+    const { feed, close } = mount(host)
+    await renderSettled(host, "ses_a")
 
-    try {
-      // when
-      const renderA = claims[0]!.render({ sessionID: "A" })
-      expect(renderA()).toBe("")
-      await Promise.resolve()
-      expect(renderA()).toContain("Oracle running")
+    // when
+    feed.publish({ sessionID: "ses_a", active: true, progress })
+    await Promise.resolve()
+    const live = host.render("ses_a")
+    feed.publish({ sessionID: "ses_a", active: false })
+    await Promise.resolve()
+    const ended = host.render("ses_a")
 
-      const renderB = claims[0]!.render({ sessionID: "B" })
-      expect(renderB()).toBe("")
-      await Promise.resolve()
-
-      // then
-      expect(renderB()).not.toContain("Oracle")
-      expect(renderB()).toContain("librarian glm")
-    } finally {
-      close()
-    }
+    // then
+    expect(feed.selected).toEqual(["ses_a"])
+    expect(live).toContain("goals 1/3")
+    expect(ended).toContain("oracle gpt-6.2-sol")
+    close()
   })
 
-  it("#given a theme change #when rendering again #then the panel uses the current theme", async () => {
+  it("#given a running session A and a live loop for A #when switching to B #then B shows neither A's agents nor A's loop", async () => {
     // given
-    const session: FakeSession = {
-      family: () => ["A"],
-      status: () => "running",
-      get: () => ({ agent: "oracle", location: { directory: "/repo/a" } }),
-    }
-    const { context, claims } = contextWith({ session, agents: [{ id: "oracle", name: "Oracle" }] })
-    const close = registerProgressPanel(context, {
-      loadModels: () => [],
-      loadLoop: () => ({ kind: "none" }),
-      render: (_view, activeTheme) => String(activeTheme.text),
-      renderEmpty: () => "",
-    })
+    const host = createFakePanelHost()
+    host.sessions.set("ses_a", { status: "running", agent: "sisyphus" })
+    const { feed, close } = mount(host)
+    feed.publish({ sessionID: "ses_a", active: true, progress })
+    const a = await renderSettled(host, "ses_a")
 
-    try {
-      // when
-      const render = claims[0]!.render({ sessionID: "A" })
-      render()
-      await Promise.resolve()
-      expect(render()).toBe("text")
+    // when
+    const switching = host.render("ses_b")
+    await Promise.resolve()
+    const b = host.render("ses_b")
 
-      ;(context.theme as unknown as { text: { base: string } }).text.base = "next"
-
-      // then
-      expect(render()).toBe("next")
-    } finally {
-      close()
-    }
+    // then
+    expect(a).toContain("sisyphus")
+    expect(a).toContain("goals 1/3")
+    expect(switching).toBe("empty")
+    expect(b).not.toContain("sisyphus")
+    expect(b).not.toContain("goals 1/3")
+    expect(b).toContain("oracle gpt-6.2-sol")
+    close()
   })
 
-  it("#given a live loop only for A #when switching to B #then B does not show A's ULW progress", async () => {
+  it("#given an empty agent id and no agent name #when reading agents #then it falls back to a non-empty label", async () => {
     // given
-    const session: FakeSession = {
-      family: (id) => [id],
-      status: () => "idle",
-      get: (id) => ({ location: { directory: id === "A" ? "/repo/a" : "/repo/b" } }),
-    }
-    const live: LoopState = {
-      kind: "live",
-      goalsDone: 1,
-      goalsTotal: 2,
-      pass: 1,
-      fail: 0,
-      pending: 1,
-      blocked: 0,
-      activeGoal: "A only",
-    }
-    const { context, claims } = contextWith({ session })
-    const close = registerProgressPanel(context, {
-      loadModels: (directory) => [{ label: directory === "/repo/a" ? "alpha" : "beta", model: "m" }],
-      loadLoop: (_directory, id) => (id === "A" ? live : { kind: "none" }),
-      render: (view) => describeView(view),
-      renderEmpty: () => "",
-    })
+    const host = createFakePanelHost()
+    host.families.set("ses_a", ["ses_a", ""])
+    host.sessions.set("", { status: "running" })
+    const { close } = mount(host)
 
-    try {
-      // when
-      const renderA = claims[0]!.render({ sessionID: "A" })
-      expect(renderA()).toBe("")
-      await Promise.resolve()
-      expect(renderA()).toContain("ULW")
+    // when
+    const rendered = await renderSettled(host, "ses_a")
 
-      const renderB = claims[0]!.render({ sessionID: "B" })
-      expect(renderB()).toBe("")
-      await Promise.resolve()
-
-      // then
-      expect(renderB()).not.toContain("ULW")
-      expect(renderB()).toContain("beta m")
-    } finally {
-      close()
-    }
+    // then
+    expect(rendered).toContain("unknown")
+    close()
   })
 
-  it("#given the sidebar slot #when the progress panel renders #then it maps the theme and materializes the roster", async () => {
+  it("#given delimiter-containing rosters #when the rows change #then it does not reuse a colliding key", async () => {
     // given
-    const session: FakeSession = {
-      family: () => ["A"],
-      status: () => "idle",
-      get: () => ({ location: { directory: "/repo/a" } }),
+    const host = createFakePanelHost()
+    let rows: readonly RosterRow[] = [{ label: "a", model: "b\u0000c" }]
+    const { schedule, close } = mount(host, { loadModels: () => rows })
+    await renderSettled(host, "ses_a")
+
+    // when
+    rows = [{ label: "a\u0000b", model: "c" }]
+    schedule.tick()
+
+    // then
+    expect(host.revision("omo.progress.panel")).toBe(2)
+    close()
+  })
+
+  it("#given failing lookups that throw non-Error values #when polling repeatedly #then each failure is logged once and the panel recovers", async () => {
+    // given
+    const host = createFakePanelHost()
+    let failure: unknown = "config unreadable"
+    host.agentNames.list = () => {
+      throw "location not synced"
     }
-    const { context, claims } = contextWith({ session })
-    const close = registerProgressPanel(context, {
-      loadModels: () => [{ label: "oracle", model: "gpt-6.2-sol" }],
-      loadAgents: () => [],
-      loadLoop: () => ({ kind: "none" }),
-      render: (view, activeTheme) => {
-        const [root] = buildViewNodes(view, activeTheme)
-        return root === undefined ? undefined : materialize(root, factory)
+    host.families.set("ses_a", ["ses_a", "child"])
+    host.sessions.set("child", { status: "running", agent: "explore" })
+    const { schedule, warnings, close } = mount(host, {
+      loadModels: () => {
+        if (failure !== undefined) throw failure
+        return roster
       },
-      renderEmpty: () => "",
     })
 
-    try {
-      // when
-      const render = claims[0]!.render({ sessionID: "A" })
-      expect(render()).toBe("")
-      await Promise.resolve()
-      const node = render() as SolidNode
+    // when
+    const running = await renderSettled(host, "ses_a")
+    schedule.tick()
+    host.sessions.set("child", { status: "idle", agent: "explore" })
+    schedule.tick()
+    schedule.tick()
+    failure = undefined
+    schedule.tick()
+    const recovered = host.render("ses_a")
 
-      // then
-      expect(node.tag).toBe("box")
-      expect(node.props.borderColor).toBe("border")
-      expect(textValues(node)).toContain("Models")
-      expect(textValues(node)).toContain("oracle gpt-6.2-sol")
-    } finally {
-      close()
-    }
+    // then
+    expect(running).toContain("explore")
+    expect(recovered).toContain("oracle gpt-6.2-sol")
+    expect(warnings).toEqual([
+      "[oh-my-openagent/v2] agent names unavailable: location not synced",
+      "[oh-my-openagent/v2] progress panel refresh failed: config unreadable",
+    ])
+    close()
   })
 })
