@@ -10,6 +10,8 @@ import {
   goalStoreRef,
   goalStoreRoot,
   isReservedGoalDirectory,
+  physicalChild,
+  physicalPath,
   samePhysicalPath,
 } from "./store-ref"
 
@@ -150,6 +152,26 @@ describe("V2 goal store location", () => {
       expect(store).toBe(join(tmpdir(), "omo-opencode-v2-goal", key))
     } finally {
       rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test("#given a mixed-case directory under a linked parent #when its physical path is derived from the parent's #then it equals the resolved physical path", () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-child-"))
+    try {
+      const target = join(base, "target")
+      mkdirSync(join(target, "Mixed.Case"), { recursive: true })
+      symlinkSync(target, join(base, "alias"), "junction")
+      const parent = join(base, "alias")
+
+      // when
+      const derived = physicalChild(physicalPath(parent), "Mixed.Case")
+
+      // then
+      expect(derived).toBe(physicalPath(join(parent, "Mixed.Case")))
+      expect(derived).toBe(physicalPath(join(target, "Mixed.Case")))
+    } finally {
+      rmSync(base, { recursive: true, force: true })
     }
   })
 

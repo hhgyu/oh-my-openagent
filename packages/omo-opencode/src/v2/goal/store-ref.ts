@@ -46,10 +46,17 @@ export function pinnedGoalFile(file: string): string {
   return join(resolvedPath(dirname(file)), basename(file))
 }
 
+const caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin"
+
 // Filesystem identity: the resolved path, case folded where the platform's paths are case-insensitive.
 export function physicalPath(path: string): string {
   const resolved = resolvedPath(path)
-  return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
+  return caseInsensitivePaths ? resolved.toLowerCase() : resolved
+}
+
+// The physical path of a real (non-link) directory entry, derived from its parent's without touching the disk.
+export function physicalChild(parentPhysical: string, name: string): string {
+  return join(parentPhysical, caseInsensitivePaths ? name.toLowerCase() : name)
 }
 
 export function samePhysicalPath(a: string, b: string): boolean {
@@ -59,9 +66,18 @@ export function samePhysicalPath(a: string, b: string): boolean {
 // `<home>/.omo` is the OmO home (its `desktop*` entries are the desktop app's live data): no project goal is read from
 // or written to the home directory itself or anything that resolves inside the OmO home.
 export function isReservedGoalDirectory(directory: string, home: string = homedir()): boolean {
-  if (samePhysicalPath(directory, home)) return true
-  const rel = relative(physicalPath(join(home, ".omo")), physicalPath(directory))
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  return reservedPhysicalPath(home)(physicalPath(directory))
+}
+
+// The same rule over already-resolved physical paths, with the home paths resolved once for many candidates.
+export function reservedPhysicalPath(home: string = homedir()): (physical: string) => boolean {
+  const homePhysical = physicalPath(home)
+  const omoHome = physicalPath(join(home, ".omo"))
+  return (physical) => {
+    if (physical === homePhysical) return true
+    const rel = relative(omoHome, physical)
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  }
 }
 
 // The project's `.omo/goal` is also the cwd candidate the agent-toolkit SDK reads a driver goal from. When the project
