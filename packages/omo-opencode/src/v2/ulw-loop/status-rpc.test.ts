@@ -37,6 +37,27 @@ describe("V2 footer status RPC", () => {
     ])
   })
 
+  test("#given an active loop #when only its progress changes #then each change is emitted once", async () => {
+    // given
+    const { port, emitted } = harness()
+    const footer = createUlwLoopStatusRpc()
+    await footer.register(port)
+    const progress = { goalsDone: 0, goalsTotal: 2, pass: 0, fail: 0, pending: 2, blocked: 0, activeGoal: "First" }
+
+    // when
+    footer.publish("ses_a", true, progress)
+    footer.publish("ses_a", true, { ...progress })
+    footer.publish("ses_a", true, { ...progress, goalsDone: 1, pass: 1, pending: 1 })
+    footer.publish("ses_a", false)
+
+    // then
+    expect(emitted).toEqual([
+      { sessionID: "ses_a", active: true, progress },
+      { sessionID: "ses_a", active: true, progress: { ...progress, goalsDone: 1, pass: 1, pending: 1 } },
+      { sessionID: "ses_a", active: false },
+    ])
+  })
+
   test("#given a session this process never published #when the TUI asks for its status #then the goal source is read once", async () => {
     // given
     const { port, status } = harness()

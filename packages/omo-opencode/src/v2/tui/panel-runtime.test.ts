@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test"
 
 import { materializeNode } from "../../features/tui-sidebar/materialize"
 import { buildViewNodes } from "../../features/tui-sidebar/render-view"
-import { registerModelsPanel } from "./models-panel"
 import { panelTheme } from "./panel-runtime"
-import { createFakePanelHost, solidNodeFactory, textValues, type SolidNode } from "./test-support"
+import { mountProgressPanel } from "./progress-panel"
+import { createFakePanelHost, createFakeUlwFeed, solidNodeFactory, textValues, type SolidNode } from "./test-support"
 
 const nestedTheme = {
   text: {
@@ -68,12 +68,14 @@ describe("v2 panel runtime", () => {
     expect(node.children).toEqual([{ tag: "text", props: { fg: "base" }, children: ["Models"] }])
   })
 
-  it("#given the sidebar slot #when the models panel renders #then it maps the theme and materializes the roster", () => {
+  it("#given the sidebar slot #when the idle panel renders #then it maps the theme and materializes the roster", async () => {
     // given
     const host = createFakePanelHost(nestedTheme)
-    const close = registerModelsPanel(host, {
-      load: () => [{ label: "oracle", model: "gpt-6.2-sol" }],
+    const close = mountProgressPanel(host, {
+      ulw: createFakeUlwFeed().connect,
+      loadModels: () => [{ label: "oracle", model: "gpt-6.2-sol" }],
       schedule: () => () => undefined,
+      renderEmpty: () => undefined,
       render: (view, theme): SolidNode | undefined => {
         const [root] = buildViewNodes(view, theme)
         return root === undefined ? undefined : materializeNode(root, solidNodeFactory)
@@ -81,7 +83,9 @@ describe("v2 panel runtime", () => {
     })
 
     // when
-    const node = host.render()
+    host.render("ses_a")
+    await Promise.resolve()
+    const node = host.render("ses_a")
 
     // then
     expect(Reflect.get(node ?? {}, "props")).toMatchObject({ borderColor: "border" })
