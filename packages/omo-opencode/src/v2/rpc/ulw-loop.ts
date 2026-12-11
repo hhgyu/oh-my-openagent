@@ -2,7 +2,7 @@ import type { Rpc } from "@opencode/plugin"
 import { z } from "zod"
 
 const count = z.number().int().nonnegative()
-export const ulwLoopProgressSchema = z.object({
+const ulwLoopProgressSchema = z.object({
   goalsDone: count,
   goalsTotal: count,
   pass: count,
