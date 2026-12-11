@@ -152,11 +152,21 @@ describe("native eval tool", () => {
     await dispose()
   })
 
-  test("#given the context hook #when a request is built #then children and read-only roles lose eval and roots get the loaded description", async () => {
+  test("#given the context hook #when a request is built #then children and read-only roles lose eval and roots get the loaded description with a flat schema", async () => {
     // given
     const fake = fakeHost({ ses_child: { parentID: "ses_root" } })
     const made = fakeBackend(undefined, {
-      definition: { description: "codemode description", parameters: { type: "object", properties: { code: {} } } },
+      definition: {
+        description: "codemode description",
+        parameters: {
+          type: "object",
+          properties: { code: {} },
+          anyOf: [
+            { type: "object", required: ["code"] },
+            { type: "object", properties: { action: { const: "list" } } },
+          ],
+        },
+      },
     })
     const dispose = await registerNativeEval(fake.host, { backend: made.backend, processEvents: noProcess })
     const id = fake.tools[0]?.id ?? ""
