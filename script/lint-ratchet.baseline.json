@@ -193,9 +193,6 @@
   "packages/memory-core/src/git/exec-timeout.test.ts": {
     "omo-testing/no-flake-masking": 4
   },
-  "packages/memory-core/src/git/exec.ts": {
-    "typescript/no-non-null-assertion": 4
-  },
   "packages/memory-core/src/git/exec.windows-console.test.ts": {
     "omo-testing/no-module-mock": 2
   },
