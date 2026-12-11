@@ -244,6 +244,60 @@ describe("v2 progress panel", () => {
     close()
   })
 
+  it("#given a running agent #when it goes idle while the roster load throws #then the panel drops the agent and shows the last roster", async () => {
+    // given
+    const host = createFakePanelHost()
+    let failure: Error | undefined
+    host.families.set("ses_a", ["ses_a", "child"])
+    const { schedule, warnings, close } = mount(host, {
+      loadModels: () => {
+        if (failure !== undefined) throw failure
+        return roster
+      },
+    })
+    await renderSettled(host, "ses_a")
+    host.sessions.set("child", { status: "running", agent: "explore" })
+    schedule.tick()
+    const running = host.render("ses_a")
+
+    // when
+    failure = new Error("config unreadable")
+    host.sessions.set("child", { status: "idle", agent: "explore" })
+    schedule.tick()
+    const idle = host.render("ses_a")
+
+    // then
+    expect(running).toContain("explore running")
+    expect(idle).not.toContain("explore running")
+    expect(idle).toContain("oracle gpt-6.2-sol")
+    expect(warnings).toEqual(["[oh-my-openagent/v2] models roster unavailable: config unreadable"])
+    close()
+  })
+
+  it("#given a running agent and no roster ever loaded #when it goes idle while the roster load throws #then the panel shows the empty Models state", async () => {
+    // given
+    const host = createFakePanelHost()
+    host.families.set("ses_a", ["ses_a", "child"])
+    host.sessions.set("child", { status: "running", agent: "explore" })
+    const { schedule, close } = mount(host, {
+      loadModels: () => {
+        throw new Error("config unreadable")
+      },
+    })
+    const running = await renderSettled(host, "ses_a")
+
+    // when
+    host.sessions.set("child", { status: "idle", agent: "explore" })
+    schedule.tick()
+    const idle = host.render("ses_a")
+
+    // then
+    expect(running).toContain("explore running")
+    expect(idle).not.toContain("explore running")
+    expect(idle).toContain("No configured models")
+    close()
+  })
+
   it("#given failing lookups that throw non-Error values #when polling repeatedly #then each failure is logged once and the panel recovers", async () => {
     // given
     const host = createFakePanelHost()
@@ -275,7 +329,7 @@ describe("v2 progress panel", () => {
     expect(recovered).toContain("oracle gpt-6.2-sol")
     expect(warnings).toEqual([
       "[oh-my-openagent/v2] agent names unavailable: location not synced",
-      "[oh-my-openagent/v2] progress panel refresh failed: config unreadable",
+      "[oh-my-openagent/v2] models roster unavailable: config unreadable",
     ])
     close()
   })

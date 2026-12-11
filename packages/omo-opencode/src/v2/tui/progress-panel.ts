@@ -167,7 +167,15 @@ export function mountProgressPanel(host: ProgressPanelHost, deps: ProgressPanelD
       const directory = host.data.session.get(current)?.location?.directory ?? baseDirectory
       const agents = readAgents(host.data.session, current, nameFor)
       const loop = loopState(feed.snapshot())
-      if (agents.length === 0 && loop.kind !== "live") models = loadModels(directory)
+      if (agents.length === 0 && loop.kind !== "live") {
+        // Activity has ended: show the idle view even when the roster cannot load (last rows, else empty).
+        try {
+          models = loadModels(directory)
+          failures.delete("models roster unavailable")
+        } catch (error) {
+          fail("models roster unavailable", error)
+        }
+      }
       const next = progressView({ models, agents, loop })
       const nextKey = JSON.stringify([current, next])
       failures.delete("progress panel refresh failed")
