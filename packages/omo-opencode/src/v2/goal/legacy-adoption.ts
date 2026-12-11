@@ -29,13 +29,14 @@ import {
   writeSync,
 } from "node:fs"
 import { readdir } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import type { EngineGoal, GoalEngine, GoalStoreRef } from "./engine"
 import { goalStoreFile, isReservedGoalDirectory, physicalChild, physicalPath, reservedPhysicalPath } from "./store-ref"
 
 const SIDECAR_SUFFIXES = [".objective-full.txt", ".history.jsonl"] as const
 // Git internals and installed dependency trees are never a session's working directory.
 const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([".git", "node_modules"])
+const READDIR_CONCURRENCY = 32
 
 export type AdoptionStore = Pick<GoalEngine["store"], "readGoal" | "withGoalFileLock">
 
@@ -69,10 +70,35 @@ export async function findGoalStores(
   // Links are never followed, so each visited path's physical path is its parent's plus its name: no realpath per
   // directory, which on a large checkout blocked the event loop for over a minute. Sibling subtrees are read
   // concurrently and joined in directory order, so the result order is the depth-first order of a serial walk.
+  let reading = 0
+  const queued: (() => void)[] = []
+  const list = async (directory: string): Promise<Dirent[]> => {
+    if (reading < READDIR_CONCURRENCY) reading++
+    else await new Promise<void>((resume) => queued.push(resume))
+    try {
+      return await readdir(directory, { withFileTypes: true })
+    } finally {
+      const next = queued.shift()
+      if (next) next()
+      else reading--
+    }
+  }
+  const walked: string[] = []
+  // A root inside an earlier root was already read through it unless a skipped or reserved directory lies between.
+  const covered = (physical: string) =>
+    walked.some((outer) => {
+      const rel = relative(outer, physical)
+      if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return rel === ""
+      let current = outer
+      return rel.split(sep).every((segment) => {
+        current = join(current, segment)
+        return !SKIPPED_DIRECTORIES.has(segment) && !reserved(current)
+      })
+    })
   const walk = async (directory: string, physical: string): Promise<string[]> => {
     let entries: Dirent[]
     try {
-      entries = await readdir(directory, { withFileTypes: true })
+      entries = await list(directory)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? ""
       if (code === "ENOENT" || code === "ENOTDIR") return []
@@ -86,7 +112,7 @@ export async function findGoalStores(
       if (!entry.isDirectory()) return []
       const path = join(directory, entry.name)
       const childPhysical = physicalChild(physical, entry.name)
-      if (SKIPPED_DIRECTORIES.has(entry.name) || reserved(childPhysical)) return []
+      if (SKIPPED_DIRECTORIES.has(entry.name) || reserved(childPhysical) || walked.includes(childPhysical)) return []
       const own: string[] = []
       if (entry.name === ".omo") {
         const store = join(path, "goal")
@@ -98,11 +124,10 @@ export async function findGoalStores(
     return (await Promise.all(subtrees)).flat()
   }
   const stores: string[] = []
-  const walked = new Set<string>()
   for (const root of roots) {
     const physical = physicalPath(root)
-    if (walked.has(physical) || reserved(physical)) continue
-    walked.add(physical)
+    if (reserved(physical) || covered(physical)) continue
+    walked.push(physical)
     stores.push(...(await walk(root, physical)))
   }
   return stores

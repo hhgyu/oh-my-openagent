@@ -647,6 +647,25 @@ describe("V2 goal store across session locations", () => {
     await current.dispose()
   })
 
+  test("#given a goal an earlier release left below a worktree nested under the main checkout's node_modules #when the session settles in another worktree #then that worktree is still searched and the goal is adopted", async () => {
+    // given
+    const { repo, second, project } = gitProject()
+    const nested = join(repo, "node_modules", "wt-nested")
+    const run = Bun.spawnSync(["git", "worktree", "add", "-q", "-b", "nested", nested], { cwd: repo, stderr: "pipe" })
+    if (run.exitCode !== 0) throw Error(run.stderr.toString())
+    const legacyStore = writeLegacy(join(nested, "app"), "started in a nested worktree", 2_000)
+    const current = await host(second, project)
+    await workTurn(current.fake)
+
+    // when
+    await current.fake.idle("ses_a")
+
+    // then
+    expect(projectGoal(repo)).toMatchObject({ objective: "started in a nested worktree" })
+    expect(existsSync(join(legacyStore, "ses_a.json.adopted"))).toBe(true)
+    await current.dispose()
+  })
+
   test("#given a goal an earlier release left under a build directory of an older worktree #when the session settles in another worktree #then that goal is adopted and continues", async () => {
     // given
     const { repo, first, second, project } = gitProject()
