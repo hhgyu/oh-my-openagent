@@ -213,6 +213,69 @@ describe("v2 progress panel", () => {
     close()
   })
 
+  it("#given idle session A showing Models #when switching to B and back to A before B commits #then the next refresh renders A's Models view", async () => {
+    // given
+    const host = createFakePanelHost()
+    const { schedule, warnings, close } = mount(host)
+    const a = await renderSettled(host, "ses_a")
+
+    // when
+    host.render("ses_b")
+    const returning = host.render("ses_a")
+    await Promise.resolve()
+    const settled = host.render("ses_a")
+    schedule.tick()
+    const polled = host.render("ses_a")
+
+    // then
+    expect(a).toContain("oracle gpt-6.2-sol")
+    expect(returning).toBe("empty")
+    expect(settled).toContain("oracle gpt-6.2-sol")
+    expect(polled).toContain("oracle gpt-6.2-sol")
+    expect(warnings).toEqual([])
+    close()
+  })
+
+  it("#given session B showing Models #when switching to A and back to B before A commits #then the next refresh renders B's Models view", async () => {
+    // given
+    const host = createFakePanelHost()
+    const { close } = mount(host)
+    await renderSettled(host, "ses_b")
+
+    // when
+    host.render("ses_a")
+    host.render("ses_b")
+    await Promise.resolve()
+    const settled = host.render("ses_b")
+
+    // then
+    expect(settled).toContain("oracle gpt-6.2-sol")
+    close()
+  })
+
+  it("#given rapid A/B toggling #when the toggling stops on either session #then that session's own view renders", async () => {
+    // given
+    const host = createFakePanelHost()
+    host.families.set("ses_a", ["ses_a", "child"])
+    host.sessions.set("child", { status: "running", agent: "explore" })
+    const { schedule, close } = mount(host)
+    await renderSettled(host, "ses_a")
+
+    // when
+    for (const id of ["ses_b", "ses_a", "ses_b", "ses_a", "ses_b"]) host.render(id)
+    await Promise.resolve()
+    const onB = host.render("ses_b")
+    for (const id of ["ses_a", "ses_b", "ses_a"]) host.render(id)
+    schedule.tick()
+    const onA = host.render("ses_a")
+
+    // then
+    expect(onB).toContain("oracle gpt-6.2-sol")
+    expect(onB).not.toContain("explore running")
+    expect(onA).toContain("explore running")
+    close()
+  })
+
   it("#given an empty agent id and no agent name #when reading agents #then it falls back to a non-empty label", async () => {
     // given
     const host = createFakePanelHost()

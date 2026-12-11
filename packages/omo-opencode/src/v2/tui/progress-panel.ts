@@ -179,7 +179,8 @@ export function mountProgressPanel(host: ProgressPanelHost, deps: ProgressPanelD
       const next = progressView({ models, agents, loop })
       const nextKey = JSON.stringify([current, next])
       failures.delete("progress panel refresh failed")
-      if (nextKey === key) return
+      // Selecting a session clears its snapshot, so an unchanged view still has to be committed again.
+      if (nextKey === key && snapshotSessionID === current) return
       view = next
       key = nextKey
       snapshotSessionID = current
