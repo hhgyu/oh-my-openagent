@@ -152,7 +152,7 @@ export async function findGoalStores(
         .split(sep)
         .every((segment) => {
           current = join(current, segment)
-          return !SKIPPED_DIRECTORIES.has(segment) && !isReservedGoalDirectory(current, home) && !unread.has(current)
+          return !unread.has(current) && !SKIPPED_DIRECTORIES.has(segment) && !isReservedGoalDirectory(current, home)
         })
     })
   const ownStore = (omo: string): string[] => {
