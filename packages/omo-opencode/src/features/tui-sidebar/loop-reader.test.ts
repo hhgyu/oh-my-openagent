@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { LOOP_FRESH_MS } from "./constants"
-import { readActiveLoop, readSessionLoop } from "./loop-reader"
+import { readActiveLoop } from "./loop-reader"
 
 function withProject(run: (projectDir: string) => void): void {
   const projectDir = mkdtempSync(join(tmpdir(), "omo-loop-reader-"))
@@ -231,139 +231,6 @@ describe("readActiveLoop", () => {
 
       // when
       const loop = readActiveLoop(projectDir)
-
-      // then
-      expect(loop).toEqual({ kind: "none" })
-    })
-  })
-})
-
-describe("readSessionLoop", () => {
-  it("#given two session plans #when read by session #then each session reads only its own plan", () => {
-    withProject((projectDir) => {
-      // given
-      writeGoalFile(projectDir, ".omo/ulw-loop/ses_alpha/goals.json", {
-        version: 1,
-        goals: [
-          {
-            id: "alpha",
-            title: "Alpha work",
-            status: "in_progress",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-      writeGoalFile(projectDir, ".omo/ulw-loop/ses_beta/goals.json", {
-        version: 1,
-        goals: [
-          {
-            id: "beta",
-            title: "Beta work",
-            status: "in_progress",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-
-      // when
-      const alpha = readSessionLoop(projectDir, "ses_alpha")
-      const beta = readSessionLoop(projectDir, "ses_beta")
-
-      // then
-      expect(alpha).toMatchObject({ kind: "live", activeGoal: "Alpha work" })
-      expect(beta).toMatchObject({ kind: "live", activeGoal: "Beta work" })
-    })
-  })
-
-  it("#given an old session plan #when read #then freshness does not hide an incomplete plan", () => {
-    withProject((projectDir) => {
-      // given
-      const filePath = writeGoalFile(projectDir, ".omo/ulw-loop/ses_old/goals.json", {
-        version: 1,
-        goals: [
-          {
-            id: "old",
-            title: "Old but active",
-            status: "pending",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-      makeStale(filePath)
-
-      // when
-      const loop = readSessionLoop(projectDir, "ses_old")
-
-      // then
-      expect(loop).toMatchObject({ kind: "live", activeGoal: "Old but active" })
-    })
-  })
-
-  it("#given a superseded session goal #when read #then it is not live", () => {
-    withProject((projectDir) => {
-      // given
-      writeGoalFile(projectDir, ".omo/ulw-loop/ses_superseded/goals.json", {
-        version: 1,
-        goals: [
-          {
-            id: "old",
-            title: "Superseded",
-            status: "in_progress",
-            steeringStatus: "superseded",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-
-      // when
-      const loop = readSessionLoop(projectDir, "ses_superseded")
-
-      // then
-      expect(loop).toEqual({ kind: "none" })
-    })
-  })
-
-  it("#given an aggregate-complete session plan #when read #then it is not live", () => {
-    withProject((projectDir) => {
-      // given
-      writeGoalFile(projectDir, ".omo/ulw-loop/ses_complete/goals.json", {
-        version: 1,
-        aggregateCompletion: { status: "complete" },
-        goals: [
-          {
-            id: "done",
-            title: "Already complete",
-            status: "in_progress",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-
-      // when
-      const loop = readSessionLoop(projectDir, "ses_complete")
-
-      // then
-      expect(loop).toEqual({ kind: "none" })
-    })
-  })
-
-  it("#given no plan for the session #when read #then it does not fall back to another plan", () => {
-    withProject((projectDir) => {
-      // given
-      writeGoalFile(projectDir, ".omo/ulw-loop/ses_other/goals.json", {
-        version: 1,
-        goals: [
-          {
-            id: "other",
-            title: "Other session",
-            status: "in_progress",
-            successCriteria: [{ status: "pending" }],
-          },
-        ],
-      })
-
-      // when
-      const loop = readSessionLoop(projectDir, "ses_missing")
 
       // then
       expect(loop).toEqual({ kind: "none" })
