@@ -194,4 +194,12 @@ describe("OpenCode 2 TUI composer slots", () => {
     expect(claims).toContain("session.composer.top")
     expect(claims).toContain("prompt.footer.status")
   })
+
+  it("#given the slot surface #when the TUI starts #then it claims the sidebar footer for session usage", async () => {
+    // when
+    const claims = await claimedSlots({})
+
+    // then
+    expect(claims).toContain("sidebar.footer")
+  })
 })
