@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, rmSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, readFileSync, rmSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { GitAbortedError } from "./errors"
 import { createNodeGitExec } from "./exec"
 
-// On Windows `git` resolves to the Git for Windows launcher, which starts the real git as its own child.
-// Stopping only the launcher left the real git and everything it started running in the repository after
-// the call had settled, so a caller removing the repository on abort got EBUSY.
 const tempDirs: string[] = []
 
 afterEach(async () => {
@@ -37,26 +35,80 @@ describe("git child abort", () => {
     // given
     const dir = await initRepo()
     const controller = new AbortController()
-    const run = createNodeGitExec().run(
-      ["-c", "alias.omo-hold=!echo started > started.txt; exec sleep 60", "omo-hold"],
+    const started = join(dir, "started.txt")
+    const windows = process.platform === "win32"
+    const exec = createNodeGitExec()
+    let env: NodeJS.ProcessEnv | undefined
+    if (!windows) {
+      const seed = await exec.run(
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.invalid",
+          "commit",
+          "--allow-empty",
+          "-q",
+          "-m",
+          "seed",
+        ],
+        { cwd: dir, timeoutMs: 30_000 },
+      )
+      expect(seed.code).toBe(0)
+      const git = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
+      await writeFile(
+        join(dir, "git"),
+        `#!/bin/sh
+if [ "$1" = pack-objects ]; then
+  printf '%s\\n' "$$" > "$OMO_TEST_GIT_HELPER_PID"
+  exec sleep 60 >/dev/null 2>&1
+fi
+exec "$OMO_TEST_REAL_GIT" "$@"
+`,
+        { mode: 0o700 },
+      )
+      env = { ...process.env, GIT_EXEC_PATH: dir, OMO_TEST_GIT_HELPER_PID: started, OMO_TEST_REAL_GIT: git }
+    }
+    const run = exec.run(
+      windows
+        ? ["-c", "alias.omo-hold=!echo started > started.txt; exec sleep 60", "omo-hold"]
+        : ["maintenance", "run", "--task=loose-objects", "--quiet"],
       {
         cwd: dir,
         timeoutMs: 120_000,
         signal: controller.signal,
+        ...(env === undefined ? {} : { env }),
       },
     )
     const settled = run.then(
       () => undefined,
       (error: unknown) => error,
     )
-    await waitFor(() => existsSync(join(dir, "started.txt")), 30_000)
+    try {
+      await waitFor(() => existsSync(started) && readFileSync(started, "utf8").endsWith("\n"), 30_000)
 
-    // when
-    controller.abort()
-    const error = await settled
+      // when
+      controller.abort()
+      const error = await settled
 
-    // then
-    expect(error).toBeInstanceOf(GitAbortedError)
-    expect(() => rmSync(dir, { recursive: true, force: true })).not.toThrow()
+      // then
+      expect(error).toBeInstanceOf(GitAbortedError)
+      if (!windows) {
+        const pid = Number(readFileSync(started, "utf8").trim())
+        if (!Number.isInteger(pid) || pid < 2) throw new Error("invalid Git helper PID")
+        const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+        if (state.error !== undefined) throw state.error
+        const status = state.stdout.trim()
+        try {
+          expect(status).toMatch(/^(?:$|Z)/u)
+        } finally {
+          if (status !== "" && !status.startsWith("Z")) process.kill(pid, "SIGKILL")
+        }
+      }
+      expect(() => rmSync(dir, { recursive: true, force: true })).not.toThrow()
+    } finally {
+      controller.abort()
+      await settled
+    }
   })
 })
