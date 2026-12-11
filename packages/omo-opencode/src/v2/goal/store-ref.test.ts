@@ -10,8 +10,9 @@ import {
   goalStoreRef,
   goalStoreRoot,
   isReservedGoalDirectory,
-  physicalChild,
+  foldedPath,
   physicalPath,
+  resolvedPath,
   samePhysicalPath,
 } from "./store-ref"
 
@@ -155,7 +156,7 @@ describe("V2 goal store location", () => {
     }
   })
 
-  test("#given a mixed-case directory under a linked parent #when its physical path is derived from the parent's #then it equals the resolved physical path", () => {
+  test("#given a mixed-case directory under a linked parent #when its resolved path is derived from the parent's #then it equals the resolved path, with case kept until folded", () => {
     // given
     const base = mkdtempSync(join(tmpdir(), "v2-goal-child-"))
     try {
@@ -165,11 +166,11 @@ describe("V2 goal store location", () => {
       const parent = join(base, "alias")
 
       // when
-      const derived = physicalChild(physicalPath(parent), "Mixed.Case")
+      const derived = join(resolvedPath(parent), "Mixed.Case")
 
       // then
-      expect(derived).toBe(physicalPath(join(parent, "Mixed.Case")))
-      expect(derived).toBe(physicalPath(join(target, "Mixed.Case")))
+      expect(derived).toBe(resolvedPath(join(target, "Mixed.Case")))
+      expect(foldedPath(derived)).toBe(physicalPath(join(parent, "Mixed.Case")))
     } finally {
       rmSync(base, { recursive: true, force: true })
     }

@@ -739,6 +739,21 @@ describe("V2 goal store across session locations", () => {
     },
   )
 
+  test("#given an earlier root that is a project-local .omo directory #when a later root containing it is searched #then that .omo directory's own goal store is still found", async () => {
+    // given
+    const base = mkdtempSync(join(tmpdir(), "v2-goal-omo-root-"))
+    roots.push(base)
+    const repo = join(base, "repo")
+    const store = writeLegacy(join(repo, "pkg"), "stored beside the session's .omo root", 2_000)
+    const omoRoot = join(repo, "pkg", ".omo")
+
+    // when
+    const found = await findGoalStores([omoRoot, repo], join(base, "home"), () => {})
+
+    // then
+    expect(found).toContain(store)
+  })
+
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "#given a later root nested under a directory the earlier root's walk cannot list #when stores are searched #then the nested root is still walked",
     async () => {

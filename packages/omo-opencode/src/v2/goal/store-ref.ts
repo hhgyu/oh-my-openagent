@@ -24,7 +24,7 @@ export function goalStoreRoot(location: GoalStoreLocation): string {
 
 // Symlinks and junctions resolved through the nearest existing ancestor, so a path that does not exist yet still
 // resolves where it would be created.
-function resolvedPath(path: string): string {
+export function resolvedPath(path: string): string {
   const missing: string[] = []
   let current = resolve(path)
   for (;;) {
@@ -50,13 +50,11 @@ const caseInsensitivePaths = process.platform === "win32" || process.platform ==
 
 // Filesystem identity: the resolved path, case folded where the platform's paths are case-insensitive.
 export function physicalPath(path: string): string {
-  const resolved = resolvedPath(path)
-  return caseInsensitivePaths ? resolved.toLowerCase() : resolved
+  return foldedPath(resolvedPath(path))
 }
 
-// The physical path of a real (non-link) directory entry, derived from its parent's without touching the disk.
-export function physicalChild(parentPhysical: string, name: string): string {
-  return join(parentPhysical, caseInsensitivePaths ? name.toLowerCase() : name)
+export function foldedPath(resolved: string): string {
+  return caseInsensitivePaths ? resolved.toLowerCase() : resolved
 }
 
 export function samePhysicalPath(a: string, b: string): boolean {
