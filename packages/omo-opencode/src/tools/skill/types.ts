@@ -41,6 +41,7 @@ export interface SkillLoadOptions {
   /** Git master configuration for watermark/co-author settings */
   gitMasterConfig?: GitMasterConfig
   disabledSkills?: Set<string>
+  enabledNativeSkills?: ReadonlySet<string>
   /** Project directory for skill discovery and base directory resolution. Must be ctx.directory from PluginContext — process.cwd() is unsafe in OpenCode. */
   directory: string
   /** Browser automation provider for provider-gated skill filtering */

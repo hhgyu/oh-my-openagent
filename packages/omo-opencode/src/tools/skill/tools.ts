@@ -25,6 +25,8 @@ export function createSkillTool(options: SkillLoadOptions): ToolDefinition {
   const onRejected = (name: string, error: Error) => {
     rejectedSkills.set(name, error)
   }
+  const isEnabledNativeSkill = ({ name }: CoreListedSkill): boolean =>
+    !options.enabledNativeSkills?.size || options.enabledNativeSkills.has(name)
 
   const getBaseSkills = async (context?: ToolContext): Promise<LoadedSkill[]> => {
     if (shouldInvalidateSkillCacheForSession(context?.sessionID)) {
@@ -51,7 +53,13 @@ export function createSkillTool(options: SkillLoadOptions): ToolDefinition {
       try {
         const nativeAll = await options.nativeSkills.all()
         coreListedSkills = nativeAll
-        mergeNativeSkills(skills, nativeAll, options.disabledSkills, options.directory, onRejected)
+        mergeNativeSkills(
+          skills,
+          nativeAll.filter(isEnabledNativeSkill),
+          options.disabledSkills,
+          options.directory,
+          onRejected,
+        )
       } catch (error) {
         if (error instanceof SkillLinkBlockedError) {
           reportSkillBlocked(error)
@@ -109,7 +117,13 @@ export function createSkillTool(options: SkillLoadOptions): ToolDefinition {
           needsAsyncRefresh = true
         } else {
           coreListedSkills = nativeAll
-          mergeNativeSkillInfos(skillInfos, nativeAll, options.disabledSkills, options.directory, onRejected)
+          mergeNativeSkillInfos(
+            skillInfos,
+            nativeAll.filter(isEnabledNativeSkill),
+            options.disabledSkills,
+            options.directory,
+            onRejected,
+          )
         }
       } catch (error) {
         if (!(error instanceof Error)) throw error
