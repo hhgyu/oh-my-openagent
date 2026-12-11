@@ -36,7 +36,7 @@ import {
   foldedPath,
   goalStoreFile,
   isReservedGoalDirectory,
-  isReservedPhysical,
+  isInsideOmoHome,
   physicalPath,
   resolvedPath,
   resolvedPathAsync,
@@ -90,19 +90,17 @@ export async function findGoalStores(
     if (reading < READDIR_CONCURRENCY) reading++
     else await new Promise<void>((resume) => queued.push(resume))
     try {
-      let resolved: [string, string, string]
+      let real: string
       try {
-        resolved = await Promise.all([
-          realpath(directory),
-          resolvedPathAsync(homeDirectory),
-          resolvedPathAsync(join(homeDirectory, ".omo")),
-        ])
+        const [resolved, homeReal] = await Promise.all([realpath(directory), resolvedPathAsync(homeDirectory)])
+        if (foldedPath(resolved) === foldedPath(homeReal)) return "reserved"
+        const omoHomeReal = await resolvedPathAsync(join(homeDirectory, ".omo"))
+        if (isInsideOmoHome(foldedPath(resolved), foldedPath(omoHomeReal))) return "reserved"
+        real = resolved
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return "unread"
         throw error
       }
-      const [real, homeReal, omoHomeReal] = resolved
-      if (isReservedPhysical(foldedPath(real), foldedPath(homeReal), foldedPath(omoHomeReal))) return "reserved"
       try {
         return { real, entries: await readdir(real, { withFileTypes: true }) }
       } catch (error) {

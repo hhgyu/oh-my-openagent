@@ -65,12 +65,14 @@ export function samePhysicalPath(a: string, b: string): boolean {
 // `<home>/.omo` is the OmO home (its `desktop*` entries are the desktop app's live data): no project goal is read from
 // or written to the home directory itself or anything that resolves inside the OmO home.
 export function isReservedGoalDirectory(directory: string, home: string = homedir()): boolean {
-  return isReservedPhysical(physicalPath(directory), physicalPath(home), physicalPath(join(home, ".omo")))
+  const physical = physicalPath(directory)
+  if (physical === physicalPath(home)) return true
+  return isInsideOmoHome(physical, physicalPath(join(home, ".omo")))
 }
 
-// The same rule over physical paths the caller already resolved, for a walk that resolves them asynchronously.
-export function isReservedPhysical(physical: string, homePhysical: string, omoHomePhysical: string): boolean {
-  if (physical === homePhysical) return true
+// The OmO home half of the rule over physical paths the caller already resolved; the caller checks the home
+// directory itself first, so the OmO home is only resolved for a path that is not the home directory.
+export function isInsideOmoHome(physical: string, omoHomePhysical: string): boolean {
   const rel = relative(omoHomePhysical, physical)
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }

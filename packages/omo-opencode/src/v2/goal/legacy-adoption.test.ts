@@ -754,6 +754,28 @@ describe("V2 goal store across session locations", () => {
     expect(found).toContain(store)
   })
 
+  test.skipIf(process.platform === "win32")(
+    "#given a home whose .omo is a link loop #when the home itself and an ordinary root are searched #then the home is skipped as reserved and the ordinary root fails on the loop",
+    async () => {
+      // given
+      const base = mkdtempSync(join(tmpdir(), "v2-goal-home-loop-"))
+      roots.push(base)
+      const home = join(base, "home")
+      const project = join(base, "project")
+      mkdirSync(home)
+      mkdirSync(project)
+      symlinkSync(join(home, ".omo"), join(home, ".omo"))
+
+      // when
+      const atHome = await findGoalStores([home], home, () => {})
+      const elsewhere = findGoalStores([project], home, () => {})
+
+      // then
+      expect(atHome).toEqual([])
+      await expect(elsewhere).rejects.toMatchObject({ code: "ELOOP" })
+    },
+  )
+
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "#given a listed directory whose child cannot be resolved #when stores are searched #then the search fails instead of returning a partial set",
     async () => {
