@@ -178,7 +178,7 @@ describe("OpenCode 2 TUI composer slots", () => {
     expect(withLegacy.filter((path) => path === "session.composer.top")).toHaveLength(1)
   })
 
-  it("#given the slot surface #when the TUI starts #then it claims the sidebar content for the models panel", async () => {
+  it("#given the slot surface #when the TUI starts #then it claims the sidebar content for the progress panel", async () => {
     // when
     const claims = await claimedSlots({})
 
@@ -186,7 +186,7 @@ describe("OpenCode 2 TUI composer slots", () => {
     expect(claims).toContain("sidebar.content")
   })
 
-  it("#given the models slot fails #when the TUI starts #then the remaining panels still register", async () => {
+  it("#given the progress slot fails #when the TUI starts #then the remaining panels still register", async () => {
     // when
     const claims = await claimedSlots({}, "sidebar.content")
 
