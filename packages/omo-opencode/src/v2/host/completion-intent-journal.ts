@@ -153,6 +153,15 @@ export interface CompletionIntentJournal {
   /** Stops new work; joins actual pending probes/claims before releasing owner and DB. */
   close(): Promise<void>
 }
+/** Task-level retention. A settled intent is accepted or definitively failed with complete bookkeeping. */
+export interface CompletionIntentRetention {
+  /** Settled intents by id with their source task ids, and the task ids of every intent that still owes its delivery. */
+  taskIDs(): { readonly settled: ReadonlyMap<string, readonly string[]>; readonly unsettled: ReadonlySet<string> }
+  /** Drops, in one transaction, each listed intent that is still settled with exactly the listed source tasks and
+   * whose every source `confirm` (run inside the transaction) accepts, with its source index rows. An intent
+   * written after the listing is never touched. */
+  forgetSettled(intents: ReadonlyMap<string, readonly string[]>, confirm: (taskId: string) => boolean): number
+}
 export class CompletionIntentJournalError extends Error {
   override readonly name = "CompletionIntentJournalError"
 }
@@ -228,9 +237,13 @@ function reserved(record: CompletionIntent): boolean {
 
 /** Inert durable state/CAS only. Neither a row, owner claim nor ACK-shaped value is authority,
  * authentic SDK evidence or model consumption. No transport is performed by this module. */
+function settled(record: CompletionIntent): boolean {
+  return (record.phase === "accepted" || record.phase === "definitively_failed") && record.bookkeeping === "complete"
+}
+
 export async function openCompletionIntentJournal(
   options: CompletionIntentJournalOptions,
-): Promise<CompletionIntentJournal> {
+): Promise<CompletionIntentJournal & CompletionIntentRetention> {
   const namespace = text.parse(options.namespace)
   const legacyNamespaces = new Set((options.legacyNamespaces ?? []).map((value) => text.parse(value)))
   const path = resolveTrustedChildStatePath(options.path)
@@ -456,6 +469,45 @@ export async function openCompletionIntentJournal(
         pending.add(work)
         void work.finally(() => pending.delete(work)).catch(() => {})
         return work
+      },
+      taskIDs() {
+        active()
+        return db
+          .transaction(() => {
+            const result = { settled: new Map<string, readonly string[]>(), unsettled: new Set<string>() }
+            for (const row of db.query<{ id: string }, []>("SELECT id FROM intents").all()) {
+              const record = readChecked(row.id)
+              if (!record) continue
+              const tasks = record.sources.map((source) => source.taskId)
+              if (settled(record)) result.settled.set(record.intentID, tasks)
+              else for (const task of tasks) result.unsettled.add(task)
+            }
+            return result
+          })
+          .immediate()
+      },
+      forgetSettled(intents, confirm) {
+        active()
+        return db
+          .transaction(() => {
+            active()
+            let forgotten = 0
+            for (const [intentID, tasks] of intents) {
+              const record = readChecked(intentID)
+              if (
+                !record ||
+                !settled(record) ||
+                JSON.stringify(record.sources.map((source) => source.taskId)) !== JSON.stringify(tasks) ||
+                !tasks.every(confirm)
+              )
+                continue
+              db.query("DELETE FROM sources WHERE intent_id=?").run(record.intentID)
+              db.query("DELETE FROM intents WHERE id=?").run(record.intentID)
+              forgotten++
+            }
+            return forgotten
+          })
+          .immediate()
       },
       close() {
         if (closed) return Promise.resolve()

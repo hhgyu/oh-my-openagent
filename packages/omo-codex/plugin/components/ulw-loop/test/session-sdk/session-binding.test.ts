@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toolkitContextFromEnv } from "../../src/session-sdk/session-binding.js";
@@ -20,18 +20,66 @@ function sessionFile(lines: string[]): { dir: string; file: string } {
 	return { dir, file };
 }
 
-test("#given documented env #when bound #then context and ordered candidates are explicit", () => {
+test("#given documented env #when bound #then context is explicit and the host-named goal file is the only candidate", () => {
 	expect(toolkitContextFromEnv(env)).toEqual({
 		cwd: "/w",
 		cwdSource: "PI_SESSION_CWD",
 		sessionId: "s1",
 		rawSessionId: "s1",
 		surface: "omo-senpi",
-		goalStorePaths: ["/g/s1.json", fallback],
+		goalStorePaths: ["/g/s1.json"],
 		warnings: [],
 	});
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: fallback }).goalStorePaths).toEqual([fallback]);
+	expect(
+		toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined, PI_GOAL_STORE_DISABLED: "1" }).goalStorePaths,
+	).toEqual([]);
 	expect(toolkitContextFromEnv({ ...env, PI_GOAL_STORE_FILE: undefined }).goalStorePaths).toEqual([fallback]);
+});
+
+test("#given a pinned goal file #when its directory still resolves to itself, or is later replaced by a link #then the file is the only candidate, or nothing is", () => {
+	// given
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "sdk-binding-pinned-")));
+	roots.push(root);
+	const store = join(root, "project", ".omo", "goal");
+	mkdirSync(store, { recursive: true });
+	const file = join(store, "s1.json");
+	const pinned = { ...env, PI_GOAL_STORE_FILE: file, PI_GOAL_STORE_PINNED: "1" };
+	const intact = toolkitContextFromEnv(pinned).goalStorePaths;
+	const desktop = join(root, "home", ".omo", "desktop");
+	mkdirSync(desktop, { recursive: true });
+	rmSync(store, { recursive: true });
+	symlinkSync(desktop, store, "junction");
+
+	// when
+	const relinked = toolkitContextFromEnv(pinned);
+
+	// then
+	expect(intact).toEqual([file]);
+	expect(relinked.goalStorePaths).toEqual([]);
+	expect(relinked.warnings).toEqual([`Refusing PI_GOAL_STORE_FILE: ${store} no longer resolves to itself.`]);
+});
+
+test("#given a pinned goal file whose store directory is a dangling link #when its target appears later #then nothing is a candidate before or after", () => {
+	// given
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "sdk-binding-dangling-")));
+	roots.push(root);
+	const omo = join(root, "project", ".omo");
+	mkdirSync(omo, { recursive: true });
+	const desktop = join(root, "home", ".omo", "desktop");
+	const store = join(omo, "goal");
+	symlinkSync(desktop, store, "junction");
+	const pinned = { ...env, PI_GOAL_STORE_FILE: join(store, "s1.json"), PI_GOAL_STORE_PINNED: "1" };
+	const dangling = toolkitContextFromEnv(pinned).goalStorePaths;
+	mkdirSync(desktop, { recursive: true });
+	writeFileSync(join(desktop, "s1.json"), "{}");
+
+	// when
+	const appeared = toolkitContextFromEnv(pinned).goalStorePaths;
+
+	// then
+	expect(dangling).toEqual([]);
+	expect(appeared).toEqual([]);
 });
 
 test("#given missing or invalid session ids #when bound #then domain codes fail closed", () => {

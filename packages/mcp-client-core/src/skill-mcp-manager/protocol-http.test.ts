@@ -108,3 +108,96 @@ test("HTTP 400 UnsupportedProtocolVersion falls back to legacy initialization", 
     await server.stop(true)
   }
 })
+
+const badRequestCases = [
+  {
+    title: "a JSON-labelled plain-text HTTP 400 retains the diagnostic without retrying the tool",
+    method: "tools/call",
+    contentType: "application/json",
+  },
+  {
+    title: "an HTTP 400 during legacy initialization keeps the status and does not reconnect",
+    method: "initialize",
+    contentType: "text/plain",
+  },
+] as const
+
+for (const { title, method, contentType } of badRequestCases) {
+  test(title, async () => {
+    const methods: string[] = []
+    const diagnostic = "Synthetic diagnostic: input is not connected to a dataset"
+    const credentials = {
+      bearer: "syntheticMcpFixtureCredential",
+      basic: Buffer.from("fixture:synthetic-password").toString("base64"),
+      cookie: "syntheticPrimaryCookie",
+      secondaryCookie: "syntheticSecondaryCookie",
+      privateToken: "mock-private",
+      refreshToken: "mock-refresh",
+      username: "fixture-user",
+      urlPassword: "usrpw",
+      queryAuth: "authx",
+      queryCredential: "credy",
+      queryPassword: "qpwz",
+      invalidUrlCredential: "hidden-in-invalid-url",
+    }
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (request.method === "GET") return new Response(null, { status: 405 })
+        const message = (await request.json()) as { id: number | string; method: string }
+        methods.push(message.method)
+        if (message.method === "server/discover") {
+          if (method === "initialize") return new Response(null, { status: 404 })
+          return Response.json({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              resultType: "complete",
+              supportedVersions: ["2026-07-28"],
+              capabilities: { tools: {} },
+            },
+          })
+        }
+        return new Response(
+          [
+            diagnostic,
+            `Authorization: Bearer ${credentials.bearer}`,
+            `Authorization: Basic ${credentials.basic}`,
+            `Cookie: session=${credentials.cookie}; secondary=${credentials.secondaryCookie}`,
+            `Private-Token: ${credentials.privateToken}`,
+            `X-Refresh-Token: ${credentials.refreshToken}`,
+            `https://${credentials.username}:${credentials.urlPassword}@fixture.invalid/report` +
+              `?auth=${credentials.queryAuth}&credential=${credentials.queryCredential}&password=${credentials.queryPassword}`,
+            `https://${credentials.invalidUrlCredential}@%zz.invalid`,
+          ].join("\n"),
+          { status: 400, headers: { "content-type": contentType } },
+        )
+      },
+    })
+    const manager = new SkillMcpManager()
+    try {
+      const result = manager.callTool(
+        { serverName: "bad-request", skillName: "test", sessionID: "http" },
+        { skillName: "test", config: { url: server.url.href } },
+        "inspect",
+        {},
+      )
+      const error = await result.catch((reason: unknown) => reason)
+      if (!(error instanceof Error)) throw new Error("Expected an HTTP error")
+      const message = error.message
+      expect(error).toHaveProperty("code", 400)
+      expect(message).toContain(diagnostic)
+      expect(message).toContain("fixture.invalid/report")
+      expect(
+        Object.entries(credentials)
+          .filter(([, value]) => message.includes(value))
+          .map(([key]) => key),
+      ).toEqual([])
+      expect(methods).toEqual(["server/discover", method])
+    } finally {
+      await manager.disconnectAll()
+      await server.stop(true)
+    }
+  })
+}

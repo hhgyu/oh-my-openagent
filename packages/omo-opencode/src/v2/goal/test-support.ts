@@ -36,7 +36,10 @@ export interface ToolRun {
   readonly error?: string
 }
 
-export function fakeGoalHost(directory: string): FakeGoalHost {
+export function fakeGoalHost(
+  directory: string,
+  project?: { readonly id: string; readonly directory: string },
+): FakeGoalHost {
   const tools: Info[] = []
   const commands: CommandDefinition[] = []
   const outputs: { rpcID: string; name: string; data: unknown }[] = []
@@ -46,7 +49,10 @@ export function fakeGoalHost(directory: string): FakeGoalHost {
   const armed: FakeTimer[] = []
   let step = 0
   const host = {
-    location: { directory },
+    location: {
+      directory,
+      ...(project !== undefined && { project: { id: project.id, directory, canonical: project.directory } }),
+    },
     tool: {
       transform: async (callback: (editor: unknown) => void) => {
         callback({ list: () => tools, add: (info: Info) => tools.push(info) })

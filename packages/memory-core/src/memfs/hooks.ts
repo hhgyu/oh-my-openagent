@@ -1,73 +1,95 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "../fs/resilient"
-import { isAbsolute, join, resolve } from "node:path"
+import { randomUUID } from "node:crypto"
+import { join } from "node:path"
+import { chmod, lstatSync, mkdirSync, readFileSync, rename, rm, writeFile } from "../fs/resilient"
+import { resolveHooksDir } from "../git/git-dir"
 import { COMMIT_MSG_HOOK_SCRIPT, type MemoryHookChecker, withMemoryHookChecker } from "./hooks-commit-msg"
 import { POST_COMMIT_HOOK_SCRIPT, PRE_COMMIT_HOOK_SCRIPT } from "./hooks-scripts"
 
 export type { MemoryHookChecker } from "./hooks-commit-msg"
+export { resolveCommonGitDir, resolveHooksDir } from "../git/git-dir"
 
 const HOOK_MODE = 0o755
+const HOOK_NAMES = ["pre-commit", "commit-msg", "post-commit"] as const
+const OMO_HEADER =
+  /^# (?:Refuse a hand-written claim receipt header in memory notes\. )?Installed by omo memory-core[.;]/m
+const CHECKER_LINE = /^omo_hook_(runtime|script)='((?:[^']|'\\'')*)'\r?$/gm
 
 export interface InstalledHook {
-  name: "pre-commit" | "commit-msg" | "post-commit"
-  path: string
+  readonly name: (typeof HOOK_NAMES)[number]
+  readonly path: string
+  readonly status: "written" | "current" | "foreign"
 }
 
-const hookScripts = (
-  checker: MemoryHookChecker | undefined,
-): readonly { name: InstalledHook["name"]; script: string }[] => [
-  { name: "pre-commit", script: withMemoryHookChecker(PRE_COMMIT_HOOK_SCRIPT, "pre-commit", checker) },
-  { name: "commit-msg", script: withMemoryHookChecker(COMMIT_MSG_HOOK_SCRIPT, "commit-msg", checker) },
-  { name: "post-commit", script: POST_COMMIT_HOOK_SCRIPT },
-]
-
-/**
- * Write the memory hooks into `repoPath`, overwriting any previous copy.
- *
- * Idempotent and cheap enough to run before every git operation: identical
- * content is rewritten rather than diffed, so a hand-edited or truncated hook
- * always heals. Linked worktrees resolve to the shared hooks directory of the
- * main repository, which is where git actually looks for them. The engine passes
- * its `checker` so the hooks validate staged notes with the TypeScript reader.
- */
+/** Install missing hooks and refresh OmO hooks. Leave hooks from other owners in place. */
 export function installHooks(
   repoPath: string,
   options: { readonly checker?: MemoryHookChecker } = {},
-): InstalledHook[] {
+): Promise<InstalledHook[]> {
+  return syncHooks(repoPath, { installMissing: true, checker: options.checker })
+}
+
+/** Refresh only existing OmO hooks, including those shared by linked worktrees. */
+export function migrateMemoryHooks(repoPath: string): Promise<InstalledHook[]> {
+  return syncHooks(repoPath, { installMissing: false })
+}
+
+async function syncHooks(
+  repoPath: string,
+  options: { readonly installMissing: boolean; readonly checker?: MemoryHookChecker | undefined },
+): Promise<InstalledHook[]> {
   const hooksDir = resolveHooksDir(repoPath)
-  mkdirSync(hooksDir, { recursive: true })
-
-  return hookScripts(options.checker).map(({ name, script }) => {
+  if (options.installMissing) mkdirSync(hooksDir, { recursive: true })
+  const installed = HOOK_NAMES.map((name) => {
     const path = join(hooksDir, name)
-    writeFileSync(path, script, "utf8")
-    chmodSync(path, HOOK_MODE)
-    return { name, path }
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    const script = stat?.isFile() ? readFileSync(path, "utf8") : undefined
+    return { name, path, stat, script }
   })
+  const checker = options.checker ?? installedChecker(installed)
+  const scripts = {
+    "pre-commit": withMemoryHookChecker(PRE_COMMIT_HOOK_SCRIPT, "pre-commit", checker),
+    "commit-msg": withMemoryHookChecker(COMMIT_MSG_HOOK_SCRIPT, "commit-msg", checker),
+    "post-commit": POST_COMMIT_HOOK_SCRIPT,
+  }
+
+  const results: InstalledHook[] = []
+  for (const { name, path, stat, script: current } of installed) {
+    if (stat === undefined && !options.installMissing) continue
+    if (stat !== undefined && (current === undefined || !OMO_HEADER.test(current))) {
+      results.push({ name, path, status: "foreign" })
+      continue
+    }
+    const script = scripts[name]
+    if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o111) !== 0)) {
+      results.push({ name, path, status: "current" })
+      continue
+    }
+    await replaceAtomically(path, script)
+    results.push({ name, path, status: "written" })
+  }
+  return results
 }
 
-/**
- * Resolve the hooks directory for a repository or linked worktree.
- *
- * `.git` is a directory in a normal clone and a `gitdir:` pointer file inside
- * a linked worktree; worktrees share the hooks of the common git directory.
- */
-export function resolveHooksDir(repoPath: string): string {
-  return join(resolveCommonGitDir(repoPath), "hooks")
+function installedChecker(hooks: readonly { readonly script?: string | undefined }[]): MemoryHookChecker | undefined {
+  for (const { script } of hooks) {
+    if (script === undefined || !OMO_HEADER.test(script)) continue
+    const values = new Map(
+      [...script.matchAll(CHECKER_LINE)].map((match) => [match[1], match[2]?.replaceAll("'\\''", "'")]),
+    )
+    const execPath = values.get("runtime")
+    const checkerScript = values.get("script")
+    if (execPath !== undefined && checkerScript !== undefined) return { execPath, script: checkerScript }
+  }
+  return undefined
 }
 
-export function resolveCommonGitDir(repoPath: string): string {
-  const dotGit = join(repoPath, ".git")
-  if (!existsSync(dotGit) || statSync(dotGit).isDirectory()) return dotGit
-
-  const pointer = readFileSync(dotGit, "utf8").trim()
-  const match = /^gitdir:\s*(.+)$/.exec(pointer)
-  if (!match?.[1]) return dotGit
-
-  const gitDir = absolutize(match[1].trim(), repoPath)
-  const commonDirFile = join(gitDir, "commondir")
-  if (!existsSync(commonDirFile)) return gitDir
-  return absolutize(readFileSync(commonDirFile, "utf8").trim(), gitDir)
-}
-
-function absolutize(path: string, base: string): string {
-  return isAbsolute(path) ? path : resolve(base, path)
+async function replaceAtomically(path: string, script: string): Promise<void> {
+  const temp = `${path}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temp, script, { encoding: "utf8", flag: "wx", mode: HOOK_MODE })
+    await chmod(temp, HOOK_MODE)
+    await rename(temp, path)
+  } finally {
+    await rm(temp, { force: true })
+  }
 }

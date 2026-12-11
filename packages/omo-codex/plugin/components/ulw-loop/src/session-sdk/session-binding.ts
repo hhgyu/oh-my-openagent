@@ -1,4 +1,5 @@
-import { dirname, isAbsolute, join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { normalizeUlwLoopSessionId } from "../paths.js";
 import { UlwLoopError } from "../runtime.js";
 import type { ToolkitContext } from "../sdk.js";
@@ -46,17 +47,46 @@ function bindCwd(env: Env, processCwd: () => string, warnings: string[]): { cwd:
 	return { cwd, source: "process.cwd" };
 }
 
+// A pinned goal file was resolved by the host when the kernel started; a store directory that now resolves elsewhere
+// (replaced by a link after that), or that cannot be resolved, is refused. A missing directory is accepted only when no
+// link stands at its path (a dangling one could later point anywhere) and its parent still resolves to itself.
+function resolvesToItself(directory: string): boolean {
+	let real: string;
+	try {
+		real = realpathSync.native(directory);
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return false;
+		try {
+			lstatSync(directory);
+			return false;
+		} catch (missing) {
+			if (!(missing instanceof Error && "code" in missing && missing.code === "ENOENT")) return false;
+		}
+		const parent = dirname(directory);
+		return parent === directory || resolvesToItself(parent);
+	}
+	const fold = (path: string) =>
+		process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path;
+	return fold(real) === fold(resolve(directory));
+}
+
 function goalStoreCandidates(env: Env, rawSessionId: string, cwd: string, warnings: string[]): string[] {
 	const candidates: string[] = [];
 	const override = env["PI_GOAL_STORE_FILE"];
 	const fileName = `${encodeURIComponent(rawSessionId)}.json`;
-	if (override && isAbsolute(override)) candidates.push(override);
-	else {
-		if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
-		const sessionFile = env["PI_SESSION_FILE"]?.trim();
-		if (sessionFile && isAbsolute(sessionFile))
-			candidates.push(join(dirname(sessionFile), "extensions", "goal", fileName));
+	// A host that names the goal file, or states it has none, owns the goal store: no derived path can stand in for it.
+	if (env["PI_GOAL_STORE_DISABLED"] === "1") return [];
+	if (override && isAbsolute(override)) {
+		if (env["PI_GOAL_STORE_PINNED"] === "1" && !resolvesToItself(dirname(override))) {
+			warnings.push(`Refusing PI_GOAL_STORE_FILE: ${dirname(override)} no longer resolves to itself.`);
+			return [];
+		}
+		return [override];
 	}
+	if (override) warnings.push("Ignoring relative PI_GOAL_STORE_FILE.");
+	const sessionFile = env["PI_SESSION_FILE"]?.trim();
+	if (sessionFile && isAbsolute(sessionFile))
+		candidates.push(join(dirname(sessionFile), "extensions", "goal", fileName));
 	candidates.push(join(cwd, ".omo", "goal", fileName));
 	return [...new Set(candidates)];
 }

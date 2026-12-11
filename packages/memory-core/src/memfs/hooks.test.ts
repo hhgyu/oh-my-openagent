@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { ClaimReceipt } from "../provenance"
 import { stampReceipt } from "../tools/claim-frontmatter"
 import { renderMemoryFile } from "./frontmatter"
-import { installHooks, resolveHooksDir } from "./hooks"
+import { installHooks, migrateMemoryHooks, resolveHooksDir } from "./hooks"
 import { stagedEntries, treeBlob } from "./memory-hook-git"
 import { COMMIT_MSG_HOOK_SCRIPT } from "./hooks-commit-msg"
 import { POST_COMMIT_HOOK_SCRIPT, PRE_COMMIT_HOOK_SCRIPT } from "./hooks-scripts"
@@ -65,8 +65,8 @@ describe("installHooks", () => {
     const first = await readFile(hookPath, "utf8")
 
     // when
-    await writeFile(hookPath, "#!/bin/sh\nexit 1\n", "utf8")
-    const installed = installHooks(dir)
+    await writeFile(hookPath, first.replace(/^ALL_KNOWN_KEYS=.*$/m, 'ALL_KNOWN_KEYS="description"'), "utf8")
+    const installed = await installHooks(dir)
 
     // then
     expect(installed.map((hook) => hook.name)).toEqual(["pre-commit", "commit-msg", "post-commit"])
@@ -76,6 +76,20 @@ describe("installHooks", () => {
         expect(statSync(hook.path).mode & 0o777).toBe(0o755)
       }
     }
+  })
+
+  it("#given a hook from another owner #when repair installs OmO hooks #then the foreign hook stays untouched", async () => {
+    const dir = await createRepo()
+    const hook = join(resolveHooksDir(dir), "commit-msg")
+    const foreign = "#!/bin/sh\n# Let Installed by omo memory-core remain in this description.\nexit 0\n"
+    await writeFile(hook, foreign)
+    const originalMode = statSync(hook).mode
+
+    const installed = await installHooks(dir)
+
+    expect(installed.find(({ name }) => name === "commit-msg")?.status).toBe("foreign")
+    expect(await readFile(hook, "utf8")).toBe(foreign)
+    expect(statSync(hook).mode).toBe(originalMode)
   })
 
   it("#given the hook scripts #when checked for portability #then they parse as POSIX sh without bash-only constructs", async () => {
@@ -102,23 +116,35 @@ describe("installHooks", () => {
     }
   })
 
-  it("#given a linked worktree #when hooks are installed #then they land in the shared hooks directory", async () => {
+  it("#given a linked worktree #when an OmO hook is migrated #then its checker survives in the shared hooks directory", async () => {
     // given
-    const dir = await createRepo()
+    const dir = await createRepo({ checker: { execPath: "/opt/omo it's/bun", script: "/opt/omo/checker.mjs" } })
     await commit(dir, { "system/persona.md": VALID })
     const worktreeParent = await tempDir("memory-hooks-wt-")
     const worktree = join(worktreeParent, "checkout")
     await run(["git", "worktree", "add", "-b", "memory/reflection", worktree], dir)
+    const hook = join(resolveHooksDir(dir), "pre-commit")
+    const current = await readFile(hook, "utf8")
+    await writeFile(hook, current.replace(/^ALL_KNOWN_KEYS=.*$/m, 'ALL_KNOWN_KEYS="description"'), "utf8")
 
     // when
-    const installed = installHooks(worktree)
+    const installed = await migrateMemoryHooks(worktree)
 
     // then (resolve against git's own canonical common-dir so 8.3 short names cannot diverge)
     const gitCommonDir = (await run(["git", "rev-parse", "--git-common-dir"], worktree)).stdout.trim()
     const sharedHooks = join(gitCommonDir, "hooks")
     expect(resolveHooksDir(worktree)).toBe(sharedHooks)
-    expect(installed[0]?.path).toBe(join(sharedHooks, "pre-commit"))
+    expect(installed[0]).toEqual({ name: "pre-commit", path: join(sharedHooks, "pre-commit"), status: "written" })
+    expect(await readFile(hook, "utf8")).toBe(current)
     expect(existsSync(join(worktree, ".git", "hooks"))).toBe(false)
+  })
+
+  it("#given a repository without hooks #when it is migrated #then it stays without hooks", async () => {
+    const dir = await tempDir("memory-hooks-none-")
+    expect((await run(["git", "init", "--quiet", "--template="], dir)).code).toBe(0)
+
+    expect(await migrateMemoryHooks(dir)).toEqual([])
+    expect(existsSync(resolveHooksDir(dir))).toBe(false)
   })
 })
 

@@ -14,7 +14,13 @@ import { validateMemoryPath, validateRepositoryPath } from "../memfs/paths"
 import { MemoryPatchHunkError, MemoryPatchParseError, applyMemoryPatch } from "./patch-apply"
 import type { ClaimReceipt } from "../provenance"
 import { isLegacyUserHeader, readHeader, stampReceipt } from "./claim-frontmatter"
-import { commitMemoryWrite, type MemoryWriteLock } from "./commit-write"
+import { commitMemoryWrite, type MemoryWriteLock, type MemoryWriteNoop } from "./commit-write"
+import {
+  checkDeletedTreeVersions,
+  requireCurrentMemoryRead,
+  staleRead,
+  type MemoryReadVersions,
+} from "./observed-versions"
 import { describeRepairs, repairLeakedArguments } from "./leaked-arguments"
 import { MemoryToolError } from "./tool-errors"
 
@@ -59,7 +65,7 @@ export interface MemoryToolResult {
 
 export type MemoryToolLock = MemoryWriteLock
 
-export interface RunMemoryToolOptions {
+export interface RunMemoryToolOptions extends MemoryReadVersions {
   repo: GitMemoryRepo
   lock: MemoryToolLock
   params: MemoryToolParams
@@ -80,11 +86,13 @@ export async function runMemoryTool(options: RunMemoryToolOptions): Promise<Memo
       ...(params.provenance === undefined ? {} : { provenance: params.provenance }),
       successLabel: `Memory ${params.command}`,
       noChangesMessage: `${params.command} made no changes`,
-      apply: async () => applyCommand(repo.dir, params),
+      apply: async () => applyCommand(repo.dir, params, options),
     })
     return {
       message: `${result.message}${describeRepairs(repairs)}`,
-      commit: { sha: result.sha, subject: result.subject, affectedPaths: result.affectedPaths },
+      ...("noop" in result
+        ? {}
+        : { commit: { sha: result.sha, subject: result.subject, affectedPaths: result.affectedPaths } }),
     }
   } catch (error) {
     if (error instanceof MemoryPatchParseError || error instanceof MemoryPatchHunkError) {
@@ -95,23 +103,31 @@ export async function runMemoryTool(options: RunMemoryToolOptions): Promise<Memo
   }
 }
 
-async function applyCommand(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function applyCommand(
+  root: string,
+  params: MemoryToolParams,
+  observed: MemoryReadVersions,
+): Promise<AppliedCommand | MemoryWriteNoop> {
   switch (params.command) {
     case "create":
       return create(root, params)
     case "str_replace":
-      return strReplace(root, params)
+      return strReplace(root, params, observed)
     case "insert":
-      return insert(root, params)
+      return insert(root, params, observed)
     case "delete":
-      return remove(root, params)
+      return remove(root, params, observed)
     case "rename":
-      return move(root, params)
+      return move(root, params, observed)
     case "update_description":
-      return updateDescription(root, params)
+      return updateDescription(root, params, observed)
     case "apply_patch": {
       const input = required(params.input, "input", "apply_patch")
-      return applyMemoryPatch(root, input, params.provenance?.claim)
+      return applyMemoryPatch(root, input, {
+        expectedVersions: observed.expectedVersions,
+        observedAliases: observed.observedAliases,
+        claim: params.provenance?.claim,
+      })
     }
   }
 }
@@ -133,11 +149,16 @@ async function create(root: string, params: MemoryToolParams): Promise<AppliedCo
   return affected(root, path)
 }
 
-async function strReplace(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function strReplace(
+  root: string,
+  params: MemoryToolParams,
+  observed: MemoryReadVersions,
+): Promise<AppliedCommand> {
   const source = required(params.file_path, "file_path", "str_replace")
   const oldString = required(params.old_string, "old_string", "str_replace")
   const newString = required(params.new_string, "new_string", "str_replace")
   const path = validateMemoryPath(root, source, { fieldName: "file_path" })
+  await requireCurrentMemoryRead(path, observed)
   const file = await loadEditable(path, source)
   const index = file.body.indexOf(oldString)
   if (index < 0) throw toolError("str_replace: old_string was not found in the target memory block")
@@ -150,14 +171,25 @@ async function strReplace(root: string, params: MemoryToolParams): Promise<Appli
   return affected(root, path, file)
 }
 
-async function insert(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function insert(
+  root: string,
+  params: MemoryToolParams,
+  observed: MemoryReadVersions,
+): Promise<AppliedCommand | MemoryWriteNoop> {
   const source = required(params.file_path, "file_path", "insert")
   const text = required(params.insert_text, "insert_text", "insert")
   if (typeof params.insert_line !== "number" || Number.isNaN(params.insert_line)) {
     throw toolError("insert: 'insert_line' must be a number")
   }
   const path = validateMemoryPath(root, source, { fieldName: "file_path" })
-  const file = await loadEditable(path, source)
+  const conflict = await staleRead(path, observed)
+  const file = await loadEditable(path, source).catch((error: unknown) => {
+    throw conflict ?? error
+  })
+  if (`\n${file.body}\n`.includes(`\n${text}\n`)) {
+    return { noop: true, message: `Memory insert: identical block already present in ${source}; nothing committed.` }
+  }
+  if (conflict) throw conflict
   const lines = file.body.length > 0 ? file.body.split("\n") : []
   const line = Math.max(1, Math.floor(params.insert_line))
   lines.splice(Math.min(line - 1, lines.length), 0, ...text.split("\n"))
@@ -172,26 +204,30 @@ async function insert(root: string, params: MemoryToolParams): Promise<AppliedCo
   return affected(root, path, file)
 }
 
-async function remove(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function remove(root: string, params: MemoryToolParams, observed: MemoryReadVersions): Promise<AppliedCommand> {
   const source = required(params.file_path, "file_path", "delete")
   const repositoryPath = validateRepositoryPath(root, source, "file_path")
   if (existsSync(repositoryPath) && (await stat(repositoryPath)).isDirectory()) {
+    await checkDeletedTreeVersions(root, repositoryPath, observed)
     await assertDirectoryEditable(repositoryPath, root)
     const tracked = await collectFiles(repositoryPath, root)
     await rm(repositoryPath, { recursive: true, force: false })
     return { affectedPaths: tracked }
   }
   const path = validateMemoryPath(root, source, { fieldName: "file_path" })
+  await requireCurrentMemoryRead(path, observed)
   await loadEditable(path, source)
   await unlink(path)
   return affected(root, path)
 }
 
-async function move(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function move(root: string, params: MemoryToolParams, observed: MemoryReadVersions): Promise<AppliedCommand> {
   const oldSource = required(params.old_path, "old_path", "rename")
   const newSource = required(params.new_path, "new_path", "rename")
   const oldPath = validateMemoryPath(root, oldSource, { fieldName: "old_path" })
   const newPath = validateMemoryPath(root, newSource, { fieldName: "new_path" })
+  await requireCurrentMemoryRead(oldPath, observed)
+  await requireCurrentMemoryRead(newPath, observed)
   if (existsSync(newPath)) throw toolError(`rename: destination already exists at ${newSource}`)
   const loaded = await loadEditable(oldPath, oldSource)
   await mkdir(dirname(newPath), { recursive: true })
@@ -208,10 +244,15 @@ async function move(root: string, params: MemoryToolParams): Promise<AppliedComm
   }
 }
 
-async function updateDescription(root: string, params: MemoryToolParams): Promise<AppliedCommand> {
+async function updateDescription(
+  root: string,
+  params: MemoryToolParams,
+  observed: MemoryReadVersions,
+): Promise<AppliedCommand> {
   const source = required(params.file_path, "file_path", "update_description")
   const description = acceptableDescription(params.description, "update_description")
   const path = validateMemoryPath(root, source, { fieldName: "file_path" })
+  await requireCurrentMemoryRead(path, observed)
   const content = await readUtf8(path, source)
   let parsed: ParsedMemoryFile | undefined
   try {

@@ -1,6 +1,6 @@
-import type { Context } from "@opencode/plugin/tui/context"
 import { createElement, insert, setProp } from "@opentui/solid"
 import type { ViewNode } from "../../features/tui-sidebar/element-helpers"
+import { materializeNode } from "../../features/tui-sidebar/materialize"
 
 export type PanelTheme = {
   readonly text: unknown
@@ -13,62 +13,30 @@ export type PanelTheme = {
   readonly borderSubtle: unknown
 }
 
-type FeedbackTheme = {
-  readonly base?: unknown
-}
-
-type ThemeLike = {
-  readonly text: {
-    readonly base: unknown
-    readonly muted?: unknown
-    readonly action?: { readonly primary?: { readonly base?: unknown } }
-    readonly feedback?: {
-      readonly error?: FeedbackTheme
-      readonly warning?: FeedbackTheme
-      readonly success?: FeedbackTheme
-      readonly info?: FeedbackTheme
-    }
+function token(value: unknown, ...path: readonly string[]): unknown {
+  let current = value
+  for (const key of path) {
+    if (typeof current !== "object" || current === null || !Object.hasOwn(current, key)) return undefined
+    current = (current as Readonly<Record<string, unknown>>)[key]
   }
-  readonly border?: { readonly base?: unknown }
+  return current
 }
 
-export function panelTheme(context: Context): PanelTheme {
-  const theme = context.theme as unknown as ThemeLike
-  const text = theme.text.base
-  const muted = theme.text.muted ?? text
-  const feedback = theme.text.feedback
+export function panelTheme(theme: unknown): PanelTheme {
+  const text = token(theme, "text", "base")
+  const muted = token(theme, "text", "muted") ?? text
   return {
     text,
     textMuted: muted,
-    info: feedback?.info?.base ?? muted,
-    success: feedback?.success?.base ?? text,
-    error: feedback?.error?.base ?? text,
-    warning: feedback?.warning?.base ?? text,
-    accent: theme.text.action?.primary?.base ?? text,
-    borderSubtle: theme.border?.base ?? text,
+    info: token(theme, "text", "feedback", "info", "base") ?? muted,
+    success: token(theme, "text", "feedback", "success", "base") ?? text,
+    error: token(theme, "text", "feedback", "error", "base") ?? text,
+    warning: token(theme, "text", "feedback", "warning", "base") ?? text,
+    accent: token(theme, "text", "action", "primary", "base") ?? text,
+    borderSubtle: token(theme, "border", "base") ?? text,
   }
 }
 
-type SolidNode = ReturnType<typeof createElement>
-
-export type MaterializeFactory = {
-  readonly createElement: (tag: string) => SolidNode
-  readonly insert: (parent: SolidNode, child: unknown) => void
-  readonly setProp: (node: SolidNode, name: string, value: unknown) => void
-}
-
-const defaultFactory: MaterializeFactory = { createElement, insert, setProp }
-
-export function materialize(node: ViewNode, factory: MaterializeFactory = defaultFactory): SolidNode {
-  const element = factory.createElement(node.kind)
-  for (const [name, value] of Object.entries(node.props)) {
-    factory.setProp(element, name, value)
-  }
-  if (node.kind === "text") {
-    factory.insert(element, node.text ?? "")
-  }
-  for (const child of node.children ?? []) {
-    factory.insert(element, materialize(child, factory))
-  }
-  return element
+export function materialize(node: ViewNode): ReturnType<typeof createElement> {
+  return materializeNode(node, { createElement, insert, setProp })
 }

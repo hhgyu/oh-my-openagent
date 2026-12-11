@@ -257,6 +257,45 @@ describe("registerMemoryComponent", () => {
     await cleanup()
   })
 
+  test("#given a memory write races a native read #when the reader patches #then only a fresh read permits the patch", async () => {
+    const f = fixture({ recall: { enabled: false } })
+    f.addSession("reader")
+    f.addSession("writer")
+    const cleanup = await registerMemoryComponent(f.host, f.options())
+    try {
+      const label = "system/cas.md"
+      await f.runTool("memory", "reader", create(label, "CAS notes", "first\nlast"))
+      const binding = f.sessions.get("reader")?.metadata?.[MEMORY_BINDING_KEY] as { identity: string }
+      const path = join(f.env.OMO_MEMORY_HOME ?? "", "agents", binding.identity, "repo", "system", "cas.md")
+      const input = { filePath: path, limit: 1 }
+      await f.toolBefore("reader", "read", input)
+      const first = readFileSync(path, "utf8")
+      const winner = await f.runTool("memory", "writer", {
+        command: "insert",
+        reason: "other session",
+        file_path: label,
+        insert_line: 2,
+        insert_text: "winner",
+      })
+      expect(typeof winner.metadata?.commit).toBe("string")
+      await f.toolAfter("reader", "read", input, first)
+      const patch = {
+        reason: "patch",
+        input: `*** Begin Patch\n*** Update File: ${label}\n@@\n-last\n+patched\n*** End Patch`,
+      }
+      await expect(f.runTool("memory_apply_patch", "reader", patch)).rejects.toThrow(/changed since your read/)
+      expect(readFileSync(path, "utf8")).toContain("first\nwinner\nlast")
+
+      await f.toolBefore("reader", "read", input)
+      await f.toolAfter("reader", "read", input, readFileSync(path, "utf8"))
+      const retried = await f.runTool("memory_apply_patch", "reader", patch)
+      expect(typeof retried.metadata?.commit).toBe("string")
+      expect(readFileSync(path, "utf8")).toContain("first\nwinner\npatched")
+    } finally {
+      await cleanup()
+    }
+  })
+
   test("#given a pinned projection #when memory changes #then the block keeps the pin until a compaction repins it", async () => {
     // given
     const f = fixture()
@@ -290,6 +329,6 @@ describe("registerMemoryComponent", () => {
     await cleanup()
     // then
     expect(registered).toEqual(["omo-memory", "omo.memory", "omo.memory.sync"])
-    expect([f.hooks.size, f.tools.size, f.commands.size, f.rpcs.size, f.disposals()]).toEqual([0, 0, 0, 0, 10])
+    expect([f.hooks.size, f.tools.size, f.commands.size, f.rpcs.size, f.disposals()]).toEqual([0, 0, 0, 0, 11])
   })
 })

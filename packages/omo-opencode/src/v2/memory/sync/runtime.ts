@@ -51,6 +51,7 @@ export interface MemorySyncRuntime {
 }
 
 const UNAVAILABLE = { kind: "unavailable", reason: "Memory sync is not available in this session." } as const
+const SHUTDOWN_FLUSH_MS = 10_000
 
 export function createMemorySyncRuntime(options: MemorySyncRuntimeOptions): MemorySyncRuntime {
   const loadModule = options.seams?.loadHost ?? ((): Promise<SyncHostModule> => import("./host"))
@@ -202,7 +203,9 @@ export function createMemorySyncRuntime(options: MemorySyncRuntimeOptions): Memo
       if (loaded === undefined) return
       const loadedHost = await loaded.catch(() => undefined)
       if (loadedHost === undefined) return
-      const results = await Promise.allSettled(repos.map((repo) => loadedHost.release(repo)))
+      const results = await Promise.allSettled(
+        repos.map((repo) => loadedHost.release(repo, { flushWithinMs: SHUTDOWN_FLUSH_MS })),
+      )
       results.push(...(await Promise.allSettled([loadedHost.dispose()])))
       const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
       if (failures.length > 0)

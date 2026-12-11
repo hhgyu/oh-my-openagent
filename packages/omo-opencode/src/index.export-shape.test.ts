@@ -34,6 +34,7 @@ describe("oh-my-openagent plugin export shape", () => {
         "omo-goal-enabled": false,
         "omo-ulw-execute-enabled": false,
         "omo-computer-use-enabled": false,
+        "omo-agent-model-prompts-enabled": false,
       },
       location: { directory: process.cwd() as Plugin.Context["location"]["directory"] },
       agent: {

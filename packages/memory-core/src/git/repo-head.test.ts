@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { removeTree } from "../../../../test-support/remove-tree"
 import { createNodeGitExec, GitMemoryRepo, type GitExec } from "./index"
+import { verifyRootTree } from "./root-tree-availability"
 import { disableFixtureAutoMaintenance } from "./test-repo-config.test-support"
 
 const GIT_INTEGRATION_TEST_TIMEOUT = 60_000
@@ -39,6 +40,25 @@ async function fixture() {
   const open = (cwd = dir) => new GitMemoryRepo({ dir: cwd, agentId: "head-test", exec })
   return { root, dir, first, second, git, open, spawns: () => spawns }
 }
+
+it("#given a full tree verification cache #when a new revision is admitted #then other warm entries stay verified", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "memory-tree-cache-"))
+  roots.push(dir)
+  await mkdir(join(dir, ".git", "objects"), { recursive: true })
+  const tree = "a".repeat(40)
+  let gitCalls = 0
+  const verify = (index: number) =>
+    verifyRootTree(dir, index.toString(16).padStart(40, "0"), async () => {
+      gitCalls += 1
+      return { code: 0, stdout: tree, stderr: "" }
+    })
+
+  for (let index = 0; index <= 256; index += 1) await verify(index)
+  const afterAdmission = gitCalls
+  await verify(255)
+
+  expect(gitCalls).toBe(afterAdmission)
+})
 
 describe("GitMemoryRepo.head filesystem fast path", () => {
   it.each(["extension", "file"] as const)(

@@ -5,7 +5,7 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { join } from "node:path"
 import { fakeHostTransport } from "../../../../senpi-task/src/runners/rpc-host/__fixtures__/fake-host-transport"
 import type { ThreadToolName, ThreadToolResult } from "@oh-my-opencode/thread-core/contracts"
-import { createLiveThreadSurface, HOST_ENDPOINTS_CACHE_TTL_MS, parseHostStatusAll, type HostEndpointReport } from "./live-surface"
+import { createLiveThreadSurface, HOST_ENDPOINTS_CACHE_TTL_MS, parseHostStatusAll, type HostEndpointReport, type LiveThreadSurface } from "./live-surface"
 import { createGatewayStore } from "@oh-my-opencode/thread-core/gateway/store"
 import { createThreadTools } from "./tools"
 import { testBudgetSignal } from "../../../../../test-support/test-deadline"
@@ -88,6 +88,7 @@ type World = {
   readonly shard: string
   readonly dialed: string[]
   readonly statusCalls: { count: number }
+  readonly listView: LiveThreadSurface["listView"]
   readonly run: (name: ThreadToolName, args: unknown) => Promise<ThreadToolResult>
 }
 
@@ -112,6 +113,7 @@ function world(options: { readonly reports: () => readonly HostEndpointReport[] 
     shard: options.shard,
     dialed,
     statusCalls,
+    listView: surface.listView,
     run: async (name, args) => {
       const tool = tools.find((candidate) => candidate.name === name)
       if (tool === undefined) throw new Error(`${name} is not registered`)
@@ -124,22 +126,56 @@ function world(options: { readonly reports: () => readonly HostEndpointReport[] 
 const report = (socket: string, reachable: boolean, sessionPaths: readonly string[] = []): HostEndpointReport => ({ socket, reachable, session_paths: sessionPaths })
 
 describe("thread tools across host endpoints", () => {
-  test("#given host status --all answering the legacy endpoint and an i-* shard with one session each #when thread_list runs #then both threads are listed, each with its own endpoint's surface", async () => {
+  test("#given interactive sessions on two endpoints and a worker on the shard #when the threads are listed and read #then the worker is addressable by durable ID without exposing its context", async () => {
     // given
     const dir = tempDir("thr-ep-")
     const legacy = join(dir, "rpc.sock")
     const shard = join(dir, "i-0123456789abcdef.sock")
     await endpoint(legacy, hostWith("dur-terminal", "terminal", join(dir, "terminal.jsonl")))
-    await endpoint(shard, hostWith("dur-desktop", "desktop", join(dir, "desktop.jsonl")))
+    const desktop = {
+      sessionId: "rpc-1",
+      durableSessionId: "dur-desktop",
+      sessionPath: join(dir, "desktop.jsonl"),
+      cwd: process.cwd(),
+      name: "desktop",
+      status: "open",
+    }
+    const worker = {
+      sessionId: "rpc-worker",
+      durableSessionId: "dur-worker",
+      kind: "worker",
+      cwd: process.cwd(),
+      name: "worker",
+      status: "open",
+      context: { task_id: "engine-only-task" },
+    }
+    const shardHost = await endpoint(shard, (frame) => {
+      if (frame.type === "list_sessions") {
+        return { data: { sessions: frame.include_workers === true ? [desktop, worker] : [desktop] } }
+      }
+      if (frame.type === "get_messages") return { data: { messages: [] } }
+      return { data: {} }
+    })
     const w = world({ legacy, shard, reports: () => [report(legacy, true), report(shard, true)] })
 
     // when
+    const view = await w.listView()
     const listed = await w.run("thread_list", { all_scope: true })
+    const read = await w.run("thread_read", { thread: "dur-worker" })
 
     // then
-    expect(listed.kind).toBe("ok")
-    const threads = (listed as Extract<ThreadToolResult, { kind: "ok"; threads: unknown }>).threads as ReadonlyArray<{ thread: string; surface?: string; status: string }>
-    expect(threads.map((thread) => [thread.thread, thread.surface, thread.status]).sort()).toEqual([["dur-desktop", "desktop", "live"], ["dur-terminal", "daemon", "live"]])
+    const liveWorker = view.sessions.find((session) => session.durableSessionId === "dur-worker")
+    expect(liveWorker).toMatchObject({ sessionId: "rpc-worker" })
+    expect(liveWorker).not.toHaveProperty("context")
+    if (listed.kind !== "ok" || !("threads" in listed)) throw new Error("Expected a thread listing")
+    expect(listed.threads.map((thread) => [thread.thread, thread.surface, thread.status]).sort()).toEqual([
+      ["dur-desktop", "desktop", "live"],
+      ["dur-terminal", "daemon", "live"],
+      ["dur-worker", "child", "live"],
+    ])
+    expect(listed.threads.find((thread) => thread.thread === "dur-worker")).not.toHaveProperty("context")
+    expect(read).toMatchObject({ kind: "ok", source: "live_host" })
+    expect(shardHost.frames.filter((frame) => frame.type === "get_messages").map((frame) => frame.sessionId)).toEqual(["rpc-worker"])
   })
 
   test("#given both endpoints hold a session routed as rpc-1 #when thread_send and thread_read target the i-* thread #then every per-session request dials the i-* socket and none reaches the legacy one", async () => {
@@ -182,8 +218,13 @@ describe("thread tools across host endpoints", () => {
     // then
     expect(created).toMatchObject({ kind: "ok", thread: "rpc-2" })
     expect((created as { thread?: object }).thread).not.toHaveProperty("socket")
-    expect(legacyHost.frames.some((frame) => frame.type === "open_session")).toBe(true)
+    const openAt = legacyHost.frames.findIndex((frame) => frame.type === "open_session")
+    expect(openAt).toBeGreaterThanOrEqual(0)
     expect(shardHost.frames.some((frame) => frame.type === "open_session")).toBe(false)
+    const postOpenCensus = legacyHost.frames.slice(openAt + 1).filter((frame) => frame.type === "list_sessions")
+    expect(postOpenCensus).toHaveLength(1)
+    expect(postOpenCensus[0]).toMatchObject({ observe: true })
+    expect(postOpenCensus[0]).not.toHaveProperty("include_workers")
   })
 
   test("#given a desktop thread with no project, working in its own scratch folder, and an engine started in the user's home #when it runs thread_create with no cwd and no alias #then the child opens in the caller's folder, not the engine's", async () => {

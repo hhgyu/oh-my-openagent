@@ -20,9 +20,9 @@ export class CountingRepo extends GitMemoryRepo {
   lsTreeCalls = 0
   showCalls = 0
 
-  override async head(): Promise<string | null> {
+  override async head(mode?: "verify-unborn"): Promise<string | null> {
     this.headCalls += 1
-    return super.head()
+    return super.head(mode)
   }
 
   override async lsTree(revision?: string, path?: string): Promise<string[]> {

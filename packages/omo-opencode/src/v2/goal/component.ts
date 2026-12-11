@@ -23,7 +23,10 @@ import { createGoalContinuation, type GoalTimers } from "./continuation"
 import { pumpGoalEvents } from "./events"
 import { loadGoalEngine, type EngineGoal, type EngineGoalTool, type EngineToolContext, type GoalEngine } from "./engine"
 import { createRunRecords } from "./run-record"
-import { goalStoreRef } from "./store-ref"
+import { lstatSync } from "node:fs"
+import { join } from "node:path"
+import { adoptLegacyGoal, findGoalStores, projectWorktrees, refuseLinkedGoalFiles } from "./legacy-adoption"
+import { goalStoreDir, goalStoreRef, goalStoreRoot, isReservedGoalDirectory } from "./store-ref"
 import { createTodoState } from "./todo-state"
 
 export type { GoalTimers } from "./continuation"
@@ -45,15 +48,83 @@ const realTimers: GoalTimers = {
 }
 const warn = (what: string) => (error: unknown) => console.warn(`[oh-my-openagent/v2] ${what}`, String(error))
 
+// Only a missing `.git` means "not a git project"; any other probe failure keeps worktree adoption on, so it fails and
+// retries instead of letting a new goal hide a legacy one.
+function hasGit(root: string): boolean {
+  try {
+    lstatSync(join(root, ".git"))
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT"
+  }
+}
+
 export async function registerGoal(host: GoalHost, options: GoalOptions = {}): Promise<() => Promise<void>> {
-  const directory = host.location.directory
+  const root = goalStoreRoot(host.location)
+  goalStoreDir(root, options.home)
   const engine = await (options.engine ?? loadGoalEngine)()
   const todos = createTodoState()
   const runs = createRunRecords()
   const accounting = createGoalAccounting(engine.store)
   const registrations: Registration[] = []
   const stop = new AbortController()
-  const ref = (sessionID: string) => goalStoreRef(directory, sessionID, options.home)
+  const ref = (sessionID: string) => goalStoreRef(root, sessionID, options.home)
+  const adoptions = new Map<string, Promise<Error | undefined>>()
+  // A canonical checkout inside the OmO home is never probed or asked for its worktrees.
+  const gitProject =
+    host.location.project !== undefined &&
+    host.location.project.id !== "global" &&
+    !isReservedGoalDirectory(root, options.home) &&
+    hasGit(root)
+  let stores: Promise<string[]> | undefined
+  const legacyDirs = (): Promise<string[]> => {
+    stores ??= (async () => {
+      const roots = [host.location.directory, ...(gitProject ? await projectWorktrees(root) : [])]
+      const direct = roots.flatMap((directory) => {
+        try {
+          return [goalStoreDir(directory, options.home)]
+        } catch (error) {
+          warn("legacy goal store skipped")(error)
+          return []
+        }
+      })
+      return [...direct, ...(await findGoalStores(roots, options.home, (message) => warn("legacy goal")(message)))]
+    })().catch((error: unknown) => {
+      stores = undefined
+      throw error
+    })
+    return stores
+  }
+  // Reconciliation completes once per session; the link policy is checked on every store access after it.
+  const prepare = async (sessionID: string): Promise<Error | undefined> => {
+    const reconciled = await reconcile(sessionID)
+    if (reconciled !== undefined) return reconciled
+    try {
+      refuseLinkedGoalFiles(ref(sessionID), options.home)
+      return undefined
+    } catch (error) {
+      return error instanceof Error ? error : Error(String(error))
+    }
+  }
+  const reconcile = (sessionID: string): Promise<Error | undefined> => {
+    const existing = adoptions.get(sessionID)
+    if (existing !== undefined) return existing
+    const pending = (async () => {
+      // The store ref is taken after discovery, so a directory replaced during the walk is judged as it is now.
+      const dirs = await legacyDirs()
+      await adoptLegacyGoal(engine.store, ref(sessionID), dirs, {
+        ...(options.home !== undefined && { home: options.home }),
+        warn: (message) => warn("legacy goal")(message),
+      })
+      return undefined
+    })().catch((error: unknown) => {
+      adoptions.delete(sessionID)
+      warn("legacy goal not adopted")(error)
+      return error instanceof Error ? error : Error(String(error))
+    })
+    adoptions.set(sessionID, pending)
+    return pending
+  }
   const context = (sessionID: string): EngineToolContext => ({
     ref: ref(sessionID),
     sessionManager: { getBranch: () => [] },
@@ -62,7 +133,10 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     goal === null ? undefined : rewriteCommandMentions(engine.ui.goalStatusText(goal))
   const publish = (sessionID: string, goal: EngineGoal | null) =>
     options.footer?.publishGoal(sessionID, statusText(goal))
-  options.footer?.readGoalsFrom(async (sessionID) => statusText(await engine.store.readGoal(ref(sessionID))))
+  options.footer?.readGoalsFrom(async (sessionID) => {
+    if ((await prepare(sessionID)) !== undefined) return undefined
+    return statusText(await engine.store.readGoal(ref(sessionID)))
+  })
 
   const continuation = createGoalContinuation({
     engine,
@@ -70,6 +144,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     ref,
     todoCounts: (sessionID) => todos.counts(sessionID),
     account: (sessionID) => accounting.account(ref(sessionID), "active"),
+    ready: async (sessionID) => (await prepare(sessionID)) === undefined,
     changed: (sessionID, goal) => {
       if (goal) accounting.begin(goal)
       publish(sessionID, goal)
@@ -112,6 +187,11 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     input: definition.parameters as Info["input"],
     options: { codemode: false },
     async execute(input: unknown, toolContext: ToolContext): Promise<Result> {
+      const migration = await prepare(toolContext.sessionID)
+      if (migration !== undefined)
+        throw new ToolError({
+          message: `The session's earlier goal could not be moved to the project goal store yet, so the goal tools are paused to avoid replacing it: ${migration.message}`,
+        })
       const ctx = context(toolContext.sessionID)
       try {
         if (definition.name === "update_goal" && (input as { status?: unknown } | null)?.status === "complete") {
@@ -160,6 +240,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       )
       registrations.push(
         await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.goal, async (input) => {
+          if ((await prepare(input.sessionID)) !== undefined) return false
           const run = runs.take(input.sessionID)
           const goal = await accounting.account(ref(input.sessionID), "active")
           publish(input.sessionID, goal)
@@ -168,6 +249,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
       )
       registrations.push(
         await host.session.hook("prompt", async (input) => {
+          if ((await prepare(input.sessionID)) !== undefined) return
           if (!isOwnContinuation(input.metadata)) await continuation.userPrompt(input.sessionID)
         }),
       )
@@ -175,7 +257,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
         registrations.push(
           ...(await registerGoalCommand(
             { command: host.command, ...(host.rpc && { rpc: host.rpc }) },
-            { engine, accounting, continuation, ref, publish, warn },
+            { engine, accounting, continuation, ref, prepare, publish, warn },
           )),
         )
     }
@@ -196,6 +278,7 @@ export async function registerGoal(host: GoalHost, options: GoalOptions = {}): P
     interrupted: (sessionID, reason) =>
       continuation.interrupted(sessionID, reason).catch(warn("goal interrupt skipped")),
     deleted: (sessionID) => {
+      adoptions.delete(sessionID)
       accounting.forget(sessionID)
       todos.forget(sessionID)
       runs.forget(sessionID)

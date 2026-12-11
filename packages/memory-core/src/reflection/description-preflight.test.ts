@@ -88,7 +88,7 @@ describe("reflection description preflight", () => {
         expect(oversized.length).toBe(1118)
         // validateCompletion would repair the branch by dropping the note (#10528), so the pre-check reads the file.
         expect(describeFrontmatterViolation(input)).toBe(`'description' exceeds 1024 characters (${original.length})`)
-        installHooks(worktree.dir, {
+        await installHooks(worktree.dir, {
           checker: { execPath: process.execPath, script: join(import.meta.dir, "../memfs/memory-hook-cli.ts") },
         })
 
@@ -174,7 +174,7 @@ describe("reflection description preflight", () => {
   it("#given a refusing commit hook #when preflight runs #then it restores only its edits and the gate drops the note", async () => {
     const input = renderMemoryFile({ description: oversized }, body)
     const { worktree, child, tip } = await fixture(input)
-    installHooks(worktree.dir)
+    await installHooks(worktree.dir)
     await writeFile(join(resolveHooksDir(worktree.dir), "pre-commit"), "#!/bin/sh\nexit 1\n")
 
     expect(await preflightReflectionDescriptions(worktree, worktree.baseSha)).toEqual([])
@@ -190,7 +190,7 @@ describe("reflection description preflight", () => {
 
   it("#given an existing note expanded to 1118 characters #when finalized #then preflight repairs it before the completion gate", async () => {
     const { parent, worktree } = await fixture(renderMemoryFile({ description: oversized }, body))
-    installHooks(worktree.dir)
+    await installHooks(worktree.dir)
 
     const result = await finalizeReflectionWorktree(worktree, {
       mode: "auto",

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 
 export interface DriverGoalSnapshot {
 	readonly codexGoalJson: string | undefined;
@@ -14,6 +14,11 @@ export function readDriverGoalJson(paths: readonly string[]): DriverGoalSnapshot
 	const warnings: string[] = [];
 	for (const path of paths) {
 		try {
+			// A linked store is refused, and reading stops so no later candidate stands in for it.
+			if (lstatSync(path).isSymbolicLink()) {
+				warnings.push(`Refusing linked driver goal store: ${path}`);
+				return { codexGoalJson: undefined, warnings };
+			}
 			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
 			if (!isRecord(parsed) || parsed["version"] !== 1) {
 				warnings.push(`Unsupported driver goal store: ${path}`);

@@ -19,22 +19,26 @@ describe("2026-08 reasoning unification migration", () => {
     // then
     expect(REASONING_UNIFICATION_MIGRATION_ID).toBe("2026-08-reasoning-unification")
     expect(result.document).toEqual(fixtureExpected)
-    expect(result.diagnostics).toContain(
-      'conflict: categories.conflict dropped variant="high" kept reasoningEffort="xhigh"',
+    expect(result.diagnostics).toContainEqual(
+      expect.stringMatching(/^conflict: categories\.conflict\b.*\bdropped variant\b.*\bkept reasoningEffort\b/u),
     )
+    expect(result.diagnostics.join("\n")).not.toMatch(/\b(?:high|xhigh)\b/u)
   })
 
-  test("#given canonical reasoning outranking legacy keys #when transformed #then the journal reports reasoning as the winner", () => {
+  test("#given canonical reasoning outranking legacy keys #when transformed #then the diagnostic identifies the winner without values", () => {
     // given
     const input = { categories: { odd: { model: "a/m", reasoning: "low", reasoningEffort: "xhigh", variant: "high" } } }
 
     // when
     const result = transformReasoningUnification(input)
 
-    // then the migrated value is the canonical winner, and the journal does not claim the legacy key won
+    // then
     expect(result.document.categories?.odd).toMatchObject({ reasoning: "low" })
-    const journal = result.diagnostics.find((entry) => entry.includes("conflict")) ?? ""
-    expect(journal).not.toContain('kept reasoningEffort="xhigh"')
+    expect(result.diagnostics).toHaveLength(1)
+    expect(result.diagnostics[0]).toMatch(
+      /^conflict: categories\.odd\b.*\bdropped reasoningEffort\b.*\bvariant\b.*\bkept reasoning\b/u,
+    )
+    expect(result.diagnostics[0]).not.toMatch(/\b(?:low|xhigh|high)\b/u)
   })
 
   test("#given an existing user omo config #when planned and executed #then dry-run, backup, journaled execution, and marker use the existing engine", () => {
@@ -78,9 +82,9 @@ describe("2026-08 reasoning unification migration", () => {
       expect(dryRun.preview?.transform).toEqual(fixtureExpected)
       expect(migrated.status).toBe("migrated")
       expect(document).toEqual({ ...fixtureExpected, _migrations: [REASONING_UNIFICATION_MIGRATION_ID] })
-      expect(journalDiagnostics).toContain(
-        'conflict: categories.conflict dropped variant="high" kept reasoningEffort="xhigh"',
-      )
+      expect(journalDiagnostics).toEqual(migrated.diagnostics)
+      expect(journalDiagnostics).toContainEqual(expect.stringMatching(/^conflict: categories\.conflict\b/u))
+      expect(JSON.stringify(journalDiagnostics)).not.toMatch(/\b(?:high|xhigh)\b/u)
       expect(readdirSync(join(homeDir, ".omo")).some((name) => name.startsWith("omo.jsonc.bak."))).toBe(true)
     } finally {
       rmSync(root, { force: true, recursive: true })

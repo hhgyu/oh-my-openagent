@@ -1,24 +1,10 @@
 import { describe, expect, it } from "bun:test"
 
-import type { Context } from "@opencode/plugin/tui/context"
-import { materialize, panelTheme, type MaterializeFactory } from "./panel-runtime"
-
-type SolidNode = {
-  readonly tag: string
-  readonly props: Record<string, unknown>
-  readonly children: unknown[]
-}
-
-const factory: MaterializeFactory = {
-  createElement: (tag) =>
-    ({ tag, props: {}, children: [] }) as unknown as ReturnType<MaterializeFactory["createElement"]>,
-  insert: (parent, child) => {
-    ;(parent as unknown as SolidNode).children.push(child)
-  },
-  setProp: (node, name, value) => {
-    ;(node as unknown as { props: Record<string, unknown> }).props[name] = value
-  },
-}
+import { materializeNode } from "../../features/tui-sidebar/materialize"
+import { buildViewNodes } from "../../features/tui-sidebar/render-view"
+import { registerModelsPanel } from "./models-panel"
+import { panelTheme } from "./panel-runtime"
+import { createFakePanelHost, solidNodeFactory, textValues, type SolidNode } from "./test-support"
 
 const nestedTheme = {
   text: {
@@ -38,7 +24,7 @@ const nestedTheme = {
 describe("v2 panel runtime", () => {
   it("#given a nested host theme #when mapping it #then it uses the feedback, action and border tokens", () => {
     // when
-    const theme = panelTheme({ theme: nestedTheme } as unknown as Context)
+    const theme = panelTheme(nestedTheme)
 
     // then
     expect(theme).toEqual({
@@ -53,24 +39,54 @@ describe("v2 panel runtime", () => {
     })
   })
 
+  it("#given an unexpected theme shape #when mapping it #then it falls back without throwing", () => {
+    // when
+    const missing = panelTheme(undefined)
+    const partial = panelTheme({ text: "flat", border: null })
+
+    // then
+    expect(missing.text).toBeUndefined()
+    expect(missing.borderSubtle).toBeUndefined()
+    expect(partial.text).toBeUndefined()
+    expect(partial.info).toBeUndefined()
+  })
+
   it("#given a view node #when materializing it #then it builds the nested Solid tree", () => {
     // when
-    const node = materialize(
+    const node = materializeNode(
       {
         kind: "box",
         props: { borderColor: "border" },
         children: [{ kind: "text", props: { fg: "base" }, text: "Models" }],
       },
-      factory,
-    ) as unknown as SolidNode
+      solidNodeFactory,
+    )
 
     // then
     expect(node.tag).toBe("box")
     expect(node.props).toEqual({ borderColor: "border" })
-    expect(node.children).toHaveLength(1)
-    const child = node.children[0] as SolidNode
-    expect(child.tag).toBe("text")
-    expect(child.props).toEqual({ fg: "base" })
-    expect(child.children).toEqual(["Models"])
+    expect(node.children).toEqual([{ tag: "text", props: { fg: "base" }, children: ["Models"] }])
+  })
+
+  it("#given the sidebar slot #when the models panel renders #then it maps the theme and materializes the roster", () => {
+    // given
+    const host = createFakePanelHost(nestedTheme)
+    const close = registerModelsPanel(host, {
+      load: () => [{ label: "oracle", model: "gpt-6.2-sol" }],
+      schedule: () => () => undefined,
+      render: (view, theme): SolidNode | undefined => {
+        const [root] = buildViewNodes(view, theme)
+        return root === undefined ? undefined : materializeNode(root, solidNodeFactory)
+      },
+    })
+
+    // when
+    const node = host.render()
+
+    // then
+    expect(Reflect.get(node ?? {}, "props")).toMatchObject({ borderColor: "border" })
+    expect(textValues(node)).toContain("Models")
+    expect(textValues(node)).toContain("oracle gpt-6.2-sol")
+    close()
   })
 })
