@@ -114,6 +114,9 @@ export interface ComposeTaskEngineDeps {
   // Live user-config source for the planner seam. Defaults to the composition-time snapshot;
   // the task component passes a re-loader so mid-session omo.json(c) edits apply to new plans.
   readonly getOmoConfig?: () => OmoConfig
+  // task.allowedProviders as each child provider request reads it (omo#10378). Defaults to getOmoConfig; the task
+  // component passes an uncached read so the planner's cache never holds a narrowed list back.
+  readonly allowedProviders?: () => readonly string[] | undefined
   readonly cwd: string
   readonly sharedParentTools: () => readonly ToolDefinition[]
   readonly coordinator?: IdleInjectionCoordinator
@@ -223,6 +226,7 @@ export function composeTaskEngine(deps: ComposeTaskEngineDeps): TaskEngine {
   const { host, lifecycle, resolveInheritedExtensions, runnerContext } = composeEngineHostWiring({
     pi: deps.pi,
     getOmoConfig,
+    allowedProviders: deps.allowedProviders ?? (() => getOmoConfig().task?.allowedProviders),
     settings,
     runtime,
     sharedParentTools: deps.sharedParentTools,
