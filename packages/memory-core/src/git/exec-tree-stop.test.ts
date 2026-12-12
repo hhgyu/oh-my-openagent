@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { ChildProcess, spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -8,6 +8,7 @@ import { join } from "node:path"
 
 import { GitAbortedError } from "./errors"
 import { createNodeGitExec, type GitExecResult } from "./exec"
+import { stopGitProcessGroup } from "./stop-git-process-group"
 import { createWindowsGitTreeStopper, type GitTreeStopper } from "./stop-git-tree"
 
 // The settlement contract of a stopped git with a process-tree stopper (taskkill on Windows), driven with an
@@ -60,6 +61,33 @@ async function waitFor(condition: () => boolean, budgetMs: number): Promise<void
 }
 
 describe("git tree stop settlement", () => {
+  test.skipIf(process.platform === "win32")(
+    "#given the kernel still reports a group with no live members at the deadline #when git is stopped #then the final sample avoids escalation",
+    async () => {
+      // given the fixture inherits our group; there are no processes in a group named by its own PID.
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+      processes.push(child)
+      const pid = child.pid
+      if (pid === undefined) throw new Error("Git group fixture did not spawn")
+      const kill = process.kill.bind(process)
+      const signals: Array<Parameters<typeof kill>[1]> = []
+      const probe = spyOn(process, "kill").mockImplementation((target, signal) => {
+        if (target !== -pid) return kill(target, signal)
+        signals.push(signal)
+        return true
+      })
+      try {
+        // when
+        await stopGitProcessGroup(child, 0)
+
+        // then
+        expect(signals).toEqual(["SIGTERM", 0])
+      } finally {
+        probe.mockRestore()
+      }
+    },
+  )
+
   test("#given git closes its stdio while the tree stop is still running and a descendant lives #when the stop finishes #then the call settles only after it", async () => {
     // given
     const dir = await initRepo()
