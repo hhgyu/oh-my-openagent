@@ -4,6 +4,7 @@ import type { ThreadHost, ThreadHostSession } from "../thread/tools/ports"
 import { handleOf } from "./seams"
 import type { DeviceRow, SessionRow } from "./types"
 
+const HOST_UNAVAILABLE = "host_unavailable:"
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined)
 
 const updatedMs = (session: ThreadHostSession): number => {
@@ -25,11 +26,23 @@ export async function localSessionRows(
 ): Promise<readonly SessionRow[] | undefined> {
   let sessions: readonly ThreadHostSession[]
   try {
-    // The operator endpoint's own list (the one a local open lands on); the whole-device view would run the engine.
-    sessions = await (await hostOn((path) => createConnection(path))).listSessions()
+    const host = await hostOn((path) => createConnection(path))
+    if (host.listView === undefined) {
+      sessions = await host.listSessions()
+    } else {
+      const view = await host.listView({ offline: true })
+      if (!view.hosts.some((endpoint) => endpoint.alive === true)) {
+        // The first failure (legacy first) can hide a live terminal that did not answer.
+        if (view.hosts.some((endpoint) => endpoint.endpoint_kind === "tui" && endpoint.reason === "live_unresponsive"))
+          return undefined
+        const firstFailure = view.hosts[0]?.error
+        return typeof firstFailure === "string" && firstFailure.startsWith(HOST_UNAVAILABLE) ? [] : undefined
+      }
+      sessions = view.sessions
+    }
   } catch (error) {
     // No operator endpoint running here holds no session; any other failure leaves this device unanswered.
-    return error instanceof Error && error.message.startsWith("host_unavailable:") ? [] : undefined
+    return error instanceof Error && error.message.startsWith(HOST_UNAVAILABLE) ? [] : undefined
   }
   return sessions.map((session) => {
     const durable = session.durableSessionId ?? session.sessionId

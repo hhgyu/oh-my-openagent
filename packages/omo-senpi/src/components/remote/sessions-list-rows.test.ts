@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { join } from "node:path"
 import type { ListingRow } from "../../../../device-service-core/src/local-api/protocol.ts"
 import { defaultWorld, PEER, type World } from "../../../../device-service-core/test/local-api/conformance/world.ts"
+import { createLiveThreadSurface } from "../thread/live-surface"
 import type { ThreadHost, ThreadHostSession } from "../thread/tools/ports"
 import { createLocalSessions } from "./local-sessions"
 import { clientOn, closeClients, failureOf, fakeClock, startOwner } from "./testing/fake-service"
@@ -90,6 +92,43 @@ describe("sessions.list rows (#14305 U6)", () => {
 })
 
 describe("sessions.list unanswered devices (#14305 U6, review L5)", () => {
+  test.each([
+    ["no other endpoint", false],
+    ["an unresponsive terminal", true],
+  ] as const)(
+    "#given a missing legacy socket and %s #when sessions.list runs #then only the unresponsive case leaves this device unanswered",
+    async (_scenario, unresponsive) => {
+      const owner = await startOwner()
+      const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+        localSessions: async () =>
+          createLocalSessions(async (connect) =>
+            createLiveThreadSurface(undefined, {
+              connect,
+              env: {},
+              socket: join(owner.stateDir, "missing-legacy.sock"),
+              statusAll: async () =>
+                unresponsive
+                  ? [
+                      {
+                        socket: join(owner.stateDir, "unresponsive-terminal.sock"),
+                        endpoint_kind: "tui",
+                        reachable: false,
+                        alive: false,
+                        reason: "live_unresponsive",
+                        session_paths: [],
+                      },
+                    ]
+                  : [],
+              registry: async () => [],
+            }),
+          ),
+      })
+      const settled = await client.sessions.list()
+      if (settled.kind !== "ok") throw new Error(`expected a listing, got ${JSON.stringify(settled)}`)
+      expect(settled.value.rows.map((row) => row.name).sort()).toEqual(["Cached session", "Live session"])
+      expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(unresponsive ? 1 : 0)
+    },
+  )
   test("#given a device the round names incomplete and not answered #when sessions.list runs #then it is listed unanswered once", async () => {
     const world = defaultWorld()
     const missed: World = {
