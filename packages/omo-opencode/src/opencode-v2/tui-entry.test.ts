@@ -138,7 +138,7 @@ describe("OpenCode 2 TUI memory command output", () => {
 })
 
 describe("OpenCode 2 TUI composer slots", () => {
-  async function claimedSlots(options: Record<string, unknown>): Promise<string[]> {
+  async function claimedSlots(options: Record<string, unknown>, throwOn?: string): Promise<string[]> {
     const claims: string[] = []
     const context = {
       options,
@@ -147,6 +147,7 @@ describe("OpenCode 2 TUI composer slots", () => {
         toast: { show: () => undefined },
         dialog: { alert: async () => undefined },
         slot: (claim: { readonly append?: string }) => {
+          if (claim.append === throwOn) throw new Error("slot unavailable")
           claims.push(claim.append ?? "other")
           return () => undefined
         },
@@ -175,5 +176,30 @@ describe("OpenCode 2 TUI composer slots", () => {
     // then
     expect(withDefaults.filter((path) => path === "session.composer.top")).toHaveLength(1)
     expect(withLegacy.filter((path) => path === "session.composer.top")).toHaveLength(1)
+  })
+
+  it("#given the slot surface #when the TUI starts #then it claims the sidebar content for the progress panel", async () => {
+    // when
+    const claims = await claimedSlots({})
+
+    // then
+    expect(claims).toContain("sidebar.content")
+  })
+
+  it("#given the progress slot fails #when the TUI starts #then the remaining panels still register", async () => {
+    // when
+    const claims = await claimedSlots({}, "sidebar.content")
+
+    // then
+    expect(claims).toContain("session.composer.top")
+    expect(claims).toContain("prompt.footer.status")
+  })
+
+  it("#given the slot surface #when the TUI starts #then it claims the sidebar footer for session usage", async () => {
+    // when
+    const claims = await claimedSlots({})
+
+    // then
+    expect(claims).toContain("sidebar.footer")
   })
 })

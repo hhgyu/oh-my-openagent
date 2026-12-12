@@ -44,6 +44,31 @@ describe("V2 ulw-loop component", () => {
     await dispose()
   })
 
+  test("#given an active loop with a plan #when the session settles #then the footer status carries its progress", async () => {
+    // given
+    const raw = JSON.stringify({
+      ok: true,
+      plan: { goals: [{ id: "g1", title: "Only goal", status: "in_progress", successCriteria: [{ status: "pass" }] }] },
+    })
+    const { idle, emitted, registered } = setup(() => ({
+      status: { raw, active: true, plan: { createdAt: undefined, aggregateComplete: false } },
+    }))
+    const dispose = await registered
+
+    // when
+    await idle("ses_a")
+
+    // then
+    expect(emitted).toEqual([
+      {
+        sessionID: "ses_a",
+        active: true,
+        progress: { goalsDone: 0, goalsTotal: 1, pass: 1, fail: 0, pending: 0, blocked: 0, activeGoal: "Only goal" },
+      },
+    ])
+    await dispose()
+  })
+
   test("#given the same status twice or no loop #when sessions settle #then only a changed active status continues", async () => {
     // given
     const { idle, synthetic, registered } = setup((sessionID) => (sessionID === "ses_a" ? activeLoop("same") : NO_LOOP))

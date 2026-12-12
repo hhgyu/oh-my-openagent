@@ -62,6 +62,14 @@ const NATIVE_EVAL_PLACEHOLDER_INPUT = {
   },
 } as const
 
+// Anthropic rejects a tool input_schema with a top-level anyOf/oneOf/allOf (#171). Codemode's run/control
+// union is only a hint: the backend re-validates each action's required fields when the call executes.
+function withoutTopLevelUnion(schema: unknown): unknown {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return schema
+  const { anyOf: _anyOf, oneOf: _oneOf, allOf: _allOf, ...flat } = schema as Record<string, unknown>
+  return flat
+}
+
 export type NativeEvalHost = Pick<Plugin.Context, "tool" | "session" | "event" | "location"> &
   Partial<Pick<Plugin.Context, "options">>
 
@@ -297,7 +305,7 @@ export async function registerNativeEval(
         if (definition)
           context.tools[id] = {
             description: definition.description,
-            input: definition.parameters as (typeof context.tools)[string]["input"],
+            input: withoutTopLevelUnion(definition.parameters) as (typeof context.tools)[string]["input"],
           }
       }),
     )

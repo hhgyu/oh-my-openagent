@@ -17,6 +17,7 @@
         "src/features/team-mode/team-tasklist/test-support.ts",
         "src/hooks/runtime-fallback/test-timeout-clock.test-support.ts",
         "src/tools/skill/zauc-mocks-skill-tools/test-support.ts",
+        "src/v2/tui/test-support.ts",
         "test/fixtures/config-migration/opencode-side-effect-import.ts",
         // Test fixtures run as their own process by path (`bun run <dir>/fixtures/<name>.ts`), so nothing imports them.
         "src/hooks/prometheus-md-only/fixtures/*.ts",

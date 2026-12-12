@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
+import { constants, realpathSync } from "node:fs"
+import { access, lstat, realpath } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { GoalStoreRef } from "./engine"
@@ -10,6 +11,24 @@ export interface GoalStoreLocation {
 }
 
 const GLOBAL_PROJECT_ID = "global"
+
+async function hasDirectoryAccess(directory: string, mode: number): Promise<boolean> {
+  try {
+    await access(directory, mode)
+    return true
+  } catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM")) return false
+    throw error
+  }
+}
+
+export async function isSearchableUnreadableDirectory(directory: string): Promise<boolean> {
+  return (
+    (await hasDirectoryAccess(directory, constants.X_OK)) &&
+    (await lstat(directory)).isDirectory() &&
+    !(await hasDirectoryAccess(directory, constants.R_OK))
+  )
+}
 
 // A session keeps one goal while it moves between the worktrees of its project. The host serves each directory from
 // its own plugin instance, so a store under the instance directory loses the goal at the first location switch. The
@@ -24,7 +43,7 @@ export function goalStoreRoot(location: GoalStoreLocation): string {
 
 // Symlinks and junctions resolved through the nearest existing ancestor, so a path that does not exist yet still
 // resolves where it would be created.
-function resolvedPath(path: string): string {
+export function resolvedPath(path: string): string {
   const missing: string[] = []
   let current = resolve(path)
   for (;;) {
@@ -46,10 +65,15 @@ export function pinnedGoalFile(file: string): string {
   return join(resolvedPath(dirname(file)), basename(file))
 }
 
+const caseInsensitivePaths = process.platform === "win32" || process.platform === "darwin"
+
 // Filesystem identity: the resolved path, case folded where the platform's paths are case-insensitive.
 export function physicalPath(path: string): string {
-  const resolved = resolvedPath(path)
-  return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
+  return foldedPath(resolvedPath(path))
+}
+
+export function foldedPath(resolved: string): string {
+  return caseInsensitivePaths ? resolved.toLowerCase() : resolved
 }
 
 export function samePhysicalPath(a: string, b: string): boolean {
@@ -59,9 +83,33 @@ export function samePhysicalPath(a: string, b: string): boolean {
 // `<home>/.omo` is the OmO home (its `desktop*` entries are the desktop app's live data): no project goal is read from
 // or written to the home directory itself or anything that resolves inside the OmO home.
 export function isReservedGoalDirectory(directory: string, home: string = homedir()): boolean {
-  if (samePhysicalPath(directory, home)) return true
-  const rel = relative(physicalPath(join(home, ".omo")), physicalPath(directory))
+  const physical = physicalPath(directory)
+  if (physical === physicalPath(home)) return true
+  return isInsideOmoHome(physical, physicalPath(join(home, ".omo")))
+}
+
+// The OmO home half of the rule over physical paths the caller already resolved; the caller checks the home
+// directory itself first, so the OmO home is only resolved for a path that is not the home directory.
+export function isInsideOmoHome(physical: string, omoHomePhysical: string): boolean {
+  const rel = relative(omoHomePhysical, physical)
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+// `resolvedPath` without blocking: async realpath through the nearest existing ancestor.
+export async function resolvedPathAsync(path: string): Promise<string> {
+  const missing: string[] = []
+  let current = resolve(path)
+  for (;;) {
+    try {
+      return join(await realpath(current), ...missing.reverse())
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      const parent = dirname(current)
+      if (parent === current) return resolve(path)
+      missing.push(basename(current))
+      current = parent
+    }
+  }
 }
 
 // The project's `.omo/goal` is also the cwd candidate the agent-toolkit SDK reads a driver goal from. When the project
