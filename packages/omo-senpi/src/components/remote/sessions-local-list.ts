@@ -14,37 +14,45 @@ const updatedMs = (session: ThreadHostSession): number => {
   return Number.isNaN(parsed) ? 0 : parsed
 }
 
+export type LocalSessionListing = { readonly rows: readonly SessionRow[]; readonly complete: boolean }
+
 /**
  * This device's sessions as listing rows, read from its own operator endpoint (#13787): the service's listing does not
  * carry the asking device's sessions, and every member serves them locally by durable id, which is their handle. A
  * session its host is closing or has closed is `ended`; any other one the host holds is `running`, as the service's
- * listing marks a session an engine holds. Empty when no operator endpoint runs here; undefined when it did not answer.
+ * listing marks a session an engine holds. A live terminal that did not answer makes the list incomplete without
+ * discarding sessions from the endpoints that answered.
  */
 export async function localSessionRows(
   hostOn: (connect: ThreadSocketConnect) => Promise<ThreadHost>,
   self: DeviceRow,
-): Promise<readonly SessionRow[] | undefined> {
+): Promise<LocalSessionListing> {
   let sessions: readonly ThreadHostSession[]
+  let complete = true
   try {
     const host = await hostOn((path) => createConnection(path))
     if (host.listView === undefined) {
       sessions = await host.listSessions()
     } else {
       const view = await host.listView({ offline: true })
+      complete = !view.hosts.some(
+        (endpoint) => endpoint.endpoint_kind === "tui" && endpoint.reason === "live_unresponsive",
+      )
       if (!view.hosts.some((endpoint) => endpoint.alive === true)) {
         // The first failure (legacy first) can hide a live terminal that did not answer.
-        if (view.hosts.some((endpoint) => endpoint.endpoint_kind === "tui" && endpoint.reason === "live_unresponsive"))
-          return undefined
         const firstFailure = view.hosts[0]?.error
-        return typeof firstFailure === "string" && firstFailure.startsWith(HOST_UNAVAILABLE) ? [] : undefined
+        return {
+          rows: [],
+          complete: complete && typeof firstFailure === "string" && firstFailure.startsWith(HOST_UNAVAILABLE),
+        }
       }
       sessions = view.sessions
     }
   } catch (error) {
     // No operator endpoint running here holds no session; any other failure leaves this device unanswered.
-    return error instanceof Error && error.message.startsWith(HOST_UNAVAILABLE) ? [] : undefined
+    return { rows: [], complete: error instanceof Error && error.message.startsWith(HOST_UNAVAILABLE) }
   }
-  return sessions.map((session) => {
+  const rows = sessions.map((session): SessionRow => {
     const durable = session.durableSessionId ?? session.sessionId
     const name = text(session.name) ?? ""
     return {
@@ -62,4 +70,5 @@ export async function localSessionRows(
       source: "live",
     }
   })
+  return { rows, complete }
 }
