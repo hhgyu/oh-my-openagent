@@ -54,6 +54,9 @@ export type RpcRunnerSpec = {
   readonly depth?: number
   readonly parent_session_id?: string
   readonly root_session_id?: string
+  // omo.json task.allowedProviders is set (omo#10378): the child's provider gate keys on its spawn ancestry, so a
+  // launch whose engine would drop it (or that has no parent to record) is refused instead of started.
+  readonly requireAncestry?: true
   // The delegating turn's W3C traceparent, read back the same two ways (per-child env or daemon session
   // context) so the child's turn spans continue the parent's trace.
   readonly traceparent?: string
