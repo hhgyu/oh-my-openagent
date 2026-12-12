@@ -1,14 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync } from "../fs/resilient"
+import type { ChildProcess } from "node:child_process"
 import { win32 } from "node:path"
-import { GitAbortedError, GitNotFoundError, GitTimeoutError } from "./errors"
+import { GitNotFoundError } from "./errors"
 import { memoryGitEnvironment } from "./exec-environment"
-import { holdGitActivityShared } from "./git-activity-lock"
 import { resolveHooksDir } from "./git-dir"
-import { armGitStallRecord } from "./stall-diagnostics"
 import type { GitTreeStopper } from "./stop-git-tree"
-import { recordGitTimeout } from "./timeout-diagnostics"
-import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
 export interface GitExecOptions {
   cwd: string
@@ -17,7 +12,7 @@ export interface GitExecOptions {
   /** Explicit index for this invocation. An index inherited through env is ignored. */
   indexFile?: string
   stdin?: string | Buffer
-  /** Stops the git process (SIGTERM, so git removes its own lock and temp files) and rejects. */
+  /** Stops the Git tree and rejects once the stop has completed. */
   signal?: AbortSignal
   /** After a timeout's SIGTERM, how long git gets to exit before SIGKILL (default GIT_KILL_GRACE_MS). */
   killGraceMs?: number
@@ -56,10 +51,7 @@ export interface GitExec {
 
 export interface NodeGitExecRuntime {
   platform?: NodeJS.Platform
-  /**
-   * Ends a stopped git with its whole process tree. Windows uses taskkill by default; elsewhere git is signalled
-   * directly unless a stopper is injected.
-   */
+  /** Overrides the default Windows tree stop or POSIX process group stop. */
   treeStopper?: GitTreeStopper
   /** Observes each git child a tree-stopped run spawns, once its exec listeners are attached (tests). */
   onSpawn?: (child: ChildProcess) => void
@@ -110,150 +102,6 @@ function isGitNotFoundFromEnoent(error: unknown): error is GitNotFoundError {
   return (error.cause as NodeJS.ErrnoException).code === "ENOENT"
 }
 
-async function runGitCommand(
-  executable: string,
-  argv: readonly string[],
-  options: GitExecOptions,
-  environment: NodeJS.ProcessEnv,
-): Promise<GitExecResult> {
-  const activity = await holdGitActivityShared(options.cwd)
-  try {
-    return await spawnGitCommand(executable, argv, options, environment, activity?.fd)
-  } finally {
-    await activity?.release()
-  }
-}
-
-function spawnGitCommand(
-  executable: string,
-  argv: readonly string[],
-  options: GitExecOptions,
-  environment: NodeJS.ProcessEnv,
-  activityFd: number | undefined,
-): Promise<GitExecResult> {
-  return new Promise((resolve, reject) => {
-    const startedAt = Date.now()
-    const hasStdin = options.stdin !== undefined
-    // git.exe is a console-subsystem binary: without windowsHide every memory auto-commit and
-    // sync allocates a fresh console window that Windows foregrounds, stealing the user's focus
-    // (#8501). Inert on posix, load-bearing on win32 - do not drop it.
-    const child = spawn(executable, [...argv], {
-      cwd: options.cwd,
-      env: environment,
-      shell: false,
-      // fd 3 carries the git-activity lock into git and every process it starts (omo #10322).
-      stdio: [hasStdin ? "pipe" : "ignore", "pipe", "pipe", ...(activityFd === undefined ? [] : [activityFd])],
-      windowsHide: true,
-    })
-    armGitStallRecord(child, environment, argv, options.cwd, options.timeoutMs)
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let settled = false
-    let timedOut = false
-    let exitDrain: ReturnType<typeof setTimeout> | undefined
-
-    let killTimer: ReturnType<typeof setTimeout> | undefined
-    const timer = setTimeout(() => {
-      timedOut = true
-      const timeoutRecord = recordGitTimeout(environment, child.pid, argv, options.cwd, options.timeoutMs)
-      child.kill("SIGTERM")
-      killTimer = setTimeout(() => child.kill("SIGKILL"), options.killGraceMs ?? GIT_KILL_GRACE_MS)
-      if (timeoutRecord !== undefined) void publishVolumeSnapshotEvidence(timeoutRecord)
-    }, options.timeoutMs)
-    let aborted = false
-    const onAbort = () => {
-      aborted = true
-      child.kill("SIGTERM")
-    }
-    if (options.signal?.aborted === true) onAbort()
-    else options.signal?.addEventListener("abort", onAbort, { once: true })
-
-    child.stdout!.on("data", (chunk: Buffer) => stdout.push(chunk))
-    child.stderr!.on("data", (chunk: Buffer) => stderr.push(chunk))
-    // An unlistened stdin 'error' would crash the process (#11129). EPIPE means git exited before
-    // reading all of its stdin (a bad path, a held index.lock), which git's own exit code already
-    // reports. Any other stdin error is recorded and reported in the result's stderr.
-    let stdinError: NodeJS.ErrnoException | undefined
-    const stdin = hasStdin ? child.stdin : null
-    if (stdin) {
-      stdin.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EPIPE") stdinError = error
-      })
-      stdin.end(options.stdin)
-    }
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      clearTimeout(killTimer)
-      clearTimeout(exitDrain)
-      options.signal?.removeEventListener("abort", onAbort)
-      if (error.code === "ENOENT") {
-        // spawn reports ENOENT for a missing cwd as much as for a missing git binary. A fresh
-        // memory identity has no repo dir yet, and calling that "git not found on PATH" surfaced a
-        // bogus extension error on every first session. Behave like git itself: report the absent
-        // cwd as exit 128 so head() reads it as no-repo-yet, and reserve GitNotFoundError for a cwd
-        // that exists while the binary genuinely cannot spawn.
-        if (!existsSync(options.cwd)) {
-          resolve({
-            code: 128,
-            stdout: "",
-            stderr: `fatal: cannot change to '${options.cwd}': No such file or directory`,
-          })
-          return
-        }
-        reject(new GitNotFoundError({ cause: error }))
-      } else reject(error)
-    })
-    const settleWithResult = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      clearTimeout(killTimer)
-      clearTimeout(exitDrain)
-      options.signal?.removeEventListener("abort", onAbort)
-      if (aborted) {
-        reject(new GitAbortedError(argv))
-        return
-      }
-      if (timedOut) {
-        reject(new GitTimeoutError(argv, options.timeoutMs))
-        return
-      }
-      const stdoutBytes = Buffer.concat(stdout)
-      resolve({
-        code: code ?? 1,
-        stdout: stdoutBytes.toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8") + describeStdinError(stdinError),
-        stdoutBytes,
-        termination: { signal, elapsedMs: Date.now() - startedAt },
-      })
-    }
-    // Git has exited even while a hook it started still holds its stdout/stderr open, so `close`
-    // may never come. A stopped git (timeout or abort) settles at once; a git that finished
-    // normally settles on `close`, or with what it wrote once the bounded drain runs out.
-    child.on("exit", (code, signal) => {
-      if (settled) return
-      if (timedOut || aborted) {
-        settled = true
-        clearTimeout(timer)
-        clearTimeout(killTimer)
-        options.signal?.removeEventListener("abort", onAbort)
-        reject(aborted ? new GitAbortedError(argv) : new GitTimeoutError(argv, options.timeoutMs))
-        return
-      }
-      clearTimeout(timer)
-      exitDrain = setTimeout(() => {
-        // Still open past the drain: a hook child holds them. Destroy them so it cannot keep us.
-        child.stdout!.destroy()
-        child.stderr!.destroy()
-        settleWithResult(code, signal)
-      }, options.exitDrainMs ?? GIT_EXIT_DRAIN_MS)
-    })
-    child.on("close", (code, signal) => settleWithResult(code, signal))
-  })
-}
-
 // Any index-reading command (`status`, `add`, `diff`), not only commit, starts the builtin fsmonitor
 // daemon when a user's config enables it; the daemon then outlives git, holds the activity fd and
 // keeps the repo busy (#10391). Command-line `-c` outranks every config file and reaches hooks too.
@@ -261,25 +109,27 @@ const NO_FSMONITOR = ["-c", "core.fsmonitor=false"] as const
 
 export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
   const platform = runtime.platform ?? process.platform
-  // Windows (or an injected stopper) runs git through the tree-stop runner, loaded only then; every other host
-  // keeps the signal-stop run above.
+  // Memory Git is a background operation. A private POSIX group deliberately has no controlling TTY.
+  const ownProcessGroup = platform !== "win32" && runtime.treeStopper === undefined
   const runWithTreeStop: NonNullable<NodeGitExecRuntime["runCommand"]> = async (
     executable,
     argv,
     options,
     environment,
   ) => {
-    const [{ runGitWithTreeStop }, { createWindowsGitTreeStopper }] = await Promise.all([
-      import("./exec-tree-stop-run"),
-      import("./stop-git-tree"),
-    ])
+    const { runGitWithTreeStop } = await import("./exec-tree-stop-run")
+    const treeStopper =
+      runtime.treeStopper ??
+      (ownProcessGroup
+        ? (await import("./stop-git-process-group")).stopGitProcessGroup
+        : (await import("./stop-git-tree")).createWindowsGitTreeStopper(environment))
     return runGitWithTreeStop(executable, argv, options, environment, {
-      treeStopper: runtime.treeStopper ?? createWindowsGitTreeStopper(environment),
+      treeStopper,
+      ownProcessGroup,
       onSpawn: runtime.onSpawn,
     })
   }
-  const runCommand =
-    runtime.runCommand ?? (platform === "win32" || runtime.treeStopper !== undefined ? runWithTreeStop : runGitCommand)
+  const runCommand = runtime.runCommand ?? runWithTreeStop
 
   return {
     async run(callerArgv, options) {
@@ -306,8 +156,4 @@ export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
       }
     },
   }
-}
-
-function describeStdinError(error: NodeJS.ErrnoException | undefined): string {
-  return error === undefined ? "" : `\nomo: git stdin was not fully delivered (${error.code ?? error.message})\n`
 }

@@ -22,6 +22,12 @@ export const agentOverrideSchema = z.object({
   disallowed_tools: z.array(z.string()).optional(),
 })
 export type AgentOverride = z.infer<typeof agentOverrideSchema>
+
+/** The model reference V2 applies for an agent override: `models[0]`, else `model`. */
+export function overrideModel(override: AgentOverride): string | undefined {
+  const first = override.models?.[0]
+  return typeof first === "string" ? first : (first?.model ?? override.model)
+}
 export type AgentsConfig = {
   agents: Record<string, AgentOverride>
   disabled_agents: string[]

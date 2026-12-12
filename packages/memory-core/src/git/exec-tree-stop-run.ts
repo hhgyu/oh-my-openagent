@@ -9,12 +9,9 @@ import { GitStopFailedError, GitTreeStopError, type GitTreeStopper } from "./sto
 import { recordGitTimeout } from "./timeout-diagnostics"
 import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
-// The git run used where a stopped git must be ended with its whole process tree (Windows, where `git` is a
-// launcher that starts the real git; also any caller that injects a tree stopper). exec.ts loads this module
-// only then, so every other host keeps running git exactly as before.
-
 interface GitChildHooks {
   readonly treeStopper: GitTreeStopper | undefined
+  readonly ownProcessGroup: boolean
   readonly onSpawn: ((child: ChildProcess) => void) | undefined
 }
 
@@ -26,7 +23,7 @@ function spawnGitWithTreeStop(
   options: GitExecOptions,
   environment: NodeJS.ProcessEnv,
   activityFd: number | undefined,
-  { treeStopper, onSpawn }: GitChildHooks & { readonly treeStopper: GitTreeStopper },
+  { treeStopper, ownProcessGroup, onSpawn }: GitChildHooks & { readonly treeStopper: GitTreeStopper },
 ): Promise<GitExecResult> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
@@ -37,6 +34,7 @@ function spawnGitWithTreeStop(
     // (#8501). Inert on posix, load-bearing on win32 - do not drop it.
     const child = spawn(executable, [...argv], {
       cwd: options.cwd,
+      detached: ownProcessGroup,
       env: environment,
       shell: false,
       // fd 3 carries the git-activity lock into git and every process it starts (omo #10322).
