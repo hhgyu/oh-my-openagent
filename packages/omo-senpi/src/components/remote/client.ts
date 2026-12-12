@@ -23,6 +23,7 @@ import { deviceRefusal, resolveMember } from "./resolve"
 import type { LocalSessions } from "./local-sessions"
 import { handleOf } from "./seams"
 import { sessionMembers } from "./sessions"
+import type { LocalSessionListing } from "./sessions-local-list"
 import { thisDeviceRow } from "./this-device-row"
 import type {
   DeviceRow,
@@ -44,7 +45,7 @@ export type RemoteClientDeps = RemoteClientDepsOver<DeviceService, RemoteAttach>
    * This device's own operator endpoint (`local-sessions.ts` `createLocalSessions`), where its sessions are listed, opened
    * and driven (#13787). It opens sockets, so a caller outside `omo remote`'s local-only graph (#13440) injects it, and
    * may load it lazily: it is loaded once, on the first member that needs it. Absent, sessions.list names this device
-   * unanswered (its sessions are missing from the listing, as when its host does not answer), and every other session
+   * unanswered (its sessions may be missing from the listing), and every other session
    * member on this device answers `unsupported{feature:"local_sessions"}`.
    */
   readonly localSessions?: () => Promise<LocalSessions>
@@ -301,7 +302,7 @@ export function createRemoteClient(sender: RemoteSender, deps: RemoteClientDeps)
    * This device's own sessions, under a bound of their own that ends before the listing's (#13787 review L1): a host that
    * takes list_sessions and never answers leaves this device unanswered, never the whole listing a timeout.
    */
-  const localRowsBefore = async (end: number, self: DeviceRow): Promise<readonly SessionRow[] | undefined> => {
+  const localRowsBefore = async (end: number, self: DeviceRow): Promise<LocalSessionListing | undefined> => {
     const ms = Math.max(0, Math.min(DEADLINES.sessionsListLocal, end - timers.now() - 1))
     const answered = await withinDeadline(timers, undefined, ms, false, async () => {
       const leg = await localSessions()
@@ -336,12 +337,14 @@ export function createRemoteClient(sender: RemoteSender, deps: RemoteClientDeps)
       // the asking device's sessions.
       const self = devices.find((row) => row.self === true && row.kind !== "local")
       const local =
-        self === undefined || (device !== undefined && device !== self.id) ? [] : await localRowsBefore(end, self)
+        self === undefined || (device !== undefined && device !== self.id)
+          ? { rows: [], complete: true }
+          : await localRowsBefore(end, self)
       // One thread, one row: this device's rows from its own endpoint, and a listing row whose thread this device already
       // lists is not listed again. A listing row of this device that its endpoint does not list stays: with no operator
       // endpoint running here (or one that did not answer) it is the only row of that session.
       const merged = mergeRows(
-        (local ?? []).map((row) => ({ key: row.durable_id ?? row.thread, device: row.device.id, row })),
+        (local?.rows ?? []).map((row) => ({ key: row.durable_id ?? row.thread, device: row.device.id, row })),
         listing.rows.map((row) => ({
           key: rowKey({ device: row.device, session_id: row.session_id, ...durableIdOf(row) }),
           device: row.device,
@@ -351,8 +354,7 @@ export function createRemoteClient(sender: RemoteSender, deps: RemoteClientDeps)
       )
       // A device that missed the round, or whose answer was cut short, lists cached rows at most: the core's one rule.
       const round = {
-        // This device's own host did not answer: its sessions are missing from this listing.
-        incomplete: [...listing.incomplete, ...(self !== undefined && local === undefined ? [self.id] : [])],
+        incomplete: [...listing.incomplete, ...(self !== undefined && local?.complete !== true ? [self.id] : [])],
         states: listing.devices,
       }
       const unanswered = [...new Set([...Object.keys(listing.devices), ...round.incomplete])]
