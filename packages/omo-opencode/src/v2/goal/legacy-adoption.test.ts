@@ -816,6 +816,8 @@ describe("V2 goal store across session locations", () => {
 
         // then
         expect(found).toContain(store)
+        const fromUnreadableRoot = await findGoalStores([locked, inner], join(base, "home"), () => {})
+        expect(fromUnreadableRoot).toContain(store)
       } finally {
         chmodSync(locked, 0o755)
       }
