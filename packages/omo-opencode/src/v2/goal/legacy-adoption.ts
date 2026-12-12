@@ -37,8 +37,8 @@ import {
   goalStoreFile,
   isReservedGoalDirectory,
   isInsideOmoHome,
+  isSearchableUnreadableDirectory,
   physicalPath,
-  resolvedPath,
   resolvedPathAsync,
 } from "./store-ref"
 
@@ -79,10 +79,36 @@ export async function findGoalStores(
   // Each directory and the home paths are resolved with async realpath inside the directory's read slot, and the
   // directory is read through its resolved path, so the reserved check judges the current targets as the serial walk
   // did, without the per-directory synchronous realpath that blocked the event loop for over a minute on a large
-  // checkout. Errors keep the serial walk's boundary: resolving a path that vanished skips it, any other resolution
-  // failure rejects the search, and only listing errors are skipped. Sibling subtrees are read concurrently and
-  // joined in directory order, so the result order is the depth-first order of a serial walk. Resolved paths keep
+  // checkout. Resolution failures reject the search except for vanished or proven unreadable directories.
+  // Sibling subtrees are read concurrently and joined in directory order, so the result order is the depth-first
+  // order of a serial walk. Resolved paths keep
   // their case and are compared exactly; only the reserved check folds case.
+  const locateDirectory = async (
+    directory: string,
+    resolveMissing?: (directory: string) => Promise<string>,
+  ): Promise<{ readonly real: string } | "reserved" | "unread"> => {
+    const [real, homeReal] = await Promise.all([
+      realpath(directory).catch(async (error: unknown) => {
+        if (!(error instanceof Error) || !("code" in error)) throw error
+        if (error.code === "ENOENT" && resolveMissing) return resolveMissing(directory)
+        // Bun's Darwin realpath opens the directory for reading before it can resolve the path.
+        if (
+          process.platform !== "win32" &&
+          error.code === "EACCES" &&
+          (await isSearchableUnreadableDirectory(directory))
+        ) {
+          warn(`goal store search skipped ${directory}: ${error.code}`)
+          return undefined
+        }
+        throw error
+      }),
+      resolvedPathAsync(homeDirectory),
+    ])
+    if (real === undefined) return "unread"
+    if (foldedPath(real) === foldedPath(homeReal)) return "reserved"
+    const omoHomeReal = await resolvedPathAsync(join(homeDirectory, ".omo"))
+    return isInsideOmoHome(foldedPath(real), foldedPath(omoHomeReal)) ? "reserved" : { real }
+  }
   type Listing = { readonly real: string; readonly entries: Dirent[] } | "reserved" | "unread"
   let reading = 0
   const queued: (() => void)[] = []
@@ -92,11 +118,9 @@ export async function findGoalStores(
     try {
       let real: string
       try {
-        const [resolved, homeReal] = await Promise.all([realpath(directory), resolvedPathAsync(homeDirectory)])
-        if (foldedPath(resolved) === foldedPath(homeReal)) return "reserved"
-        const omoHomeReal = await resolvedPathAsync(join(homeDirectory, ".omo"))
-        if (isInsideOmoHome(foldedPath(resolved), foldedPath(omoHomeReal))) return "reserved"
-        real = resolved
+        const location = await locateDirectory(directory)
+        if (typeof location === "string") return location
+        real = location.real
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return "unread"
         throw error
@@ -134,7 +158,7 @@ export async function findGoalStores(
         .split(sep)
         .every((segment) => {
           current = join(current, segment)
-          return !SKIPPED_DIRECTORIES.has(segment) && !isReservedGoalDirectory(current, home) && !unread.has(current)
+          return !unread.has(current) && !SKIPPED_DIRECTORIES.has(segment) && !isReservedGoalDirectory(current, home)
         })
     })
   const ownStore = (omo: string): string[] => {
@@ -166,8 +190,9 @@ export async function findGoalStores(
   }
   const stores: string[] = []
   for (const root of roots) {
-    const real = resolvedPath(root)
-    if (isReservedGoalDirectory(root, home) || covered(real)) continue
+    const location = await locateDirectory(root, resolvedPathAsync)
+    if (typeof location === "string" || covered(location.real)) continue
+    const { real } = location
     walked.push(real)
     stores.push(...(await walk(root, real)))
   }
