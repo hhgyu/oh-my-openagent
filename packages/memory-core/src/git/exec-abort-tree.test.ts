@@ -33,7 +33,13 @@ async function waitFor(condition: () => boolean, budgetMs: number): Promise<void
 function processState(pid: number): string {
   const state = spawnSync("sh", ["-c", 'command -p ps -o stat= -p "$1"', "ps", String(pid)], { encoding: "utf8" })
   if (state.error !== undefined) throw state.error
-  return state.stdout.trim()
+  const output = state.stdout.trim()
+  const diagnostic = state.stderr.trim()
+  if (state.status === 0 && output !== "") return output
+  if (state.status === 1 && output === "" && diagnostic === "") return ""
+  throw new Error(
+    `ps failed for Git helper ${pid}: ${state.signal ?? state.status}${diagnostic ? `: ${diagnostic}` : ""}`,
+  )
 }
 
 describe("git child abort", () => {
@@ -111,6 +117,7 @@ command -p ps "$@"
         const pid = Number(readFileSync(started, "utf8").trim())
         if (!Number.isInteger(pid) || pid < 2) throw new Error("invalid Git helper PID")
         helperPid = pid
+        expect(processState(helperPid)).not.toMatch(/^(?:$|Z)/u)
         process.env.PATH = [dir, originalPath].filter(Boolean).join(delimiter)
       }
 

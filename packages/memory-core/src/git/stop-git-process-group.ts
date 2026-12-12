@@ -28,8 +28,8 @@ async function waitForGroupExit(pid: number, deadline: number): Promise<{ idle: 
     const probe = signalGroup(pid, 0)
     if (probe === false) return { idle: true }
     if (probe instanceof Error) sampleError ??= probe
-    if (performance.now() >= deadline) return { idle: false, sampleError }
     // An orphaned zombie can keep the group ID present until its reaper runs, but it cannot write.
+    // Sample even when the wait reaches its deadline; the final query has its own timeout.
     try {
       const { stdout } = await processTable("ps", ["-A", "-o", "pgid=", "-o", "stat="], {
         timeout: PROCESS_TABLE_TIMEOUT_MS,
