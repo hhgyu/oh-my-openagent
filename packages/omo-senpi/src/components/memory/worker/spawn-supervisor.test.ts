@@ -68,6 +68,7 @@ describe("supervised child dispatch boundary", () => {
                 transcript: join(runDir, "transcript.jsonl"),
                 persona: join(runDir, "persona.md"),
                 prompt: join(runDir, "prompt.md"),
+                commitMessage: join(runDir, "commit-message.txt"),
               },
               mergePolicy: "auto",
               worktree: {
@@ -180,6 +181,7 @@ describe("supervised child outcome authority", () => {
             transcript: join(payloadDir, "transcript.jsonl"),
             persona: join(payloadDir, "persona.md"),
             prompt: join(payloadDir, "prompt.md"),
+            commitMessage: join(payloadDir, "commit-message.txt"),
           },
           mergePolicy: "auto",
           worktree: {
@@ -243,6 +245,7 @@ describe("supervised child outcome authority", () => {
           transcript: join(payloadDir, "transcript.jsonl"),
           persona: join(payloadDir, "persona.md"),
           prompt: join(payloadDir, "prompt.md"),
+          commitMessage: join(payloadDir, "commit-message.txt"),
         },
         mergePolicy: "auto",
         worktree: {
@@ -299,6 +302,7 @@ describe("supervised child outcome authority", () => {
           transcript: join(payloadDir, "transcript.jsonl"),
           persona: join(payloadDir, "persona.md"),
           prompt: join(payloadDir, "prompt.md"),
+          commitMessage: join(payloadDir, "commit-message.txt"),
         },
         mergePolicy: "auto",
         worktree: {
@@ -358,6 +362,7 @@ describe("supervised child outcome authority", () => {
           transcript: join(payloadDir, "transcript.jsonl"),
           persona: join(payloadDir, "persona.md"),
           prompt: join(payloadDir, "prompt.md"),
+          commitMessage: join(payloadDir, "commit-message.txt"),
         },
         mergePolicy: "auto",
         worktree: {

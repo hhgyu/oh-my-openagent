@@ -2,6 +2,7 @@ import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
 import { emitMemoryReceipt, runReceipt } from "../receipts-port"
+import { commitReflectionChildEdits } from "./child-edits-commit"
 import {
   CHILD_EXIT_FILENAME,
   readRunJson,
@@ -61,6 +62,12 @@ export async function recoverUnpublishedWorktreeTip(
   if (exit === undefined) return false
   const worktree = worktreeFromLedger(context.identity, ledger)
   if (!existsSync(worktree.dir)) return false
+  const committed = await commitReflectionChildEdits(worktree, {
+    runDir,
+    agentId: context.identity.id,
+    kind: ledger.kind === "dream" ? "dream" : "reflection",
+  })
+  if (committed.status === "failed") return false
   const validation = await validateRunTip(context, runDir, ledger)
   if (
     validation.status !== "valid" &&
