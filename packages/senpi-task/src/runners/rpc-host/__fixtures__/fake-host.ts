@@ -1,12 +1,15 @@
 import { mkdtempSync, rmSync } from "node:fs"
-import { createServer, type Server, type Socket } from "node:net"
+import type { Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { SenpiHostProtocolInfo } from "../../../lazy/senpi-barrel"
 import { FakeSessionTable, type FakeDrainedSession, type FakeHostSession } from "./fake-host-sessions"
 import { fakeProtocolInfo, probeFakeHost, type FakeHostIdentityOptions } from "./fake-host-probe"
-import { fakeHostTransport, type FakeHostTransport } from "./fake-host-transport"
+import { createFakeHostKeyRoot } from "./fake-host-key-root"
+import { listenFakeHost } from "./fake-host-listener"
+import type { FakeHostTransport } from "./fake-host-transport"
+import { FakeInputAdmissions } from "./fake-input-admissions"
 import {
   handleWireLine,
   writeFrame,
@@ -14,7 +17,6 @@ import {
   type FakeHostOpenFailure,
   type FakeHostWarmAnswer,
 } from "./fake-host-wire"
-import { FakeInputAdmissions } from "./fake-input-admissions"
 
 /**
  * In-process unix-socket JSONL daemon: enough of the senpi multi-session wire for a child session
@@ -26,9 +28,6 @@ import { FakeInputAdmissions } from "./fake-input-admissions"
 
 export type { FakeHostCommand, FakeHostOpenFailure, FakeHostWarmAnswer } from "./fake-host-wire"
 export type { FakeHostSession } from "./fake-host-sessions"
-
-/** A fake host publishes no launch key and never challenges; clients of one name this root, which holds no record. */
-export const FAKE_HOST_KEY_ROOT = "/nonexistent/omo-fake-host-key-root"
 
 export interface FakeHostOptions extends FakeHostIdentityOptions {
   readonly openFailure?: FakeHostOpenFailure
@@ -42,18 +41,26 @@ export interface FakeHostOptions extends FakeHostIdentityOptions {
   readonly warm?: FakeHostWarmAnswer
   /** Listen at this path (a shard socket a suite resolved) instead of a private temp one. */
   readonly socketPath?: string
+  /** The agent dir this host was launched in, where it publishes its launch key; a private temp one by default. */
+  readonly keyRoot?: string
   /**
    * Give every session a real long-running process (a child's polling loop) that lives until the
    * session ends on the host - closed, dropped unretained, or the host itself dying.
    */
   readonly sessionProcesses?: boolean
+  /** How a connection authenticates; the engine's own transport contract by default. */
+  readonly transport?: (socketPath: string) => FakeHostTransport
 }
 
 export interface FakeHost {
   readonly admissions: FakeInputAdmissions
   readonly socketPath: string
+  /** Where this host publishes its launch key; every engine client of the host proves it under this root. */
+  readonly keyRoot: string
   readonly commands: readonly FakeHostCommand[]
   readonly connections: number
+  /** Connections whose client proved the launch key with an `authenticate` frame. */
+  readonly authenticatedConnections: number
   /** The identity this generation answers `get_protocol_info` with; it rotates on `handoff`. */
   readonly instanceId: string
   sessions(): readonly FakeHostSession[]
@@ -103,11 +110,12 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
   // The logical socket path on every platform; on win32 the transport derives the named pipe and
   // the secret from it, exactly as the engine's client does, so the same session logic runs there.
   const socketPath = options.socketPath ?? join(dir, "rpc.sock")
+  const keyRoot = createFakeHostKeyRoot(options.keyRoot ?? join(dir, "agent"))
+  let authenticatedConnections = 0
   // Derived inside `listen` so a restart never re-binds the address its predecessor may still hold.
   // On win32 the pipe instance can outlive `server.close()` while a client handle lingers, so one
   // fixed derivation makes restart race itself with EADDRINUSE. Re-deriving also rotates
   // `<path>.secret`, which is how the real host behaves and how clients already resolve the address.
-  let transport: FakeHostTransport
   const drainRetryAfterMs = options.drainRetryAfterMs ?? 2_000
   const table = new FakeSessionTable({
     transcripts: options.transcripts === true,
@@ -120,7 +128,6 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
     remaining: number
     readonly resolve: (command: FakeHostCommand) => void
   }> = []
-  const accepted = new Set<Socket>()
   const sockets = new Set<Socket>()
   const connectionWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = []
   const withheld = new Set<string>()
@@ -129,7 +136,6 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
   let identity = fakeProtocolInfo(options)
   let generation = typeof identity.generation === "number" ? identity.generation : 1
   let openFailure = options.openFailure
-  let server: Server
 
   const record = (command: FakeHostCommand): void => {
     commands.push(command)
@@ -164,38 +170,21 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
     }
   }
 
-  const listen = async (): Promise<void> => {
-    transport = fakeHostTransport(socketPath)
-    server = createServer((socket) => {
-      // server.close() also waits for Windows pipes still completing their handshake.
-      accepted.add(socket)
-      socket.once("close", () => accepted.delete(socket))
-      transport.authenticate(socket, () => {
-        sockets.add(socket)
-        settleConnectionWaiters()
-        let buffer = ""
-        socket.setEncoding("utf8")
-        socket.on("data", (chunk: string) => {
-          buffer += chunk
-          for (;;) {
-            const newline = buffer.indexOf("\n")
-            if (newline === -1) break
-            const line = buffer.slice(0, newline).trim()
-            buffer = buffer.slice(newline + 1)
-            if (line) handleWireLine(ports, socket, line)
-          }
-        })
-        socket.on("error", () => undefined)
-        socket.on("close", () => {
-          sockets.delete(socket)
-          table.detach(socket)
-          settleConnectionWaiters()
-        })
-      })
+  const listen = () =>
+    listenFakeHost({
+      socketPath,
+      keyRoot,
+      transport: options.transport,
+      sockets,
+      onConnectionsChanged: settleConnectionWaiters,
+      onClosed: (socket) => table.detach(socket),
+      onLine: (socket, line) => handleWireLine(ports, socket, line),
+      onProven: () => {
+        authenticatedConnections += 1
+      },
     })
-    await new Promise<void>((resolve) => server.listen(transport.listenAddress, resolve))
-  }
-  await listen()
+  let listener = await listen()
+  listener.publish?.()
 
   // The routing tag goes FIRST so a payload may carry a foreign `sessionId` on purpose - that is
   // how a suite proves a client drops records addressed to another session.
@@ -208,26 +197,21 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
     for (const socket of session.attachments) writeFrame(socket, { sessionId: session.routingId, ...payload })
   }
 
-  const dropConnections = (): void => {
-    for (const socket of accepted) socket.destroy()
-  }
-
   /** A drain closes its connections gracefully, so the records it just wrote still arrive. */
   const endConnections = (): void => {
     for (const socket of [...sockets]) socket.end()
   }
 
-  const closeServer = (): Promise<void> =>
-    new Promise<void>((resolve) => {
-      server.close(() => resolve())
-    })
-
   return {
     socketPath,
+    keyRoot,
     admissions,
     commands,
     get connections() {
       return sockets.size
+    },
+    get authenticatedConnections() {
+      return authenticatedConnections
     },
     get instanceId() {
       return String(identity.instanceId)
@@ -314,17 +298,19 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
       }
       endConnections()
     },
-    cutConnections: () => dropConnections(),
+    cutConnections: () => listener.drop(),
     crash: () => {
       table.clear()
-      dropConnections()
-      server.close()
+      void listener.close()
     },
     restart: async () => {
       table.clear()
-      dropConnections()
-      await closeServer()
-      await listen()
+      const previous = listener
+      // POSIX reuses the socket name. Windows publishes a new pipe before closing the previous listener.
+      if (process.platform !== "win32") await previous.close()
+      listener = await listen()
+      listener.publish?.()
+      await previous.close()
     },
     waitForCommand: (type, count = 1) =>
       new Promise<FakeHostCommand>((resolve) => {
@@ -338,8 +324,7 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
           }),
     stop: async () => {
       table.clear()
-      dropConnections()
-      await closeServer()
+      await listener.close()
       rmSync(dir, { recursive: true, force: true })
     },
   }

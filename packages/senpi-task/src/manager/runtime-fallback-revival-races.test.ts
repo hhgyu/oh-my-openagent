@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { FAKE_HOST_KEY_ROOT } from "../runners/rpc-host/__fixtures__/fake-host"
 
 import { createManagerResidencyRegistry } from "../../../omo-senpi/src/components/task/residency-registry"
 import { createTaskLifecycle } from "../lifecycle/create"
@@ -184,14 +183,14 @@ describe("lifecycle revivals racing the runtime-fallback close", () => {
       } = hostLifecycleDeps({ store, hostPid: 22_002, isAlive: (pid) => pid === 22_002 }).deps
       const lifecycle = createTaskLifecycle({
         ...deps,
-        hostKeyRoot: FAKE_HOST_KEY_ROOT,
+        hostKeyRoot: host.keyRoot,
         registry: createManagerResidencyRegistry(() => manager),
         respawn: (record, sessionPath) => manager.respawn(record, sessionPath),
         reattach: (record, handle) => manager.reattach(record, handle),
         hostSessionClose: async (request) => {
           closeEntered.resolve()
           await releaseClose.promise
-          await defaultHostSessionCloser(FAKE_HOST_KEY_ROOT)(request)
+          await defaultHostSessionCloser(host.keyRoot)(request)
         },
       })
       const promptsBefore = host.commands.filter((command) => command.type === "prompt").length
