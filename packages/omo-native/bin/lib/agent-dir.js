@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, sep } from "node:path"
 
 /**
  * The one place that answers "where does omo keep engine state".
@@ -31,18 +31,76 @@ export const ADOPTED_STATE_FILES = [
   "trust.json",
 ]
 
+/**
+ * The user's home read from the environment on every call, as Node's os.homedir() does: HOME on POSIX, USERPROFILE
+ * on Windows, the OS answer when unset or empty. Bun's os.homedir() keeps the HOME the process started with (#15526).
+ * Plain-JS twin of packages/utils/src/home-directory.ts: bin/ ships unbuilt, so it cannot import that TypeScript.
+ */
+export function userHomeDir(env = process.env, platform = process.platform) {
+  const fromEnv = platform === "win32" ? env.USERPROFILE : env.HOME
+  return fromEnv ? fromEnv : homedir()
+}
+
 /** Windows launches carry the runtime home in the environment, which must outrank os.homedir. */
 export function runtimeHome(env = process.env) {
-  return env.HOME || env.USERPROFILE || homedir()
+  return env.HOME || env.USERPROFILE || userHomeDir(env)
+}
+
+/**
+ * Set only by omo's test preload (test-hermetic-home.ts): a JSON array of the directories holding the real account's
+ * agent state, recorded before the run redirected HOME. A process a test starts inherits it with the environment.
+ */
+export const TEST_AGENT_DIR_GUARD_ENV = "OMO_TEST_AGENT_DIR_GUARD"
+/** Lets one test run opt in to the real agent dir on purpose. */
+export const TEST_USE_REAL_AGENT_DIR_ENV = "OMO_TEST_USE_REAL_AGENT_DIR"
+
+/** A test run resolved the real account's agent state, where its writes would land in live credentials (#16911). */
+export class RealAgentDirInTestError extends Error {
+  /** @param {string} agentDir */
+  constructor(agentDir) {
+    super(
+      `Refusing to use the real agent directory ${agentDir} from a test run. ` +
+        `Point OMO_CODING_AGENT_DIR at a temp dir, or set ${TEST_USE_REAL_AGENT_DIR_ENV}=1 to opt in.`,
+    )
+    this.name = "RealAgentDirInTestError"
+    this.agentDir = agentDir
+  }
+}
+
+/** @param {string} path */
+function guardForm(path) {
+  const absolute = resolve(path)
+  return process.platform === "darwin" || process.platform === "win32" ? absolute.toLowerCase() : absolute
+}
+
+/**
+ * @param {string} agentDir
+ * @param {Readonly<Record<string, string | undefined>>} env
+ */
+function assertAgentDirAllowedInTests(agentDir, env) {
+  const recorded = env[TEST_AGENT_DIR_GUARD_ENV]
+  if (!recorded || env[TEST_USE_REAL_AGENT_DIR_ENV] === "1") return agentDir
+  const roots = JSON.parse(recorded)
+  const target = guardForm(agentDir)
+  const refused = roots.some((root) => {
+    const form = guardForm(root)
+    return target === form || target.startsWith(form + sep)
+  })
+  if (!refused) return agentDir
+  const error = new RealAgentDirInTestError(agentDir)
+  // One stderr line too: a caller that redacts or swallows the error (omo setup's fatal path) still shows the refusal.
+  process.stderr.write(`omo test guard: ${error.message}\n`)
+  throw error
+  return agentDir
 }
 
 /** Where omo keeps engine state: an explicit override, otherwise the canonical branded location. */
 export function canonicalAgentDir(env = process.env, home = runtimeHome(env)) {
   for (const name of AGENT_DIR_ENV_NAMES) {
     const configured = env[name]?.trim()
-    if (configured) return resolve(configured)
+    if (configured) return assertAgentDirAllowedInTests(resolve(configured), env)
   }
-  return defaultAgentDir(home)
+  return assertAgentDirAllowedInTests(defaultAgentDir(home), env)
 }
 
 export function defaultAgentDir(home) {
