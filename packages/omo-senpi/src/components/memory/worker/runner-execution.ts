@@ -40,6 +40,7 @@ export async function executeReflectionRun(input: {
   readonly now: () => number
   readonly finalizationContext: () => RunFinalizationContext
   readonly appendLaunched: () => Promise<void>
+  readonly onDispatch: () => void
 }): Promise<ExecutionResult | ReflectionRunResult> {
   const { run, resolution, loaded, options } = input
   const repo = new GitMemoryRepo({ dir: options.identity.paths.repo, agentId: options.identity.id })
@@ -116,6 +117,7 @@ export async function executeReflectionRun(input: {
           await input.appendLaunched()
           launched = true
         }
+        input.onDispatch()
         return runReflectionChild(spawnArgs, {
           terminationGraceMs: options.terminationGraceMs,
           maxOutputBytes: options.maxOutputBytes,
