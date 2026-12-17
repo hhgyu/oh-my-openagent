@@ -54,6 +54,7 @@ const REFERENCE_TOKEN = [
   "\\$[A-Za-z_][A-Za-z0-9_]*",
   "\\{\\{[^}\\n]*\\}\\}",
   "\\[(?:redacted|filtered)\\]",
+  "\\*{3}",
   "(?:redacted|filtered)",
   "(?:bearer|changeme|placeholder|example|none|null|undefined|true|false)",
 ].join("|")
@@ -63,13 +64,18 @@ const REFERENCE_VALUE = `(?!(?:${REFERENCE_TOKEN})${VALUE_END})`
 /**
  * A quoted value runs to its matching closing quote, so a value holding spaces or the other quote is masked whole and
  * the closing quote ends it. The reference exclusion holds for the whole quoted value; an empty or blank value, or one
- * that opens with `<` (a `<placeholder>`), is no hit, as an unquoted value starting there is none. A backslash
+ * consisting of a `<placeholder>` is no hit. A backslash
  * escapes the next character, so an escaped quote (`\"`) stays inside the value and only an unescaped quote closes it;
  * a run of backslashes pairs off, so `\\"` still closes. An opening quote with no closing quote on the line falls back
  * to the unquoted tail.
  */
-const quotedValue = (quote: string, minLength: number): string =>
-  `${quote}(?!(?:${REFERENCE_TOKEN})${quote})(?=[^\\s<${quote}])(?:\\\\[^\\r\\n]|[^${quote}\\\\\\r\\n]){${minLength},256}${quote}`
+function quotedValue(quote: string, minLength: number): string {
+  const unit = `(?:\\\\[^\\r\\n]|[^${quote}\\\\\\r\\n])`
+  const reference = `(?:${REFERENCE_TOKEN}|[ \\t]*|<[^<>${quote}\\r\\n]*>)${quote}`
+  const closed = `(?!${reference})${unit}{${minLength},}${quote}`
+  const unclosed = `(?!${unit}*${quote})${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${Math.max(1, minLength - 1)},256}`
+  return `${quote}(?:${closed}|${unclosed})`
+}
 
 /** A key written as a JSON or YAML string (`"password": ...`) closes its quote before the separator. */
 const KEY_CLOSING_QUOTE = `["']?`
@@ -80,7 +86,7 @@ const KEY_CLOSING_QUOTE = `["']?`
  * such a value, so this screen must refuse it too, before the write lands (#9982).
  */
 const assignedValue = (minLength: number): string =>
-  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|["']${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${Math.max(1, minLength - 1)},256}|${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${minLength},256})`
+  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${minLength},256})`
 
 export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass, string, string]> = [
   ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", ""],

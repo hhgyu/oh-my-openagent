@@ -10,6 +10,12 @@ if (process.platform === "win32") setDefaultTimeout(30000)
 // through the hook exactly as the reflection gate accepts it, and a real value is still refused by both. Each line
 // runs through the scanner and through the installed pre-commit hook on a real commit.
 const references = [
+  'secret: "<your-key>"',
+  'client_secret: "a b c"',
+  'client_secret: "abcde"',
+  'password=""',
+  'password="   "',
+  '{"password":"***"}',
   'const body = JSON.stringify({ password: process.env.TH_PASSWORD || "" })',
   "client_secret=[FILTERED]",
   "Authorization: Bearer <key>",
@@ -32,6 +38,13 @@ const references = [
 ]
 
 const credentials = [
+  'secret: "<your-key> literal"',
+  'client_secret: "a b cd"',
+  'password="process.env.KEY literal"',
+  '"t o k e n":"abcdef1234"',
+  'password="  sensitiveValue"',
+  `password="${"x".repeat(270)} sensitiveValue"`,
+  'password="*** literal"',
   "password: hunter2Abrx9",
   '"password": "hunter2Abrx9"',
   "'api_key': 'Qx9realSecretVal'",

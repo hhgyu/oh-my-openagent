@@ -20,7 +20,8 @@ import { MEMORY_FRONTMATTER_KEYS } from "./frontmatter-keys"
 /**
  * ERE cannot look ahead, so the reference-value exclusion of sync/redact.ts runs as a second stage: each
  * match printed by grep -o is filtered, case-insensitively, through an exclude expression, and only a match
- * that survives counts. The value a match carries ends where the TypeScript value tail ends (whitespace,
+ * that survives counts. Quoted assignments consume through the unescaped closing quote. A bare value ends
+ * where the TypeScript value tail ends (whitespace,
  * quotes, angle brackets, commas, closing delimiters), so what follows a value is scanned as its own match
  * (token=$FOO,api_key=hunter2 refuses on api_key) and is never read as part of the value. A balanced
  * reference that itself holds a closing delimiter (${X}, {{x}}, [FILTERED]) is taken whole, with any literal
@@ -32,11 +33,14 @@ import { MEMORY_FRONTMATTER_KEYS } from "./frontmatter-keys"
 const VALUE_TAIL = `[^]"'<>,})[:space:]]`
 const BALANCED_REFERENCE = "(\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\{\\{[^}]*\\}\\}|\\[[A-Za-z]+\\])"
 const VALUE = `([^[:space:]]${BALANCED_REFERENCE}?|${BALANCED_REFERENCE})${VALUE_TAIL}{0,255}`
+const DOUBLE_UNIT = `([^"\\\\]|\\\\.)`
+const SINGLE_UNIT = `([^'\\\\]|\\\\.)`
+const ASSIGNMENT_VALUE = `("${DOUBLE_UNIT}*"|'${SINGLE_UNIT}*'|${VALUE})`
 const REFERENCE_TOKEN =
   "(process\\.env\\.[A-Za-z_][A-Za-z0-9_]*|os\\.environ(\\.get\\(|\\[)?|env\\.[A-Za-z_][A-Za-z0-9_]*|" +
   "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|\\{\\{[^}]*\\}\\}|\\[(redacted|filtered)\\]|(redacted|filtered)|" +
-  "(bearer|changeme|placeholder|example|none|null|undefined|true|false))"
-const QUOTED_REFERENCE = `["']?${REFERENCE_TOKEN}$`
+  "(bearer|changeme|placeholder|example|none|null|undefined|true|false)|\\*{3})"
+const QUOTED_REFERENCE = `(["']?${REFERENCE_TOKEN}|"(${REFERENCE_TOKEN}|[[:space:]]*|<[^<>"]*>)"|'(${REFERENCE_TOKEN}|[[:space:]]*|<[^<>']*>)')$`
 const MATCH_START = "^[^A-Za-z0-9_]?"
 
 /** Letters of `word` in either case, each optionally separated by whitespace, as split_credential_assignment reads keys. */
@@ -58,7 +62,7 @@ export const HOOK_SECRET_PATTERNS: ReadonlyArray<{
   { class: "aws_access_key", ere: "(^|[^A-Za-z0-9_])AKIA[0-9A-Z]{16}([^A-Za-z0-9_]|$)" },
   {
     class: "credential_assignment",
-    ere: `(^|[^A-Za-z0-9_])([Bb][Ee][Aa][Rr][Ee][Rr]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd])["']?[[:space:]]*[=:][[:space:]]*${VALUE}`,
+    ere: `(^|[^A-Za-z0-9_])([Bb][Ee][Aa][Rr][Ee][Rr]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd])["']?[[:space:]]*[=:][[:space:]]*${ASSIGNMENT_VALUE}`,
     exclude: `${MATCH_START}[A-Za-z_-]+["']?[[:space:]]*[=:][[:space:]]*${QUOTED_REFERENCE}`,
   },
   {
@@ -75,8 +79,8 @@ export const HOOK_SECRET_PATTERNS: ReadonlyArray<{
   {
     // No leading boundary (client_secret=...), so like the TypeScript class it needs six value characters.
     class: "split_credential_assignment",
-    ere: `(${SPLIT_KEY})[[:space:]]*[=:][[:space:]]*${VALUE}`,
-    exclude: `^[A-Za-z_[:space:]-]+[=:][[:space:]]*(${QUOTED_REFERENCE}|[^[:space:]]{1,5}$)`,
+    ere: `(${SPLIT_KEY})["']?[[:space:]]*[=:][[:space:]]*${ASSIGNMENT_VALUE}`,
+    exclude: `^[A-Za-z_[:space:]-]+["']?[[:space:]]*[=:][[:space:]]*(${QUOTED_REFERENCE}|[^[:space:]]{1,5}$|"${DOUBLE_UNIT}{0,5}"$|'${SINGLE_UNIT}{0,5}'$)`,
   },
 ]
 
@@ -112,19 +116,20 @@ const SECRET_SCAN_LINES = HOOK_SECRET_PATTERNS.map(({ class: patternClass, ere, 
  *   agent, and a file that is `read_only: true` in HEAD cannot be modified.
  * - Skills must be folders: `skills/<name>/SKILL.md`. Flat `skills/<name>.md`
  *   is rejected.
+ * - The renderer quotes provenance. An unreadable expires value means no expiry.
+ *   Indented lines continue the preceding key. Block scalar indicators are not descriptions.
+ * - The hand-commit secret check reads staged blobs by ID, with renames treated as adds.
+ *   Git-quoted names are only diagnostic data. TypeScript handles evasion normalization.
  */
 export const PRE_COMMIT_HOOK_SCRIPT = `#!/bin/sh
 # Validate frontmatter in staged memory .md files.
 # Installed by omo memory-core. Do not edit by hand - regenerated on startup.
 
-# provenance is the claim receipt the memory tool stamps (#10488); its value is always a quoted JSON string.
-# expires is the instant a file stops being projected (#11450); an unreadable value means no expiry, never a rejection.
 ALL_KNOWN_KEYS="${MEMORY_FRONTMATTER_KEYS.join(" ")}"
 TAB=$(printf '\\t')
 
 fm_value() {
-  # $1 = file content, $2 = key. Prints the value of a top-level frontmatter
-  # key, or nothing when the key is absent.
+  # content, key
   closing=$(printf '%s\\n' "$1" | tail -n +2 | grep -n '^---$' | head -1 | cut -d: -f1)
   [ -z "$closing" ] && return 0
   printf '%s\\n' "$1" | tail -n +2 | head -n $((closing - 1)) |
@@ -132,8 +137,7 @@ fm_value() {
 }
 
 check_plain_scalar() {
-  # $1 = file, $2 = key, $3 = value. A quoted value is the renderer's own
-  # output; a plain value must be one that strict YAML reads back verbatim.
+  # file, key, value
   case "$3" in
     \\"*|\\'*|"") return 0 ;;
     *": "*|*":"|*" #"*|"#"*|"["*|"]"*|"{"*|"}"*|"&"*|"*"*|"!"*|"|"*|">"*|"%"*|"@"*|"\\\`"*|","*|"?"*|"-"|"- "*)
@@ -143,13 +147,9 @@ check_plain_scalar() {
 }
 
 check_keys() {
-  # $1 = file, $2 = HEAD content, $3 = frontmatter, $4 = key policy
-  # ("contract" = memory key allowlist, "skill" = any key). Prints one error
-  # line per offending frontmatter key. Runs in a pipeline subshell, so it
-  # must never rely on assignments leaking to the caller.
+  # file, HEAD content, frontmatter, key policy. Runs in a pipeline subshell.
   printf '%s\\n' "$3" | while IFS= read -r line; do
     [ -z "$line" ] && continue
-    # Indented lines are YAML continuations of the previous key.
     case "$line" in " "*|"$TAB"*) continue ;; esac
 
     key=$(printf '%s\\n' "$line" | cut -d: -f1 | tr -d ' ')
@@ -179,9 +179,6 @@ check_keys() {
       fi
     fi
 
-    # Deviation from letta: a YAML block scalar ('>' or '|', with optional
-    # chomping or indent modifiers) is rejected. letta accepted the indicator
-    # as the value, which silently stored '>' as the description.
     if [ "$key" = description ]; then
       case "$value" in
         "") printf "  %s: 'description' must not be empty\\n" "$1" ;;
@@ -231,22 +228,18 @@ check_file() {
 errors=$(
   staged_names=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)
 
-  # Skills must always be directories: skills/<name>/SKILL.md.
   printf '%s\\n' "$staged_names" |
     grep -E '^(memory/)?skills/[^/]+\\.md$' |
     while IFS= read -r skill_file; do
       printf '  %s: invalid skill path (skills must be folders). Use skills/<name>/SKILL.md\\n' "$skill_file"
     done
 
-  # Memory content keys are an allowlist under system/, reference/ and people/.
   printf '%s\\n' "$staged_names" |
     grep -E '^(memory/)?(system|reference|people)/.*\\.md$' |
     while IFS= read -r file; do
       check_file "$file" contract
     done
 
-  # SKILL.md is read by the skill loader as strict YAML: same value rules,
-  # description required, any key allowed.
   printf '%s\\n' "$staged_names" |
     grep -E '^(memory/)?skills/.+/SKILL\\.md$' |
     while IFS= read -r file; do
@@ -261,12 +254,6 @@ if [ -n "$errors" ]; then
 fi
 
 
-# Secret-like material backstop for hand commits (regex-only defense in depth;
-# the authoritative gates scan with evasion normalisation before this runs).
-# Content is read by blob id from the raw diff (renames shown as an add, so a
-# moved file is scanned too), so no file name (quoted,
-# non-ASCII or carrying shell metacharacters) decides what gets scanned; the
-# name is only ever printed, as data, in git's own quoting.
 secret_failed=$(
   git diff --cached --no-renames --diff-filter=AMT --raw --no-abbrev |
     while IFS= read -r line; do

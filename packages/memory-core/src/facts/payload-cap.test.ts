@@ -71,6 +71,38 @@ function entrySizedTo(
 }
 
 describe("facts payload measurement", () => {
+  test("#given quoted secrets in messages and tool data #then only the serialized payload is masked", () => {
+    const queued = entry("alpha", "m1", 1, { text: 'password="  private-message"' })
+    const payload: FactsPayload = {
+      ...ENVELOPE,
+      entries: [
+        {
+          ...queued,
+          entries: [
+            ...queued.entries,
+            {
+              kind: "tool_call",
+              argsText: JSON.stringify({ token: `${"x".repeat(270)} private-args`, keep: "visible" }),
+              resultText: 'secret="  private-result"',
+              captured_at: T0.toISOString(),
+              source_line_id: "m2:tool",
+              source_message_id: "m2",
+            },
+          ],
+        },
+      ],
+    }
+    const before = JSON.stringify(payload)
+
+    const serialized = serializeFactsPayload(payload)
+
+    expect(serialized).not.toContain("private-")
+    expect(serialized).not.toContain("x".repeat(270))
+    expect(serialized).toContain("visible")
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
   test("#given a payload #when it is measured #then the bytes equal the shared serializer's utf8 length", () => {
     // given
     const payload: FactsPayload = { ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text: "café ☕" })] }
