@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { projectTranscriptEntries } from "../journal/entries"
 
 import {
   MAX_FACTS_PAYLOAD_BYTES,
@@ -71,6 +72,43 @@ function entrySizedTo(
 }
 
 describe("facts payload measurement", () => {
+  test("#given a journal cut inside a quoted credential #then the entire retained value is masked", () => {
+    const text = JSON.stringify({ command: `keep-this password="first private-suffix${"x".repeat(5000)}private-end"` })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", argsText: text, resultText: text }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const before = JSON.stringify(payload)
+    expect(before.match(/private-suffix/g)).toHaveLength(2)
+
+    const serialized = serializeFactsPayload(payload)
+
+    expect(serialized).not.toContain("private-suffix")
+    expect(serialized).not.toContain("private-end")
+    expect(serialized.match(/keep-this/g)).toHaveLength(2)
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
+  test("#given clipped JSON tool fields #then the captured fragments are masked only at dispatch", () => {
+    const command = 'password="private-command with spaces" keep-this'
+    const text = JSON.stringify({ command: command + "x".repeat(5000) + ' token="private-tail value"' })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", argsText: text, resultText: text }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const before = JSON.stringify(payload)
+    expect(before).toContain("private-tail")
+
+    const serialized = serializeFactsPayload(payload)
+
+    expect(serialized).not.toContain("private-")
+    expect(serialized.match(/keep-this/g)).toHaveLength(2)
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
   test("#given quoted secrets in messages and tool data #then only the serialized payload is masked", () => {
     const queued = entry("alpha", "m1", 1, { text: 'password="  private-message"' })
     const payload: FactsPayload = {
@@ -82,7 +120,11 @@ describe("facts payload measurement", () => {
             ...queued.entries,
             {
               kind: "tool_call",
-              argsText: JSON.stringify({ token: `${"x".repeat(270)} private-args`, keep: "visible" }),
+              argsText: JSON.stringify({
+                token: `${"x".repeat(270)} private-args`,
+                input: { command: 'password="private-command with spaces" keep-this' },
+                keep: "visible",
+              }),
               resultText: 'secret="  private-result"',
               captured_at: T0.toISOString(),
               source_line_id: "m2:tool",
@@ -99,6 +141,7 @@ describe("facts payload measurement", () => {
     expect(serialized).not.toContain("private-")
     expect(serialized).not.toContain("x".repeat(270))
     expect(serialized).toContain("visible")
+    expect(serialized).toContain("keep-this")
     expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
     expect(JSON.stringify(payload)).toBe(before)
   })

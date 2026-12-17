@@ -45,35 +45,36 @@ const VALUE_END = "(?![^\\s\"'<>,}\\])])"
  * value: `process.env.X||hunter2`, `{{x}}secret` and `nullable-9fQ2...` keep the literal after the reference
  * and still match. `memfs/hooks-scripts.ts` mirrors this list as its ERE exclusion.
  */
+const BALANCED_REFERENCE = "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\{\\{[^}\\n]*\\}\\}|\\[(?:redacted|filtered)\\]"
 const REFERENCE_TOKEN = [
   "process\\.env\\.[A-Za-z_][A-Za-z0-9_]*",
   "os\\.environ(?:\\.get\\(|\\[)?",
   "env\\.[A-Za-z_][A-Za-z0-9_]*",
   // Balanced or bare, never half: `${FOO}secret` and `[FILTERED]secret` keep the literal and must match.
-  "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+  BALANCED_REFERENCE,
   "\\$[A-Za-z_][A-Za-z0-9_]*",
-  "\\{\\{[^}\\n]*\\}\\}",
-  "\\[(?:redacted|filtered)\\]",
   "\\*{3}",
   "(?:redacted|filtered)",
   "(?:bearer|changeme|placeholder|example|none|null|undefined|true|false)",
 ].join("|")
 
 const REFERENCE_VALUE = `(?!(?:${REFERENCE_TOKEN})${VALUE_END})`
+const bareValue = (minLength: number) =>
+  `${REFERENCE_VALUE}(?:(?:${BALANCED_REFERENCE})+${SECRET_VALUE_TAIL}*|${SECRET_VALUE_TAIL}{${minLength},256})`
 
 /**
  * A quoted value runs to its matching closing quote, so a value holding spaces or the other quote is masked whole and
  * the closing quote ends it. The reference exclusion holds for the whole quoted value; an empty or blank value, or one
  * consisting of a `<placeholder>` is no hit. A backslash
  * escapes the next character, so an escaped quote (`\"`) stays inside the value and only an unescaped quote closes it;
- * a run of backslashes pairs off, so `\\"` still closes. An opening quote with no closing quote on the line falls back
- * to the unquoted tail.
+ * a run of backslashes pairs off, so `\\"` still closes. Journal clipping can remove the closing quote.
+ * In that case spaces are still part of the credential up to the end of the captured line.
  */
 function quotedValue(quote: string, minLength: number): string {
   const unit = `(?:\\\\[^\\r\\n]|[^${quote}\\\\\\r\\n])`
-  const reference = `(?:${REFERENCE_TOKEN}|[ \\t]*|<[^<>${quote}\\r\\n]*>)${quote}`
-  const closed = `(?!${reference})${unit}{${minLength},}${quote}`
-  const unclosed = `(?!${unit}*${quote})${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${Math.max(1, minLength - 1)},256}`
+  const reference = `(?:${REFERENCE_TOKEN}|[ \\t]*|<[^<>${quote}\\r\\n]*>)`
+  const closed = `(?!${reference}${quote})${unit}{${minLength},}${quote}`
+  const unclosed = `(?!${unit}*${quote}|${reference}(?:[\\r\\n]|$))[^\\r\\n]{${Math.max(1, minLength - 1)},}`
   return `${quote}(?:${closed}|${unclosed})`
 }
 
@@ -86,7 +87,7 @@ const KEY_CLOSING_QUOTE = `["']?`
  * such a value, so this screen must refuse it too, before the write lands (#9982).
  */
 const assignedValue = (minLength: number): string =>
-  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{${minLength},256})`
+  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${bareValue(minLength)})`
 
 export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass, string, string]> = [
   ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", ""],
@@ -95,7 +96,7 @@ export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass,
     `\\b(?:bearer|token|api[_-]?key|secret|password|passwd|pwd)${KEY_CLOSING_QUOTE}\\s*[=:]\\s*${assignedValue(1)}`,
     "i",
   ],
-  ["authorization_header", `\\bAuthorization\\s*:\\s*Bearer\\s+${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{1,256}`, "i"],
+  ["authorization_header", `\\bAuthorization\\s*:\\s*Bearer\\s+${bareValue(1)}`, "i"],
   ["openai_key", "\\bsk-(?:proj-)?[-_A-Za-z0-9]+\\b", ""],
   ["vendor_token", "\\b(?:ghp|github_pat|glpat|xox[baprs])[-_][-_A-Za-z0-9]+\\b", ""],
 ]

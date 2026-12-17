@@ -39,12 +39,30 @@ export interface CappedFactsBatch {
   readonly envelopeOversized: boolean
 }
 
+function redactTranscriptText(text: string): string {
+  // A result cut inserts two artificial line breaks, even in the middle of a credential.
+  const cut = /\n(\u2026\[truncated \d+ chars\]\u2026)\n/.exec(text)
+  if (cut) text = text.replace(cut[0], cut[1])
+  // The journal can clip either end of a JSON string. Decode intact runs of string content
+  // without requiring the surrounding quotes, then scan the outer assignments.
+  if (text.includes("\\")) {
+    text = text.replace(/(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+/g, (token) => {
+      if (!token.includes("\\")) return token
+      const decoded: string = JSON.parse(`"${token}"`)
+      const masked = redactSecretLikeMaterial(decoded)
+      return masked === decoded ? token : JSON.stringify(masked).slice(1, -1)
+    })
+  }
+  const masked = redactSecretLikeMaterial(text)
+  return cut ? masked.replace(cut[1], cut[0]) : masked
+}
+
 function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
-  if (entry.kind !== "tool_call") return { ...entry, text: redactSecretLikeMaterial(entry.text) }
+  if (entry.kind !== "tool_call") return { ...entry, text: redactTranscriptText(entry.text) }
   return {
     ...entry,
-    ...(entry.argsText === undefined ? {} : { argsText: redactSecretLikeMaterial(entry.argsText) }),
-    ...(entry.resultText === undefined ? {} : { resultText: redactSecretLikeMaterial(entry.resultText) }),
+    ...(entry.argsText === undefined ? {} : { argsText: redactTranscriptText(entry.argsText) }),
+    ...(entry.resultText === undefined ? {} : { resultText: redactTranscriptText(entry.resultText) }),
   }
 }
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { commit, createRepo, removeTempDirs } from "./hooks.test-support"
-import { scanSecretLikeMaterial } from "../sync/redact"
+import { redactSecretLikeMaterial, scanSecretLikeMaterial } from "../sync/redact"
 
 afterEach(removeTempDirs)
 
@@ -60,6 +60,7 @@ const credentials = [
   "token={{x}}realsecretvalue",
   // a literal glued after a balanced reference (#10528 delta review)
   "token: ${FOO}realsecret",
+  "token: ${FOO}${BAR}realsecret",
   "token: [FILTERED]realsecret",
   // a real value next to a reference is still refused (#11130)
   "token=$FOO,api_key=Qx9realSecretVal",
@@ -81,6 +82,12 @@ async function hookRefuses(line: string): Promise<boolean> {
 }
 
 describe("pre-commit hook and TypeScript scanner parity on credential references", () => {
+  for (const reference of ["${FOO}", "[FILTERED]", "{{ secrets.TOKEN }}", "${FOO}${BAR}"]) {
+    it(`#given a literal attached to ${reference} #then masking removes it through the next separator`, () => {
+      expect(redactSecretLikeMaterial(`token=${reference}realsecret,keep=visible`)).toBe("***,keep=visible")
+    })
+  }
+
   for (const [line, refused] of [
     ...references.map((line) => [line, false] as const),
     ...credentials.map((line) => [line, true] as const),
