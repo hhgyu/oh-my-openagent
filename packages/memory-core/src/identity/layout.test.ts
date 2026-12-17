@@ -31,6 +31,7 @@ describe("memory identity layout constants", () => {
       "facts",
       "notices",
       "recall",
+      "child-work",
     ])
   })
 })
@@ -100,6 +101,7 @@ describe("buildIdentityPaths", () => {
     expect(paths.recall).toBe(join(runtime, "recall"))
     expect(paths.recallLedger).toBe(join(runtime, "recall", "ledger"))
     expect(paths.recallPending).toBe(join(runtime, "recall", "pending"))
+    expect(paths.childWork).toBe(join(runtime, "child-work"))
   })
 
   it("#given the recall runtime tree #when paths are built #then no receipts log is declared", () => {
