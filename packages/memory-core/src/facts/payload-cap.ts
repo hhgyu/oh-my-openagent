@@ -40,9 +40,13 @@ export interface CappedFactsBatch {
 }
 
 function redactTranscriptText(text: string): string {
-  // Either edge can split an escape. A quote at the tail boundary may have
-  // lost its escaping backslash, so it cannot safely close a retained value.
-  const cut = /(?:(?<!\\)\\+(?:u[\da-fA-F]{0,3})?)?\n(\u2026\[truncated \d+ chars\]\u2026)\n[\\"']*/.exec(text)
+  // A quote at the tail boundary may have lost its escaping backslash.
+  // Keep the boundary when the tail starts a new assignment, even if the
+  // preceding closing quote was lost entirely.
+  const cut =
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?![\s,;]*[\w-]+\s*[:=])(?:[\\"']+(?![\\"']|[\s,;]*[\w-]+\s*[:=]))?/i.exec(
+      text,
+    )
   if (cut) text = text.replace(cut[0], cut[1])
   // The journal can clip either end of a JSON string. Decode intact runs of string content
   // without requiring the surrounding quotes, then scan the outer assignments.
@@ -64,8 +68,9 @@ function redactTranscriptText(text: string): string {
   // are not bare assignment values. Both lists are ordered by start offset.
   let index = 0
   const outer = scanSecretLikeMaterial(text).filter(({ start, end }) => {
-    while (index < decodedSpans.length && decodedSpans[index].end <= start) index++
-    return index === decodedSpans.length || start < decodedSpans[index].start || end > decodedSpans[index].end
+    while (decodedSpans[index]?.end <= start) index++
+    const span = decodedSpans[index]
+    return !span || start < span.start || end > span.end
   })
   const masked = maskSecretMatches(text, outer)
   return cut ? masked.replace(cut[1], cut[0]) : masked
@@ -73,11 +78,12 @@ function redactTranscriptText(text: string): string {
 
 function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
   if (entry.kind !== "tool_call") return { ...entry, text: redactTranscriptText(entry.text) }
-  return {
-    ...entry,
-    ...(entry.argsText === undefined ? {} : { argsText: redactTranscriptText(entry.argsText) }),
-    ...(entry.resultText === undefined ? {} : { resultText: redactTranscriptText(entry.resultText) }),
+  const tool = { ...entry }
+  for (const field of ["argsText", "resultText"] as const) {
+    const text = tool[field]
+    if (text) tool[field] = redactTranscriptText(text)
   }
+  return tool
 }
 
 /**

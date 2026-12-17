@@ -114,6 +114,26 @@ describe("facts payload measurement", () => {
     expect(serialized).not.toContain("private-tail")
   })
 
+  test.each(["private-token", "$TOKEN"])(
+    "#given a retained closing quote before token=%s #then the adjacent assignment is scanned independently",
+    (token) => {
+      const tail = `\\" token=\\"${token}\\"`
+      const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${suffix}"}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+      const serialized = serializeFactsPayload(payload)
+      expect(serialized).not.toContain("private-token")
+      const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
+      expect(JSON.parse(tool.resultText).command.trim()).toBe(
+        token === "$TOKEN" ? 'keep *** token="$TOKEN"' : "keep *** ***",
+      )
+    },
+  )
+
   test("#given a quoted reference beside a secret #then tool JSON remains readable and retains the reference", () => {
     const argsText = JSON.stringify({
       command: 'password="synthetic phrase" token="$TOKEN"',
