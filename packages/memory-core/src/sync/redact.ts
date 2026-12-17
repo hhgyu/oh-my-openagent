@@ -302,7 +302,10 @@ export function containsSecretLikeMaterial(value: string): boolean {
 
 export function redactSecretLikeMaterial(value: string): string {
   if (!value) return ""
-  const matches = scanSecretLikeMaterial(value)
+  return maskSecretMatches(value, scanSecretLikeMaterial(value))
+}
+
+export function maskSecretMatches(value: string, matches: readonly SecretMatch[]): string {
   if (matches.length === 0) return value
   const merged: Array<{ start: number; end: number }> = []
   for (const match of matches) {
