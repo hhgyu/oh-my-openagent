@@ -99,6 +99,21 @@ describe("facts payload measurement", () => {
     },
   )
 
+  test("#given a retained tail starting inside an escaped quote #then the quote cannot end the secret", () => {
+    const tailLength = Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4)
+    const suffix = "private-tail".padEnd(tailLength - '\\"\\""}'.length, "x")
+    const resultText = JSON.stringify({ command: `keep password="first ${"x".repeat(5000)}\\"${suffix}"` })
+    expect(resultText.slice(-tailLength)).toStartWith('\\"private-tail')
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const serialized = serializeFactsPayload(payload)
+    expect(serialized).toContain("keep")
+    expect(serialized).not.toContain("private-tail")
+  })
+
   test("#given a quoted reference beside a secret #then tool JSON remains readable and retains the reference", () => {
     const argsText = JSON.stringify({
       command: 'password="synthetic phrase" token="$TOKEN"',

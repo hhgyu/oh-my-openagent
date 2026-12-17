@@ -40,9 +40,9 @@ export interface CappedFactsBatch {
 }
 
 function redactTranscriptText(text: string): string {
-  // Treat a cut and any interrupted escape as one marker. Restore the original
-  // bytes only if the marker survives masking. Start at the first backslash.
-  const cut = /(?:(?<!\\)\\+(?:u[\da-fA-F]{0,3})?)?\n(\u2026\[truncated \d+ chars\]\u2026)\n/.exec(text)
+  // Either edge can split an escape. A quote at the tail boundary may have
+  // lost its escaping backslash, so it cannot safely close a retained value.
+  const cut = /(?:(?<!\\)\\+(?:u[\da-fA-F]{0,3})?)?\n(\u2026\[truncated \d+ chars\]\u2026)\n[\\"']*/.exec(text)
   if (cut) text = text.replace(cut[0], cut[1])
   // The journal can clip either end of a JSON string. Decode intact runs of string content
   // without requiring the surrounding quotes, then scan the outer assignments.
