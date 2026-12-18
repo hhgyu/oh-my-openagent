@@ -4,11 +4,11 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
+import { testOpenCodeStorage } from "../../../../../test-env"
 import * as storageDetection from "../../shared/opencode-storage-detection"
 
 // Named, not a namespace spread: a spread counts every export as used and hides dead ones from knip.
-// satisfies flags a missing or extra key in the editor; no gate typechecks test files, so the export-list test below is
-// the enforced check that the restore set matches the module.
+// The export-list test checks this snapshot against the module even when tests are not typechecked.
 const {
   MESSAGE_STORAGE,
   PART_STORAGE,
@@ -43,6 +43,7 @@ mock.module("./constants", () => ({
 }))
 
 function makeFixtureDir(root: string, id: string): string {
+  expect(["message", "part", "session"].map((name) => join(testOpenCodeStorage, name))).toContain(root)
   const directory = join(root, id)
   fixtureDirs.add(directory)
   mkdirSync(directory, { recursive: true })
@@ -51,9 +52,7 @@ function makeFixtureDir(root: string, id: string): string {
 
 test("#given the real ./constants snapshot #then it names every export the module declares", async () => {
   // Bun's parser lists the names constants.ts exports, its own declarations and its `export { ... } from` names. Reading
-  // them is not a use for knip, but passing this check is: every name must also be destructured into the restore set
-  // above, so a dead export added later stops being reported by knip once it is named there. When this fails on a new
-  // export, confirm production reads it before adding it to the restore set.
+  // them is not a use for knip, but adding a name to the snapshot is. Confirm production reads each new export.
   const source = await Bun.file(join(import.meta.dir, "constants.ts")).text()
   const declared = new Bun.Transpiler({ loader: "ts" }).scan(source).exports
   expect(Object.keys(realConstants).sort()).toEqual([...declared].sort())
@@ -80,7 +79,7 @@ afterAll(async () => {
     `compaction-marker.part=${getCompactionPartStorageDir("msg_boundary")}`,
   ]
   expect(exposed.filter((entry) => entry.includes(TEST_DIR))).toEqual([])
-  // #13502: TEST_DIR is the mocked storage root; remove it after the file's last test whatever block ran last.
+  // Remove the todo and transcript fixtures even if the last block has no per-test cleanup.
   storage.resetStorageClient()
   rmSync(TEST_DIR, { recursive: true, force: true })
 })
@@ -374,11 +373,17 @@ describe("session-manager storage - getMainSessions", () => {
     createMessageForSession("ses_child1", "msg_001", now)
 
     // when
-    const sessions = await storage.getMainSessions({ directory: "/test/path" })
+    const detect = spyOn(storageDetection, "isSqliteBackend").mockReturnValue(false)
+    try {
+      const sessions = await storage.getMainSessions({ directory: "/test/path" })
 
-    // then
-    expect(sessions.length).toBe(2)
-    expect(sessions.map((s) => s.id)).not.toContain("ses_child1")
+      // then
+      expect(sessions.length).toBe(2)
+      expect(sessions.map((s) => s.id)).not.toContain("ses_child1")
+      expect(detect).not.toHaveBeenCalled()
+    } finally {
+      detect.mockRestore()
+    }
   })
 
   test("getMainSessions sorts by time.updated descending (most recent first)", async () => {

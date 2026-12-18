@@ -7,6 +7,7 @@ import type { PluginInput } from "@opencode-ai/plugin"
 import type { ToolContext } from "@opencode-ai/plugin/tool"
 import * as storageDetection from "../../shared/opencode-storage-detection"
 import { MESSAGE_STORAGE, PART_STORAGE } from "../../shared/opencode-storage-paths"
+import { testOpenCodeStorage } from "../../../../../test-env"
 import { resetStorageClient } from "./storage"
 import { createSessionManagerTools } from "./tools"
 
@@ -108,6 +109,8 @@ function blockRequest(server: ReturnType<typeof createFakeServer>, requestNumber
 }
 
 function writeFileSession(sessionID: string, count: number): void {
+  expect(MESSAGE_STORAGE).toBe(join(testOpenCodeStorage, "message"))
+  expect(PART_STORAGE).toBe(join(testOpenCodeStorage, "part"))
   const messageDir = join(MESSAGE_STORAGE, sessionID)
   fixtureDirs.push(messageDir)
   mkdirSync(messageDir, { recursive: true })

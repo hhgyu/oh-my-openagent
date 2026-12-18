@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import * as storageDetection from "../../shared/opencode-storage-detection"
 import { MESSAGE_STORAGE, SESSION_STORAGE } from "../../shared/opencode-storage-paths"
+import { testOpenCodeStorage } from "../../../../../test-env"
 
 const TEST_DIR = join(tmpdir(), `omo-test-session-manager-fallback-${randomUUID()}`)
 const TEST_TODO_DIR = join(TEST_DIR, "todos")
@@ -26,6 +27,7 @@ function createSdkUnavailableError(message: string): Error {
 }
 
 function createSessionMetadata(projectID: string, sessionID: string, directory: string, updated: number): void {
+  expect(SESSION_STORAGE).toBe(join(testOpenCodeStorage, "session"))
   const projectDir = join(SESSION_STORAGE, projectID)
   fixtureDirs.add(projectDir)
   mkdirSync(projectDir, { recursive: true })
@@ -41,6 +43,7 @@ function createSessionMetadata(projectID: string, sessionID: string, directory: 
 }
 
 function createSessionMessage(sessionID: string, messageID: string, created: number, role = "user"): void {
+  expect(MESSAGE_STORAGE).toBe(join(testOpenCodeStorage, "message"))
   const sessionPath = join(MESSAGE_STORAGE, sessionID)
   fixtureDirs.add(sessionPath)
   mkdirSync(sessionPath, { recursive: true })

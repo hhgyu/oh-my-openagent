@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test"
+import { beforeAll, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-test("#given caller XDG files #when running tests from omo-opencode #then cleanup leaves them alone (#16987)", () => {
+const coldStartBudgetMs = 60_000
+let missing: string[]
+
+beforeAll(() => {
   // given
   const home = mkdtempSync(join(tmpdir(), "opencode-caller-"))
   try {
@@ -30,13 +33,18 @@ test("#given caller XDG files #when running tests from omo-opencode #then cleanu
         XDG_RUNTIME_DIR: join(home, "run"),
       },
       encoding: "utf8",
-      timeout: 30_000,
+      windowsHide: true,
+      timeout: coldStartBudgetMs - 5_000,
     })
 
-    // then
+    if (result.error) throw result.error
     expect(result.status, result.stderr).toBe(0)
-    expect(dirs.filter((dir) => !existsSync(join(dir, "keep")))).toEqual([])
+    missing = dirs.filter((dir) => !existsSync(join(dir, "keep")))
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+}, coldStartBudgetMs)
+
+test("#given caller XDG files #when running tests from omo-opencode #then cleanup leaves them alone (#16987)", () => {
+  expect(missing).toEqual([])
 })

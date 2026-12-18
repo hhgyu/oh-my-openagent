@@ -1,10 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test"
+import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { getMessageDir } from "./opencode-message-dir"
-import * as storageDetection from "./opencode-storage-detection"
 
 const TEST_STORAGE = join(tmpdir(), `omo-msgdir-test-${randomUUID()}`)
 const TEST_MESSAGE_STORAGE = join(TEST_STORAGE, "message")
@@ -59,21 +58,17 @@ describe("getMessageDir", () => {
     expect(result).toBe(sessionDir)
   })
 
-  it("returns file fallback path even when SQLite backend is active", () => {
+  it("falls back to a nested session only while the direct path is absent", () => {
     //#given
     const sessionDir = join(TEST_MESSAGE_STORAGE, "subdir", "ses_123")
     mkdirSync(sessionDir, { recursive: true })
 
-    const sqlite = spyOn(storageDetection, "isSqliteBackend").mockReturnValue(true)
-    try {
-      //#when
-      const result = getFixtureMessageDir("ses_123")
-
-      //#then
-      expect(result).toBe(sessionDir)
-    } finally {
-      sqlite.mockRestore()
-    }
+    expect(getFixtureMessageDir("ses_123")).toBe(sessionDir)
+    //#when
+    const direct = join(TEST_MESSAGE_STORAGE, "ses_123")
+    mkdirSync(direct)
+    //#then
+    expect(getFixtureMessageDir("ses_123")).toBe(direct)
   })
 
   it("returns null for path traversal attempts with ..", () => {

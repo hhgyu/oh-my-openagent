@@ -84,7 +84,7 @@ export function resetStorageClient(): void {
 
 export async function getMainSessions(options: GetMainSessionsOptions): Promise<SessionMetadata[]> {
   const directory = normalizeProjectFilter(options.directory)
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       const sdkSessions = await getSdkMainSessions(
         sdkClient,
@@ -106,7 +106,7 @@ export async function getMainSessions(options: GetMainSessionsOptions): Promise<
 }
 
 export async function getAllSessions(limit?: number): Promise<string[]> {
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       const sdkSessionIds = await getSdkAllSessions(sdkClient, globalSessionClient ?? undefined, limit)
       const fileSessionIds = await getFileAllSessions()
@@ -125,7 +125,7 @@ export async function getAllSessions(limit?: number): Promise<string[]> {
 export { getMessageDir } from "../../shared/opencode-message-dir"
 
 export async function sessionExists(sessionID: string): Promise<boolean> {
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       const existsInSdk = await sdkSessionExists(sdkClient, sessionID)
       if (existsInSdk) return true
@@ -153,7 +153,7 @@ export async function readSessionMessages(
 ): Promise<SessionMessage[]> {
   const window =
     options.limit && options.limit > 0 ? { limit: options.limit, fromEnd: options.fromEnd === true } : undefined
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       const sdkMessages = window
         ? await getSdkSessionMessageWindow(sdkClient, sessionID, window, options.signal)
@@ -179,7 +179,7 @@ export async function forEachSessionMessagePage(
   visit: (messages: SessionMessage[]) => boolean | void,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     let visitedPages = 0
     try {
       await forEachSdkSessionMessagePage(
@@ -207,7 +207,7 @@ export async function forEachSessionMessagePage(
 }
 
 export async function readSessionTodos(sessionID: string): Promise<TodoItem[]> {
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       const sdkTodos = await getSdkSessionTodos(sdkClient, sessionID)
       if (sdkTodos.length > 0) return sdkTodos
@@ -228,7 +228,7 @@ export async function readSessionTranscript(sessionID: string): Promise<number> 
 }
 
 export async function getSessionInfo(sessionID: string, signal?: AbortSignal): Promise<SessionInfo | null> {
-  if (isSqliteBackend() && sdkClient) {
+  if (sdkClient && isSqliteBackend()) {
     try {
       // Counted page by page so the session is never held whole.
       let messageCount = 0
