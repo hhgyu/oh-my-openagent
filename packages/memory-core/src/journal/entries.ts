@@ -68,10 +68,16 @@ function textRow(
 export function truncateToolResult(text: string, limit = TOOL_RESULT_TRUNCATE_LIMIT): string {
   if (text.length <= limit) return text
   const dropped = text.length - limit
-  let tail = dropped + Math.ceil((limit * 3) / 4)
+  const split = dropped + Math.ceil((limit * 3) / 4)
+  let tail = split
   // The retained tail must distinguish an escaped quote from a closing one.
   // Move both ends of the gap together so the capture budget stays fixed.
   while (tail > dropped && /\\(?:u[\da-f]{0,3})?$/i.test(text.substring(tail - 5, tail))) tail--
+  // If moving left would erase the head, move right past the run instead.
+  if (tail === dropped) {
+    tail = split
+    while (text[tail] === "\\") tail++
+  }
   return `${text.slice(0, tail - dropped)}\n…[truncated ${dropped} chars]…\n${text.slice(tail)}`
 }
 

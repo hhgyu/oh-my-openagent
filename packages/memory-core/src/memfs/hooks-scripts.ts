@@ -1,3 +1,11 @@
+import {
+  BALANCED_REFERENCE,
+  DOUBLE_UNIT,
+  ENV_NAME,
+  ENV_REFERENCE,
+  REFERENCE_WITH_LITERAL,
+  SINGLE_UNIT,
+} from "../credential-reference"
 import { getPostCommitHookScript } from "../sync/mirror"
 import { MEMORY_FRONTMATTER_KEYS } from "./frontmatter-keys"
 
@@ -31,28 +39,27 @@ import { MEMORY_FRONTMATTER_KEYS } from "./frontmatter-keys"
  * REFERENCE_TOKEN in sync/redact.ts. A value opening with a quote or a delimiter is still screened.
  */
 const VALUE_TAIL = `[^]"'<>,})[:space:]]`
-const BALANCED_REFERENCE = "(\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\{\\{[^}]*\\}\\}|\\[[A-Za-z]+\\])"
 const VALUE = `([^[:space:]]${BALANCED_REFERENCE}?|${BALANCED_REFERENCE})${VALUE_TAIL}{0,255}`
-const DOUBLE_UNIT = `([^"\\\\]|\\\\.)`
-const SINGLE_UNIT = `([^'\\\\]|\\\\.)`
-const ASSIGNMENT_VALUE = `("${DOUBLE_UNIT}*"|'${SINGLE_UNIT}*'|${VALUE})`
+const SPACE = "[[:space:]]*"
+const SEPARATOR = `["']?${SPACE}[=:]${SPACE}`
+const ASSIGNMENT_VALUE = `("${DOUBLE_UNIT}*"|'${SINGLE_UNIT}*'|${REFERENCE_WITH_LITERAL}|${VALUE})`
 const REFERENCE_TOKEN =
-  "(process\\.env\\.[A-Za-z_][A-Za-z0-9_]*|os\\.environ(\\.get\\(|\\[)?|env\\.[A-Za-z_][A-Za-z0-9_]*|" +
-  "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|\\{\\{[^}]*\\}\\}|\\[(redacted|filtered)\\]|(redacted|filtered)|" +
+  `(${ENV_REFERENCE}|os\\.environ(\\.get\\(|\\[)?|\\$\\{${ENV_NAME}\\}|\\{\\{[^}]*\\}\\}|\\[(redacted|filtered)\\]|(redacted|filtered)|` +
   "(bearer|changeme|placeholder|example|none|null|undefined|true|false)|\\*{3})"
-const QUOTED_REFERENCE = `(["']?${REFERENCE_TOKEN}|"(${REFERENCE_TOKEN}|[[:space:]]*|<[^<>"]*>)"|'(${REFERENCE_TOKEN}|[[:space:]]*|<[^<>']*>)')$`
+const QUOTED_REFERENCE = `(["']?${REFERENCE_TOKEN}|"${SPACE}(${REFERENCE_TOKEN}|<[^<>"]*>)?${SPACE}"|'${SPACE}(${REFERENCE_TOKEN}|<[^<>']*>)?${SPACE}')$`
 const MATCH_START = "^[^A-Za-z0-9_]?"
 
 /** Letters of `word` in either case, each optionally separated by whitespace, as split_credential_assignment reads keys. */
-const spacedKey = (word: string): string =>
-  [...word].map((letter) => `[${letter.toUpperCase()}${letter}]`).join("[[:space:]]*")
+const spacedKey = (word: string, separator = SPACE): string =>
+  [...word].map((letter) => `[${letter.toUpperCase()}${letter}]`).join(separator)
 const SPLIT_KEY = [
   spacedKey("authorization"),
-  `${spacedKey("passw")}[[:space:]]*(${spacedKey("or")}[[:space:]]*)?[Dd]`,
+  `${spacedKey("passw")}${SPACE}(${spacedKey("or")}${SPACE})?[Dd]`,
   spacedKey("secret"),
   spacedKey("token"),
-  `${spacedKey("api")}[[:space:]]*[-_]?[[:space:]]*${spacedKey("key")}`,
+  `${spacedKey("api")}${SPACE}[-_]?${SPACE}${spacedKey("key")}`,
 ].join("|")
+const UNSPLIT_KEY = "passw(or)?d|secret|token|api[-_]?key"
 
 export const HOOK_SECRET_PATTERNS: ReadonlyArray<{
   readonly class: string
@@ -62,12 +69,12 @@ export const HOOK_SECRET_PATTERNS: ReadonlyArray<{
   { class: "aws_access_key", ere: "(^|[^A-Za-z0-9_])AKIA[0-9A-Z]{16}([^A-Za-z0-9_]|$)" },
   {
     class: "credential_assignment",
-    ere: `(^|[^A-Za-z0-9_])([Bb][Ee][Aa][Rr][Ee][Rr]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd])["']?[[:space:]]*[=:][[:space:]]*${ASSIGNMENT_VALUE}`,
-    exclude: `${MATCH_START}[A-Za-z_-]+["']?[[:space:]]*[=:][[:space:]]*${QUOTED_REFERENCE}`,
+    ere: `(^|[^A-Za-z0-9_])(${`bearer|${UNSPLIT_KEY}|pwd`.replace(/[a-z]+/g, (word) => spacedKey(word, ""))})${SEPARATOR}${ASSIGNMENT_VALUE}`,
+    exclude: `${MATCH_START}[A-Za-z_-]+${SEPARATOR}${QUOTED_REFERENCE}`,
   },
   {
     class: "authorization_header",
-    ere: `(^|[^A-Za-z0-9_])[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn][[:space:]]*:[[:space:]]*[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+${VALUE}`,
+    ere: `(^|[^A-Za-z0-9_])${spacedKey("authorization", "")}${SPACE}:${SPACE}${spacedKey("bearer", "")}[[:space:]]+${VALUE}`,
     // TS stops the Bearer value at a quote, bracket or comma, so a value starting with one is never a hit there either.
     exclude: `${MATCH_START}authorization[[:space:]]*:[[:space:]]*bearer[[:space:]]+([]"'<>,})]|${REFERENCE_TOKEN}$)`,
   },
@@ -79,8 +86,9 @@ export const HOOK_SECRET_PATTERNS: ReadonlyArray<{
   {
     // No leading boundary (client_secret=...), so like the TypeScript class it needs six value characters.
     class: "split_credential_assignment",
-    ere: `(${SPLIT_KEY})["']?[[:space:]]*[=:][[:space:]]*${ASSIGNMENT_VALUE}`,
-    exclude: `^[A-Za-z_[:space:]-]+["']?[[:space:]]*[=:][[:space:]]*(${QUOTED_REFERENCE}|[^[:space:]]{1,5}$|"${DOUBLE_UNIT}{0,5}"$|'${SINGLE_UNIT}{0,5}'$)`,
+    // The optional first character tells a compound key (client_secret) from an unsplit one the credential_assignment class already reports.
+    ere: `.?(${SPLIT_KEY})${SEPARATOR}${ASSIGNMENT_VALUE}`,
+    exclude: `^.?[A-Za-z_[:space:]-]+${SEPARATOR}(${QUOTED_REFERENCE}|[^[:space:]]{1,5}$|"${DOUBLE_UNIT}{0,5}"$|'${SINGLE_UNIT}{0,5}'$)|${MATCH_START}(${UNSPLIT_KEY})${SEPARATOR}`,
   },
 ]
 

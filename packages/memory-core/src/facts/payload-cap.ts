@@ -8,8 +8,7 @@
 // LOSSLESS: nothing here truncates an entry, drops one silently, or advances a watermark. An
 // entry that does not fit stays in the queue, byte-identical, for the next launch.
 
-import type { TranscriptEntry } from "../journal/entries"
-import { containmentIndex, maskSecretMatches, redactSecretLikeMaterial, scanSecretLikeMaterial } from "../sync/redact"
+import { containmentIndex, maskSecretMatches, redactUrl, scanSecretLikeMaterial } from "../sync/redact"
 import type { FactsPayload } from "./extraction"
 import type { FactsQueueEntry } from "./schema"
 
@@ -39,7 +38,7 @@ export interface CappedFactsBatch {
   readonly envelopeOversized: boolean
 }
 
-function redactTranscriptText(text: string): string {
+function redactPayloadText(text: string): string {
   // A clipped password can itself contain assignments. Only treat the
   // ambiguous quote as a delimiter if assignments fill the rest of the command,
   // up to the JSON string boundary or the end of the line.
@@ -47,38 +46,35 @@ function redactTranscriptText(text: string): string {
     /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?!(?:(?:^|[\s,;]+)[\w-]+\s*[:=]\s*(?:(\\?["']|\\u002[27])(?:(?!\2).)*\2|\$?\w+))+[\s,;]*(?:"\s*[,}\]]|$))/im.exec(
       text,
     )
-  if (cut) text = text.replace(cut[0], cut[1])
-  // The journal can clip either end of a JSON string. Decode intact runs of string content
-  // without requiring the surrounding quotes, then scan the outer assignments.
-  const decodedSpans: { start: number; end: number }[] = []
-  if (text.includes("\\")) {
-    let shift = 0
-    text = text.replace(/(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+/g, (token, offset: number) => {
-      if (!token.includes("\\")) return token
-      const decoded: string = JSON.parse(`"${token}"`)
-      const masked = redactSecretLikeMaterial(decoded)
-      const encoded = masked === decoded ? token : JSON.stringify(masked).slice(1, -1)
-      const start = offset + shift
-      decodedSpans.push({ start, end: start + encoded.length })
-      shift += encoded.length - token.length
-      return encoded
-    })
-  }
-  // Outer JSON keys still need scanning, but escaped quotes inside a decoded command
-  // are not bare assignment values.
-  const covered = containmentIndex(decodedSpans)
-  const outer = scanSecretLikeMaterial(text).filter((match) => !covered(match))
-  const masked = maskSecretMatches(text, outer)
-  return cut ? masked.replace(cut[1], cut[0]) : masked
+  if (!cut)
+    return text
+      .split(/(\n…\[truncated \d+ chars\]…\n)/)
+      .map(redactFragment)
+      .join("")
+  return redactFragment(text.replace(cut[0], cut[1])).replace(cut[1], cut[0])
 }
 
-function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
-  const copy: TranscriptEntry & { text?: string; argsText?: string; resultText?: string } = { ...entry }
-  for (const field of ["text", "argsText", "resultText"] as const) {
-    const text = copy[field]
-    if (text) copy[field] = redactTranscriptText(text)
-  }
-  return copy
+function redactFragment(text: string): string {
+  // The journal can clip either end of a JSON string. Decode intact runs of string content
+  // without requiring the surrounding quotes, then scan the outer assignments.
+  if (!text.includes("\\")) return redactUrl(text)
+  const decodedSpans: { start: number; end: number }[] = []
+  let shift = 0
+  text = text.replace(/(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+/g, (token, offset: number) => {
+    if (!token.includes("\\") && !token.includes("@")) return token
+    const decoded: string = JSON.parse(`"${token}"`)
+    // Canonicalize escaped property names before scanning outer assignments.
+    const encoded = JSON.stringify(redactUrl(decoded)).slice(1, -1)
+    const start = offset + shift
+    decodedSpans.push({ start, end: start + encoded.length })
+    shift += encoded.length - token.length
+    return encoded
+  })
+  const covered = containmentIndex(decodedSpans)
+  return maskSecretMatches(
+    text,
+    scanSecretLikeMaterial(text).filter((match) => !covered(match)),
+  )
 }
 
 /**
@@ -90,11 +86,14 @@ function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
  * (#10116). The queue keeps the original text; only what the extractor reads is masked.
  */
 export function serializeFactsPayload(payload: FactsPayload): string {
-  const entries = payload.entries.map(({ lead: _lead, ...entry }) => ({
-    ...entry,
-    entries: entry.entries.map(redactTranscriptEntry),
-  }))
-  return `${JSON.stringify({ ...payload, entries }, null, 2)}\n`
+  return `${JSON.stringify(
+    payload,
+    (key, value: unknown) => {
+      if (key === "lead") return undefined
+      return typeof value === "string" ? redactPayloadText(value) : value
+    },
+    2,
+  )}\n`
 }
 
 /** Bytes the payload occupies on disk, measured on the serializer's own output. */

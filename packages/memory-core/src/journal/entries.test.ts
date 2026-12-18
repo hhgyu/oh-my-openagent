@@ -27,6 +27,15 @@ describe("transcript entry projection", () => {
     },
   )
 
+  it("#given a backslash run spanning the omitted window #then projection keeps a non-empty head within budget", () => {
+    const result = "\\".repeat(11000) + "x".repeat(1000)
+    const stored = toolResultText(result)
+    const [head, tail] = stored.split(`\n…[truncated ${result.length - TOOL_RESULT_TRUNCATE_LIMIT} chars]…\n`)
+    expect(head.length).toBeGreaterThan(0)
+    expect(tail).toBe("x".repeat(1000))
+    expect(head.length + tail.length).toBe(TOOL_RESULT_TRUNCATE_LIMIT)
+  })
+
   it("#given an oversized tool result #when projected #then it is stored as a head+tail window with a truncation marker", () => {
     // given
     const result = `${"h".repeat(6000)}${"t".repeat(6000)}`

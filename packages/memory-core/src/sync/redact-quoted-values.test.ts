@@ -107,12 +107,84 @@ describe("secret scanner: credential assignments whose value is quoted", () => {
     })
   }
 
-  const stillSecrets = ['token = "${FOO}realsecret"', "password: 'process.env.X||hunter2real'"]
+  const paddedReferences = [
+    'password: " ${FOO} "',
+    "token: '\t$API_KEY\t'",
+    'secret: "  process.env.SECRET  "',
+    "api_key: '   {{ secrets.TOKEN }}\t'",
+    'password: "  <your-key>  "',
+    'password: "\t[REDACTED] "',
+  ]
+  for (const text of paddedReferences) {
+    it(`#given ${JSON.stringify(text)} #when scanned #then padded horizontal whitespace around the whole reference is not secret-like`, () => {
+      expect(containsSecretLikeMaterial(text)).toBe(false)
+    })
+  }
+
+  const stillSecrets = [
+    'token = "${FOO}realsecret"',
+    "password: 'process.env.X||hunter2real'",
+    'password: " ${FOO} realsecret"',
+  ]
   for (const text of stillSecrets) {
     it(`#given ${JSON.stringify(text)} #when scanned #then the literal after the reference is still secret-like`, () => {
       expect(containsSecretLikeMaterial(text)).toBe(true)
     })
   }
+})
+
+describe("secret scanner: quoted credential values that span lines", () => {
+  it("#given a closed multiline quoted value #when redacted #then every line of it is masked and the text after the closing quote survives", () => {
+    // given
+    const text = 'password: "line1Secret9\nline2Secret9\nline3Secret9" tail'
+
+    // when
+    const masked = redactSecretLikeMaterial(text)
+
+    // then
+    expect(masked).toBe("*** tail")
+  })
+
+  it("#given a quoted value clipped before its closing quote #when redacted #then it stays masked through every following line", () => {
+    // given
+    const text = "note\ntoken: 'line1Secret9\nline2Secret9\nline3Secret9"
+
+    // when
+    const masked = redactSecretLikeMaterial(text)
+
+    // then
+    expect(masked).toBe("note\n***")
+    expect(scanSecretLikeMaterial(text)).toEqual([{ class: "credential_assignment", start: 5, end: text.length }])
+  })
+
+  it("#given a clipped value with CRLF line breaks #when redacted #then no line of it leaks", () => {
+    // given
+    const text = 'secret = "line1Secret9\r\nline2Secret9'
+
+    // when
+    const masked = redactSecretLikeMaterial(text)
+
+    // then
+    expect(masked).toBe("***")
+  })
+
+  it("#given a clipped value that is only a padded reference #when scanned #then it is not secret-like", () => {
+    expect(containsSecretLikeMaterial('password: " ${FOO} ')).toBe(false)
+  })
+
+  it("#given a long run of horizontal whitespace inside a quoted value #when scanned #then the scan stays linear", () => {
+    // given
+    const text = `password: "${" ".repeat(200_000)}x`
+
+    // when
+    const started = performance.now()
+    const found = containsSecretLikeMaterial(text)
+    const elapsed = performance.now() - started
+
+    // then
+    expect(found).toBe(true)
+    expect(elapsed).toBeLessThan(2000)
+  })
 })
 
 describe("secret scanner: credential assignments whose key is quoted", () => {

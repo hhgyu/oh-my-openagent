@@ -1,3 +1,5 @@
+import { REFERENCE_WITH_LITERAL } from "../credential-reference"
+
 /**
  * Secret-like material scanner and redactor for the memory boundary.
  *
@@ -65,16 +67,18 @@ const bareValue = (minLength: number) =>
 /**
  * A quoted value runs to its matching closing quote, so a value holding spaces or the other quote is masked whole and
  * the closing quote ends it. The reference exclusion holds for the whole quoted value; an empty or blank value, or one
- * consisting of a `<placeholder>` is no hit. A backslash
+ * consisting of a `<placeholder>` is no hit; horizontal whitespace may pad the reference or placeholder. A backslash
  * escapes the next character, so an escaped quote (`\"`) stays inside the value and only an unescaped quote closes it;
- * a run of backslashes pairs off, so `\\"` still closes. Journal clipping can remove the closing quote.
- * In that case spaces are still part of the credential up to the end of the captured line.
+ * a run of backslashes pairs off, so `\\"` still closes. A value may span lines. Journal clipping can remove the
+ * closing quote; in that case everything after the opening quote, line breaks included, is part of the credential.
+ * The padding follows the leading whitespace run only through a reference, which never starts with whitespace, so
+ * the lookahead scans a whitespace run once instead of backtracking over it.
  */
 function quotedValue(quote: string, minLength: number): string {
-  const unit = `(?:\\\\[^\\r\\n]|[^${quote}\\\\\\r\\n])`
-  const reference = `(?:${REFERENCE_TOKEN}|[ \\t]*|<[^<>${quote}\\r\\n]*>)`
-  const closed = `(?!${reference}${quote})${unit}{${minLength},}${quote}`
-  const unclosed = `(?!${unit}*${quote}|${reference}(?:[\\r\\n]|$))[^\\r\\n]{${Math.max(1, minLength - 1)},}`
+  const unit = `(?:\\\\[\\s\\S]|[^${quote}\\\\])`
+  const padded = `[ \\t]*(?:(?:${REFERENCE_TOKEN}|<[^<>${quote}\\r\\n]*>)[ \\t]*)?`
+  const closed = `(?!${padded}${quote})${unit}{${minLength},}${quote}`
+  const unclosed = `(?!${unit}*${quote}|${padded}$)[\\s\\S]{${Math.max(1, minLength - 1)},}`
   return `${quote}(?:${closed}|${unclosed})`
 }
 
@@ -87,7 +91,7 @@ const KEY_CLOSING_QUOTE = `["']?`
  * such a value, so this screen must refuse it too, before the write lands (#9982).
  */
 const assignedValue = (minLength: number): string =>
-  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${bareValue(minLength)})`
+  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${REFERENCE_WITH_LITERAL}|${bareValue(minLength)})`
 
 export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass, string, string]> = [
   ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", ""],
@@ -307,9 +311,11 @@ export function redactSecretLikeMaterial(value: string): string {
   return maskSecretMatches(value, scanSecretLikeMaterial(value))
 }
 
-export function maskSecretMatches(value: string, matches: readonly SecretMatch[]): string {
+type MaskRange = { start: number; end: number }
+
+export function maskSecretMatches(value: string, matches: readonly MaskRange[]): string {
   if (matches.length === 0) return value
-  const merged: Array<{ start: number; end: number }> = []
+  const merged: MaskRange[] = []
   for (const match of matches) {
     const last = merged[merged.length - 1]
     if (last !== undefined && match.start <= last.end) {
@@ -321,7 +327,7 @@ export function maskSecretMatches(value: string, matches: readonly SecretMatch[]
   let redacted = ""
   let cursor = 0
   for (const span of merged) {
-    redacted += `${value.slice(cursor, span.start)}${maskSpan(value.slice(span.start, span.end))}`
+    redacted += value.slice(cursor, span.start) + maskSpan(value.slice(span.start, span.end))
     cursor = span.end
   }
   return `${redacted}${value.slice(cursor)}`
@@ -391,8 +397,7 @@ export function maskUrlUserinfo(value: string): string {
       from = separator + 1
       continue
     }
-    const scheme = value.slice(start, separator + 3)
-    redacted += `${value.slice(cursor, start)}${scheme}${userinfo[2] === undefined ? MASK : `${MASK}:${MASK}`}@`
+    redacted += `${value.slice(cursor, separator + 3)}${userinfo[2] === undefined ? MASK : `${MASK}:${MASK}`}@`
     cursor = URL_USERINFO_AFTER_SCHEME.lastIndex
     from = cursor
   }
@@ -415,13 +420,16 @@ const SCP_USERINFO = /(^|[\s'"(<])([^\s:/@]{1,256})@([^\s:/@]{1,256}):/g
  * returned unchanged.
  */
 export function redactUrl(value: string): string {
-  if (!value) return ""
-  const withUrlCredentials = value.includes("://") ? maskUrlUserinfo(value) : value
-  const withScpCredentials = withUrlCredentials.includes("@")
-    ? withUrlCredentials.replace(
-        SCP_USERINFO,
-        (_match, prefix: string, _user: string, host: string) => `${prefix}${MASK}@${host}:`,
-      )
-    : withUrlCredentials
-  return redactSecretLikeMaterial(withScpCredentials)
+  if (value.includes("://")) value = maskUrlUserinfo(value)
+  if (!value.includes("@")) return redactSecretLikeMaterial(value)
+  // SCP userinfo may include the assignment key. Merge both ranges before replacing either.
+  const ranges: MaskRange[] = [...scanSecretLikeMaterial(value)]
+  for (const match of value.matchAll(SCP_USERINFO)) {
+    const start = match.index + match[1].length
+    ranges.push({ start, end: start + match[2].length })
+  }
+  return maskSecretMatches(
+    value,
+    ranges.sort((a, b) => a.start - b.start),
+  )
 }

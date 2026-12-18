@@ -72,6 +72,61 @@ function entrySizedTo(
 }
 
 describe("facts payload measurement", () => {
+  for (const assignment of ['token=${FOO}${BAR}"private-tail"', "password=alice@example.org:private-tail"]) {
+    test(`#given ${assignment} #then both plain and JSON commands mask the entire value`, () => {
+      for (const text of [assignment, JSON.stringify({ command: assignment })]) {
+        const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+        const result = JSON.parse(serialized).entries[0].entries[0].text
+        expect(text === assignment ? result : JSON.parse(result).command).toBe("***")
+      }
+    })
+  }
+
+  test("#given a backslash run longer than the retained window #then a password suffix remains masked", () => {
+    const resultText = JSON.stringify({
+      command: `keep password="first ${"\\".repeat(5000)}private-tail" token="$TOKEN"`,
+    })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+      T0.toISOString(),
+    )
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+    expect(serialized).not.toContain("private-tail")
+    expect(serialized).toContain("$TOKEN")
+  })
+
+  test("#given an escaped JSON credential key #then dispatch masks its value in context", () => {
+    const text = String.raw`{"nested":{"pass\u0077ord":"hunter2Abrx9","other":"visible"}}`
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+    expect(JSON.parse(JSON.parse(serialized).entries[0].entries[0].text)).toEqual({
+      nested: { password: "***", other: "visible" },
+    })
+  })
+
+  test("#given URLs in free text and escaped tool JSON #then dispatch removes userinfo", () => {
+    const text = String.raw`https://alice:private-value@example.org git@host:path {"url":"https:\/\/bob:private-value@example.org"}`
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+    expect(serialized).not.toContain("private-value")
+    expect(serialized).toContain("https://***:***@example.org ***@host:path")
+  })
+
+  test("#given credentials outside transcript bodies #then dispatch masks metadata without changing the queue", () => {
+    const queued = entry("alpha", "m1", 1)
+    const tool = { ...queued.entries[0], kind: "tool_call" as const, name: "tool password=private-name" }
+    const payload = {
+      ...ENVELOPE,
+      knownPeople: [{ slug: "person", displayName: "password=private-display", aliases: ["token=private-alias"] }],
+      primaryHuman: { ...ENVELOPE.primaryHuman, aliases: ["password=private-human"] },
+      entries: [{ ...queued, entries: [tool] }],
+    }
+    const before = JSON.stringify(payload)
+    const serialized = serializeFactsPayload(payload)
+    expect(serialized).not.toContain("private-")
+    expect(JSON.parse(serialized).entries[0].entries[0].name).toBe("tool ***")
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
   test.each(["x", "\\"])(
     "#given a journal cut through %s inside a quoted credential #then both ends are masked",
     (boundary) => {

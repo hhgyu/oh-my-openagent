@@ -81,6 +81,74 @@ async function hookRefuses(line: string): Promise<boolean> {
   return true
 }
 
+const gluedLiterals = [
+  'password=process.env.X"literal"',
+  "password=env.X'literal'",
+  'token=$FOO"literal"',
+  'token=${FOO}"literal"',
+  "api_key=os.environ['X']'literal'",
+  'secret=os.environ.get("X")"literal"',
+  'client_secret=process.env.X"abcDEF123456"',
+]
+
+const paddedReferences = [
+  'password: " ${FOO} "',
+  'password: "  process.env.X  "',
+  'token: " {{ secrets.TOKEN }} "',
+  'secret: " <your-key> "',
+  'client_secret: "  $GITHUB_TOKEN"',
+]
+
+const paddedCredentials = ['password: " ${FOO} literal"', 'password: " process.env.X || sensitiveValue "']
+
+describe("pre-commit hook on references glued to quoted literals and padded references", () => {
+  for (const line of gluedLiterals) {
+    it(`#given ${JSON.stringify(line)} #when committed #then the hook refuses the literal suffix`, async () => {
+      expect(redactSecretLikeMaterial(line)).not.toMatch(/literal|abcDEF123456/)
+      expect(await hookRefuses(line)).toBe(true)
+    })
+  }
+
+  for (const line of ['"password=process.env.X"', "token=$FOO''", 'token=process.env.X""']) {
+    it(`#given ${JSON.stringify(line)} #when committed #then a closing or empty quote alone is accepted`, async () => {
+      expect(await hookRefuses(line)).toBe(false)
+    })
+  }
+
+  for (const line of paddedReferences) {
+    it(`#given padded reference ${JSON.stringify(line)} #when committed #then the hook accepts it`, async () => {
+      expect(await hookRefuses(line)).toBe(false)
+    })
+  }
+
+  for (const line of paddedCredentials) {
+    it(`#given ${JSON.stringify(line)} #when committed #then the hook still refuses it`, async () => {
+      expect(await hookRefuses(line)).toBe(true)
+    })
+  }
+})
+
+describe("pre-commit hook diagnostics for overlapping credential classes", () => {
+  async function refusedClasses(line: string): Promise<string[]> {
+    const dir = await createRepo()
+    const result = await commit(dir, { "reference/note.md": `---\ndescription: Note\n---\n\n${line}\n` })
+    return [...result.stderr.matchAll(/\((\w+)\)/g)].map((match) => match[1] ?? "")
+  }
+
+  for (const [line, classes] of [
+    ["password: hunter2Abrx9", ["credential_assignment"]],
+    ['{"token":"Qx9realSecretVal"}', ["credential_assignment"]],
+    ["client_secret=abcDEF123456", ["split_credential_assignment"]],
+    ["pass word: hunter2Abrx9", ["split_credential_assignment"]],
+    ["Authorization=abcdef123456", ["split_credential_assignment"]],
+    ["to ken: hunter2Abrx9 and password: hunter2Abrx9", ["credential_assignment", "split_credential_assignment"]],
+  ] as const) {
+    it(`#given ${JSON.stringify(line)} #when committed #then each class is reported once`, async () => {
+      expect(await refusedClasses(line)).toEqual([...classes])
+    })
+  }
+})
+
 describe("pre-commit hook and TypeScript scanner parity on credential references", () => {
   for (const reference of ["${FOO}", "[FILTERED]", "{{ secrets.TOKEN }}", "${FOO}${BAR}"]) {
     it(`#given a literal attached to ${reference} #then masking removes it through the next separator`, () => {
