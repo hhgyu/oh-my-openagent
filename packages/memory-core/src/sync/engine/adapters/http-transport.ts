@@ -156,7 +156,19 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
     },
     subscribe(handlers: StreamHandlers) {
       const abort = new AbortController()
-      void streamLoop(options, doFetch, handlers, abort.signal)
+      const onConnected = (up: boolean): void => {
+        // A fresh stream starts at the current cursor. The state also tells us about batches that landed
+        // between the last pull and the stream opening.
+        if (up) {
+          void readState()
+            .then(({ head }) => {
+              if (!abort.signal.aborted && Number.isSafeInteger(head.seq) && head.seq > 0) handlers.onAdvanced(head.seq)
+            })
+            .catch(() => undefined)
+        }
+        handlers.onConnected(up)
+      }
+      void streamLoop(options, doFetch, { ...handlers, onConnected }, abort.signal)
       return () => abort.abort()
     },
   }
