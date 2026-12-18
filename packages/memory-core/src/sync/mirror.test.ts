@@ -307,7 +307,7 @@ describe("MirrorSync lifecycle", () => {
       expect(tail).not.toContain("Qx9realSecretVal")
       expect(tail).toContain("hook: ***")
       expect(tail).toContain("exit=1")
-    }, 30_000)
+    })
 
     it("#when the log contains credential assignments with quoted keys #then the status tail masks the values", async () => {
       // given
@@ -332,7 +332,7 @@ describe("MirrorSync lifecycle", () => {
       expect(tail).toContain('hook: {"password": "***"}')
       expect(tail).toContain("hook: 'api_key': '***'")
       expect(tail).toContain("exit=1")
-    }, 30_000)
+    })
 
     it("#when a push to a credentialed remote fails #then the detail leaks no credential", async () => {
       // given
