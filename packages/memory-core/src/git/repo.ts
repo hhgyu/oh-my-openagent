@@ -13,7 +13,7 @@ import { GitPathStateStore } from "./path-state"
 import { authorFlags, commandError, normalizePathspecs, normalizeSeedPath } from "./repo-arguments"
 import { verifyRootTree } from "./root-tree-availability"
 import { runMemoryRepoMaintenance } from "./repo-maintenance"
-import { ensureRepoConfigDefaults } from "./repo-config-defaults"
+import { ensureRepoConfigDefaults, repairOwnerOnly } from "./repo-config-defaults"
 import { PathCommitTimes } from "./repo-commit-times"
 import { GitRevisionReads } from "./repo-revision-reads"
 import { assertNoUnrelatedChanges, porcelainProvesPathChanges } from "./repo-status"
@@ -103,7 +103,8 @@ export class GitMemoryRepo {
 
   async init(options: InitializeGitRepoOptions = {}): Promise<string> {
     await mkdir(this.dir, { recursive: true })
-    if (!existsSync(join(this.dir, ".git"))) {
+    const fresh = !existsSync(join(this.dir, ".git"))
+    if (fresh) {
       // Git 2.28+ names the branch at init; an older git (or a ref backend whose HEAD file is a stub) still
       // gets the explicit symbolic-ref, so HEAD always ends on main.
       await withGitLockRetry(() => this.git(["-c", "init.defaultBranch=main", "init", "--template="]))
@@ -112,8 +113,14 @@ export class GitMemoryRepo {
       }
     }
 
-    await (options.installHooks ?? this.hookInstaller)(this.dir)
-    await this.ensureIdentity(options.authorName?.trim() || "OmO Agent")
+    const install = options.installHooks ?? this.hookInstaller
+    await install(this.dir)
+    await ensureRepoConfigDefaults(
+      this,
+      { result: (argv, stdin) => this.gitResult(argv, stdin) },
+      options.authorName?.trim() || "OmO Agent",
+      fresh && install === migrateRegisteredMemoryHooks,
+    )
     const currentHead = await this.head()
     if (currentHead) return currentHead
 
@@ -141,6 +148,13 @@ export class GitMemoryRepo {
       this.git([...NO_AUTO_MAINTENANCE, ...authorFlags(author), "commit", "--allow-empty", "-m", EMPTY_INITIAL_COMMIT]),
     )
     return this.requireHead()
+  }
+
+  async ensureOwnerOnly(lock: (operation: () => Promise<void>) => Promise<void>): Promise<void> {
+    if (process.platform === "win32" || (await this.configGet("omo.ownerOnly")) === "1") return
+    await lock(async () => {
+      if ((await this.configGet("omo.ownerOnly")) !== "1") await repairOwnerOnly(this)
+    })
   }
 
   async cleanCheck(): Promise<void> {
@@ -300,10 +314,6 @@ export class GitMemoryRepo {
     await withSerializedGitConfigMutation(this.dir, async () => {
       await this.git(["config", "--local", key, value])
     })
-  }
-
-  private ensureIdentity(authorName: string): Promise<void> {
-    return ensureRepoConfigDefaults(this, { result: (argv, stdin) => this.gitResult(argv, stdin) }, authorName)
   }
 
   private async stage(paths: readonly string[]): Promise<void> {

@@ -1,6 +1,6 @@
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
-import { memoryHookChecker } from "./worker/spawn-supervisor-support"
+import { installRepoHooks } from "./worker/spawn-supervisor-support"
 
 import {
   GitMemoryRepo,
@@ -9,7 +9,6 @@ import {
   buildDefaultSeedFiles,
   createLockRecord,
   frontmatterNormalizationPending,
-  installHooks,
   memoryWriterLockPath,
   normalizeMemoryFrontmatter,
   withLock,
@@ -68,9 +67,7 @@ export async function prepareMemoryEngineSession(
       if (existsSync(join(identityPaths.repo, ".git"))) return false
       await repo.init({
         seedFiles: buildDefaultSeedFiles(),
-        installHooks: async (dir) => {
-          await installHooks(dir, { checker: memoryHookChecker() })
-        },
+        installHooks: installRepoHooks,
       })
       return true
     })
@@ -81,6 +78,7 @@ export async function prepareMemoryEngineSession(
       repoCreations.delete(identityPaths.repo)
     }
   }
+  if (!created) await repo.ensureOwnerOnly((operation) => lock("memory-write", operation))
   const createdField = created ? ({ created: true } as const) : {}
   if (normalizedRepos.has(identityPaths.repo)) return { repo, lock, author, ...createdField }
   if (!(await frontmatterNormalizationPending(repo))) {
@@ -89,7 +87,7 @@ export async function prepareMemoryEngineSession(
   }
   try {
     const normalization = await lock("memory-write", async () => {
-      await installHooks(identityPaths.repo, { checker: memoryHookChecker() })
+      await installRepoHooks(identityPaths.repo)
       return normalizeMemoryFrontmatter(repo, author)
     })
     normalizedRepos.add(identityPaths.repo)

@@ -9,8 +9,12 @@ import { GitStopFailedError, GitTreeStopError, type GitTreeStopper } from "./sto
 import { recordGitTimeout } from "./timeout-diagnostics"
 import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
+const OWNER_ONLY_EXEC = 'umask 077 && exec "$0" "$@"'
+
 interface GitChildHooks {
-  readonly treeStopper: GitTreeStopper | undefined
+  readonly verbatimArguments: boolean
+  readonly ownerOnly: boolean
+  readonly treeStopper: GitTreeStopper
   readonly ownProcessGroup: boolean
   readonly onSpawn: ((child: ChildProcess) => void) | undefined
 }
@@ -23,7 +27,7 @@ function spawnGitWithTreeStop(
   options: GitExecOptions,
   environment: NodeJS.ProcessEnv,
   activityFd: number | undefined,
-  { treeStopper, ownProcessGroup, onSpawn }: GitChildHooks & { readonly treeStopper: GitTreeStopper },
+  { treeStopper, verbatimArguments, ownerOnly, ownProcessGroup, onSpawn }: GitChildHooks,
 ): Promise<GitExecResult> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
@@ -32,7 +36,9 @@ function spawnGitWithTreeStop(
     // git.exe is a console-subsystem binary: without windowsHide every memory auto-commit and
     // sync allocates a fresh console window that Windows foregrounds, stealing the user's focus
     // (#8501). Inert on posix, load-bearing on win32 - do not drop it.
-    const child = spawn(executable, [...argv], {
+    // exec preserves the process group and PID while limiting the umask to this child.
+    const args = ownerOnly ? ["-c", OWNER_ONLY_EXEC, executable, ...argv] : [...argv]
+    const child = spawn(ownerOnly ? "/bin/sh" : executable, args, {
       cwd: options.cwd,
       detached: ownProcessGroup,
       env: environment,
@@ -40,6 +46,7 @@ function spawnGitWithTreeStop(
       // fd 3 carries the git-activity lock into git and every process it starts (omo #10322).
       stdio: [hasStdin ? "pipe" : "ignore", "pipe", "pipe", ...(activityFd === undefined ? [] : [activityFd])],
       windowsHide: true,
+      windowsVerbatimArguments: verbatimArguments,
     })
     const stdoutPipe = child.stdout
     const stderrPipe = child.stderr
@@ -77,6 +84,12 @@ function spawnGitWithTreeStop(
           return
         }
         const stdoutBytes = Buffer.concat(stdout)
+        if (ownerOnly && end.code === 127 && stdoutBytes.length === 0) {
+          const missing: NodeJS.ErrnoException = new Error("spawn " + executable + " ENOENT")
+          missing.code = "ENOENT"
+          reject(new GitNotFoundError({ cause: missing }))
+          return
+        }
         resolve({
           code: end.code ?? 1,
           stdout: stdoutBytes.toString("utf8"),
@@ -199,7 +212,7 @@ export async function runGitWithTreeStop(
   argv: readonly string[],
   options: GitExecOptions,
   environment: NodeJS.ProcessEnv,
-  hooks: GitChildHooks & { readonly treeStopper: GitTreeStopper },
+  hooks: GitChildHooks,
 ): Promise<GitExecResult> {
   const activity = await holdGitActivityShared(options.cwd)
   try {

@@ -1,9 +1,9 @@
 import type { ChildProcess } from "node:child_process"
-import { win32 } from "node:path"
-import { GitNotFoundError } from "./errors"
-import { memoryGitEnvironment } from "./exec-environment"
+import { memoryGitEnvironment, withMemoryHooksPath } from "./exec-environment"
 import { resolveHooksDir } from "./git-dir"
 import type { GitTreeStopper } from "./stop-git-tree"
+import { createWin32GitResolver, type GitCommandRunner, runWin32Git } from "./win32-git-launch"
+import type { IsFile } from "./win32-executable"
 
 export interface GitExecOptions {
   cwd: string
@@ -55,51 +55,9 @@ export interface NodeGitExecRuntime {
   treeStopper?: GitTreeStopper
   /** Observes each git child a tree-stopped run spawns, once its exec listeners are attached (tests). */
   onSpawn?: (child: ChildProcess) => void
-  runCommand?: (
-    executable: string,
-    argv: readonly string[],
-    options: GitExecOptions,
-    environment: NodeJS.ProcessEnv,
-  ) => Promise<GitExecResult>
-}
-
-const WINDOWS_GIT_CANDIDATES = [
-  ["ProgramFiles", ["Git", "cmd", "git.exe"]],
-  ["ProgramW6432", ["Git", "cmd", "git.exe"]],
-  ["ProgramFiles(x86)", ["Git", "cmd", "git.exe"]],
-  ["LOCALAPPDATA", ["Programs", "Git", "cmd", "git.exe"]],
-] as const
-
-function environmentValue(environment: NodeJS.ProcessEnv, name: string): string | undefined {
-  for (const [key, value] of Object.entries(environment)) {
-    if (key.toLowerCase() !== name.toLowerCase() || value === undefined) continue
-    const trimmed = value.trim()
-    if (trimmed.length > 0) return trimmed
-  }
-  return undefined
-}
-
-function windowsGitExecutables(environment: NodeJS.ProcessEnv): string[] {
-  const seen = new Set<string>()
-  const candidates: string[] = []
-
-  for (const [environmentName, pathParts] of WINDOWS_GIT_CANDIDATES) {
-    const root = environmentValue(environment, environmentName)
-    if (root === undefined || !/^[A-Za-z]:[\\/]/.test(root)) continue
-
-    const candidate = win32.join(root, ...pathParts)
-    const normalizedCandidate = win32.normalize(candidate).toLowerCase()
-    if (seen.has(normalizedCandidate)) continue
-    seen.add(normalizedCandidate)
-    candidates.push(candidate)
-  }
-
-  return candidates
-}
-
-function isGitNotFoundFromEnoent(error: unknown): error is GitNotFoundError {
-  if (!(error instanceof GitNotFoundError) || !(error.cause instanceof Error)) return false
-  return (error.cause as NodeJS.ErrnoException).code === "ENOENT"
+  runCommand?: GitCommandRunner
+  /** Windows only: whether a path names a file, for resolving git from PATH (tests model a Windows disk). */
+  isFile?: IsFile
 }
 
 // Any index-reading command (`status`, `add`, `diff`), not only commit, starts the builtin fsmonitor
@@ -116,6 +74,8 @@ export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
     argv,
     options,
     environment,
+    _platform,
+    launch,
   ) => {
     const { runGitWithTreeStop } = await import("./exec-tree-stop-run")
     const treeStopper =
@@ -125,35 +85,31 @@ export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
         : (await import("./stop-git-tree")).createWindowsGitTreeStopper(environment))
     return runGitWithTreeStop(executable, argv, options, environment, {
       treeStopper,
+      verbatimArguments: launch?.verbatimArguments === true,
+      ownerOnly: platform !== "win32",
       ownProcessGroup,
       onSpawn: runtime.onSpawn,
     })
   }
   const runCommand = runtime.runCommand ?? runWithTreeStop
+  const win32Git = createWin32GitResolver(runtime.isFile)
 
   return {
     async run(callerArgv, options) {
-      const argv = [...NO_FSMONITOR, "-c", `core.hooksPath=${resolveHooksDir(options.cwd)}`, ...callerArgv]
+      const argv = [...NO_FSMONITOR, ...callerArgv]
       // Never the caller's raw environment: an inherited GIT_CONFIG_* or GIT_DIR would redirect this git (#12354).
-      const filtered = memoryGitEnvironment(options.env ?? process.env, platform)
+      // A global core.hooksPath silently redirects hook lookup away from the hooks memory installs, so every commit
+      // through this boundary would skip its own pre-commit, commit-msg and post-commit hooks (#12367): pin the memory
+      // hooks directory, in the environment rather than argv (#15981); it is inert for commands that run no hooks.
+      const filtered = withMemoryHooksPath(
+        memoryGitEnvironment(options.env ?? process.env, platform),
+        resolveHooksDir(options.cwd),
+      )
       const environment =
         options.indexFile === undefined ? filtered : { ...filtered, GIT_INDEX_FILE: options.indexFile }
-      try {
-        return await runCommand("git", argv, options, environment)
-      } catch (error) {
-        if (platform !== "win32" || !isGitNotFoundFromEnoent(error)) throw error
-
-        for (const fallback of windowsGitExecutables(environment)) {
-          try {
-            return await runCommand(fallback, argv, options, environment)
-          } catch (fallbackError) {
-            if (isGitNotFoundFromEnoent(fallbackError)) continue
-            throw fallbackError
-          }
-        }
-
-        throw error
-      }
+      // On Windows git is started by an absolute path from PATH only, never looked up in the memory repository (#12146).
+      if (platform === "win32") return runWin32Git(argv, options, environment, runCommand, win32Git)
+      return runCommand("git", argv, options, environment, platform)
     },
   }
 }

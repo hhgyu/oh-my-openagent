@@ -1,7 +1,7 @@
 import { spawnSync, type ChildProcess } from "node:child_process"
-import { win32 } from "node:path"
 
 import { GitError } from "./errors"
+import { systemCommand } from "./win32-executable"
 
 // On Windows `git` is the Git for Windows launcher (`cmd\git.exe`), which starts the real git as its own
 // child; git then starts pack-objects, hooks and the like. Terminating the launcher alone leaves all of
@@ -32,8 +32,9 @@ export class GitTreeStopError extends Error {
 }
 
 function taskkillPath(environment: NodeJS.ProcessEnv): string {
-  const root = environment.SystemRoot ?? environment.SYSTEMROOT ?? environment.windir
-  return root === undefined || root.trim() === "" ? "taskkill.exe" : win32.join(root, "System32", "taskkill.exe")
+  const path = systemCommand("taskkill", environment, "win32") ?? systemCommand("taskkill")
+  if (path === null) throw new GitTreeStopError("Cannot locate taskkill without an absolute SystemRoot")
+  return path
 }
 
 const runTaskkill: TaskkillRunner = (executable, args, timeoutMs) =>

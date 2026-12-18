@@ -125,7 +125,7 @@ describe("memory-core win32 console suppression", () => {
 
         expect(audited.map((call) => call.file).filter((file) => file.includes("git/exec")).length).toBeGreaterThan(0)
         expect(
-          audited.map((call) => call.file).filter((file) => file.includes("sync/space/space")).length,
+          audited.map((call) => call.file).filter((file) => file.includes("git/git-sync-spawn")).length,
         ).toBeGreaterThan(0)
         expect(
           audited.map((call) => call.file).filter((file) => file.includes("locks/process-identity")).length,

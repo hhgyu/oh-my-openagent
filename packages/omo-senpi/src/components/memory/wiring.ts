@@ -1,11 +1,6 @@
 import { homedir } from "node:os"
 
-import {
-  InFlightReads,
-  MemoryBlockCache,
-  migrateMemoryHooks,
-  useMemoryHookMigration,
-} from "@oh-my-opencode/memory-core"
+import { InFlightReads, MemoryBlockCache, useMemoryHookMigration } from "@oh-my-opencode/memory-core"
 
 import type { ComponentContext, SenpiExtensionAPI } from "../../extension/types"
 import { buildDreamTriggerWiring } from "./dream-runtime-wiring"
@@ -50,7 +45,9 @@ function boundedTurnSignal(signal: AbortSignal | undefined): AbortSignal {
 }
 
 export function createMemoryWiring(options: MemoryWiringOptions): MemoryWiring {
-  releaseProcessHookMigration ??= useMemoryHookMigration(migrateMemoryHooks)
+  releaseProcessHookMigration ??= useMemoryHookMigration(async (dir) =>
+    (await import("#omo-memory-memfs-runtime")).migrateRepoHooks(dir),
+  )
   // Persisted compiled blocks: a relaunch reads the block of a commit an earlier process compiled (the store ships
   // in the lazily loaded recall-store sidecar). Keyed by the build, so an upgrade never reads an older build's bytes.
   const blockBuild = memoryBlockBuild()

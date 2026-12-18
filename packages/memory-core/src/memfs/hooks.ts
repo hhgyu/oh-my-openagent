@@ -8,7 +8,7 @@ import { POST_COMMIT_HOOK_SCRIPT, PRE_COMMIT_HOOK_SCRIPT } from "./hooks-scripts
 export type { MemoryHookChecker } from "./hooks-commit-msg"
 export { resolveCommonGitDir, resolveHooksDir } from "../git/git-dir"
 
-const HOOK_MODE = 0o755
+const HOOK_MODE = 0o700
 const HOOK_NAMES = ["pre-commit", "commit-msg", "post-commit"] as const
 const OMO_HOOK_HEADERS: ReadonlySet<string> = new Set([
   "# Installed by omo memory-core. Do not edit by hand - regenerated on startup.",
@@ -66,7 +66,7 @@ async function syncHooks(
       continue
     }
     const script = scripts[name]
-    if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o111) !== 0)) {
+    if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o777) === HOOK_MODE)) {
       results.push({ name, path, status: "current" })
       continue
     }

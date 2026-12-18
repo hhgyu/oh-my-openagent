@@ -6,9 +6,10 @@
 // Senpi seeds the same way: `prepareMemoryEngineSession` initializes the repo inside its writer lock.
 
 import {
+  buildDefaultSeedFiles,
   createLockRecord,
   GitMemoryRepo,
-  initMemoryWithSeeds,
+  installHooks,
   memoryWriterLockPath,
   withLock,
   type MemoryIdentityPaths,
@@ -48,16 +49,24 @@ export function memoryWriterLock(
 /**
  * The parent repo with its seed commit. `.git` alone is not enough: a seeder creates `.git` under the
  * writer lock before it commits the seeds, so a repo without a HEAD is waited for under that lock and
- * seeded there when nobody finished it. The unlocked probe only reads (`.git` presence and HEAD), so an
- * already seeded repo never touches the lock.
+ * seeded there when nobody finished it. A seeded repo needs the lock only for a pending permission repair.
  */
 export async function openMemoryRepo(target: MemoryRepoTarget, lock: WriterLock): Promise<GitMemoryRepo> {
   const repo = new GitMemoryRepo({ dir: target.paths.repo, agentId: target.identity })
   const seeded = async (): Promise<boolean> =>
     existsSync(join(target.paths.repo, ".git")) && (await repo.head()) !== null
-  if (!(await seeded())) {
+  if (await seeded()) {
+    await repo.ensureOwnerOnly(lock)
+  } else {
     await lock(async () => {
-      if (!(await seeded())) await initMemoryWithSeeds(repo, { authorName: target.identity })
+      if (await seeded()) return repo.ensureOwnerOnly((operation) => operation())
+      await repo.init({
+        authorName: target.identity,
+        seedFiles: buildDefaultSeedFiles(),
+        installHooks: async (dir) => {
+          await installHooks(dir)
+        },
+      })
     })
   }
   return repo

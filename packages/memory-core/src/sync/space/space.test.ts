@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -263,4 +263,55 @@ describe("resolveSpaceInRepo / git-backed config", () => {
     expect(resolved).toMatchObject({ spaceId: stored })
     expect(git(foreign, ["config", "--local", "--get", "omo.sync.space"]).trim()).toBe("f".repeat(64))
   })
+
+  test.skipIf(process.platform !== "win32")(
+    "a batch-wrapper git discovers project remotes in nested & and % paths but never inherits a parent memory store",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "omo-space-batch-"))
+      dirs.push(root)
+      git(root, ["init", "-q"])
+      git(root, ["remote", "add", "origin", "git@github.com:parent/outer.git"])
+      const commit = [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--no-gpg-sign",
+        "--allow-empty",
+        "-m",
+        "seed",
+      ]
+      git(root, commit)
+      const wrapperDir = join(root, "wrapper")
+      mkdirSync(wrapperDir)
+      const realGit = Bun.spawnSync(["where.exe", "git"], { windowsHide: true }).stdout.toString().split(/\r?\n/)[0]
+      writeFileSync(join(wrapperDir, "git.cmd"), `@"${realGit}" %*\r\n`)
+      const special = join(root, "a&b%c")
+      const nested = join(root, "no&repo%here")
+      mkdirSync(special)
+      mkdirSync(nested)
+      git(special, ["init", "-q"])
+      git(special, ["remote", "add", "origin", "git@github.com:a/b.git"])
+      git(special, commit)
+      const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH"
+      const script = `const m = await import(${JSON.stringify(join(import.meta.dir, "space.ts"))})
+        const special = ${JSON.stringify(special)}, nested = ${JSON.stringify(nested)}
+        console.log(JSON.stringify({ special: m.resolveSpaceInRepo(special, {}).bindingKey,
+          ownCommit: m.repoHasCommit(special), remotes: m.listRemotes(nested), hasCommit: m.repoHasCommit(nested),
+          parentConfig: new m.GitSpaceConfig(nested).get("remote.origin.url") }))`
+      const child = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, [pathKey]: `${wrapperDir};${process.env[pathKey] ?? ""}` },
+        windowsHide: true,
+      })
+      expect(child.stderr.toString()).toBe("")
+      expect(JSON.parse(child.stdout.toString())).toEqual({
+        special: "repo:github.com/a/b",
+        ownCommit: true,
+        remotes: [{ name: "origin", url: "git@github.com:parent/outer.git" }],
+        parentConfig: null,
+        hasCommit: false,
+      })
+    },
+  )
 })
