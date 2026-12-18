@@ -8,6 +8,16 @@ const IDS = ["Y2Gw9vTZ9pnH2K5a", "87U3F2ZseCw7bLMz", "2Fc9uTN3x7DPCCxs"]
 const labels = (paths: readonly string[]): string[] => groupDirectories(paths, undefined).map((group) => group.label)
 
 describe("groupDirectories directory classes", () => {
+  it("#given literal stars and masked URL userinfo #then only the masked pointer stops at its parent", () => {
+    const paths = ["reference/***/a.md", "reference/part***name/b.md", "notes/https:/user:pass@host/c.md"]
+    const pointers = groupDirectories(paths, undefined).map((group) => group.pointer)
+    expect(pointers).toEqual([
+      "$MEMORY_DIR/notes/https:/",
+      "$MEMORY_DIR/reference/***/",
+      "$MEMORY_DIR/reference/part***name/",
+    ])
+  })
+
   it.each(["https:/", "https://"])("#given %s and SCP paths #then labels and file names hide userinfo", (scheme) => {
     const paths = [`notes/${scheme}alice:private-value@example.org/repo.md`, "notes/bob@host:report.md"]
     const text = renderExternalProjection(paths)

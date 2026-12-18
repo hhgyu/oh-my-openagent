@@ -25,10 +25,10 @@ export function groupDirectories(
 ): DirectoryGroup[] {
   const byDirectory = new Map<string, NamedFile[]>()
   for (const path of paths) {
-    // Git tree paths collapse the two separators after a URL scheme into one.
-    const parts = maskUrlUserinfo(path.replace(/:\/+/g, "://")).split("/").filter(Boolean)
-    const name = parts.pop()
-    if (name === undefined) continue
+    const parts = path.split("/").filter(Boolean)
+    const basename = parts.pop()
+    if (basename === undefined) continue
+    const name = maskUserinfo(parts.at(-1), basename)
     const directory = parts.length > 0 ? `${parts.join("/")}/` : ""
     const file = { name, time: times?.get(path) ?? Number.NEGATIVE_INFINITY, files: 1 }
     const files = byDirectory.get(directory)
@@ -54,19 +54,23 @@ interface SiblingGroup {
   readonly line: DirectoryGroup
 }
 
+// Git tree paths collapse the two separators after a URL scheme into one.
+function maskUserinfo(previous: string | undefined, part: string): string {
+  if (!previous?.endsWith(":")) return part
+  const prefix = `${previous}//`
+  return maskUrlUserinfo(prefix + part).slice(prefix.length)
+}
+
 function labelled(directory: string): Pick<DirectoryGroup, "label" | "pointer"> {
   if (directory === "") return { label: `${MEMORY_DIR}/`, pointer: `${MEMORY_DIR}/` }
   const parts = directory.split("/").filter(Boolean)
-  const readable = parts.slice(0, firstRedacted(parts))
+  const safe = parts.map((part, index) => redactUrl(maskUserinfo(parts[index - 1], part)))
+  const firstRedacted = parts.findIndex((part, index) => part !== safe[index])
+  const readable = firstRedacted === -1 ? parts : parts.slice(0, firstRedacted)
   return {
-    label: `${parts.map(redactUrl).join("/")}/`,
+    label: `${safe.join("/")}/`,
     pointer: `${MEMORY_DIR}/${readable.length === 0 ? "" : `${readable.join("/")}/`}`,
   }
-}
-
-function firstRedacted(parts: readonly string[]): number {
-  const index = parts.findIndex((part) => part.includes("***") || redactUrl(part) !== part)
-  return index === -1 ? parts.length : index
 }
 
 /** Directories with no directory below them, keyed by parent: only those can share a line. */
@@ -75,7 +79,8 @@ function leafDirectories(directories: readonly string[]): Map<string, string[]> 
   for (const directory of directories) {
     if (directory === "" || directories.some((other) => other !== directory && other.startsWith(directory))) continue
     const parent = directory.slice(0, directory.slice(0, -1).lastIndexOf("/") + 1)
-    if (redactUrl(segment(directory, parent)) !== segment(directory, parent)) continue
+    const leaf = segment(directory, parent)
+    if (redactUrl(maskUserinfo(parent.split("/").at(-2), leaf)) !== leaf) continue
     const siblings = leaves.get(parent)
     if (siblings) siblings.push(directory)
     else leaves.set(parent, [directory])
