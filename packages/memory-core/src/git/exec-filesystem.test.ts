@@ -8,6 +8,26 @@ import { createNodeGitExec, type GitExecResult } from "./exec"
 import { removeTreeSync } from "../../../../test-support/remove-tree"
 
 describe("createNodeGitExec filesystem fixtures", () => {
+  test.skipIf(process.platform === "win32")("a non-executable git rejects with EACCES", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omo-git-exec-"))
+    onTestFinished(() => removeTreeSync(dir, { maxRetries: 10, retryDelay: 200 }))
+    writeFileSync(join(dir, "git"), "#!/bin/sh\nexit 0\n", { mode: 0o600 })
+    await expect(
+      createNodeGitExec().run(["status"], { cwd: dir, timeoutMs: 5000, env: { PATH: dir } }),
+    ).rejects.toMatchObject({ code: "EACCES" })
+  })
+
+  test.skipIf(process.platform === "win32").each([126, 127])(
+    "git's own exit %i remains a command result",
+    async (code) => {
+      const dir = mkdtempSync(join(tmpdir(), "omo-git-exec-"))
+      onTestFinished(() => removeTreeSync(dir, { maxRetries: 10, retryDelay: 200 }))
+      writeFileSync(join(dir, "git"), `#!/bin/sh\nexit ${code}\n`, { mode: 0o700 })
+      const result = await createNodeGitExec().run(["status"], { cwd: dir, timeoutMs: 5000, env: { PATH: dir } })
+      expect(result.code).toBe(code)
+    },
+  )
+
   describe("#given a spawn cwd that does not exist", () => {
     test("#when git runs #then it does NOT report git as missing from PATH", async () => {
       const dir = mkdtempSync(join(tmpdir(), "omo-git-exec-"))

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
 import { applyFactsBatch } from "../facts/extraction"
+import { appendFile, writeFile } from "../fs/resilient"
 import { installHooks } from "../memfs/hooks"
 import { buildDefaultSeedFiles } from "../seeds"
 import { removeTree } from "../../../../test-support/remove-tree"
@@ -16,10 +17,6 @@ import { GitMemoryRepo } from "./repo"
 const AUTHOR = { agentId: "owner-only-agent", authorName: "Owner Only" }
 const dirs: string[] = []
 let previousUmask = 0
-
-beforeEach(() => {
-  previousUmask = process.umask(0o022)
-})
 
 afterEach(async () => {
   process.umask(previousUmask)
@@ -47,35 +44,47 @@ async function store(): Promise<{ readonly dir: string; readonly repo: GitMemory
   return { dir, repo }
 }
 
-describe.skipIf(process.platform === "win32")("memory store modes under umask 022", () => {
-  test("#given a new store #when it is created #then nothing in it is readable by others", async () => {
-    const { dir } = await store()
-    expect(readableByOthers(dir)).toEqual([])
+for (const mask of [0o022, 0o000])
+  describe.skipIf(process.platform === "win32")(`memory store modes under umask ${mask.toString(8)}`, () => {
+    beforeEach(() => {
+      previousUmask = process.umask(mask)
+    })
+
+    test("typed array writes and appends create private files", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "memory-private-write-"))
+      dirs.push(dir)
+      await writeFile(join(dir, "write"), new Uint16Array([42]))
+      await appendFile(join(dir, "append"), new Uint16Array([42]))
+      expect(readableByOthers(dir)).toEqual([])
+    })
+    test("#given a new store #when it is created #then nothing in it is readable by others", async () => {
+      const { dir } = await store()
+      expect(readableByOthers(dir)).toEqual([])
+    })
+
+    test("#given a store #when a facts write lands #then the new note and every git object stay owner-only", async () => {
+      const { dir, repo } = await store()
+      const result = await applyFactsBatch(
+        repo,
+        {
+          batchId: "33333333-3333-4333-8333-333333333333",
+          records: [{ scope: "project", text: "The project uses Bun.", date: "2026-11-28" }],
+        },
+        AUTHOR,
+      )
+      expect(result.outcome).toBe("committed")
+      expect(readableByOthers(dir)).toEqual([])
+    })
+
+    test("#given a store an older engine left readable #when it is opened again #then the open repairs it", async () => {
+      const { dir, repo } = await store()
+      await repo.configSet("omo.ownerOnly", "")
+      chmodSync(join(dir, ".git", "config"), 0o644)
+      chmodSync(join(dir, ".git", "objects"), 0o755)
+      expect(readableByOthers(dir).length).toBeGreaterThan(0)
+
+      await new GitMemoryRepo({ dir, agentId: AUTHOR.agentId }).init({ seedFiles: buildDefaultSeedFiles() })
+
+      expect(readableByOthers(dir)).toEqual([])
+    })
   })
-
-  test("#given a store #when a facts write lands #then the new note and every git object stay owner-only", async () => {
-    const { dir, repo } = await store()
-    const result = await applyFactsBatch(
-      repo,
-      {
-        batchId: "33333333-3333-4333-8333-333333333333",
-        records: [{ scope: "project", text: "The project uses Bun.", date: "2026-11-28" }],
-      },
-      AUTHOR,
-    )
-    expect(result.outcome).toBe("committed")
-    expect(readableByOthers(dir)).toEqual([])
-  })
-
-  test("#given a store an older engine left readable #when it is opened again #then the open repairs it", async () => {
-    const { dir, repo } = await store()
-    await repo.configSet("omo.ownerOnly", "")
-    chmodSync(join(dir, ".git", "config"), 0o644)
-    chmodSync(join(dir, ".git", "objects"), 0o755)
-    expect(readableByOthers(dir).length).toBeGreaterThan(0)
-
-    await new GitMemoryRepo({ dir, agentId: AUTHOR.agentId }).init({ seedFiles: buildDefaultSeedFiles() })
-
-    expect(readableByOthers(dir)).toEqual([])
-  })
-})

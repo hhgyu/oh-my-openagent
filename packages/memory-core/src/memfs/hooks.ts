@@ -10,11 +10,14 @@ export { resolveCommonGitDir, resolveHooksDir } from "../git/git-dir"
 
 const HOOK_MODE = 0o700
 const HOOK_NAMES = ["pre-commit", "commit-msg", "post-commit"] as const
-const OMO_HOOK_HEADERS: ReadonlySet<string> = new Set([
-  "# Installed by omo memory-core. Do not edit by hand - regenerated on startup.",
-  "# Refuse a hand-written claim receipt header in memory notes. Installed by omo memory-core; regenerated on startup.",
-])
-const isOmoHook = (script: string): boolean => script.split(/\r?\n/).some((line) => OMO_HOOK_HEADERS.has(line))
+function isOmoHook(script: string): boolean {
+  const lines = new Set(script.split(/\r?\n/))
+  return [PRE_COMMIT_HOOK_SCRIPT, COMMIT_MSG_HOOK_SCRIPT, POST_COMMIT_HOOK_SCRIPT].some((template) =>
+    template
+      .split("\n")
+      .some((line) => line.startsWith("# ") && line.includes("Installed by omo memory-core") && lines.has(line)),
+  )
+}
 const CHECKER_LINE = /^omo_hook_(runtime|script)='((?:[^']|'\\'')*)'\r?$/gm
 
 export interface InstalledHook {

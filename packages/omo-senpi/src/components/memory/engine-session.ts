@@ -78,7 +78,15 @@ export async function prepareMemoryEngineSession(
       repoCreations.delete(identityPaths.repo)
     }
   }
-  if (!created) await repo.ensureOwnerOnly((operation) => lock("memory-write", operation))
+  if (!created) {
+    try {
+      await repo.ensureOwnerOnly((operation) => lock("memory-write", operation))
+    } catch (error) {
+      // Another writer owns the repository right now; the tool's own lock acquisition reports the contention
+      // and the next preparation retries the repair.
+      if (!(error instanceof LockContentionError)) throw error
+    }
+  }
   const createdField = created ? ({ created: true } as const) : {}
   if (normalizedRepos.has(identityPaths.repo)) return { repo, lock, author, ...createdField }
   if (!(await frontmatterNormalizationPending(repo))) {

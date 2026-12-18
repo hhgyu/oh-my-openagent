@@ -13,12 +13,14 @@ export interface GitSyncOptions {
 }
 
 export interface GitSyncResult {
-  /** git's exit code; null when git could not be started (not found, or an argument a batch wrapper refuses). */
+  /** git's exit code; null when git did not run to an exit code. */
   readonly status: number | null
   readonly stdout: string
+  /** Set when git never started (not found, or an argument a batch wrapper refuses), unlike an empty result. */
+  readonly notStarted?: true
 }
 
-const NOT_STARTED: GitSyncResult = { status: null, stdout: "" }
+const NOT_STARTED: GitSyncResult = { status: null, stdout: "", notStarted: true }
 
 export function spawnGitSync(
   args: readonly string[],
@@ -49,5 +51,10 @@ export function spawnGitSync(
     windowsVerbatimArguments: verbatim,
     ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer }),
   })
+  if (result.error !== undefined) {
+    if ("code" in result.error && result.error.code === "ENOENT") return NOT_STARTED
+    throw result.error
+  }
+  if (result.signal) throw new Error(`Git terminated by ${result.signal}`)
   return { status: result.status, stdout: result.stdout ?? "" }
 }

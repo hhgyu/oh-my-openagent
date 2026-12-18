@@ -6,6 +6,7 @@ import {
   createLockRecord,
   GitMemoryRepo,
   initMemoryWithSeeds,
+  LockContentionError,
   memoryWriterLockPath,
   withLock,
 } from "@oh-my-opencode/memory-core"
@@ -122,6 +123,11 @@ describe("reflection on a memory identity whose repo is being created", () => {
       await repo.configSet("omo.ownerOnly", "")
       const objects = join(repo.dir, ".git", "objects")
       chmodSync(objects, 0o755)
+      const busy = await openMemoryRepo(bound, async () => {
+        throw new LockContentionError(memoryWriterLockPath(bound.paths.locks), null)
+      })
+      expect(await busy.head()).toBe(head)
+      expect(await repo.configGet("omo.ownerOnly")).not.toBe("1")
       let locked = 0
       const lock: WriterLock = async (operation) => {
         locked++

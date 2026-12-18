@@ -9,6 +9,8 @@
 // never rewritten), so a crash before the engine retires that space's journal cannot lose it.
 // The git-backed store reads and writes the memory repo's LOCAL config only.
 
+import { GitNotFoundError } from "../../git/errors"
+import { existsSync } from "../../fs/resilient"
 import { memoryGitEnvironment } from "../../git/exec-environment"
 import { spawnGitSync } from "../../git/git-sync-spawn"
 import { AUTO_AGENT_VALUE } from "../../identity/resolve"
@@ -94,7 +96,8 @@ export class GitSpaceConfig implements SpaceConfigStore {
  * repository and git cannot fall through to a checkout above the memory root.
  */
 export function repoHasCommit(repoDir: string): boolean {
-  return runGit(repoDir, ["cat-file", "-t", "HEAD"])?.trim() === "commit"
+  // rev-list peels an annotated tag HEAD to its commit and needs no `^{commit}`, which a Windows batch-wrapper git refuses.
+  return (runGit(repoDir, ["rev-list", "--max-count=1", "HEAD"])?.trim() ?? "") !== ""
 }
 
 export function listRemotes(repoDir: string): Remote[] {
@@ -117,13 +120,18 @@ export function resolveSpaceInRepo(repoDir: string, opts: { readonly profile?: s
 function runGit(dir: string, args: readonly string[], scope: "store" | "project" = "store"): string | null {
   // Never the inherited environment as is: a GIT_DIR / GIT_WORK_TREE the host exported would read and
   // write another repository's config and list its remotes instead of `dir`'s (#12354).
-  // The path travels as the working directory, never in argv: a Windows batch-wrapper git rejects `&` / `%` there.
+  // A missing store defers first-session sync. On Windows a missing cwd would look like a missing executable.
+  if (!existsSync(dir)) return null
+  // Resolve POSIX git before changing directories. Windows resolves an absolute executable and keeps
+  // the path out of batch arguments, which cannot represent `&` or `%` safely.
   // Only project remotes follow the session cwd up to its checkout. A store must own its .git.
   const argv = scope === "project" ? args : ["--git-dir", ".git", "--work-tree", ".", ...args]
-  const r = spawnGitSync(argv, {
-    cwd: dir,
+  const windows = process.platform === "win32"
+  const r = spawnGitSync(windows ? argv : ["-C", dir, ...argv], {
+    ...(windows ? { cwd: dir } : {}),
     env: memoryGitEnvironment(process.env),
   })
+  if (r.notStarted === true) throw new GitNotFoundError()
   if (r.status !== 0) return null
   return r.stdout
 }

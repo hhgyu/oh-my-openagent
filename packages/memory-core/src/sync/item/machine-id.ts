@@ -11,6 +11,7 @@ import { createHash } from "node:crypto"
 
 import { readFile } from "../../fs/resilient"
 import { systemCommand } from "../../git/win32-executable"
+import { DevicePeerError } from "./device-peer"
 
 export function deviceFingerprint(machineId: string, stateDir: string): string {
   return createHash("sha256").update(`omo-item-device:${machineId}\0${stateDir}`).digest("hex")
@@ -19,7 +20,13 @@ export function deviceFingerprint(machineId: string, stateDir: string): string {
 let cached: Promise<string> | null = null
 
 export function readMachineId(): Promise<string> {
-  cached ??= platformMachineId().then((id) => id ?? "no-platform-machine-id")
+  cached ??= platformMachineId().then((id) => {
+    if (process.platform === "win32" && id === null) {
+      cached = null
+      throw new DevicePeerError("Cannot verify this device's Windows MachineGuid")
+    }
+    return id ?? "no-platform-machine-id"
+  })
   return cached
 }
 

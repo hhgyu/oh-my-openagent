@@ -57,6 +57,18 @@ describe("memory hook Git pathspec environment", () => {
   }
 })
 
+describe("treeBlob", () => {
+  it("#given entries named with % and & #when read by path #then the exact blob is found without the path reaching git", async () => {
+    const dir = await createRepo()
+    await seedServerFile(dir, "reference/a&b%c.md", VALID)
+    await seedServerFile(dir, "reference/a&b%c.md.bak", `${VALID}other\n`)
+    expect(treeBlob(dir, "HEAD", "reference/a&b%c.md")).toBe(
+      (await run(["git", "rev-parse", "HEAD:reference/a&b%c.md"], dir)).stdout.trim(),
+    )
+    expect(treeBlob(dir, "HEAD", "reference/missing.md")).toBeUndefined()
+  })
+})
+
 describe("installHooks", () => {
   it("#given a repository #when hooks are installed twice #then both hooks stay executable and identical", async () => {
     // given

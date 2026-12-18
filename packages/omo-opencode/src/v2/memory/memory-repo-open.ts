@@ -10,6 +10,7 @@ import {
   createLockRecord,
   GitMemoryRepo,
   installHooks,
+  LockContentionError,
   memoryWriterLockPath,
   withLock,
   type MemoryIdentityPaths,
@@ -56,7 +57,11 @@ export async function openMemoryRepo(target: MemoryRepoTarget, lock: WriterLock)
   const seeded = async (): Promise<boolean> =>
     existsSync(join(target.paths.repo, ".git")) && (await repo.head()) !== null
   if (await seeded()) {
-    await repo.ensureOwnerOnly(lock)
+    try {
+      await repo.ensureOwnerOnly(lock)
+    } catch (error) {
+      if (!(error instanceof LockContentionError)) throw error
+    }
   } else {
     await lock(async () => {
       if (await seeded()) return repo.ensureOwnerOnly((operation) => operation())

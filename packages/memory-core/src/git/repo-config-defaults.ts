@@ -45,7 +45,9 @@ export async function ensureRepoConfigDefaults(
 }
 
 // Called under the writer lock. Leave the key unset on an incomplete walk so the next open retries.
+// Windows has no POSIX modes to repair, so it never records the marker: a store later opened on POSIX still needs the walk.
 export async function repairOwnerOnly(port: RepoConfigTarget): Promise<void> {
+  if (process.platform === "win32") return
   if (await restrictToOwner(port.dir).catch(() => false)) {
     await port.configSet("omo.ownerOnly", "1")
   }

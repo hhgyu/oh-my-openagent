@@ -99,9 +99,20 @@ export function createWindowsGitTreeStopper(
       // launcher's process handle open, which keeps Windows from reusing the pid, until the event loop
       // reaps the launcher's exit. Running taskkill synchronously holds the loop, so even a launcher that
       // exits on its own meanwhile keeps its pid, and taskkill can never end an unrelated process tree.
+      let taskkill: string
+      try {
+        taskkill = taskkillPath(environment)
+      } catch (error) {
+        fail(
+          error instanceof GitTreeStopError
+            ? error
+            : new GitTreeStopError("taskkill could not be located", { cause: error }),
+        )
+        return
+      }
       let result: TaskkillResult
       try {
-        result = runProcess(taskkillPath(environment), ["/PID", String(pid), "/T", "/F"], deadlineMs)
+        result = runProcess(taskkill, ["/PID", String(pid), "/T", "/F"], deadlineMs)
       } catch (error) {
         fail(new GitTreeStopError(`taskkill could not start for git pid ${pid}`, { cause: error }))
         return

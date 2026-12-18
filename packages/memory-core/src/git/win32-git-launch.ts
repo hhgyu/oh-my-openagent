@@ -9,9 +9,11 @@ import { GitError, GitNotFoundError } from "./errors"
 import type { GitExecOptions, GitExecResult } from "./exec"
 import {
   type IsFile,
+  isFileOnDisk,
   isFullyQualifiedWin32,
   isWin32BatchFile,
   resolveWin32Executable,
+  win32EnvironmentValue,
   win32PathValue,
 } from "./win32-executable"
 
@@ -38,7 +40,11 @@ export class GitBatchArgumentError extends GitError {
   }
 }
 
-const BATCH_UNSAFE = /["%&|<>^\r\n]/
+const BATCH_UNSAFE = /["%&|<>^!\r\n]/
+
+export function requiresLiteralBatchInput(argument: string): boolean {
+  return BATCH_UNSAFE.test(argument)
+}
 
 const WINDOWS_GIT_CANDIDATES = [
   ["ProgramFiles", ["Git", "cmd", "git.exe"]],
@@ -47,21 +53,12 @@ const WINDOWS_GIT_CANDIDATES = [
   ["LOCALAPPDATA", ["Programs", "Git", "cmd", "git.exe"]],
 ] as const
 
-function environmentValue(environment: NodeJS.ProcessEnv, name: string): string | undefined {
-  for (const [key, value] of Object.entries(environment)) {
-    if (key.toLowerCase() !== name.toLowerCase() || value === undefined) continue
-    const trimmed = value.trim()
-    if (trimmed.length > 0) return trimmed
-  }
-  return undefined
-}
-
 /** The Git for Windows install locations tried when PATH has no git (a "Git Bash only" install). */
 function windowsGitExecutables(environment: NodeJS.ProcessEnv): string[] {
   const seen = new Set<string>()
   const candidates: string[] = []
   for (const [environmentName, pathParts] of WINDOWS_GIT_CANDIDATES) {
-    const root = environmentValue(environment, environmentName)
+    const root = win32EnvironmentValue(environment, environmentName)
     if (root === undefined || !/^[A-Za-z]:[\\/]/.test(root)) continue
     const candidate = win32.join(root, ...pathParts)
     const normalized = win32.normalize(candidate).toLowerCase()
@@ -84,6 +81,8 @@ function isGitNotFoundFromEnoent(error: unknown): error is GitNotFoundError {
 export interface Win32GitResolver {
   resolve(environment: NodeJS.ProcessEnv): string | null
   forget(environment: NodeJS.ProcessEnv): void
+  /** Whether a remembered path still names a file. */
+  exists(path: string): boolean
 }
 
 export function createWin32GitResolver(isFile?: IsFile): Win32GitResolver {
@@ -98,11 +97,12 @@ export function createWin32GitResolver(isFile?: IsFile): Win32GitResolver {
       return resolved
     },
     forget: (environment) => void found.delete(win32PathValue(environment)),
+    exists: (path) => (isFile ?? isFileOnDisk)(path),
   }
 }
 
 function commandProcessor(environment: NodeJS.ProcessEnv): string {
-  const systemRoot = environmentValue(environment, "SystemRoot")
+  const systemRoot = win32EnvironmentValue(environment, "SystemRoot")
   if (systemRoot === undefined || !isFullyQualifiedWin32(systemRoot)) {
     throw new GitNotFoundError({
       cause: new Error("SystemRoot is not set, so cmd.exe cannot be located to run a batch-wrapper git"),
@@ -125,7 +125,7 @@ export function win32GitInvocation(
   environment: NodeJS.ProcessEnv,
 ): Win32Invocation {
   if (!isWin32BatchFile(executable)) return { file: executable, args: argv, launch: { verbatimArguments: false } }
-  const unsafe = argv.find((argument) => BATCH_UNSAFE.test(argument))
+  const unsafe = [executable, ...argv].find(requiresLiteralBatchInput)
   if (unsafe !== undefined) throw new GitBatchArgumentError(unsafe)
   const line = [executable, ...argv].map((argument) => `"${argument}"`).join(" ")
   return {
@@ -167,12 +167,21 @@ export async function runWin32Git(
   const fromPath = resolver.resolve(environment)
   if (fromPath !== null) {
     try {
-      return await launch(fromPath, argv, options, environment, run)
+      const result = await launch(fromPath, argv, options, environment, run)
+      // cmd.exe reports a batch wrapper that was removed as a non-zero exit, not as ENOENT.
+      const batchGone = result.code !== 0 && isWin32BatchFile(fromPath) && !resolver.exists(fromPath)
+      if (!batchGone) return result
     } catch (error) {
       if (!isGitNotFoundFromEnoent(error)) throw error
-      resolver.forget(environment)
-      const moved = resolver.resolve(environment)
-      if (moved !== null && moved !== fromPath) return await launch(moved, argv, options, environment, run)
+    }
+    resolver.forget(environment)
+    const moved = resolver.resolve(environment)
+    if (moved !== null && moved !== fromPath) {
+      try {
+        return await launch(moved, argv, options, environment, run)
+      } catch (movedError) {
+        if (!isGitNotFoundFromEnoent(movedError)) throw movedError
+      }
     }
   }
   for (const fallback of windowsGitExecutables(environment)) {

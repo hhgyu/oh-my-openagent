@@ -12,7 +12,7 @@ import { statSync } from "../fs/resilient"
 /** Whether `path` names a regular file; injected by tests that model a Windows filesystem on any OS. */
 export type IsFile = (path: string) => boolean
 
-const isFileOnDisk: IsFile = (path) => {
+export const isFileOnDisk: IsFile = (path) => {
   try {
     return statSync(path).isFile()
   } catch {
@@ -37,6 +37,16 @@ export function isFullyQualifiedWin32(path: string): boolean {
 export function win32PathValue(environment: NodeJS.ProcessEnv): string {
   for (const [key, value] of Object.entries(environment)) if (key.toLowerCase() === "path") return value ?? ""
   return ""
+}
+
+/** A variable's trimmed, non-empty value, its name matched case-insensitively as Windows does. */
+export function win32EnvironmentValue(environment: NodeJS.ProcessEnv, name: string): string | undefined {
+  for (const [key, value] of Object.entries(environment)) {
+    if (key.toLowerCase() !== name.toLowerCase() || value === undefined) continue
+    const trimmed = value.trim()
+    if (trimmed.length > 0) return trimmed
+  }
+  return undefined
 }
 
 /**
@@ -85,13 +95,14 @@ export function isWin32BatchFile(path: string): boolean {
 const SYSTEM_TOOLS: Readonly<Record<string, readonly string[]>> = {
   reg: ["System32", "reg.exe"],
   taskkill: ["System32", "taskkill.exe"],
+  "tasklist.exe": ["System32", "tasklist.exe"],
   "powershell.exe": ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"],
   powershell: ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"],
 }
 
 /**
  * The program to start for an OS tool (reg, powershell, taskkill): the bare name off Windows; on Windows its
- * absolute path under %SystemRoot%, or null without a fully qualified SystemRoot. Never a bare name, which Windows
+ * absolute path under %SystemRoot%, or null without a fully qualified SystemRoot (or windir). Never a bare name, which Windows
  * would look up in the working directory first, the user's project for these callers (#12146 S5-S8).
  */
 export function systemCommand(
@@ -101,9 +112,10 @@ export function systemCommand(
 ): string | null {
   if (platform !== "win32") return name
   const parts = SYSTEM_TOOLS[name]
-  const systemRoot = Object.entries(environment)
-    .find(([key]) => key.toLowerCase() === "systemroot")?.[1]
-    ?.trim()
-  if (parts === undefined || systemRoot === undefined || !isFullyQualifiedWin32(systemRoot)) return null
+  const systemRoot = [
+    win32EnvironmentValue(environment, "SystemRoot"),
+    win32EnvironmentValue(environment, "windir"),
+  ].find((path) => path !== undefined && isFullyQualifiedWin32(path))
+  if (parts === undefined || systemRoot === undefined) return null
   return win32.join(systemRoot, ...parts)
 }

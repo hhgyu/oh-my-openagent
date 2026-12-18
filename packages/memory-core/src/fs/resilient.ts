@@ -202,7 +202,7 @@ function isHandleTarget(value: fsSync.PathLike | fsp.FileHandle): value is fsp.F
 
 export const writeFile: typeof fsp.writeFile = async (file, data, options) => {
   if (typeof data !== "string" && !(data instanceof Uint8Array)) {
-    return fsp.writeFile(file, data, options)
+    return fsp.writeFile(file, data, ownerOnlyWriteOptions(options))
   }
   if (isHandleTarget(file)) {
     const parsed = typeof options === "string" ? { encoding: options } : (options ?? {})
@@ -216,7 +216,7 @@ export const writeFile: typeof fsp.writeFile = async (file, data, options) => {
 
 export const appendFile: typeof fsp.appendFile = async (path, data, options) => {
   if (typeof data !== "string" && !(data instanceof Uint8Array)) {
-    return fsp.appendFile(path, data, options)
+    return fsp.appendFile(path, data, ownerOnlyWriteOptions(options))
   }
   if (isHandleTarget(path)) {
     const parsed = typeof options === "string" ? { encoding: options } : (options ?? {})

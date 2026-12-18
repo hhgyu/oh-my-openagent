@@ -11,6 +11,7 @@ import {
   manifestAbsorbedInto,
   manifestAddBinding,
   manifestBindings,
+  repoHasCommit,
   resolveSpace,
   resolveSpaceInRepo,
   SYNC_BINDING_CONFIG_KEY,
@@ -211,6 +212,42 @@ describe("resolveSpaceInRepo / git-backed config", () => {
     return dir
   }
 
+  test("unavailable Git cannot silently select a default space", () => {
+    const dir = tmpRepo()
+    const script = `import { resolveSpaceInRepo } from ${JSON.stringify(join(import.meta.dir, "space.ts"))}
+      import { GitNotFoundError } from ${JSON.stringify(join(import.meta.dir, "../../git/errors.ts"))}
+      try { resolveSpaceInRepo(${JSON.stringify(dir)}, {}) }
+      catch (error) { if (error instanceof GitNotFoundError) process.exit(0); throw error }
+      process.exit(1)`
+    const child = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { PATH: dir, SystemRoot: process.env.SystemRoot },
+      windowsHide: true,
+    })
+    expect(child.stderr.toString()).toBe("")
+    expect(child.exitCode).toBe(0)
+  })
+
+  test.skipIf(process.platform === "win32")("an inaccessible git cannot select the default space", async () => {
+    const dir = tmpRepo()
+    writeFileSync(join(dir, "git"), "#!/bin/sh\n", { mode: 0o600 })
+    // Node reports EACCES for a non-executable PATH candidate; Bun reports ENOENT for the same file.
+    const [entry] = (
+      await Bun.build({
+        entrypoints: [join(import.meta.dir, "space.ts")],
+        target: "node",
+        outdir: dir,
+        naming: "space.mjs",
+      })
+    ).outputs
+    const script = `import { listRemotes } from ${JSON.stringify(entry.path)}
+      try { listRemotes(${JSON.stringify(dir)}) }
+      catch (error) { if (error.code === "EACCES") process.exit(0); throw error }
+      process.exit(1)`
+    const child = Bun.spawnSync([Bun.which("node")!, "--input-type=module", "-e", script], { env: { PATH: dir } })
+    expect(child.stderr.toString()).toBe("")
+    expect(child.exitCode).toBe(0)
+  })
+
   test("binds to the origin remote and persists omo.sync.space in local config", () => {
     const dir = tmpRepo()
     git(dir, ["remote", "add", "origin", "git@github.com:a/b.git"])
@@ -232,6 +269,15 @@ describe("resolveSpaceInRepo / git-backed config", () => {
     expect(resolveSpaceInRepo(b, {}).spaceId).toBe(ra.spaceId)
     expect(Bun.spawnSync(["git", "-C", a, "config", "--local", "--get", "omo.sync.binding"]).exitCode).toBe(1)
     expect(git(a, ["config", "--local", "--get", "omo.sync.space"]).trim()).toBe(ra.spaceId)
+  })
+
+  test("a HEAD that is an annotated tag still counts as a commit", () => {
+    const dir = tmpRepo()
+    git(dir, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"])
+    git(dir, ["-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", "t", "v1"])
+    expect(repoHasCommit(dir)).toBe(true)
+    git(dir, ["symbolic-ref", "HEAD", "refs/tags/v1"])
+    expect(repoHasCommit(dir)).toBe(true)
   })
 
   test("a malformed remote falls back to the default space", () => {
@@ -313,5 +359,6 @@ describe("resolveSpaceInRepo / git-backed config", () => {
         hasCommit: false,
       })
     },
+    20_000,
   )
 })

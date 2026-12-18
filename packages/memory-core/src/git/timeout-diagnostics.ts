@@ -39,7 +39,7 @@ export function snapshotCommand(pid: number): readonly [string, readonly string[
 function processSnapshot(pid: number): string {
   const [name, args] = snapshotCommand(pid)
   const file = systemCommand(name)
-  if (file === null) return `process snapshot failed: ${name} is not on PATH`
+  if (file === null) return `process snapshot failed: cannot locate ${name} without an absolute SystemRoot`
   const output = join(tmpdir(), `omo-git-timeout-snapshot-${process.pid}-${randomUUID()}.txt`)
   let fd: number | undefined
   try {

@@ -107,7 +107,7 @@ export function createNodeGitExec(runtime: NodeGitExecRuntime = {}): GitExec {
       )
       const environment =
         options.indexFile === undefined ? filtered : { ...filtered, GIT_INDEX_FILE: options.indexFile }
-      // On Windows git is started by an absolute path from PATH only, never looked up in the memory repository (#12146).
+      // On Windows git is started by an absolute path (from PATH, then the Git for Windows install locations), never looked up in the memory repository (#12146).
       if (platform === "win32") return runWin32Git(argv, options, environment, runCommand, win32Git)
       return runCommand("git", argv, options, environment, platform)
     },

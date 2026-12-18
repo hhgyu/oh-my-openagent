@@ -7,7 +7,7 @@ import { GitNotFoundError } from "./errors"
 import { createNodeGitExec, type GitExecResult, type NodeGitExecRuntime } from "./exec"
 import { resolveHooksDir } from "./git-dir"
 import { GitBatchArgumentError } from "./win32-git-launch"
-import { resolveWin32Executable } from "./win32-executable"
+import { resolveWin32Executable, systemCommand } from "./win32-executable"
 
 type Runner = NonNullable<NodeGitExecRuntime["runCommand"]>
 
@@ -92,6 +92,43 @@ describe("memory git on Windows starts from PATH only (#12146, #15784)", () => {
     expect(resolveWin32Executable("git", { ...base, NoDefaultCurrentDirectoryInExePath: "1" }, isFile)).toBe(PATH_GIT)
   })
 
+  test("#given a remembered batch wrapper that was removed #when memory git runs again #then cmd.exe's non-zero exit makes it look git up again", async () => {
+    // given: the wrapper is found and remembered by the first run
+    const files = ["C:\\Tools\\git.cmd", "C:\\Other\\git.exe"]
+    const present = new Set(files)
+    const calls: string[] = []
+    const run: Runner = async (executable, argv) => {
+      calls.push(executable === CMD_EXE ? String(argv[3]) : executable)
+      return executable === CMD_EXE && !present.has("C:\\Tools\\git.cmd") ? { code: 1, stdout: "", stderr: "" } : OK
+    }
+    const exec = createNodeGitExec({ platform: "win32", runCommand: run, isFile: (path) => present.has(path) })
+    const options = {
+      cwd: MEMORY_REPO,
+      timeoutMs: 5000,
+      env: { PATH: "C:\\Tools;C:\\Other", SystemRoot: "C:\\Windows" },
+    }
+    await exec.run(["status"], options)
+
+    // when: cmd.exe cannot find the removed wrapper
+    present.delete("C:\\Tools\\git.cmd")
+    await exec.run(["status"], options)
+
+    // then: the second run ends on the git that is still on PATH
+    expect(calls.at(-1)).toBe("C:\\Other\\git.exe")
+  })
+
+  test("#given SystemRoot or only windir #when an OS tool is located #then it is an absolute System32 path, else null", () => {
+    expect(systemCommand("tasklist.exe", { SystemRoot: "C:\\Windows" }, "win32")).toBe(
+      "C:\\Windows\\System32\\tasklist.exe",
+    )
+    expect(systemCommand("taskkill", { windir: "D:\\WIN" }, "win32")).toBe("D:\\WIN\\System32\\taskkill.exe")
+    expect(systemCommand("reg", { SystemRoot: "Windows" }, "win32")).toBeNull()
+    expect(systemCommand("reg", { SystemRoot: "Windows", windir: "D:\\WIN" }, "win32")).toBe(
+      "D:\\WIN\\System32\\reg.exe",
+    )
+    expect(systemCommand("reg", {}, "win32")).toBeNull()
+  })
+
   test("#given quoted, empty, UNC and .com entries #when git resolves #then .exe/.cmd/.bat in any directory come before .com", () => {
     const isFile = onDisk(["C:\\First\\git.com", "\\\\server\\share\\tools\\git.exe"])
     const environment = { Path: '"C:\\First";;\\\\server\\share\\tools' }
@@ -153,7 +190,7 @@ describe("memory git on Windows starts from PATH only (#12146, #15784)", () => {
     })
   }
 
-  for (const argument of ['a"b', "50%", "a&b", "a|b", "a<b", "a>b", "a^b", "a\nb"]) {
+  for (const argument of ['a"b', "50%", "a&b", "a|b", "a<b", "a>b", "a^b", "a!b", "a\nb"]) {
     test(`#given a batch-wrapper git #when an argument holds ${JSON.stringify(argument)} #then it is refused before anything starts`, async () => {
       const { calls, run } = recording()
       const exec = createNodeGitExec({ platform: "win32", runCommand: run, isFile: onDisk(["C:\\Tools\\git.bat"]) })
@@ -168,6 +205,50 @@ describe("memory git on Windows starts from PATH only (#12146, #15784)", () => {
       expect(calls).toEqual([])
     })
   }
+
+  test("#given a batch-wrapper git whose own path holds % #when memory git runs #then it is refused before anything starts", async () => {
+    const wrapper = "C:\\Tools\\%GIT_HOME%\\git.cmd"
+    const { calls, run } = recording()
+    const exec = createNodeGitExec({ platform: "win32", runCommand: run, isFile: onDisk([wrapper]) })
+
+    await expect(
+      exec.run(["status"], {
+        cwd: MEMORY_REPO,
+        timeoutMs: 5000,
+        env: { PATH: "C:\\Tools\\%GIT_HOME%", SystemRoot: "C:\\Windows" },
+      }),
+    ).rejects.toBeInstanceOf(GitBatchArgumentError)
+    expect(calls).toEqual([])
+  })
+
+  test("#given the remembered git vanishes and the re-resolved git cannot start #when memory git runs #then the install locations are still tried", async () => {
+    const remembered = "D:\\Git\\cmd\\git.exe"
+    const installed = "C:\\Users\\ann\\AppData\\Local\\Programs\\Git\\cmd\\git.exe"
+    let present = [remembered]
+    const spawned: string[] = []
+    const exec = createNodeGitExec({
+      platform: "win32",
+      isFile: (path) => onDisk(present)(path),
+      runCommand: async (executable) => {
+        spawned.push(executable)
+        if (executable === remembered && present.includes(remembered)) return OK
+        if (executable === installed) return OK
+        throw new GitNotFoundError({ cause: Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }) })
+      },
+    })
+    const options = {
+      cwd: MEMORY_REPO,
+      timeoutMs: 5000,
+      env: { PATH: "D:\\Git\\cmd;C:\\Program Files\\Git\\cmd", LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" },
+    }
+    await exec.run(["status"], options)
+    present = [PATH_GIT]
+    spawned.length = 0
+
+    await expect(exec.run(["status"], options)).resolves.toEqual(OK)
+
+    expect(spawned).toEqual([remembered, PATH_GIT, installed])
+  })
 
   test("#given a git found once #when it runs again #then PATH is not searched again, and a vanished git is looked up once more", async () => {
     // given
@@ -195,6 +276,7 @@ describe("memory git on Windows starts from PATH only (#12146, #15784)", () => {
     await exec.run(["status"], options)
     const lookups = looked.length
     await exec.run(["status"], options)
+    expect(looked.length).toBe(lookups)
     present = ["D:\\Git\\cmd\\git.exe"]
     await exec.run(["status"], options)
 

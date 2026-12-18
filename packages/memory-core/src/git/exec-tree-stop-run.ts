@@ -9,7 +9,12 @@ import { GitStopFailedError, GitTreeStopError, type GitTreeStopper } from "./sto
 import { recordGitTimeout } from "./timeout-diagnostics"
 import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
-const OWNER_ONLY_EXEC = 'umask 077 && exec "$0" "$@"'
+// A successful exec replaces the shell and drops its EXIT trap. Git's own 126/127 are ordinary results.
+const SPAWN_FAILED = "omo:git:exec-failed"
+const OWNER_ONLY_EXEC = `umask 077 || exit 1
+trap 'echo ${SPAWN_FAILED} >&2' EXIT
+candidate=$(command -v "$0") && [ ! -x "$candidate" ] && exit 126
+exec "$0" "$@"`
 
 interface GitChildHooks {
   readonly verbatimArguments: boolean
@@ -84,16 +89,18 @@ function spawnGitWithTreeStop(
           return
         }
         const stdoutBytes = Buffer.concat(stdout)
-        if (ownerOnly && end.code === 127 && stdoutBytes.length === 0) {
-          const missing: NodeJS.ErrnoException = new Error("spawn " + executable + " ENOENT")
-          missing.code = "ENOENT"
-          reject(new GitNotFoundError({ cause: missing }))
+        const stderrText = Buffer.concat(stderr).toString("utf8")
+        if (ownerOnly && (end.code === 126 || end.code === 127) && stderrText.endsWith(`${SPAWN_FAILED}\n`)) {
+          const code = end.code === 126 ? "EACCES" : "ENOENT"
+          const cause: NodeJS.ErrnoException = new Error(`spawn ${executable} ${code}`)
+          cause.code = code
+          reject(code === "ENOENT" ? new GitNotFoundError({ cause }) : cause)
           return
         }
         resolve({
           code: end.code ?? 1,
           stdout: stdoutBytes.toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8") + describeStdinError(stdinError),
+          stderr: stderrText + describeStdinError(stdinError),
           stdoutBytes,
           termination: { signal: end.signal, elapsedMs: Date.now() - startedAt },
         })

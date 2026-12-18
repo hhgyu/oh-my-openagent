@@ -3,8 +3,6 @@ import { readFile } from "../fs/resilient"
 import { readDarwinProcessStartSeconds, readWin32ProcessCreationFiletime } from "./process-start-time"
 import { systemCommand } from "../git/win32-executable"
 
-export { systemCommand }
-
 function errorCode(error: unknown): string | undefined {
   if (!(error instanceof Error) || !("code" in error)) return undefined
   return typeof error.code === "string" ? error.code : undefined
@@ -68,7 +66,9 @@ export function tasklistImageName(output: string | null, pid: number): string | 
 }
 
 async function readWin32ImageName(pid: number): Promise<string | null> {
-  return tasklistImageName(await execFileText("tasklist.exe", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]), pid)
+  const tasklist = systemCommand("tasklist.exe")
+  if (tasklist === null) return null
+  return tasklistImageName(await execFileText(tasklist, ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]), pid)
 }
 
 type ReadProcessStartIdentity = (pid: number) => Promise<string | null>
