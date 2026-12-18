@@ -118,6 +118,8 @@ describe("facts payload measurement", () => {
     '\\"private-tail',
     '\\" region=prod private-tail',
     '\\" region=$PROD private-tail',
+    `\\" region='$PROD' private-tail`,
+    ` region='$PROD' private-tail`,
     "\\u0022 region=$PROD private-tail",
     " region=$PROD private-tail",
     '\\\\" region=prod private-tail',
@@ -144,18 +146,22 @@ describe("facts payload measurement", () => {
     },
   )
 
-  test("#given an escaped quote followed by assignment text inside a password #then its suffix stays masked", () => {
-    const tail = '\\" region=prod private-tail\\" token=\\"$TOKEN\\"'
-    const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
-    const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}\\\\${suffix}"}`
-    const entries = projectTranscriptEntries(
-      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
-      T0.toISOString(),
-    )
-    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
-    expect(serialized).not.toContain("private-tail")
-    expect(serialized).toContain("$TOKEN")
-  })
+  test.each(['\\" region=prod', " region='$PROD'"])(
+    "#given a cut before %s inside a password #then its suffix stays masked",
+    (fragment) => {
+      const tail = `${fragment} private-tail\\" token=\\"$TOKEN\\"`
+      const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
+      const escaped = fragment.startsWith(" ") ? '\\\\\\"' : "\\\\"
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${escaped}${suffix}"}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+      expect(serialized).not.toContain("private-tail")
+      expect(serialized).toContain("$TOKEN")
+    },
+  )
 
   test.each([
     ['\\"', "private-token", '\\"'],
@@ -165,6 +171,7 @@ describe("facts payload measurement", () => {
     ["\\u0022", "private-token", "\\u0022"],
     ["\\u0022", "$TOKEN", "\\u0022"],
     ["\\u0022", "$TOKEN", ""],
+    ['\\"', "$TOKEN retries=3", ""],
   ])(
     "#given a retained closing quote %s before token=%s delimited by %s #then the adjacent assignment is scanned independently",
     (quote, token, delimiter) => {
@@ -180,7 +187,7 @@ describe("facts payload measurement", () => {
       expect(serialized).not.toContain("private-token")
       const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
       expect(JSON.parse(tool.resultText).command.trim()).toBe(
-        token === "$TOKEN" ? (delimiter ? 'keep *** token="$TOKEN"' : "keep *** token=$TOKEN") : "keep *** ***",
+        token.startsWith("$") ? (delimiter ? 'keep *** token="$TOKEN"' : `keep *** token=${token}`) : "keep *** ***",
       )
     },
   )

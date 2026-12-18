@@ -173,7 +173,9 @@ function patternMatches(scan: Shadow, patternClass: SecretPatternClass, source: 
  * "Is this span fully inside an existing match?" in O(log n): existing matches sorted by start, with the
  * running maximum end, so the check is one binary search instead of a scan of every match.
  */
-function containmentIndex(matches: readonly SecretMatch[]): (span: SecretMatch) => boolean {
+export function containmentIndex(
+  matches: readonly Pick<SecretMatch, "start" | "end">[],
+): (span: SecretMatch) => boolean {
   const sorted = [...matches].sort((a, b) => a.start - b.start)
   const maxEnd: number[] = []
   for (const [index, match] of sorted.entries()) maxEnd.push(Math.max(match.end, maxEnd[index - 1] ?? -1))

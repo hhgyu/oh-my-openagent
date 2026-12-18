@@ -9,7 +9,7 @@
 // entry that does not fit stays in the queue, byte-identical, for the next launch.
 
 import type { TranscriptEntry } from "../journal/entries"
-import { maskSecretMatches, redactSecretLikeMaterial, scanSecretLikeMaterial } from "../sync/redact"
+import { containmentIndex, maskSecretMatches, redactSecretLikeMaterial, scanSecretLikeMaterial } from "../sync/redact"
 import type { FactsPayload } from "./extraction"
 import type { FactsQueueEntry } from "./schema"
 
@@ -40,17 +40,16 @@ export interface CappedFactsBatch {
 }
 
 function redactTranscriptText(text: string): string {
-  // Old queue rows may start the tail inside an escape. Treat the leading
-  // quote as ambiguous unless a quoted assignment or a terminal variable
-  // reference follows. A variable inside a password can have a literal suffix.
+  // A clipped password can itself contain assignments. Only treat the
+  // ambiguous quote as a delimiter if assignments account for the entire tail.
   const cut =
-    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?![\s,;]*[\w-]+\s*[:=]\s*(?:["']|\\(?:"|u002[27])|\$\w+\s*(?:"}|$)))/i.exec(
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?!(?:(?:^|[\s,;]+)[\w-]+\s*[:=]\s*(?:(\\?["']|\\u002[27])(?:(?!\2).)*\2|\$?\w+))+\s*(?:"})?$)/im.exec(
       text,
     )
   if (cut) text = text.replace(cut[0], cut[1])
   // The journal can clip either end of a JSON string. Decode intact runs of string content
   // without requiring the surrounding quotes, then scan the outer assignments.
-  const decodedSpans: [start: number, end: number][] = []
+  const decodedSpans: { start: number; end: number }[] = []
   if (text.includes("\\")) {
     let shift = 0
     text = text.replace(/(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+/g, (token, offset: number) => {
@@ -59,19 +58,15 @@ function redactTranscriptText(text: string): string {
       const masked = redactSecretLikeMaterial(decoded)
       const encoded = masked === decoded ? token : JSON.stringify(masked).slice(1, -1)
       const start = offset + shift
-      decodedSpans.push([start, start + encoded.length])
+      decodedSpans.push({ start, end: start + encoded.length })
       shift += encoded.length - token.length
       return encoded
     })
   }
   // Outer JSON keys still need scanning, but escaped quotes inside a decoded command
-  // are not bare assignment values. Both lists are ordered by start offset.
-  let index = 0
-  const outer = scanSecretLikeMaterial(text).filter(({ start, end }) => {
-    while (decodedSpans[index]?.[1] <= start) index++
-    const span = decodedSpans[index]
-    return !span || start < span[0] || end > span[1]
-  })
+  // are not bare assignment values.
+  const covered = containmentIndex(decodedSpans)
+  const outer = scanSecretLikeMaterial(text).filter((match) => !covered(match))
   const masked = maskSecretMatches(text, outer)
   return cut ? masked.replace(cut[1], cut[0]) : masked
 }
