@@ -1,4 +1,4 @@
-import { redactSecretLikeMaterial } from "../sync/redact"
+import { redactUrl } from "../sync/redact"
 
 /** One file (or, after a directory merge, one name shared by `files` files) and its newest commit time. */
 export interface NamedFile {
@@ -117,7 +117,7 @@ function readsAsRandom(name: string): boolean {
 
 /** `a.md` lists as `a`; any other file keeps its exact name in quotes. Secret-like text is masked first. */
 function displayName(name: string): string {
-  const safe = redactSecretLikeMaterial(name)
+  const safe = redactUrl(name)
   return safe.endsWith(MARKDOWN) ? safe.slice(0, -MARKDOWN.length) : `"${safe}"`
 }
 
@@ -151,7 +151,7 @@ export function directoryItems(files: readonly NamedFile[]): ProjectionItem[] {
 function mergeByName(files: readonly NamedFile[]): NamedFile[] {
   const byName = new Map<string, NamedFile>()
   for (const file of files) {
-    const name = redactSecretLikeMaterial(file.name)
+    const name = redactUrl(file.name)
     const seen = byName.get(name)
     byName.set(
       name,

@@ -410,6 +410,12 @@ export function maskUrlUserinfo(value: string): string {
  */
 const SCP_USERINFO = /(^|[\s'"(<])([^\s:/@]{1,256})@([^\s:/@]{1,256}):/g
 
+/** Only a configured Git remote disambiguates an SCP destination from a password suffix. */
+export function redactRemoteUrl(value: string): string {
+  const [scp] = value.matchAll(SCP_USERINFO)
+  return redactUrl(scp?.index === 0 && !scp[1] ? MASK + value.slice(scp[2].length) : value)
+}
+
 /**
  * Mask credentials in a URL, or in free text containing URLs.
  *

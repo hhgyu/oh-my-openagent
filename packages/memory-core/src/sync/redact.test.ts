@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import {
   containsSecretLikeMaterial,
   maskUrlUserinfo,
+  redactRemoteUrl,
   redactSecretLikeMaterial,
   redactUrl,
   scanSecretLikeMaterial,
@@ -38,6 +39,12 @@ describe("redactUrl", () => {
   })
 
   describe("#given an ssh scp-style url", () => {
+    it("#when the username looks like an assignment #then only a known remote retains its destination", () => {
+      expect(redactRemoteUrl("token=abc@host:path")).toBe("***@host:path")
+      expect(redactRemoteUrl("token=abc@host:token=more")).toBe("***@host:***")
+      expect(redactUrl("password=alice@example.org:private-tail")).toBe("***")
+    })
+
     it("#then the user info is masked and host plus path survive", () => {
       // given
       const url = "git@github.com:acme/memory.git"

@@ -7,7 +7,7 @@ import {
   type GitExecResult,
   type GitMemoryRepo,
 } from "../git"
-import { redactUrl } from "./redact"
+import { redactRemoteUrl, redactUrl } from "./redact"
 
 /** Repo-local git config key holding the mirror URL (letta used `letta.*`). */
 export const CONFIG_KEY = "omo.memoryRepository.url"
@@ -103,7 +103,7 @@ export class MirrorSync {
     if (!url) return { lastLogLines, aheadCount: 0 }
     return {
       url,
-      redactedUrl: redactUrl(url),
+      redactedUrl: redactRemoteUrl(url),
       lastLogLines,
       aheadCount: await this.aheadCount(url),
     }

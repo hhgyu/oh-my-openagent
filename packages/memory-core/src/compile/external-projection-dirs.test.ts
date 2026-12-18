@@ -8,6 +8,17 @@ const IDS = ["Y2Gw9vTZ9pnH2K5a", "87U3F2ZseCw7bLMz", "2Fc9uTN3x7DPCCxs"]
 const labels = (paths: readonly string[]): string[] => groupDirectories(paths, undefined).map((group) => group.label)
 
 describe("groupDirectories directory classes", () => {
+  it.each(["https:/", "https://"])("#given %s and SCP paths #then labels and file names hide userinfo", (scheme) => {
+    const paths = [`notes/${scheme}alice:private-value@example.org/repo.md`, "notes/bob@host:report.md"]
+    const text = renderExternalProjection(paths)
+
+    expect(text).not.toContain("alice")
+    expect(text).not.toContain("private-value")
+    expect(text).not.toContain("bob")
+    expect(text).toContain("***:***@example.org")
+    expect(text).toContain("***@host:report")
+  })
+
   const cases: ReadonlyArray<{
     readonly name: string
     readonly paths: readonly string[]

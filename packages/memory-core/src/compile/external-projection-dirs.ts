@@ -1,4 +1,4 @@
-import { redactSecretLikeMaterial } from "../sync/redact"
+import { maskUrlUserinfo, redactUrl } from "../sync/redact"
 import { generatedIds, type NamedFile } from "./external-projection-names"
 
 const MEMORY_DIR = "$MEMORY_DIR"
@@ -25,7 +25,8 @@ export function groupDirectories(
 ): DirectoryGroup[] {
   const byDirectory = new Map<string, NamedFile[]>()
   for (const path of paths) {
-    const parts = path.split("/").filter(Boolean)
+    // Git tree paths collapse the two separators after a URL scheme into one.
+    const parts = maskUrlUserinfo(path.replace(/:\/+/g, "://")).split("/").filter(Boolean)
     const name = parts.pop()
     if (name === undefined) continue
     const directory = parts.length > 0 ? `${parts.join("/")}/` : ""
@@ -58,13 +59,13 @@ function labelled(directory: string): Pick<DirectoryGroup, "label" | "pointer"> 
   const parts = directory.split("/").filter(Boolean)
   const readable = parts.slice(0, firstRedacted(parts))
   return {
-    label: `${parts.map(redactSecretLikeMaterial).join("/")}/`,
+    label: `${parts.map(redactUrl).join("/")}/`,
     pointer: `${MEMORY_DIR}/${readable.length === 0 ? "" : `${readable.join("/")}/`}`,
   }
 }
 
 function firstRedacted(parts: readonly string[]): number {
-  const index = parts.findIndex((part) => redactSecretLikeMaterial(part) !== part)
+  const index = parts.findIndex((part) => part.includes("***") || redactUrl(part) !== part)
   return index === -1 ? parts.length : index
 }
 
@@ -74,7 +75,7 @@ function leafDirectories(directories: readonly string[]): Map<string, string[]> 
   for (const directory of directories) {
     if (directory === "" || directories.some((other) => other !== directory && other.startsWith(directory))) continue
     const parent = directory.slice(0, directory.slice(0, -1).lastIndexOf("/") + 1)
-    if (redactSecretLikeMaterial(segment(directory, parent)) !== segment(directory, parent)) continue
+    if (redactUrl(segment(directory, parent)) !== segment(directory, parent)) continue
     const siblings = leaves.get(parent)
     if (siblings) siblings.push(directory)
     else leaves.set(parent, [directory])
