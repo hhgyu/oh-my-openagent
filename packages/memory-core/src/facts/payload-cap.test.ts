@@ -117,6 +117,9 @@ describe("facts payload measurement", () => {
   test.each([
     '\\"private-tail',
     '\\" region=prod private-tail',
+    '\\" region=$PROD private-tail',
+    "\\u0022 region=$PROD private-tail",
+    " region=$PROD private-tail",
     '\\\\" region=prod private-tail',
     "\\u0022 region=prod private-tail",
     " region=prod private-tail",

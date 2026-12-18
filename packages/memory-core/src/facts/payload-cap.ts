@@ -41,9 +41,10 @@ export interface CappedFactsBatch {
 
 function redactTranscriptText(text: string): string {
   // Old queue rows may start the tail inside an escape. Treat the leading
-  // quote as ambiguous unless a quoted value or variable reference follows.
+  // quote as ambiguous unless a quoted assignment or a terminal variable
+  // reference follows. A variable inside a password can have a literal suffix.
   const cut =
-    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?![\s,;]*[\w-]+\s*[:=]\s*(?:["'$]|\\(?:"|u002[247])))/i.exec(
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?![\s,;]*[\w-]+\s*[:=]\s*(?:["']|\\(?:"|u002[27])|\$\w+\s*(?:"}|$)))/i.exec(
       text,
     )
   if (cut) text = text.replace(cut[0], cut[1])
@@ -102,7 +103,7 @@ export function serializeFactsPayload(payload: FactsPayload): string {
 
 /** Bytes the payload occupies on disk, measured on the serializer's own output. */
 export function measureFactsPayloadBytes(payload: FactsPayload): number {
-  return Buffer.byteLength(serializeFactsPayload(payload), "utf8")
+  return Buffer.byteLength(serializeFactsPayload(payload))
 }
 
 function ascending(left: FactsQueueEntry, right: FactsQueueEntry): number {
