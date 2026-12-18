@@ -40,13 +40,16 @@ export interface CappedFactsBatch {
 }
 
 function redactTranscriptText(text: string): string {
-  // Join a split value across the journal marker, but keep the line break
-  // when the tail starts a separate assignment. Decode the intact tail below.
-  const cut = /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?![\s,;]*[\w-]+\s*[:=])/i.exec(text)
+  // Old queue rows may start the tail inside an escape. Treat the leading
+  // quote as ambiguous unless it separates two quoted assignments.
+  const cut =
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u0022))?(?![\s,;]*[\w-]+\s*[:=]\s*\\?["'])/i.exec(
+      text,
+    )
   if (cut) text = text.replace(cut[0], cut[1])
   // The journal can clip either end of a JSON string. Decode intact runs of string content
   // without requiring the surrounding quotes, then scan the outer assignments.
-  const decodedSpans: { start: number; end: number }[] = []
+  const decodedSpans: [start: number, end: number][] = []
   if (text.includes("\\")) {
     let shift = 0
     text = text.replace(/(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+/g, (token, offset: number) => {
@@ -55,7 +58,7 @@ function redactTranscriptText(text: string): string {
       const masked = redactSecretLikeMaterial(decoded)
       const encoded = masked === decoded ? token : JSON.stringify(masked).slice(1, -1)
       const start = offset + shift
-      decodedSpans.push({ start, end: start + encoded.length })
+      decodedSpans.push([start, start + encoded.length])
       shift += encoded.length - token.length
       return encoded
     })
@@ -64,22 +67,21 @@ function redactTranscriptText(text: string): string {
   // are not bare assignment values. Both lists are ordered by start offset.
   let index = 0
   const outer = scanSecretLikeMaterial(text).filter(({ start, end }) => {
-    while (decodedSpans[index]?.end <= start) index++
+    while (decodedSpans[index]?.[1] <= start) index++
     const span = decodedSpans[index]
-    return !span || start < span.start || end > span.end
+    return !span || start < span[0] || end > span[1]
   })
   const masked = maskSecretMatches(text, outer)
   return cut ? masked.replace(cut[1], cut[0]) : masked
 }
 
 function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry {
-  if (entry.kind !== "tool_call") return { ...entry, text: redactTranscriptText(entry.text) }
-  const tool = { ...entry }
-  for (const field of ["argsText", "resultText"] as const) {
-    const text = tool[field]
-    if (text) tool[field] = redactTranscriptText(text)
+  const copy: TranscriptEntry & { text?: string; argsText?: string; resultText?: string } = { ...entry }
+  for (const field of ["text", "argsText", "resultText"] as const) {
+    const text = copy[field]
+    if (text) copy[field] = redactTranscriptText(text)
   }
-  return tool
+  return copy
 }
 
 /**

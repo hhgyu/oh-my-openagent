@@ -114,6 +114,33 @@ describe("facts payload measurement", () => {
     expect(serialized).not.toContain("private-tail")
   })
 
+  test.each([
+    '\\"private-tail',
+    '\\" region=prod private-tail',
+    '\\\\" region=prod private-tail',
+    "\\u0022 region=prod private-tail",
+    " region=prod private-tail",
+  ])(
+    "#given a legacy queue row split inside an escape before %s #then dispatch masks it without reprojection",
+    (suffix) => {
+      const head = '{"command":"keep password=\\"first '.padEnd(3072, "x")
+      const tail = `${suffix}\\" token=\\"$TOKEN\\"`.padEnd(1022, " ") + '"}'
+      const queued = entry("alpha", "m1", 1)
+      const tool = {
+        ...queued.entries[0],
+        kind: "tool_call" as const,
+        resultText: `${head}\n…[truncated 2000 chars]…\n${tail}`,
+      }
+      const payload = { ...ENVELOPE, entries: [{ ...queued, entries: [tool] }] }
+      const before = JSON.stringify(payload)
+      const serialized = serializeFactsPayload(payload)
+      expect(serialized).not.toContain("private-tail")
+      expect(serialized).toContain("$TOKEN")
+      expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+      expect(JSON.stringify(payload)).toBe(before)
+    },
+  )
+
   test("#given an escaped quote followed by assignment text inside a password #then its suffix stays masked", () => {
     const tail = '\\" region=prod private-tail\\" token=\\"$TOKEN\\"'
     const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
