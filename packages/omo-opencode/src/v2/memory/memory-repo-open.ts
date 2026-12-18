@@ -23,7 +23,7 @@ export interface MemoryRepoTarget {
   readonly paths: Pick<MemoryIdentityPaths, "repo" | "locks">
 }
 
-export type WriterLock = <T>(operation: () => Promise<T>) => Promise<T>
+export type WriterLock = <T>(operation: () => Promise<T>, waitTimeoutMs?: number) => Promise<T>
 
 export interface WriterLockOptions {
   /** Writer-lock wait budget before contention is reported; defaults to 5000ms. */
@@ -37,11 +37,11 @@ export function memoryWriterLock(
   holder: string,
   options: WriterLockOptions = {},
 ): WriterLock {
-  return async (operation) => {
+  return async (operation, waitTimeoutMs = options.waitTimeoutMs ?? 5_000) => {
     await mkdir(target.paths.locks, { recursive: true, mode: 0o700 })
     const record = await createLockRecord(holder)
     return withLock(memoryWriterLockPath(target.paths.locks), record, operation, {
-      waitTimeoutMs: options.waitTimeoutMs ?? 5_000,
+      waitTimeoutMs,
       ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
     })
   }
@@ -58,7 +58,7 @@ export async function openMemoryRepo(target: MemoryRepoTarget, lock: WriterLock)
     existsSync(join(target.paths.repo, ".git")) && (await repo.head()) !== null
   if (await seeded()) {
     try {
-      await repo.ensureOwnerOnly(lock)
+      await repo.ensureOwnerOnly((operation) => lock(operation, 0))
     } catch (error) {
       if (!(error instanceof LockContentionError)) throw error
     }

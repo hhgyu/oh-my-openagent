@@ -123,7 +123,8 @@ describe("reflection on a memory identity whose repo is being created", () => {
       await repo.configSet("omo.ownerOnly", "")
       const objects = join(repo.dir, ".git", "objects")
       chmodSync(objects, 0o755)
-      const busy = await openMemoryRepo(bound, async () => {
+      const busy = await openMemoryRepo(bound, async (_, waitTimeoutMs) => {
+        expect(waitTimeoutMs).toBe(0)
         throw new LockContentionError(memoryWriterLockPath(bound.paths.locks), null)
       })
       expect(await busy.head()).toBe(head)

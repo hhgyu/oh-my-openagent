@@ -80,7 +80,12 @@ export async function prepareMemoryEngineSession(
   }
   if (!created) {
     try {
-      await repo.ensureOwnerOnly((operation) => lock("memory-write", operation))
+      const repair = createMemoryWriterLock(identity, identityPaths, { lockWaitTimeoutMs: 0 })
+      await repair("memory-write", async () => {
+        await repo.ensureOwnerOnly((operation) => operation())
+        const { migrateRepoHooks } = await import("#omo-memory-memfs-runtime")
+        await migrateRepoHooks(identityPaths.repo)
+      })
     } catch (error) {
       // Another writer owns the repository right now; the tool's own lock acquisition reports the contention
       // and the next preparation retries the repair.
