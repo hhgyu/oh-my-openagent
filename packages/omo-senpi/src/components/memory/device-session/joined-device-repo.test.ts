@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -194,6 +194,45 @@ describe("a joined device with sync on and no memory repository (#14094)", () =>
     expect(access.path).toBe(paths.repo)
     expect(existsSync(join(root, "agents"))).toBe(false)
   })
+
+  test("reopening a normalized store refreshes its managed checker and leaves foreign hooks alone", async () => {
+    // given
+    const { paths } = await freshDevice()
+    await prepareMemoryEngineSession("agent", paths)
+    const managed = join(paths.repo, ".git", "hooks", "pre-commit")
+    const foreign = join(paths.repo, ".git", "hooks", "commit-msg")
+    const original = await readFile(managed, "utf8")
+    const stale = original.replace(/^omo_hook_script=.*$/m, "omo_hook_script='/old/supervisor.js'")
+    expect(stale).not.toBe(original)
+    await writeFile(managed, stale)
+    await writeFile(foreign, "#!/bin/sh\nexit 0\n")
+
+    // when
+    await prepareMemoryEngineSession("agent", paths)
+
+    // then
+    expect(await readFile(managed, "utf8")).toBe(original)
+    expect(await readFile(foreign, "utf8")).toBe("#!/bin/sh\nexit 0\n")
+  })
+
+  test.skipIf(process.platform === "win32")(
+    "a previously normalized store still repairs permissions without reseeding",
+    async () => {
+      // given
+      const { paths } = await freshDevice()
+      const { repo } = await prepareMemoryEngineSession("agent", paths)
+      const head = await repo.head()
+      await repo.configSet("omo.ownerOnly", "")
+      const objects = join(repo.dir, ".git", "objects")
+      await chmod(objects, 0o755)
+      // when
+      const reopened = await prepareMemoryEngineSession("agent", paths)
+      // then
+      expect((await stat(objects)).mode & 0o077).toBe(0)
+      expect(reopened.created).toBeUndefined()
+      expect(await reopened.repo.head()).toBe(head)
+    },
+  )
 
   test("#given a first sync and a first write at the same moment #when both reach the seam #then the repository is created once and logged once", async () => {
     // given

@@ -10,7 +10,13 @@ import {
   type AgreementExtractionRecord,
   type AgreementsPolicy,
 } from "../agreements/types"
-import type { GitIndexIdentity, GitMemoryRepo, GitPathState, GitWorktreeFileIdentity } from "../git"
+import {
+  worktreeMode,
+  type GitIndexIdentity,
+  type GitMemoryRepo,
+  type GitPathState,
+  type GitWorktreeFileIdentity,
+} from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
 import { stampReceipt } from "../tools/claim-frontmatter"
 import {
@@ -82,7 +88,8 @@ export async function planFactsMutation(
     if (before === undefined || value === undefined) throw new Error(`Incomplete facts mutation plan: ${path}`)
     const worktreeOid = await repo.pathState.hashWorktreeBlob(value, true)
     const indexOid = await repo.pathState.hashIndexBlob(path, value, true)
-    const mode = before.worktree.kind === "file" ? before.worktree.mode : 0o644
+    // Owner-only like every file of the store (fs/resilient); win32 reports every file as 0644 (path-state).
+    const mode = worktreeMode(before.worktree.kind === "file" ? before.worktree.mode & 0o700 : 0o600)
     planned.push({
       path,
       pre: before,

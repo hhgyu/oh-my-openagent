@@ -18,6 +18,7 @@ import { markTestInfrastructureDir } from "./test-temp-root"
 const xdgRoot = mkdtempSync(join(tmpdir(), "omo-test-xdg-"))
 markTestInfrastructureDir(xdgRoot)
 process.env.XDG_DATA_HOME = join(xdgRoot, "data")
+export const testOpenCodeStorage = join(xdgRoot, "data", "opencode", "storage")
 process.env.XDG_CACHE_HOME = join(xdgRoot, "cache")
 
 // Keep the telemetry opt-out in the worker baseline even if a failing local

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   createLockRecord,
   GitMemoryRepo,
   initMemoryWithSeeds,
+  LockContentionError,
   memoryWriterLockPath,
   withLock,
 } from "@oh-my-opencode/memory-core"
@@ -102,7 +103,47 @@ describe("reflection on a memory identity whose repo is being created", () => {
     // then
     expect(locked).toBe(1)
     expect(await repo.head()).not.toBeNull()
+    writeFileSync(join(repo.dir, "probe.md"), "password=privateExample123\n")
+    execFileSync("git", ["add", "probe.md"], { cwd: repo.dir })
+    expect(() =>
+      execFileSync("git", ["-c", "core.hooksPath=.git/hooks", "commit", "-m", "probe"], {
+        cwd: repo.dir,
+        stdio: "pipe",
+      }),
+    ).toThrow(/secret-like content/)
   })
+
+  test.skipIf(process.platform === "win32")(
+    "opening an older seeded store repairs permissions under the writer lock once",
+    async () => {
+      // given
+      const bound = identity()
+      const repo = repoOf(bound)
+      const head = await initMemoryWithSeeds(repo, { authorName: bound.identity })
+      await repo.configSet("omo.ownerOnly", "")
+      const objects = join(repo.dir, ".git", "objects")
+      chmodSync(objects, 0o755)
+      const busy = await openMemoryRepo(bound, async (_, waitTimeoutMs) => {
+        expect(waitTimeoutMs).toBe(0)
+        throw new LockContentionError(memoryWriterLockPath(bound.paths.locks), null)
+      })
+      expect(await busy.head()).toBe(head)
+      expect(await repo.configGet("omo.ownerOnly")).not.toBe("1")
+      let locked = 0
+      const lock: WriterLock = async (operation) => {
+        locked++
+        expect(statSync(objects).mode & 0o077).toBe(0o055)
+        return operation()
+      }
+      // when
+      await openMemoryRepo(bound, lock)
+      await openMemoryRepo(bound, lock)
+      // then
+      expect(locked).toBe(1)
+      expect(statSync(objects).mode & 0o077).toBe(0)
+      expect(await repo.head()).toBe(head)
+    },
+  )
 
   test("#given a repo that already has a HEAD #when the run store opens it #then the writer lock is not taken", async () => {
     // given

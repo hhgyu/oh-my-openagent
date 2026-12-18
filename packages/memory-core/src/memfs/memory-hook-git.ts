@@ -1,7 +1,9 @@
-import { spawnSync } from "node:child_process"
 import { join } from "node:path"
 
 import { readFileSync } from "../fs/resilient"
+import { spawnGitSync } from "../git/git-sync-spawn"
+import { parseLsTreeBlobs } from "../git/repo-tree"
+import { requiresLiteralBatchInput } from "../git/win32-git-launch"
 
 export interface StagedEntry {
   readonly status: string
@@ -15,13 +17,11 @@ export interface StagedEntry {
 const ZERO = /^0+$/
 
 export function git(cwd: string, args: readonly string[]): string | undefined {
-  const result = spawnSync("git", ["--literal-pathspecs", ...args], {
+  const result = spawnGitSync(["--literal-pathspecs", ...args], {
     cwd,
     // Git rejects literal pathspecs combined with inherited glob or case-folding modes.
     env: { ...process.env, GIT_GLOB_PATHSPECS: "0", GIT_ICASE_PATHSPECS: "0" },
-    encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
   })
   return result.status === 0 ? result.stdout : undefined
 }
@@ -58,9 +58,10 @@ export function readBlob(cwd: string, oid: string | undefined): string | undefin
 }
 
 export function treeBlob(cwd: string, rev: string, path: string): string | undefined {
-  const listed = git(cwd, ["ls-tree", "-z", rev, "--", path])
-  const match = listed === undefined ? null : /^\d+ blob ([0-9a-f]+)\t/.exec(listed)
-  return match?.[1]
+  const scan = process.platform === "win32" && requiresLiteralBatchInput(path)
+  const listed = git(cwd, scan ? ["ls-tree", "-z", "-r", rev] : ["ls-tree", "-z", rev, "--", path])
+  if (listed === undefined) return undefined
+  return parseLsTreeBlobs(listed).find((entry) => entry.path === path)?.oid
 }
 
 export function mergeHeads(cwd: string): string[] {

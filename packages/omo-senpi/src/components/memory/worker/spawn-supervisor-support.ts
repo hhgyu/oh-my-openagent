@@ -19,6 +19,11 @@ export function memoryHookChecker(): { readonly execPath: string; readonly scrip
   return { execPath: process.execPath, script: defaultSupervisorPath() }
 }
 
+export async function installRepoHooks(dir: string): Promise<void> {
+  const { installHooks } = await import("#omo-memory-memfs-runtime")
+  await installHooks(dir, { checker: memoryHookChecker() })
+}
+
 const NODE_SIGNALS = new Set<NodeJS.Signals>([
   "SIGABRT",
   "SIGALRM",

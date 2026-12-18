@@ -6,9 +6,11 @@
 // Senpi seeds the same way: `prepareMemoryEngineSession` initializes the repo inside its writer lock.
 
 import {
+  buildDefaultSeedFiles,
   createLockRecord,
   GitMemoryRepo,
-  initMemoryWithSeeds,
+  installHooks,
+  LockContentionError,
   memoryWriterLockPath,
   withLock,
   type MemoryIdentityPaths,
@@ -21,7 +23,7 @@ export interface MemoryRepoTarget {
   readonly paths: Pick<MemoryIdentityPaths, "repo" | "locks">
 }
 
-export type WriterLock = <T>(operation: () => Promise<T>) => Promise<T>
+export type WriterLock = <T>(operation: () => Promise<T>, waitTimeoutMs?: number) => Promise<T>
 
 export interface WriterLockOptions {
   /** Writer-lock wait budget before contention is reported; defaults to 5000ms. */
@@ -35,11 +37,11 @@ export function memoryWriterLock(
   holder: string,
   options: WriterLockOptions = {},
 ): WriterLock {
-  return async (operation) => {
+  return async (operation, waitTimeoutMs = options.waitTimeoutMs ?? 5_000) => {
     await mkdir(target.paths.locks, { recursive: true, mode: 0o700 })
     const record = await createLockRecord(holder)
     return withLock(memoryWriterLockPath(target.paths.locks), record, operation, {
-      waitTimeoutMs: options.waitTimeoutMs ?? 5_000,
+      waitTimeoutMs,
       ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
     })
   }
@@ -48,16 +50,28 @@ export function memoryWriterLock(
 /**
  * The parent repo with its seed commit. `.git` alone is not enough: a seeder creates `.git` under the
  * writer lock before it commits the seeds, so a repo without a HEAD is waited for under that lock and
- * seeded there when nobody finished it. The unlocked probe only reads (`.git` presence and HEAD), so an
- * already seeded repo never touches the lock.
+ * seeded there when nobody finished it. A seeded repo needs the lock only for a pending permission repair.
  */
 export async function openMemoryRepo(target: MemoryRepoTarget, lock: WriterLock): Promise<GitMemoryRepo> {
   const repo = new GitMemoryRepo({ dir: target.paths.repo, agentId: target.identity })
   const seeded = async (): Promise<boolean> =>
     existsSync(join(target.paths.repo, ".git")) && (await repo.head()) !== null
-  if (!(await seeded())) {
+  if (await seeded()) {
+    try {
+      await repo.ensureOwnerOnly((operation) => lock(operation, 0))
+    } catch (error) {
+      if (!(error instanceof LockContentionError)) throw error
+    }
+  } else {
     await lock(async () => {
-      if (!(await seeded())) await initMemoryWithSeeds(repo, { authorName: target.identity })
+      if (await seeded()) return repo.ensureOwnerOnly((operation) => operation())
+      await repo.init({
+        authorName: target.identity,
+        seedFiles: buildDefaultSeedFiles(),
+        installHooks: async (dir) => {
+          await installHooks(dir)
+        },
+      })
     })
   }
   return repo

@@ -3,13 +3,16 @@
 // to another path on the same machine (a second profile, a cloned image) mints a new peer,
 // while a backup restored to the same path on the same machine keeps it.
 // Sources: /etc/machine-id (Linux), IOPlatformUUID (macOS), MachineGuid (Windows). Without one,
-// a fixed marker stands in, so the path binding still applies and nothing changes with the
+// Windows refuses to replace the peer on an inconclusive registry read. Other platforms use
+// a fixed marker, so the path binding still applies and nothing changes with the
 // network (the hostname fallback churned the peer, review r5 L2).
 
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 
 import { readFile } from "../../fs/resilient"
+import { systemCommand } from "../../git/win32-executable"
+import { DevicePeerError } from "./device-peer"
 
 export function deviceFingerprint(machineId: string, stateDir: string): string {
   return createHash("sha256").update(`omo-item-device:${machineId}\0${stateDir}`).digest("hex")
@@ -18,7 +21,13 @@ export function deviceFingerprint(machineId: string, stateDir: string): string {
 let cached: Promise<string> | null = null
 
 export function readMachineId(): Promise<string> {
-  cached ??= platformMachineId().then((id) => id ?? "no-platform-machine-id")
+  cached ??= platformMachineId().then((id) => {
+    if (process.platform === "win32" && id === null) {
+      cached = null
+      throw new DevicePeerError("Cannot verify this device's Windows MachineGuid")
+    }
+    return id ?? "no-platform-machine-id"
+  })
   return cached
 }
 
@@ -48,7 +57,9 @@ async function darwinPlatformUuid(): Promise<string | null> {
 }
 
 async function windowsMachineGuid(): Promise<string | null> {
-  const out = await run("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"])
+  const reg = systemCommand("reg")
+  if (reg === null) return null
+  const out = await run(reg, ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"])
   return /MachineGuid\s+REG_SZ\s+(\S+)/.exec(out ?? "")?.[1] ?? null
 }
 

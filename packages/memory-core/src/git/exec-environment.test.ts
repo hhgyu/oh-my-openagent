@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 import { createNodeGitExec } from "./exec"
+import { resolveHooksDir } from "./git-dir"
 import { memoryGitEnvironment } from "./exec-environment"
 import { disableFixtureAutoMaintenance } from "./test-repo-config.test-support"
 import { removeTreeSync } from "../../../../test-support/remove-tree"
@@ -36,6 +37,69 @@ function repoWithRefusingHook(root: string, name: string): string {
 }
 
 describe("memoryGitEnvironment (#12354)", () => {
+  test("#given a repository cwd #when any git command runs #then the environment pins core.hooksPath to the memory hooks dir and argv carries no path", async () => {
+    const cwd = scratchRoot()
+    const seen: { argv: readonly string[]; environment: NodeJS.ProcessEnv }[] = []
+    const exec = createNodeGitExec({
+      platform: "linux",
+      runCommand: async (_executable, argv, _options, environment) => {
+        seen.push({ argv, environment })
+        return { code: 0, stdout: "", stderr: "" }
+      },
+    })
+
+    await exec.run(["status", "--porcelain"], { cwd, timeoutMs: 5000, env: { PATH: "/usr/bin" } })
+
+    expect(seen).toEqual([
+      {
+        argv: ["-c", "core.fsmonitor=false", "status", "--porcelain"],
+        environment: {
+          PATH: "/usr/bin",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.hooksPath",
+          GIT_CONFIG_VALUE_0: resolveHooksDir(cwd),
+        },
+      },
+    ])
+  })
+
+  test("#given inherited injected config that unpins the hooks #when any git command runs #then the memory hooks pin is the only hooksPath left, after the kept pairs", async () => {
+    const cwd = scratchRoot()
+    const seen: NodeJS.ProcessEnv[] = []
+    const exec = createNodeGitExec({
+      platform: "linux",
+      runCommand: async (_executable, _argv, _options, environment) => {
+        seen.push(environment)
+        return { code: 0, stdout: "", stderr: "" }
+      },
+    })
+
+    // given: a hook-defeating pair beside a kept one, and the same through GIT_CONFIG_PARAMETERS, which git reads last
+    await exec.run(["commit", "-m", "m"], {
+      cwd,
+      timeoutMs: 5000,
+      env: {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "core.hooksPath",
+        GIT_CONFIG_VALUE_0: "/dev/null",
+        GIT_CONFIG_KEY_1: "safe.directory",
+        GIT_CONFIG_VALUE_1: "*",
+        GIT_CONFIG_PARAMETERS: "'core.hookspath'='/dev/null'",
+      },
+    })
+
+    // then: the filter ran first, so it could not drop the pin appended after it
+    expect(seen).toEqual([
+      {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "safe.directory",
+        GIT_CONFIG_VALUE_0: "*",
+        GIT_CONFIG_KEY_1: "core.hooksPath",
+        GIT_CONFIG_VALUE_1: resolveHooksDir(cwd),
+      },
+    ])
+  })
+
   test("#given inherited config injection and repository redirection #when building the git environment #then only those names are dropped", () => {
     const env = memoryGitEnvironment({
       PATH: "/usr/bin",

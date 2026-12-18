@@ -9,8 +9,17 @@ import { GitStopFailedError, GitTreeStopError, type GitTreeStopper } from "./sto
 import { recordGitTimeout } from "./timeout-diagnostics"
 import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
+// A successful exec replaces the shell and drops its EXIT trap. Git's own 126/127 are ordinary results.
+const SPAWN_FAILED = "omo:git:exec-failed"
+const OWNER_ONLY_EXEC = `umask 077 || exit 1
+trap 'echo ${SPAWN_FAILED} >&2' EXIT
+candidate=$(command -v "$0") && [ ! -x "$candidate" ] && exit 126
+exec "$0" "$@"`
+
 interface GitChildHooks {
-  readonly treeStopper: GitTreeStopper | undefined
+  readonly verbatimArguments: boolean
+  readonly ownerOnly: boolean
+  readonly treeStopper: GitTreeStopper
   readonly ownProcessGroup: boolean
   readonly onSpawn: ((child: ChildProcess) => void) | undefined
 }
@@ -23,7 +32,7 @@ function spawnGitWithTreeStop(
   options: GitExecOptions,
   environment: NodeJS.ProcessEnv,
   activityFd: number | undefined,
-  { treeStopper, ownProcessGroup, onSpawn }: GitChildHooks & { readonly treeStopper: GitTreeStopper },
+  { treeStopper, verbatimArguments, ownerOnly, ownProcessGroup, onSpawn }: GitChildHooks,
 ): Promise<GitExecResult> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
@@ -32,7 +41,9 @@ function spawnGitWithTreeStop(
     // git.exe is a console-subsystem binary: without windowsHide every memory auto-commit and
     // sync allocates a fresh console window that Windows foregrounds, stealing the user's focus
     // (#8501). Inert on posix, load-bearing on win32 - do not drop it.
-    const child = spawn(executable, [...argv], {
+    // exec preserves the process group and PID while limiting the umask to this child.
+    const args = ownerOnly ? ["-c", OWNER_ONLY_EXEC, executable, ...argv] : [...argv]
+    const child = spawn(ownerOnly ? "/bin/sh" : executable, args, {
       cwd: options.cwd,
       detached: ownProcessGroup,
       env: environment,
@@ -40,6 +51,7 @@ function spawnGitWithTreeStop(
       // fd 3 carries the git-activity lock into git and every process it starts (omo #10322).
       stdio: [hasStdin ? "pipe" : "ignore", "pipe", "pipe", ...(activityFd === undefined ? [] : [activityFd])],
       windowsHide: true,
+      windowsVerbatimArguments: verbatimArguments,
     })
     const stdoutPipe = child.stdout
     const stderrPipe = child.stderr
@@ -77,10 +89,18 @@ function spawnGitWithTreeStop(
           return
         }
         const stdoutBytes = Buffer.concat(stdout)
+        const stderrText = Buffer.concat(stderr).toString("utf8")
+        if (ownerOnly && (end.code === 126 || end.code === 127) && stderrText.endsWith(`${SPAWN_FAILED}\n`)) {
+          const code = end.code === 126 ? "EACCES" : "ENOENT"
+          const cause: NodeJS.ErrnoException = new Error(`spawn ${executable} ${code}`)
+          cause.code = code
+          reject(code === "ENOENT" ? new GitNotFoundError({ cause }) : cause)
+          return
+        }
         resolve({
           code: end.code ?? 1,
           stdout: stdoutBytes.toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8") + describeStdinError(stdinError),
+          stderr: stderrText + describeStdinError(stdinError),
           stdoutBytes,
           termination: { signal: end.signal, elapsedMs: Date.now() - startedAt },
         })
@@ -199,7 +219,7 @@ export async function runGitWithTreeStop(
   argv: readonly string[],
   options: GitExecOptions,
   environment: NodeJS.ProcessEnv,
-  hooks: GitChildHooks & { readonly treeStopper: GitTreeStopper },
+  hooks: GitChildHooks,
 ): Promise<GitExecResult> {
   const activity = await holdGitActivityShared(options.cwd)
   try {

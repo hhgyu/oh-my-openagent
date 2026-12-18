@@ -1,12 +1,11 @@
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
-import { memoryHookChecker } from "./spawn-supervisor-support"
+import { installRepoHooks } from "./spawn-supervisor-support"
 
 import {
   GitMemoryRepo,
   buildDefaultSeedFiles,
   cleanupReflectionWorktree,
-  installHooks,
   maybeKillAt,
   type ReflectionFinalizeResult,
   type ReflectionWorktree,
@@ -51,9 +50,7 @@ export async function executeReflectionRun(input: {
         if (await seeded()) return
         await repo.init({
           seedFiles: buildDefaultSeedFiles(),
-          installHooks: async (dir) => {
-            await installHooks(dir, { checker: memoryHookChecker() })
-          },
+          installHooks: installRepoHooks,
         })
       })
     }

@@ -16,6 +16,26 @@ async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("openItemDevice", () => {
+  test.skipIf(process.platform !== "win32")("a failed MachineGuid probe preserves the peer and captures", async () => {
+    await withDir(async (dir) => {
+      const options = { stateDir: join(dir, "state"), memoryRoot: join(dir, "memory") }
+      const first = await openItemDevice({ ...options, machineId: "original" })
+      const captures = join(options.stateDir, "captures")
+      await mkdir(captures)
+      await writeFile(join(captures, "receipt"), "original")
+      const script = `import { openItemDevice } from ${JSON.stringify(join(import.meta.dir, "device.ts"))}
+        process.env.SystemRoot = ${JSON.stringify(dir)}
+        try { await openItemDevice(${JSON.stringify(options)}) }
+        catch (error) { if (error.name === "DevicePeerError" && error.message.includes("MachineGuid")) process.exit(0); throw error }
+        process.exit(1)`
+      const child = Bun.spawnSync([process.execPath, "-e", script], { windowsHide: true })
+      expect(child.stderr.toString()).toBe("")
+      expect(child.exitCode).toBe(0)
+      expect((await openItemDevice({ ...options, machineId: "original" })).peer).toBe(first.peer)
+      expect(await readdir(captures)).toEqual(["receipt"])
+    })
+  })
+
   test("#given a fresh state dir #when opened twice #then one peer is created, persisted and reused", async () => {
     await withDir(async (dir) => {
       const options = { stateDir: join(dir, "state"), memoryRoot: join(dir, "memory") }

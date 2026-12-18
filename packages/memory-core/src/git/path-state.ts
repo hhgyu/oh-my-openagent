@@ -247,7 +247,7 @@ function assertWorktreeIdentity(identity: GitWorktreeFileIdentity): void {
   }
   assertOid(identity.oid)
 }
-function worktreeMode(statMode: number): number {
+export function worktreeMode(statMode: number): number {
   return process.platform === "win32" ? 0o644 : statMode & 0o777
 }
 function sameIdentity(left: unknown, right: unknown): boolean {

@@ -9,9 +9,10 @@
 // never rewritten), so a crash before the engine retires that space's journal cannot lose it.
 // The git-backed store reads and writes the memory repo's LOCAL config only.
 
-import { join } from "node:path"
-
+import { GitNotFoundError } from "../../git/errors"
+import { existsSync } from "../../fs/resilient"
 import { memoryGitEnvironment } from "../../git/exec-environment"
+import { spawnGitSync } from "../../git/git-sync-spawn"
 import { AUTO_AGENT_VALUE } from "../../identity/resolve"
 import type { BindingKey, Remote } from "./binding"
 import { ACCOUNT_DEFAULT_BINDING, namedBinding, parseBinding, repoBinding, spaceIdForBinding } from "./binding"
@@ -95,15 +96,12 @@ export class GitSpaceConfig implements SpaceConfigStore {
  * repository and git cannot fall through to a checkout above the memory root.
  */
 export function repoHasCommit(repoDir: string): boolean {
-  const r = Bun.spawnSync(
-    ["git", "--git-dir", join(repoDir, ".git"), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    { env: memoryGitEnvironment(process.env), windowsHide: true },
-  )
-  return r.exitCode === 0
+  // rev-list peels an annotated tag HEAD to its commit and needs no `^{commit}`, which a Windows batch-wrapper git refuses.
+  return (runGit(repoDir, ["rev-list", "--max-count=1", "HEAD"])?.trim() ?? "") !== ""
 }
 
 export function listRemotes(repoDir: string): Remote[] {
-  const out = runGit(repoDir, ["remote", "-v"])
+  const out = runGit(repoDir, ["remote", "-v"], "project")
   if (out === null) return []
   const byName = new Map<string, string>()
   for (const line of out.split("\n")) {
@@ -119,10 +117,21 @@ export function resolveSpaceInRepo(repoDir: string, opts: { readonly profile?: s
   return resolveSpace(new GitSpaceConfig(repoDir), { ...opts, remotes: listRemotes(repoDir) })
 }
 
-function runGit(dir: string, args: readonly string[]): string | null {
+function runGit(dir: string, args: readonly string[], scope: "store" | "project" = "store"): string | null {
   // Never the inherited environment as is: a GIT_DIR / GIT_WORK_TREE the host exported would read and
   // write another repository's config and list its remotes instead of `dir`'s (#12354).
-  const r = Bun.spawnSync(["git", "-C", dir, ...args], { env: memoryGitEnvironment(process.env), windowsHide: true })
-  if (r.exitCode !== 0) return null
-  return r.stdout.toString()
+  // A missing store defers first-session sync. On Windows a missing cwd would look like a missing executable.
+  if (!existsSync(dir)) return null
+  // Resolve POSIX git before changing directories. Windows resolves an absolute executable and keeps
+  // the path out of batch arguments, which cannot represent `&` or `%` safely.
+  // Only project remotes follow the session cwd up to its checkout. A store must own its .git.
+  const argv = scope === "project" ? args : ["--git-dir", ".git", "--work-tree", ".", ...args]
+  const windows = process.platform === "win32"
+  const r = spawnGitSync(windows ? argv : ["-C", dir, ...argv], {
+    ...(windows ? { cwd: dir } : {}),
+    env: memoryGitEnvironment(process.env),
+  })
+  if (r.notStarted === true) throw new GitNotFoundError()
+  if (r.status !== 0) return null
+  return r.stdout
 }

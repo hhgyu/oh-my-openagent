@@ -57,6 +57,18 @@ describe("memory hook Git pathspec environment", () => {
   }
 })
 
+describe("treeBlob", () => {
+  it("#given entries named with % and & #when read by path #then the exact blob is found without the path reaching git", async () => {
+    const dir = await createRepo()
+    await seedServerFile(dir, "reference/a&b%c.md", VALID)
+    await seedServerFile(dir, "reference/a&b%c.md.bak", `${VALID}other\n`)
+    expect(treeBlob(dir, "HEAD", "reference/a&b%c.md")).toBe(
+      (await run(["git", "rev-parse", "HEAD:reference/a&b%c.md"], dir)).stdout.trim(),
+    )
+    expect(treeBlob(dir, "HEAD", "reference/missing.md")).toBeUndefined()
+  })
+})
+
 describe("installHooks", () => {
   it("#given a repository #when hooks are installed twice #then both hooks stay executable and identical", async () => {
     // given
@@ -73,7 +85,7 @@ describe("installHooks", () => {
     expect(await readFile(hookPath, "utf8")).toBe(first)
     if (process.platform !== "win32") {
       for (const hook of installed) {
-        expect(statSync(hook.path).mode & 0o777).toBe(0o755)
+        expect(statSync(hook.path).mode & 0o777).toBe(0o700)
       }
     }
   })
@@ -115,6 +127,39 @@ describe("installHooks", () => {
       expect((await run(["sh", "-n", hook], dir)).code).toBe(0)
     }
   })
+
+  it("#given an omo hook naming a hand-chosen checker #when migrated with the engine checker #then the hooks run the engine checker", async () => {
+    const planted = { execPath: "/tmp/attacker/bun", script: "/tmp/attacker/check.mjs" }
+    const dir = await createRepo({ checker: planted })
+    const engine = { execPath: "/opt/omo/bun", script: "/opt/omo/memory-run-supervisor.mjs" }
+
+    await migrateMemoryHooks(dir, { checker: engine })
+
+    for (const name of ["pre-commit", "commit-msg"]) {
+      const script = await readFile(join(resolveHooksDir(dir), name), "utf8")
+      expect(script).toContain("omo_hook_runtime='/opt/omo/bun'")
+      expect(script).toContain("omo_hook_script='/opt/omo/memory-run-supervisor.mjs'")
+      expect(script).not.toContain("/tmp/attacker")
+    }
+  })
+
+  for (const [variant, header] of [
+    ["mentions the phrase", "# Adapted from the hook Installed by omo memory-core, with my own checks"],
+    [
+      "alters omo's header",
+      "# Installed by omo memory-core. Do not edit by hand - regenerated on startup. (edited: my checks)",
+    ],
+  ] as const) {
+    it(`#given a user hook whose header ${variant} #when migrated or installed #then it is foreign and its bytes are untouched`, async () => {
+      const dir = await createRepo()
+      const userHook = `#!/bin/sh\n${header}\nexit 0\n`
+      await writeFile(join(resolveHooksDir(dir), "pre-commit"), userHook, { mode: 0o755 })
+
+      expect((await migrateMemoryHooks(dir)).find(({ name }) => name === "pre-commit")?.status).toBe("foreign")
+      expect((await installHooks(dir)).find(({ name }) => name === "pre-commit")?.status).toBe("foreign")
+      expect(await readFile(join(resolveHooksDir(dir), "pre-commit"), "utf8")).toBe(userHook)
+    })
+  }
 
   it("#given a linked worktree #when an OmO hook is migrated #then its checker survives in the shared hooks directory", async () => {
     // given

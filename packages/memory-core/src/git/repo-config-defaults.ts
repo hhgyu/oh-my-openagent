@@ -1,7 +1,7 @@
 // Local config every memory repository carries. Line endings are pinned because a memory note is
 // stored and checked out byte for byte: Git for Windows defaults to core.autocrlf=true, which turned
 // LF into CRLF on checkout and CRLF into LF on commit (#11109).
-import { readFile, rename, rm, stat, writeFile } from "../fs/resilient"
+import { chmod, lstat, readdir, readFile, rename, rm, stat, writeFile } from "../fs/resilient"
 import { join } from "node:path"
 
 import type { GitExecResult } from "./exec"
@@ -21,10 +21,10 @@ export async function ensureRepoConfigDefaults(
   port: RepoConfigTarget,
   run: RepoGitRunner,
   authorName: string,
+  freshWithoutCustomHooks = false,
 ): Promise<void> {
-  // Every open runs this, so the six keys come from one `git config --list` instead of one git process
-  // per key: each process costs tens of ms on an idle host and hundreds on a loaded one (#12103).
-  const local = await readLocalConfig(run)
+  // Template-free init supplies none of these keys. Existing stores and custom installers can set them.
+  const local = freshWithoutCustomHooks ? new Map<string, string>() : await readLocalConfig(run)
   const configGet = (key: string): Promise<string | null> =>
     local === null ? port.configGet(key) : Promise.resolve(local.get(key.toLowerCase()) ?? null)
   if ((await configGet("omo.agentId")) !== port.agentId) await port.configSet("omo.agentId", port.agentId)
@@ -41,6 +41,26 @@ export async function ensureRepoConfigDefaults(
   ) {
     await port.configSet("core.autocrlf", "false")
   }
+  if ((await configGet("omo.ownerOnly")) !== "1") await repairOwnerOnly(port)
+}
+
+// Called under the writer lock. Leave the key unset on an incomplete walk so the next open retries.
+// Windows has no POSIX modes to repair, so it never records the marker: a store later opened on POSIX still needs the walk.
+export async function repairOwnerOnly(port: RepoConfigTarget): Promise<void> {
+  if (process.platform === "win32") return
+  if (await restrictToOwner(port.dir).catch(() => false)) {
+    await port.configSet("omo.ownerOnly", "1")
+  }
+}
+
+async function restrictToOwner(path: string): Promise<boolean> {
+  if (process.platform === "win32") return true
+  const info = await lstat(path)
+  if (info.isSymbolicLink()) return true
+  if ((info.mode & 0o077) !== 0) await chmod(path, info.mode & 0o700)
+  if (!info.isDirectory()) return true
+  for (const name of await readdir(path)) await restrictToOwner(join(path, name))
+  return true
 }
 
 // The values `git config --local --get <key>` would return, keyed by lower-cased name: the last value

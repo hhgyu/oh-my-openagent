@@ -8,10 +8,16 @@ import { POST_COMMIT_HOOK_SCRIPT, PRE_COMMIT_HOOK_SCRIPT } from "./hooks-scripts
 export type { MemoryHookChecker } from "./hooks-commit-msg"
 export { resolveCommonGitDir, resolveHooksDir } from "../git/git-dir"
 
-const HOOK_MODE = 0o755
+const HOOK_MODE = 0o700
 const HOOK_NAMES = ["pre-commit", "commit-msg", "post-commit"] as const
-const OMO_HEADER =
-  /^# (?:Refuse a hand-written claim receipt header in memory notes\. )?Installed by omo memory-core[.;]/m
+function isOmoHook(script: string): boolean {
+  const lines = new Set(script.split(/\r?\n/))
+  return [PRE_COMMIT_HOOK_SCRIPT, COMMIT_MSG_HOOK_SCRIPT, POST_COMMIT_HOOK_SCRIPT].some((template) =>
+    template
+      .split("\n")
+      .some((line) => line.startsWith("# ") && line.includes("Installed by omo memory-core") && lines.has(line)),
+  )
+}
 const CHECKER_LINE = /^omo_hook_(runtime|script)='((?:[^']|'\\'')*)'\r?$/gm
 
 export interface InstalledHook {
@@ -29,8 +35,11 @@ export function installHooks(
 }
 
 /** Refresh only existing OmO hooks, including those shared by linked worktrees. */
-export function migrateMemoryHooks(repoPath: string): Promise<InstalledHook[]> {
-  return syncHooks(repoPath, { installMissing: false })
+export function migrateMemoryHooks(
+  repoPath: string,
+  options: { readonly checker?: MemoryHookChecker } = {},
+): Promise<InstalledHook[]> {
+  return syncHooks(repoPath, { installMissing: false, checker: options.checker })
 }
 
 async function syncHooks(
@@ -55,12 +64,12 @@ async function syncHooks(
   const results: InstalledHook[] = []
   for (const { name, path, stat, script: current } of installed) {
     if (stat === undefined && !options.installMissing) continue
-    if (stat !== undefined && (current === undefined || !OMO_HEADER.test(current))) {
+    if (stat !== undefined && (current === undefined || !isOmoHook(current))) {
       results.push({ name, path, status: "foreign" })
       continue
     }
     const script = scripts[name]
-    if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o111) !== 0)) {
+    if (current === script && (process.platform === "win32" || ((stat?.mode ?? 0) & 0o777) === HOOK_MODE)) {
       results.push({ name, path, status: "current" })
       continue
     }
@@ -72,7 +81,7 @@ async function syncHooks(
 
 function installedChecker(hooks: readonly { readonly script?: string | undefined }[]): MemoryHookChecker | undefined {
   for (const { script } of hooks) {
-    if (script === undefined || !OMO_HEADER.test(script)) continue
+    if (script === undefined || !isOmoHook(script)) continue
     const values = new Map(
       [...script.matchAll(CHECKER_LINE)].map((match) => [match[1], match[2]?.replaceAll("'\\''", "'")]),
     )
