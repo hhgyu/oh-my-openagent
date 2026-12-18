@@ -41,9 +41,10 @@ export interface CappedFactsBatch {
 
 function redactTranscriptText(text: string): string {
   // A clipped password can itself contain assignments. Only treat the
-  // ambiguous quote as a delimiter if assignments account for the entire tail.
+  // ambiguous quote as a delimiter if assignments fill the rest of the command,
+  // up to the JSON string boundary or the end of the line.
   const cut =
-    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?!(?:(?:^|[\s,;]+)[\w-]+\s*[:=]\s*(?:(\\?["']|\\u002[27])(?:(?!\2).)*\2|\$?\w+))+\s*(?:"})?$)/im.exec(
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?!(?:(?:^|[\s,;]+)[\w-]+\s*[:=]\s*(?:(\\?["']|\\u002[27])(?:(?!\2).)*\2|\$?\w+))+[\s,;]*(?:"\s*[,}\]]|$))/im.exec(
       text,
     )
   if (cut) text = text.replace(cut[0], cut[1])

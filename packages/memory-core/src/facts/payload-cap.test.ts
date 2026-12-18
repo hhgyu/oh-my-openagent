@@ -192,6 +192,21 @@ describe("facts payload measurement", () => {
     },
   )
 
+  test.each(["token=$TOKEN retries=3", 'token="$TOKEN" retries=3;'])(
+    "#given a clipped command ending in %s before another JSON field #then both fields remain readable",
+    (options) => {
+      const tail = `\\" ${JSON.stringify(options).slice(1, -1)}","cwd":"C:/tmp"}`
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${tail.padEnd(TOOL_RESULT_TRUNCATE_LIMIT / 4)}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+      const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
+      expect(JSON.parse(tool.resultText)).toEqual({ command: `keep *** ${options}`, cwd: "C:/tmp" })
+    },
+  )
+
   test("#given a quoted reference beside a secret #then tool JSON remains readable and retains the reference", () => {
     const argsText = JSON.stringify({
       command: 'password="synthetic phrase" token="$TOKEN"',
