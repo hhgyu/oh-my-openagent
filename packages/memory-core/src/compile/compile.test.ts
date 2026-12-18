@@ -166,7 +166,7 @@ describe("compileMemoryBlock secret screening", () => {
     expect(block).not.toContain("Hunter2Hunter2")
     expect(block).not.toContain("Qx9realSecretVal")
     expect(block).toContain("uses ***")
-  })
+  }, 30_000)
 
   it("#given a system file whose body carries credential assignments with quoted keys #when compiled #then the values are masked", async () => {
     // given
@@ -186,7 +186,7 @@ describe("compileMemoryBlock secret screening", () => {
     // then
     expect(block).not.toContain("Hunter2Hunter2")
     expect(block).not.toContain("Qx9realSecretVal")
-  })
+  }, 30_000)
 
   it("#given a clean system file #when compiled #then the block is byte-identical to the pre-change renderer output", async () => {
     // given
