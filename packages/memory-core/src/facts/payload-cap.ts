@@ -41,9 +41,9 @@ export interface CappedFactsBatch {
 
 function redactTranscriptText(text: string): string {
   // Old queue rows may start the tail inside an escape. Treat the leading
-  // quote as ambiguous unless it separates two quoted assignments.
+  // quote as ambiguous unless a quoted value or variable reference follows.
   const cut =
-    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u0022))?(?![\s,;]*[\w-]+\s*[:=]\s*\\?["'])/i.exec(
+    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?:\\*(?:["']|\\u002[27]))?(?![\s,;]*[\w-]+\s*[:=]\s*(?:["'$]|\\(?:"|u002[247])))/i.exec(
       text,
     )
   if (cut) text = text.replace(cut[0], cut[1])

@@ -155,14 +155,17 @@ describe("facts payload measurement", () => {
   })
 
   test.each([
-    ['\\"', "private-token"],
-    ['\\"', "$TOKEN"],
-    ["\\u0022", "private-token"],
-    ["\\u0022", "$TOKEN"],
+    ['\\"', "private-token", '\\"'],
+    ['\\"', "$TOKEN", '\\"'],
+    ["\\u0022", "private-token", '\\"'],
+    ["\\u0022", "$TOKEN", '\\"'],
+    ["\\u0022", "private-token", "\\u0022"],
+    ["\\u0022", "$TOKEN", "\\u0022"],
+    ["\\u0022", "$TOKEN", ""],
   ])(
-    "#given a retained closing quote %s before token=%s #then the adjacent assignment is scanned independently",
-    (quote, token) => {
-      const tail = `${quote} token=\\"${token}\\"`
+    "#given a retained closing quote %s before token=%s delimited by %s #then the adjacent assignment is scanned independently",
+    (quote, token, delimiter) => {
+      const tail = `${quote} token=${delimiter}${token}${delimiter}`
       const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
       const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${suffix}"}`
       const entries = projectTranscriptEntries(
@@ -174,7 +177,7 @@ describe("facts payload measurement", () => {
       expect(serialized).not.toContain("private-token")
       const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
       expect(JSON.parse(tool.resultText).command.trim()).toBe(
-        token === "$TOKEN" ? 'keep *** token="$TOKEN"' : "keep *** ***",
+        token === "$TOKEN" ? (delimiter ? 'keep *** token="$TOKEN"' : "keep *** token=$TOKEN") : "keep *** ***",
       )
     },
   )
