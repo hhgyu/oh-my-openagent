@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test"
-import { parkDescendants } from "./park-descendants"
+import { captureParkTree, parkDescendants } from "./park-descendants"
+
+test("#given an unreadable process table #when capturing a live root #then the root stays pinned without a census", () => {
+  const capture = captureParkTree(process.pid, () => null)
+  expect(capture?.census).toBe(false)
+  expect(capture?.survivors()).toEqual([])
+  capture?.close()
+})
+
+test("#given a root that is not our child #when capturing #then no census is claimed", () => {
+  const capture = captureParkTree(process.pid, () => new Map([[process.pid, 1]]))
+  expect(capture?.census).toBe(false)
+  capture?.close()
+})
 
 test("#given a child of a later root generation #when collecting after EOF #then the old owner cannot claim it", () => {
   const root = process.pid + 100

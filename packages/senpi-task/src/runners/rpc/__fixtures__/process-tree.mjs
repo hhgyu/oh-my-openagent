@@ -10,6 +10,7 @@ if (process.argv[2] === "descendant") {
   setInterval(() => {}, 60_000)
 } else {
   const descendant = spawn(process.execPath, [SELF_PATH, "descendant"], {
+    windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"],
   })
   if (descendant.pid === undefined) {

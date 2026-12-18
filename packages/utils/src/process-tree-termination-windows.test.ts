@@ -8,7 +8,8 @@ import { executeHookCommand } from "./command-executor/execute-hook-command"
 import { createDefaultProcessKiller } from "./process-sweep/exec"
 import { runProcessFamilySweep } from "./process-sweep/family-sweeper"
 import { terminateProcessTree } from "./process-tree-termination"
-import { windowsTaskkillArgs } from "./windows-taskkill-args"
+import * as handles from "./process-sweep/win32-process-handle"
+import { signalWindowsTree, windowsTaskkillArgs } from "./windows-taskkill-args"
 
 // #11006: Windows never rewrites ParentProcessId, so taskkill /T also ends an older unrelated process that names a
 // recycled parent PID. The tree is read once and only descendants created after their parent are signalled.
@@ -75,6 +76,13 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
   let onTaskkill: () => void = () => {}
   const taskkillRan = new Promise<void>((resolveTaskkill) => (onTaskkill = resolveTaskkill))
   mockSlowListing(() => `${hook?.pid} 4 200 cmd.exe`)
+  const release = mock(() => undefined)
+  spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+    pid,
+    creationTicks: 200n,
+    exitTicks: () => null,
+    release,
+  }))
   spyOn(childProcess, "spawn").mockImplementation(((command: string, ...rest: unknown[]) => {
     if (command !== "taskkill") {
       hook = Reflect.apply(realSpawn, childProcess, [command, ...rest])
@@ -83,8 +91,11 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
     order.push("taskkill")
     taskkillArgs = Array.isArray(rest[0]) ? rest[0] : []
     const killer = new EventEmitter()
-    queueMicrotask(() => killer.emit("close", 0))
-    onTaskkill()
+    queueMicrotask(() => {
+      expect(release).not.toHaveBeenCalled()
+      killer.emit("close", 0)
+      onTaskkill()
+    })
     return killer
   }) as unknown as typeof childProcess.spawn)
   Object.defineProperty(process, "platform", { value: "win32" })
@@ -106,6 +117,7 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
     expect(result.exitCode).toBe(124)
     expect(order).toEqual(["result", "taskkill"])
     expect(taskkillArgs).toEqual(["/F", "/PID", String(hook?.pid)])
+    expect(release).toHaveBeenCalledTimes(1)
   } finally {
     if (realPlatform) Object.defineProperty(process, "platform", realPlatform)
     hook?.kill()
@@ -137,9 +149,37 @@ test("a failed Windows process listing authorizes neither graceful nor forced tr
   expect(await Promise.all([windowsTaskkillArgs(ROOT, false), windowsTaskkillArgs(ROOT, true)])).toEqual([[], []])
 })
 
+test.each(["", "bad output", `${ROOT} 4 0 node.exe`, `${ROOT} 4 200`, `${ROOT} 4 200 a.exe\n${ROOT} 4 210 b.exe`])(
+  "an unusable Windows census cannot authorize signalling the root: %s",
+  async (stdout) => {
+    mockExecFile({ stdout }, [])
+    expect(await windowsTaskkillArgs(ROOT, true)).toEqual([])
+  },
+)
+
+test.each([199n, 200n])("a replacement process is spared before dispatch for initial FILETIME %s", async (expected) => {
+  mockExecFile({ stdout: PROCESS_ROWS }, [])
+  const released: number[] = []
+  spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+    pid,
+    creationTicks: pid === ROOT ? 200n : 400n,
+    exitTicks: () => null,
+    release: () => {
+      released.push(pid)
+    },
+  }))
+  const dispatch = mock(async () => undefined)
+  expect(await signalWindowsTree(ROOT, true, dispatch, expected)).toBe(false)
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(released).toEqual(expected === 199n ? [] : [ROOT, 5001])
+})
+
 test("#given a failed Windows process listing #when the family sweep ends a live target #then it reports a failure, never a kill, and runs no taskkill", async () => {
   // given: a live target whose tree cannot be listed
-  const target = childProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000_000)"], { stdio: "ignore" })
+  const target = childProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000_000)"], {
+    stdio: "ignore",
+    windowsHide: true,
+  })
   const stampDir = mkdtempSync(join(tmpdir(), "omo-win-sweep-"))
   const taskkillCalls: string[][] = []
   try {
@@ -154,7 +194,7 @@ test("#given a failed Windows process listing #when the family sweep ends a live
         stampFile: join(stampDir, "stamp"),
         collect: async () => ({ candidates: [{ pid }], killList: [{ pid }], spared: [] }),
       },
-      { force: true, graceMs: 0, killer: createDefaultProcessKiller("win32") },
+      { force: true, graceMs: 0, killer: createDefaultProcessKiller("win32", [{ pid, creationFileTime: "200" }]) },
     )
 
     // then
@@ -167,13 +207,33 @@ test("#given a failed Windows process listing #when the family sweep ends a live
   }
 })
 
-test("#given a recycled parent PID #when a Windows tree is terminated #then only creation-checked PIDs are signalled", async () => {
+test("#given PID reuse between Windows signals #then escalation never targets the replacement tree", async () => {
   // given
   const taskkillCalls: string[][] = []
-  mockExecFile({ stdout: PROCESS_ROWS }, taskkillCalls)
+  mockExecFile(
+    {
+      get stdout() {
+        return taskkillCalls.length ? `${ROOT} 4 400 node.exe\n5003 ${ROOT} 500 bash.exe` : PROCESS_ROWS
+      },
+    },
+    taskkillCalls,
+  )
+  const root = { pid: ROOT, creationTicks: 200n, exitTicks: () => null, release: mock(() => undefined) }
+  spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+    ...root,
+    pid,
+    creationTicks: taskkillCalls.length ? (pid === ROOT ? 400n : 500n) : pid === ROOT ? 200n : 300n,
+  }))
+  spyOn(process, "kill").mockImplementation(() => true)
 
   // when
-  await terminateProcessTree(ROOT, { childClosed: Promise.resolve(), graceMs: 0, platform: "win32", waitMs: 0 })
+  await terminateProcessTree(ROOT, {
+    childClosed: Promise.resolve(),
+    graceMs: 0,
+    platform: "win32",
+    waitMs: 0,
+    windowsRoot: Promise.resolve(root),
+  })
 
   // then
   expect(taskkillCalls).toEqual([["/PID", String(ROOT), "/PID", "5001"]])

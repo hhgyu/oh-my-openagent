@@ -108,7 +108,7 @@ async function killTargets<TTarget extends { readonly pid: number }>(
   const context: KillContext = {
     failed,
     familyLabel: config.familyLabel,
-    killer: options.killer ?? createDefaultProcessKiller(options.platform),
+    killer: options.killer ?? createDefaultProcessKiller(options.platform, targets),
     log: options.log,
     signal: options.signal,
     stopBoundMs: options.stopBoundMs,

@@ -53,6 +53,32 @@ describe("terminateRpcChild", () => {
     }
   })
 
+  test("#given a root ignoring EOF and no census #when parking #then it is ended by handle without taskkill", async () => {
+    const child = spawn(process.execPath, ["-e", "process.stdin.resume();setInterval(()=>{},1000)"], {
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+    })
+    const closed = once(child, "close")
+    let forced = 0
+    try {
+      await once(child, "spawn")
+      await terminateWindowsProcessTree(
+        child,
+        { park: true },
+        () => null,
+        () => {
+          forced++
+          throw new Error("taskkill attempted without an owned census")
+        },
+      )
+      expect(forced).toBe(0)
+      expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+      await closed
+    }
+  })
+
   test("#given an EOF-cooperating root #when parking #then its uncooperative descendant is gone", () =>
     checkParkedTree("park"))
 
@@ -80,7 +106,9 @@ describe("terminateRpcChild", () => {
       expect(isRunning(sibling.pid)).toBe(true)
       if (mode === "late-park") {
         let fallback = 0
-        await terminateWindowsProcessTree(child, { park: true }, undefined, () => {
+        await terminateWindowsProcessTree(child, { park: true }, undefined, (root, recursive) => {
+          expect(child.pid).toBe(root)
+          expect(recursive).toBe(false)
           fallback++
           child.send("lookup started")
           // The live sibling stands in for the still-pending lookup. It
@@ -133,6 +161,7 @@ describe("terminateRpcChild", () => {
           return lookup
         },
         () => ({
+          census: true,
           close: () => events.push("close"),
           survivors: () => {
             events.push("survivors")

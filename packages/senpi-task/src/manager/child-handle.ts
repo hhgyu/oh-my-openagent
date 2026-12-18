@@ -8,6 +8,7 @@ import type {
   RpcEntriesResult,
   RpcSpawnSpec,
   RpcSwitchSessionResult,
+  TerminateOptions,
 } from "../runners/types"
 import type { SuspensionReason, TaskRecord, TaskStatus } from "../state"
 import type { ChildExtensionListener } from "../runners/child-extension-events"
@@ -117,7 +118,7 @@ export type ManagedChildHandle = {
   // Partial assistant text captured so far (used by interrupt to preserve work-in-progress).
   lastAssistantText(): string | undefined
   lastSeen?(): number | undefined
-  terminate?(): Promise<void>
+  terminate?(options?: TerminateOptions): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -190,7 +191,7 @@ export function adaptRpcHandle(handle: RpcChildHandle): ManagedChildHandle {
     ...(getEntries === undefined ? {} : { getEntries: (since?: string) => getEntries(since) }),
     lastAssistantText: () => handle.lastAssistantText(),
     lastSeen: () => handle.lastSeen(),
-    terminate: () => handle.terminate(),
+    terminate: (options) => handle.terminate(options),
     dispose: () => handle.dispose(),
   }
 }

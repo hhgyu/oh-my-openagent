@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { windowsTaskkillArgs } from "../windows-taskkill-args"
+import { signalWindowsTree } from "../windows-taskkill-args"
 import { getHomeDirectory } from "./home-directory"
 import { findBashPath, findZshPath } from "./shell-path"
 
@@ -156,14 +156,20 @@ export async function executeHookCommand(
     const killWindowsProcessTree = () => {
       const pid = proc.pid
       if (!pid) return
-      void windowsTaskkillArgs(pid, true).then((args) => {
-        if (args.length === 0) return
-        const killer = spawn("taskkill", args, {
-          windowsHide: true,
-          stdio: "ignore",
+      const live = () => proc.exitCode === null && proc.signalCode === null
+      if (!live()) return
+      const dispatch = (args: string[]) =>
+        new Promise<void>((resolve, reject) => {
+          const killer = spawn("taskkill", args, { windowsHide: true, stdio: "ignore", timeout: 5_000 })
+          killer.once("error", reject)
+          killer.once("close", () => resolve())
         })
-        killer.on("error", () => {})
-      })
+      const stopChild = () => {
+        if (live()) proc.kill("SIGKILL")
+      }
+      void signalWindowsTree(pid, true, dispatch, live).then((sent) => {
+        if (!sent) stopChild()
+      }, stopChild)
     }
 
     const killProcessGroup = (signal: NodeJS.Signals) => {

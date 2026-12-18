@@ -65,6 +65,7 @@ function injectedHarness(
     readonly config?: Record<string, unknown>
     readonly alive?: Set<number>
     readonly onRespawn?: (record: TaskRecord, sessionPath: string | undefined) => Promise<RespawnResult>
+    readonly onReattach?: (record: TaskRecord) => void
   } = {},
 ) {
   const store = options.store ?? tempStore()
@@ -93,6 +94,7 @@ function injectedHarness(
       return options.onRespawn?.(record, sessionPath) ?? success(record.task_id)
     },
     reattach: async (record) => {
+      options.onReattach?.(record)
       registry.add({
         task_id: record.task_id,
         kind: record.execution_mode === "process" ? "rpc" : "in-process",
@@ -869,4 +871,99 @@ describe("reconcileOnSessionStart scoped revival", () => {
     // then
     expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "lock_contended" })
   })
+})
+
+describe("reconcileOnSessionStart interrupted revival", () => {
+  function parkSpyHandle(
+    taskId: string,
+    terminations: Array<{ readonly park?: boolean } | undefined>,
+  ): ManagedChildHandle {
+    return {
+      ...managedHandle(taskId),
+      kind: "rpc",
+      terminate: async (options) => {
+        terminations.push(options)
+      },
+    }
+  }
+
+  const interruptions = [
+    {
+      name: "reclamation respawn",
+      seed: { parent_session_id: parentSessionId, residency_state: "persisted_only", execution_mode: "in-process" },
+      at: "respawn",
+      interrupt: (store: TaskRecordStore, taskId: string) => {
+        const current = store.load(taskId)
+        if (current !== null) store.replace({ ...current, killed: true })
+      },
+    },
+    {
+      name: "reclamation reattach",
+      seed: { parent_session_id: parentSessionId, residency_state: "persisted_only", execution_mode: "in-process" },
+      at: "reattach",
+      interrupt: (store: TaskRecordStore, taskId: string) => {
+        const current = store.load(taskId)
+        if (current !== null) store.replace({ ...current, host_pid: 4444 })
+      },
+    },
+    {
+      name: "legacy process respawn",
+      seed: {
+        parent_session_id: "session-other",
+        residency_state: "resident",
+        execution_mode: "process",
+        pid: 7400,
+        host_pid: 9999,
+      },
+      at: "respawn",
+      interrupt: (store: TaskRecordStore, taskId: string) => {
+        const current = store.load(taskId)
+        if (current !== null) store.replace({ ...current, host_pid: 4444 })
+      },
+    },
+    {
+      name: "legacy process reattach",
+      seed: {
+        parent_session_id: "session-other",
+        residency_state: "resident",
+        execution_mode: "process",
+        pid: 7400,
+        host_pid: 9999,
+      },
+      at: "reattach",
+      interrupt: (store: TaskRecordStore, taskId: string) => {
+        const current = store.load(taskId)
+        if (current !== null) store.replace({ ...current, host_pid: 4444 })
+      },
+    },
+  ] as const
+
+  test.each(interruptions)(
+    "#given a revived rpc child whose ownership is lost during $name #when session start reconciles #then it is terminated with park",
+    async ({ seed, at, interrupt }) => {
+      // given
+      const terminations: Array<{ readonly park?: boolean } | undefined> = []
+      const store = tempStore()
+      const taskId = "st_10000f01"
+      const harness = injectedHarness({
+        store,
+        onRespawn: async (record) => {
+          if (at === "respawn") interrupt(store, record.task_id)
+          return { ok: true as const, handle: parkSpyHandle(record.task_id, terminations) }
+        },
+        onReattach: (record) => {
+          if (at === "reattach") interrupt(store, record.task_id)
+        },
+      })
+      const record = withV1(store, seedRecord(store, { task_id: taskId, status: "running", ...seed }))
+      persistSession(store, record.task_id)
+
+      // when
+      await harness.lifecycle.reconcileOnSessionStart(parentSessionId)
+
+      // then
+      expect(harness.launches.map((launch) => launch.taskId)).toEqual([taskId])
+      expect(terminations).toEqual([{ park: true }])
+    },
+  )
 })

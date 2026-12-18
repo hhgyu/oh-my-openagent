@@ -20,17 +20,6 @@ export interface OwnedRootIdentity {
   readonly exitTicks?: bigint | null
 }
 
-export function taskkillTree(pid: number): Promise<void> {
-  return new Promise((resolve) => {
-    execFile(
-      "taskkill.exe",
-      ["/PID", String(pid), "/T", "/F"],
-      { windowsHide: true, timeout: WINDOWS_TREE_STEP_TIMEOUT_MS },
-      () => resolve(),
-    )
-  })
-}
-
 /**
  * The live processes provably created by the owned root or by one of its proven descendants, from one snapshot.
  * The caller holds a handle to the root for the whole run, so the root's pid cannot have been reused: a row naming

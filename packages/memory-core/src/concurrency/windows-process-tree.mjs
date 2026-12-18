@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "node:child_process"
 
 // Port of senpi's agent/env/windows-process-tree.ts (#2999) for Node-compatible QA fixtures.
 // ParentProcessId is never rewritten after exit; a newer PID holder is not the recorded parent.
-const PROCESS_ROWS = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object {
+const PROCESS_ROWS = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -gt 0 -and $_.ProcessId -ne $PID } | ForEach-Object {
 $created = if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 }
 "{0} {1} {2} {3}" -f $_.ProcessId, $_.ParentProcessId, $created, $_.Name }`
 const PROTECTED_IMAGES = new Set([
@@ -41,13 +41,13 @@ export function windowsTreeKillArgs(rootPid, run = spawnSync, selfPid = process.
  * windowsTreeKillArgs without blocking the event loop: the listing runs through execFile, whose timeout and
  * maxBuffer kill the PowerShell child, and every failure resolves to the same fallback as the synchronous form.
  */
-export function windowsTreeKillArgsAsync(rootPid, selfPid = process.pid, rootStartedAt) {
+export function windowsTreeKillArgsAsync(rootPid, selfPid = process.pid, rootStartedAt, options) {
   if (!Number.isSafeInteger(rootPid) || rootPid <= 0 || rootPid === selfPid) return Promise.resolve([])
   return new Promise((resolve) => {
     try {
-      execFile("powershell.exe", LISTING_ARGS, LISTING_OPTIONS, (error, stdout) => {
+      execFile("powershell.exe", LISTING_ARGS, { ...LISTING_OPTIONS, signal: options?.signal }, (error, stdout) => {
         const result = error ? { error, status: null } : { status: 0, stdout }
-        resolve(planTreeKillArgs(rootPid, result, selfPid, rootStartedAt))
+        resolve(planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, options?.identities))
       })
     } catch (error) {
       resolve(planTreeKillArgs(rootPid, { error, status: null }, selfPid, rootStartedAt))
@@ -55,15 +55,19 @@ export function windowsTreeKillArgsAsync(rootPid, selfPid = process.pid, rootSta
   })
 }
 
-function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt) {
+function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, identities) {
   if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
     // /T follows a live owned root downward, not into the caller's ancestors. If the root has
     // already exited, taskkill cannot recover its orphans without a successful process listing.
     return ["/F", "/T", "/PID", String(rootPid)]
   }
   const rows = parseRows(result.stdout)
+  if (identities && rows.length !== result.stdout.split(/\r?\n/u).filter((line) => line.trim()).length) return []
+  if (identities && rows.length === 0) return []
   if (rows.length === 0) return ["/F", "/PID", String(rootPid)]
   const byPid = new Map(rows.map((row) => [row.pid, row]))
+  if (identities && (byPid.size !== rows.length || !byPid.get(rootPid)?.createdAt || rows.some((row) => !row.name)))
+    return []
   const rootExists = byPid.has(rootPid)
   if (!rootExists && (typeof rootStartedAt !== "bigint" || rootStartedAt <= 0n)) return []
   const tree = new Set([rootPid])
@@ -99,5 +103,6 @@ function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt) {
   const pids = (refused.length === 0 ? [...tree] : refused.includes(rootPid) ? [] : [rootPid]).filter(
     (pid) => rootExists || pid !== rootPid,
   )
+  if (identities) for (const pid of pids) identities.set(pid, byPid.get(pid).createdAt)
   return pids.length === 0 ? [] : ["/F", ...pids.flatMap((pid) => ["/PID", String(pid)])]
 }

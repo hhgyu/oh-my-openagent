@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import { windowsTaskkillArgs } from "./windows-taskkill-args"
+import { signalWindowsTree } from "./windows-taskkill-args"
+import type { HeldProcess } from "./process-sweep/win32-process-handle"
 
 export type ProcessTreeSignalTarget = "process" | "process-group" | "process-tree"
 export type ProcessTreeSignalOutcome = "denied" | "failed" | "missing" | "sent"
@@ -18,6 +19,7 @@ export interface ProcessTreeTerminationReport {
 }
 
 interface TerminateProcessTreeOptions {
+  readonly windowsRoot: Promise<HeldProcess | null>
   readonly childClosed: Promise<void>
   readonly graceMs: number
   readonly platform: NodeJS.Platform
@@ -69,9 +71,12 @@ async function terminateWindowsProcessTree(
   options: TerminateProcessTreeOptions,
 ): Promise<ProcessTreeTerminationReport> {
   const attempts: ProcessTreeSignalAttempt[] = []
-  attempts.push(await attemptWindowsTreeSignal(pid, "SIGTERM"))
+  const root = await options.windowsRoot
+  if (!root)
+    return { attempts: [{ pid, outcome: "denied", signal: "SIGTERM", target: "process-tree" }], survivorPids: [pid] }
+  attempts.push(await attemptWindowsTreeSignal(root, "SIGTERM"))
   await waitForDirectChild(options.childClosed, options.graceMs)
-  if (isProcessAlive(pid)) attempts.push(await attemptWindowsTreeSignal(pid, "SIGKILL"))
+  if (root.exitTicks() === null && isProcessAlive(pid)) attempts.push(await attemptWindowsTreeSignal(root, "SIGKILL"))
   const [survivorPids] = await Promise.all([
     waitForSurvivors([pid], options.waitMs),
     waitForDirectChild(options.childClosed, options.waitMs),
@@ -96,20 +101,31 @@ function attemptPosixSignal(
   }
 }
 
-async function attemptWindowsTreeSignal(pid: number, signal: "SIGKILL" | "SIGTERM"): Promise<ProcessTreeSignalAttempt> {
-  const args = await windowsTaskkillArgs(pid, signal === "SIGKILL")
-  if (args.length === 0) return { outcome: "missing", pid, signal, target: "process-tree" }
-  return new Promise((resolvePromise) => {
-    execFile("taskkill.exe", args, { timeout: 5_000, windowsHide: true }, (error) => {
-      if (error === null) {
-        resolvePromise({ outcome: "sent", pid, signal, target: "process-tree" })
-        return
-      }
-      const code = "code" in error ? error.code : undefined
-      const outcome = code === "EPERM" ? "denied" : code === "ESRCH" ? "missing" : "failed"
-      resolvePromise({ error: error.message, outcome, pid, signal, target: "process-tree" })
-    })
-  })
+async function attemptWindowsTreeSignal(
+  root: HeldProcess,
+  signal: "SIGKILL" | "SIGTERM",
+): Promise<ProcessTreeSignalAttempt> {
+  const { pid } = root
+  try {
+    const sent = await signalWindowsTree(
+      pid,
+      signal === "SIGKILL",
+      (args) =>
+        new Promise<void>((resolve, reject) => {
+          execFile("taskkill.exe", args, { timeout: 5_000, windowsHide: true }, (error) => {
+            if (error) reject(error)
+            else resolve()
+          })
+        }),
+      root,
+    )
+    return { outcome: sent ? "sent" : "missing", pid, signal, target: "process-tree" }
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    const code = "code" in error ? error.code : undefined
+    const outcome = code === "EPERM" ? "denied" : code === "ESRCH" ? "missing" : "failed"
+    return { error: error.message, outcome, pid, signal, target: "process-tree" }
+  }
 }
 
 async function listPosixTreePids(rootPid: number): Promise<readonly number[]> {

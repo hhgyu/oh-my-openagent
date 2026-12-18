@@ -19,4 +19,9 @@ export function windowsTreeKillArgs(
 ): string[]
 
 /** windowsTreeKillArgs with a non-blocking, time-bounded process listing; never rejects. */
-export function windowsTreeKillArgsAsync(rootPid: number, selfPid?: number, rootStartedAt?: bigint): Promise<string[]>
+export function windowsTreeKillArgsAsync(
+  rootPid: number,
+  selfPid?: number,
+  rootStartedAt?: bigint,
+  options?: { identities: Map<number, bigint>; signal?: AbortSignal | undefined },
+): Promise<string[]>

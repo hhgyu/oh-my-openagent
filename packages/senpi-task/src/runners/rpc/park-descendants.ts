@@ -40,14 +40,19 @@ export function parkDescendants(
 export function captureParkTree(pid: number, parents = readParentPids) {
   const born = readProcessStartTime(pid)
   if (born === null) return undefined
+  // The root is pinned whether or not the process table can be read. Without
+  // a verified parent edge there is no census, and so no tree to signal.
   const before = parents()
-  if (!before || before.get(pid) !== process.pid) return undefined
-  const owned = parkDescendants(pid, born, before, readProcessStartTime, parents)
+  const census = before !== null && before.get(pid) === process.pid
+  const owned = census ? parkDescendants(pid, born, before, readProcessStartTime, parents) : new Map<number, bigint>()
   if (readProcessStartTime(pid) !== born) return undefined
   const root = process.platform === "win32" ? observeWindowsExit(pid, born) : undefined
+  if (process.platform === "win32" && !root) return undefined
   return {
+    census,
     close: () => root?.close(),
     survivors: () => {
+      if (!census) return []
       // A final writer may have started another child while handling EOF.
       // Never walk a replacement root. The initial snapshot also covers
       // descendants that have been reparented since the original exit.

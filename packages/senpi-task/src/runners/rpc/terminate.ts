@@ -84,7 +84,7 @@ export async function terminateWindowsProcessTree(
   child: ChildProcess,
   options?: TerminateOptions,
   readParents?: () => Map<number, number> | null,
-  spawnTaskkill: (pid: number) => ChildProcess = startTaskkill,
+  spawnTaskkill: (pid: number, recursive: boolean) => ChildProcess = startTaskkill,
   captureTree: typeof captureParkTree = captureParkTree,
 ): Promise<void> {
   const pid = child.pid
@@ -96,7 +96,9 @@ export async function terminateWindowsProcessTree(
   let observationMs = PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   const input = options?.park ? child.stdin : null
   const writable = input?.writable && !input.destroyed && !input.writableEnded
-  const tree = writable ? captureTree(pid, readParents) : undefined
+  const tree = options?.park ? captureTree(pid, readParents) : undefined
+  // A parked root stays pinned through lookup. Reap only verified descendants after it exits.
+  const canLookup = !options?.park || tree?.census === true
   let lookup: ChildProcess | undefined
   try {
     if (writable) {
@@ -109,8 +111,13 @@ export async function terminateWindowsProcessTree(
       }
     }
     if (!hasExited(child)) {
-      lookup = spawnTaskkill(pid)
-      await forceWindowsTree(child, lookup, exited, observationMs, deadline)
+      if (canLookup) {
+        lookup = spawnTaskkill(pid, !options?.park)
+        await forceWindowsTree(child, lookup, exited, observationMs, deadline)
+      } else {
+        child.kill("SIGKILL")
+        await waitForExitOrDelay(exited, remainingObservation(deadline))
+      }
     }
   } finally {
     // The root can exit *after* grace but before taskkill finds it. Keep
@@ -126,8 +133,8 @@ export async function terminateWindowsProcessTree(
   }
 }
 
-function startTaskkill(pid: number): ChildProcess {
-  return spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+function startTaskkill(pid: number, recursive: boolean): ChildProcess {
+  return spawn("taskkill.exe", ["/PID", String(pid), ...(recursive ? ["/T"] : []), "/F"], {
     shell: false,
     stdio: "ignore",
     windowsHide: true,
