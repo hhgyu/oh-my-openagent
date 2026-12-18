@@ -890,7 +890,12 @@ describe("reconcileOnSessionStart interrupted revival", () => {
   const interruptions = [
     {
       name: "reclamation respawn",
-      seed: { parent_session_id: parentSessionId, residency_state: "persisted_only", execution_mode: "in-process" },
+      seed: {
+        parent_session_id: parentSessionId,
+        residency_state: "rpc_detached",
+        execution_mode: "process",
+        pid: 7402,
+      },
       at: "respawn",
       interrupt: (store: TaskRecordStore, taskId: string) => {
         const current = store.load(taskId)
@@ -899,7 +904,12 @@ describe("reconcileOnSessionStart interrupted revival", () => {
     },
     {
       name: "reclamation reattach",
-      seed: { parent_session_id: parentSessionId, residency_state: "persisted_only", execution_mode: "in-process" },
+      seed: {
+        parent_session_id: parentSessionId,
+        residency_state: "rpc_detached",
+        execution_mode: "process",
+        pid: 7402,
+      },
       at: "reattach",
       interrupt: (store: TaskRecordStore, taskId: string) => {
         const current = store.load(taskId)

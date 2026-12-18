@@ -23,5 +23,10 @@ export function windowsTreeKillArgsAsync(
   rootPid: number,
   selfPid?: number,
   rootStartedAt?: bigint,
-  options?: { identities: Map<number, bigint>; signal?: AbortSignal | undefined },
+  options?: {
+    identities?: Map<number, bigint> | undefined
+    /** UTC FILETIME at which a missing root exited; later-created processes are not its children. */
+    rootExitedAt?: bigint | undefined
+    signal?: AbortSignal | undefined
+  },
 ): Promise<string[]>

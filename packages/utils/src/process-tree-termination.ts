@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
-import { signalWindowsTree } from "./windows-taskkill-args"
-import type { HeldProcess } from "./process-sweep/win32-process-handle"
+import { signalWindowsTree, type SignalWindowsTreeOptions } from "./windows-taskkill-args"
+import { holdProcess, type HeldProcess } from "./process-sweep/win32-process-handle"
 
 export type ProcessTreeSignalTarget = "process" | "process-group" | "process-tree"
 export type ProcessTreeSignalOutcome = "denied" | "failed" | "missing" | "sent"
@@ -74,14 +74,47 @@ async function terminateWindowsProcessTree(
   const root = await options.windowsRoot
   if (!root)
     return { attempts: [{ pid, outcome: "denied", signal: "SIGTERM", target: "process-tree" }], survivorPids: [pid] }
-  attempts.push(await attemptWindowsTreeSignal(root, "SIGTERM"))
+  const owned = new Map<number, bigint>()
+  attempts.push(await attemptWindowsTreeSignal(root, "SIGTERM", { observed: owned }))
   await waitForDirectChild(options.childClosed, options.graceMs)
-  if (root.exitTicks() === null && isProcessAlive(pid)) attempts.push(await attemptWindowsTreeSignal(root, "SIGKILL"))
+  // A child may have started during grace, after the first census.
+  if (root.exitTicks() !== null || isProcessAlive(pid) || [...owned.keys()].some(isProcessAlive)) {
+    attempts.push(await attemptWindowsTreeSignal(root, "SIGKILL", { observed: owned, preserved: owned }))
+  }
   const [survivorPids] = await Promise.all([
-    waitForSurvivors([pid], options.waitMs),
+    waitForWindowsSurvivors(pid, owned, options.waitMs),
     waitForDirectChild(options.childClosed, options.waitMs),
   ])
   return { attempts, survivorPids }
+}
+
+async function waitForWindowsSurvivors(
+  rootPid: number,
+  descendants: ReadonlyMap<number, bigint>,
+  waitMs: number,
+): Promise<readonly number[]> {
+  const deadline = Date.now() + waitMs
+  const listSurvivors = async () => [...[rootPid].filter(isProcessAlive), ...(await runningOwned(descendants))]
+  let survivors = await listSurvivors()
+  while (survivors.length > 0 && Date.now() < deadline) {
+    await delay(Math.min(25, Math.max(0, deadline - Date.now())))
+    survivors = await listSurvivors()
+  }
+  return survivors
+}
+
+// A recycled PID is not a survivor: only a process with the recorded creation identity counts.
+async function runningOwned(descendants: ReadonlyMap<number, bigint>): Promise<number[]> {
+  const running: number[] = []
+  for (const [pid, ticks] of descendants) {
+    if (!isProcessAlive(pid)) continue
+    const handle = await holdProcess(pid)
+    if (handle === null) continue
+    const delta = handle.creationTicks - ticks
+    if (delta >= -10n && delta <= 10n && handle.exitTicks() === null) running.push(pid)
+    handle.release()
+  }
+  return running
 }
 
 function attemptPosixSignal(
@@ -104,6 +137,7 @@ function attemptPosixSignal(
 async function attemptWindowsTreeSignal(
   root: HeldProcess,
   signal: "SIGKILL" | "SIGTERM",
+  tree: SignalWindowsTreeOptions,
 ): Promise<ProcessTreeSignalAttempt> {
   const { pid } = root
   try {
@@ -118,6 +152,8 @@ async function attemptWindowsTreeSignal(
           })
         }),
       root,
+      undefined,
+      tree,
     )
     return { outcome: sent ? "sent" : "missing", pid, signal, target: "process-tree" }
   } catch (error) {

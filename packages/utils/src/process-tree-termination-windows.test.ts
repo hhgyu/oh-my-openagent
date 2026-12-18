@@ -77,11 +77,14 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
   const taskkillRan = new Promise<void>((resolveTaskkill) => (onTaskkill = resolveTaskkill))
   mockSlowListing(() => `${hook?.pid} 4 200 cmd.exe`)
   const release = mock(() => undefined)
+  const released = Promise.withResolvers<void>()
+  const releaseRoot = mock(() => released.resolve())
+  let pins = 0
   spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
     pid,
     creationTicks: 200n,
     exitTicks: () => null,
-    release,
+    release: ++pins === 1 ? releaseRoot : release,
   }))
   spyOn(childProcess, "spawn").mockImplementation(((command: string, ...rest: unknown[]) => {
     if (command !== "taskkill") {
@@ -93,6 +96,7 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
     const killer = new EventEmitter()
     queueMicrotask(() => {
       expect(release).not.toHaveBeenCalled()
+      expect(releaseRoot).not.toHaveBeenCalled()
       killer.emit("close", 0)
       onTaskkill()
     })
@@ -107,7 +111,7 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
     order.push("result")
     let breaker: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      taskkillRan,
+      Promise.all([taskkillRan, released.promise]),
       new Promise<never>((_, reject) => {
         breaker = setTimeout(() => reject(new Error("waited 5s for the tree kill, taskkill never ran")), 5_000)
       }),
@@ -117,6 +121,7 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
     expect(result.exitCode).toBe(124)
     expect(order).toEqual(["result", "taskkill"])
     expect(taskkillArgs).toEqual(["/F", "/PID", String(hook?.pid)])
+    expect(releaseRoot).toHaveBeenCalledTimes(1)
     expect(release).toHaveBeenCalledTimes(1)
   } finally {
     if (realPlatform) Object.defineProperty(process, "platform", realPlatform)
@@ -237,4 +242,223 @@ test("#given PID reuse between Windows signals #then escalation never targets th
 
   // then
   expect(taskkillCalls).toEqual([["/PID", String(ROOT), "/PID", "5001"]])
+})
+
+function mockHeldProcesses(ticksOf: (pid: number) => bigint, exitOf: (pid: number) => bigint | null = () => null) {
+  const root = { pid: ROOT, creationTicks: 200n, exitTicks: () => exitOf(ROOT), release: mock(() => undefined) }
+  spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+    pid,
+    creationTicks: ticksOf(pid),
+    exitTicks: () => exitOf(pid),
+    release: () => undefined,
+  }))
+  spyOn(process, "kill").mockImplementation(() => true)
+  return root
+}
+
+const terminateWith = (root: handles.HeldProcess) =>
+  terminateProcessTree(ROOT, {
+    childClosed: Promise.resolve(),
+    graceMs: 0,
+    platform: "win32",
+    waitMs: 0,
+    windowsRoot: Promise.resolve(root),
+  })
+
+test("#given a root that exits gracefully with a live child #then the child is forced inside the root's lifetime only", async () => {
+  // given
+  const taskkillCalls: string[][] = []
+  mockExecFile(
+    {
+      get stdout() {
+        return taskkillCalls.length
+          ? `5001 ${ROOT} 300 bash.exe\n5003 ${ROOT} 400 late-reuse.exe`
+          : `${ROOT} 4 200 node.exe\n5001 ${ROOT} 300 bash.exe`
+      },
+    },
+    taskkillCalls,
+  )
+  const rootRef = mockHeldProcesses(
+    (pid) => (pid === ROOT ? 200n : pid === 5001 ? 300n : 400n),
+    (pid) => (pid === ROOT && taskkillCalls.length ? 350n : null),
+  )
+
+  // when
+  await terminateWith({ ...rootRef, exitTicks: () => (taskkillCalls.length ? 350n : null) })
+
+  // then
+  expect(taskkillCalls).toEqual([
+    ["/PID", String(ROOT), "/PID", "5001"],
+    ["/F", "/PID", "5001"],
+  ])
+})
+
+test.each(["before", "during", "sibling gone"])(
+  "#given a child born during grace #when its parent exits %s enumeration #then a fresh census finds it",
+  async (phase) => {
+    const calls: string[][] = []
+    let exited = false
+    mockExecFile(
+      {
+        get stdout() {
+          if (!calls.length) return `${ROOT} 4 200 node.exe`
+          exited = true
+          return (phase === "sibling gone" ? `5002 ${ROOT} 310 node.exe\n` : "") + `5001 ${ROOT} 300 node.exe`
+        },
+      },
+      calls,
+    )
+    const root = mockHeldProcesses(
+      (pid) => (pid === ROOT ? 200n : 300n),
+      (pid) => (pid === ROOT && (exited || (phase !== "during" && calls.length)) ? 350n : null),
+    )
+    if (phase === "sibling gone") {
+      spyOn(handles, "holdProcess").mockImplementation(async (pid) =>
+        pid === 5002
+          ? null
+          : {
+              ...root,
+              pid,
+              creationTicks: pid === ROOT ? 200n : 300n,
+              exitTicks: () => null,
+            },
+      )
+    }
+    await terminateWith(root)
+    expect(calls).toEqual([
+      ["/PID", String(ROOT)],
+      ["/F", "/PID", "5001"],
+    ])
+  },
+)
+
+test("#given a grandchild orphaned by its exited parent #then the recorded identity is confirmed and forced", async () => {
+  // given
+  const taskkillCalls: string[][] = []
+  mockExecFile(
+    {
+      get stdout() {
+        return taskkillCalls.length
+          ? `5002 5001 310 grandchild.exe`
+          : `${ROOT} 4 200 node.exe\n5001 ${ROOT} 300 bash.exe\n5002 5001 310 grandchild.exe`
+      },
+    },
+    taskkillCalls,
+  )
+  const rootRef = mockHeldProcesses(
+    (pid) => (pid === ROOT ? 200n : pid === 5001 ? 300n : 310n),
+    (pid) => (pid !== 5002 && taskkillCalls.length ? 350n : null),
+  )
+
+  // when
+  await terminateWith({ ...rootRef, exitTicks: () => (taskkillCalls.length ? 350n : null) })
+
+  // then
+  expect(taskkillCalls.at(-1)).toEqual(["/F", "/PID", "5002"])
+})
+
+test("#given a recycled descendant PID after a graceful exit #then it is not forced", async () => {
+  // given
+  const taskkillCalls: string[][] = []
+  mockExecFile(
+    {
+      get stdout() {
+        return taskkillCalls.length ? "5002 5001 310 other.exe" : `${ROOT} 4 200 node.exe\n5002 ${ROOT} 310 child.exe`
+      },
+    },
+    taskkillCalls,
+  )
+  const rootRef = mockHeldProcesses((pid) => (pid === ROOT ? 200n : taskkillCalls.length ? 900n : 310n))
+
+  // when
+  await terminateWith({ ...rootRef, exitTicks: () => (taskkillCalls.length ? 350n : null) })
+
+  // then
+  expect(taskkillCalls).toEqual([["/PID", String(ROOT), "/PID", "5002"]])
+})
+
+function mockHookSpawns(taskkillClose: (killer: EventEmitter) => void) {
+  const realSpawn = childProcess.spawn
+  const state: { hook?: childProcess.ChildProcess; taskkillCalls: string[][] } = { taskkillCalls: [] }
+  spyOn(childProcess, "spawn").mockImplementation(((command: string, ...rest: unknown[]) => {
+    if (command !== "taskkill") {
+      state.hook = Reflect.apply(realSpawn, childProcess, [command, ...rest])
+      return state.hook
+    }
+    state.taskkillCalls.push(Array.isArray(rest[0]) ? rest[0] : [])
+    const killer = new EventEmitter()
+    queueMicrotask(() => taskkillClose(killer))
+    return killer
+  }) as unknown as typeof childProcess.spawn)
+  return state
+}
+
+async function timeOutHook(): Promise<void> {
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")
+  Object.defineProperty(process, "platform", { value: "win32" })
+  try {
+    await executeHookCommand(`"${process.execPath}" -e "setTimeout(() => {}, 5000)"`, "", tmpdir(), { timeoutMs: 20 })
+    await new Promise((resolveTick) => setTimeout(resolveTick, 400))
+  } finally {
+    if (realPlatform) Object.defineProperty(process, "platform", realPlatform)
+  }
+}
+
+test.each([
+  ["a nonzero exit", (killer: EventEmitter) => killer.emit("close", 128, null)],
+  ["a timeout", (killer: EventEmitter) => killer.emit("close", null, "SIGTERM")],
+])(
+  "#given taskkill ends with %s #when a hook times out #then the direct child is still stopped",
+  async (_name, close) => {
+    // given
+    const state = mockHookSpawns(close)
+    mockExecFile(
+      {
+        get stdout() {
+          return `${state.hook?.pid} 4 200 cmd.exe`
+        },
+      },
+      [],
+    )
+    spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+      pid,
+      creationTicks: 200n,
+      exitTicks: () => null,
+      release: () => undefined,
+    }))
+
+    // when
+    await timeOutHook()
+
+    // then
+    expect(state.taskkillCalls).toEqual([["/F", "/PID", String(state.hook?.pid)]])
+    expect(state.hook?.signalCode ?? state.hook?.exitCode).not.toBeNull()
+  },
+)
+
+test("#given the hook PID is reused before the tree kill #then taskkill is never dispatched against the replacement", async () => {
+  // given
+  const state = mockHookSpawns((killer) => killer.emit("close", 0, null))
+  mockExecFile(
+    {
+      get stdout() {
+        return `${state.hook?.pid} 4 200 cmd.exe`
+      },
+    },
+    [],
+  )
+  let holds = 0
+  spyOn(handles, "holdProcess").mockImplementation(async (pid) => ({
+    pid,
+    creationTicks: ++holds === 1 ? 200n : 900n,
+    exitTicks: () => null,
+    release: () => undefined,
+  }))
+
+  // when
+  await timeOutHook()
+
+  // then
+  expect(holds).toBeGreaterThan(1)
+  expect(state.taskkillCalls).toEqual([])
 })

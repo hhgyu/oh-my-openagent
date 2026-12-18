@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 
-import { ownedDescendants } from "./windows-owned-tree"
+import { ownedDescendants, terminateBatchesUntil } from "./windows-owned-tree"
 
 // The owned root is pid 10, alive from t=1000 to t=5000 (ticks).
 const ROOT = { pid: 10, creationTicks: 1_000n, exitTicks: 5_000n }
@@ -89,5 +89,69 @@ describe("descendants of an owned Windows root", () => {
 
     // then
     expect(selected).toEqual([20, 30])
+  })
+})
+
+describe("bounded termination of owned descendants", () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({ pid: 100 + index, ppid: 10, creationTicks: 2_000n }))
+
+  it("#given more descendants than one batch and time left #when terminated #then every one is terminated in batches", async () => {
+    // given
+    const batchSizes: number[] = []
+    let inFlight = 0
+    const terminate = async (): Promise<boolean> => {
+      inFlight += 1
+      await Promise.resolve()
+      batchSizes.push(inFlight)
+      inFlight -= 1
+      return true
+    }
+
+    // when
+    const killed = await terminateBatchesUntil(rows, terminate, 1_000, () => 0)
+
+    // then
+    expect(killed).toEqual(rows.map((row) => row.pid))
+    expect(Math.max(...batchSizes)).toBeLessThanOrEqual(8)
+  })
+
+  it("#given the deadline passes after the first batch #when terminated #then the remaining descendants are not attempted", async () => {
+    // given
+    const attempted: number[] = []
+    const terminate = async (victim: { readonly pid: number }): Promise<boolean> => {
+      attempted.push(victim.pid)
+      return true
+    }
+
+    // when
+    const killed = await terminateBatchesUntil(rows, terminate, 1_000, () => (attempted.length ? 1_000 : 0))
+
+    // then
+    expect(killed).toEqual(rows.slice(0, 8).map((row) => row.pid))
+    expect(attempted).toHaveLength(8)
+  })
+
+  it("#given a census that exhausted the deadline #then no signalling starts", async () => {
+    const killed = await terminateBatchesUntil(
+      rows,
+      async () => true,
+      1_000,
+      () => 1_000,
+    )
+    expect(killed).toEqual([])
+  })
+
+  it("#given a pending callback #then it runs before the second batch", async () => {
+    let yielded = false
+    setImmediate(() => {
+      yielded = true
+    })
+    const killed = await terminateBatchesUntil(
+      rows,
+      async () => yielded,
+      1_000,
+      () => 0,
+    )
+    expect(killed).toEqual(rows.slice(8).map((row) => row.pid))
   })
 })

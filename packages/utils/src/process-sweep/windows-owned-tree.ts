@@ -57,14 +57,43 @@ export function ownedDescendants(rows: readonly ProcessRow[], root: OwnedRootIde
   return selected
 }
 
-/** Terminates the owned root's live descendants, each by handle after re-checking its exact creation time. */
-export async function killOwnedDescendants(root: OwnedRootIdentity): Promise<readonly number[]> {
-  const victims = ownedDescendants(await processSnapshot(), root)
+const TERMINATE_BATCH_SIZE = 8
+
+/**
+ * Terminates `victims` in batches, stopping at `deadlineAt` (but always running the first batch): handle
+ * termination is synchronous FFI, so an unbounded tree must neither block the loop nor outlast the stop bound.
+ */
+export async function terminateBatchesUntil(
+  victims: readonly ProcessRow[],
+  terminate: (victim: ProcessRow) => Promise<boolean>,
+  deadlineAt: number,
+  now: () => number = () => performance.now(),
+): Promise<readonly number[]> {
   const killed: number[] = []
-  for (const victim of victims)
-    if (await terminateExactProcess(victim.pid, victim.creationTicks, CIM_CREATION_TOLERANCE_TICKS))
-      killed.push(victim.pid)
+  for (let start = 0; start < victims.length; start += TERMINATE_BATCH_SIZE) {
+    if (start > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+    if (now() >= deadlineAt) break
+    const batch = victims.slice(start, start + TERMINATE_BATCH_SIZE)
+    const results = await Promise.all(batch.map(terminate))
+    batch.forEach((victim, index) => {
+      if (results[index] === true) killed.push(victim.pid)
+    })
+  }
   return killed
+}
+
+/**
+ * Terminates the owned root's live descendants, each by handle after re-checking its exact creation time. The
+ * snapshot and the terminations together stay within one WINDOWS_TREE_STEP_TIMEOUT_MS.
+ */
+export async function killOwnedDescendants(root: OwnedRootIdentity): Promise<readonly number[]> {
+  const deadlineAt = performance.now() + WINDOWS_TREE_STEP_TIMEOUT_MS
+  const victims = ownedDescendants(await processSnapshot(), root)
+  return terminateBatchesUntil(
+    victims,
+    (victim) => terminateExactProcess(victim.pid, victim.creationTicks, CIM_CREATION_TOLERANCE_TICKS),
+    deadlineAt,
+  )
 }
 
 function sameCreation(left: bigint, right: bigint): boolean {

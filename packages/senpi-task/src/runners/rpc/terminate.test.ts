@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, test } from "bun:test"
 
 import { spawnFakeChild } from "./__fixtures__/spawn-fake"
-import { terminateRpcChild, terminateWindowsProcessTree } from "./terminate"
+import { readProcessStartTime } from "../../platform/native-process"
+import { rememberRpcRoot, terminateRpcChild, terminateWindowsProcessTree } from "./terminate"
 
 const isWin32 = process.platform === "win32"
 const PROCESS_TREE_PATH = fileURLToPath(new URL("./__fixtures__/process-tree.mjs", import.meta.url))
@@ -19,11 +20,27 @@ function onExit(child: ChildProcess): Promise<{ code: number | null; signal: Nod
 }
 
 describe("terminateRpcChild", () => {
+  test("#given a direct child with no recorded spawn identity #then a fresh census cannot authorize a PID lookup", async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore", windowsHide: true })
+    const closed = once(child, "close")
+    try {
+      await once(child, "spawn")
+      await terminateWindowsProcessTree(child, undefined, undefined, () => {
+        throw new Error("unverified PID lookup")
+      })
+      expect(child.signalCode !== null || child.exitCode !== null).toBe(true)
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+      await closed
+    }
+  })
+
   test("#given an unavailable parent snapshot #when parking #then EOF releases the writer without taskkill", async () => {
     const root = mkdtempSync(join(tmpdir(), "rpc-park-no-snapshot-"))
     const marker = join(root, "synthetic-owner")
     const owner = fileURLToPath(new URL("./__fixtures__/park-owner.mjs", import.meta.url))
     const child = spawn(process.execPath, [owner, marker], { stdio: "pipe", windowsHide: true })
+    rememberRpcRoot(child)
     const closed = once(child, "close")
     let reads = 0
     let forced = 0
@@ -83,6 +100,11 @@ describe("terminateRpcChild", () => {
   )
 
   test("#given a native exit without JS exit state #when terminating #then the captured descendants are reaped", async () => {
+    const survivor = spawn(process.execPath, [PROCESS_TREE_PATH, "descendant"], {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    })
+    const ready = once(survivor.stdout, "data")
     const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
       stdio: "ignore",
       windowsHide: true,
@@ -97,7 +119,11 @@ describe("terminateRpcChild", () => {
     })
     const events: string[] = []
     try {
-      await once(child, "spawn")
+      await Promise.all([once(child, "spawn"), ready])
+      const pid = survivor.pid
+      if (!pid) throw new Error("missing survivor PID")
+      const born = readProcessStartTime(pid)
+      if (born === null) throw new Error("missing survivor creation time")
       await terminateWindowsProcessTree(
         observed,
         { park: true },
@@ -112,12 +138,14 @@ describe("terminateRpcChild", () => {
           close: () => events.push("close"),
           survivors: () => {
             events.push("survivors")
-            return []
+            return [[pid, born]]
           },
         }),
       )
       expect(events).toEqual(["survivors", "close"])
+      expect(isRunning(pid)).toBe(false)
     } finally {
+      if (survivor.exitCode === null && survivor.signalCode === null) survivor.kill("SIGKILL")
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
       await closed
     }
@@ -126,7 +154,7 @@ describe("terminateRpcChild", () => {
   test("#given an EOF-cooperating root #when parking #then its uncooperative descendant is gone", () =>
     checkParkedTree("park"))
 
-  test("#given a root exiting after grace #when it beats taskkill lookup #then only its own descendant is reaped", () =>
+  test("#given a root exiting after grace #when it beats forced termination #then only its own descendant is reaped", () =>
     checkParkedTree("late-park"))
 
   async function checkParkedTree(mode: "park" | "late-park") {
@@ -139,6 +167,7 @@ describe("terminateRpcChild", () => {
       stdio: mode === "park" ? ["pipe", "pipe", "ignore"] : ["pipe", "pipe", "ignore", "ipc"],
       windowsHide: true,
     })
+    rememberRpcRoot(child)
     let pid: number | undefined
     try {
       if (!child.stdout) throw new Error("missing tree readiness pipe")
@@ -150,14 +179,10 @@ describe("terminateRpcChild", () => {
       expect(isRunning(sibling.pid)).toBe(true)
       if (mode === "late-park") {
         let fallback = 0
-        await terminateWindowsProcessTree(child, { park: true }, undefined, (root, recursive) => {
-          expect(child.pid).toBe(root)
-          expect(recursive).toBe(false)
+        await terminateWindowsProcessTree(child, { park: true }, undefined, (root) => {
+          expect(root).toBe(child)
           fallback++
           child.send("lookup started")
-          // The live sibling stands in for the still-pending lookup. It
-          // cannot close first or perform the descendant cleanup for us.
-          return sibling
         })
         expect(fallback).toBe(1)
       } else {
@@ -179,55 +204,56 @@ describe("terminateRpcChild", () => {
     }
   }
 
-  test("#given a root exiting while the taskkill lookup is pending #when parking #then the tree handle closes once, after the lookup exits", async () => {
-    // The handle pins the root PID while taskkill may still resolve it (#17033): an early close lets a reused PID be killed.
-    const lookup = spawn(process.execPath, [PROCESS_TREE_PATH, "descendant"], {
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    })
-    const child = spawn(process.execPath, [PROCESS_TREE_PATH, "late-park"], {
-      stdio: ["pipe", "pipe", "ignore", "ipc"],
-      windowsHide: true,
-    })
-    const events: string[] = []
-    let descendant: number | undefined
-    try {
-      if (!child.stdout || !lookup.stdout) throw new Error("missing readiness pipe")
-      const [[chunk]] = await Promise.all([once(child.stdout, "data"), once(lookup.stdout, "data")])
-      descendant = Number.parseInt(String(chunk).trim(), 10)
-      await terminateWindowsProcessTree(
-        child,
-        { park: true },
-        undefined,
-        () => {
-          events.push("spawn")
-          child.send("lookup started")
-          return lookup
-        },
-        () => ({
-          census: true,
-          hasExited: () => false,
-          close: () => events.push("close"),
-          survivors: () => {
-            events.push("survivors")
-            return []
+  test.each([false, true])(
+    "#given a pinned root (unresponsive: %s) #when parking #then the handle closes once after exit and survivor cleanup",
+    async (hung) => {
+      const sibling = spawn(process.execPath, [PROCESS_TREE_PATH, "descendant"], {
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      })
+      const child = spawn(process.execPath, [PROCESS_TREE_PATH, "late-park"], {
+        stdio: ["pipe", "pipe", "ignore", "ipc"],
+        windowsHide: true,
+      })
+      const events: string[] = []
+      let descendant: number | undefined
+      try {
+        if (!child.stdout || !sibling.stdout || !sibling.pid) throw new Error("missing readiness pipe")
+        const [[chunk]] = await Promise.all([once(child.stdout, "data"), once(sibling.stdout, "data")])
+        descendant = Number.parseInt(String(chunk).trim(), 10)
+        child.once("exit", () => events.push("exit"))
+        const started = performance.now()
+        await terminateWindowsProcessTree(
+          child,
+          { park: true },
+          undefined,
+          (root) => {
+            expect(root).toBe(child)
+            events.push("force")
+            if (!hung) child.send("lookup started")
           },
-        }),
-      )
-      expect(child.exitCode).toBe(0)
-      expect(events).toEqual(["spawn", "survivors"])
-
-      const lookupExited = once(lookup, "exit")
-      lookup.kill("SIGKILL")
-      await lookupExited
-      expect(events).toEqual(["spawn", "survivors", "close"])
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) await terminateRpcChild(child)
-      if (lookup.exitCode === null && lookup.signalCode === null) lookup.kill("SIGKILL")
-      if (descendant !== undefined && Number.isSafeInteger(descendant) && descendant > 0 && isRunning(descendant))
-        process.kill(descendant, "SIGKILL")
-    }
-  })
+          () => ({
+            census: true,
+            hasExited: () => false,
+            close: () => events.push("close"),
+            survivors: () => {
+              events.push("survivors")
+              return []
+            },
+          }),
+        )
+        if (!hung) expect(child.exitCode).toBe(0)
+        expect(performance.now() - started).toBeLessThan(4000)
+        expect(events).toEqual(["force", "exit", "survivors", "close"])
+        expect(isRunning(sibling.pid)).toBe(true)
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) await terminateRpcChild(child)
+        if (sibling.exitCode === null && sibling.signalCode === null) sibling.kill("SIGKILL")
+        if (descendant !== undefined && Number.isSafeInteger(descendant) && descendant > 0 && isRunning(descendant))
+          process.kill(descendant, "SIGKILL")
+      }
+    },
+  )
 
   test.skipIf(isWin32)(
     "#given a cooperating child #when terminating #then SIGTERM ends it without escalation",

@@ -37,9 +37,8 @@ export function parkDescendants(
   return descendants
 }
 
-export function captureParkTree(pid: number, parents = readParentPids) {
-  const born = readProcessStartTime(pid)
-  if (born === null) return undefined
+export function captureParkTree(pid: number, parents = readParentPids, born = readProcessStartTime(pid)) {
+  if (born === null || readProcessStartTime(pid) !== born) return undefined
   // The root is pinned whether or not the process table can be read. Without
   // a verified parent edge there is no census, and so no tree to signal.
   const before = parents()

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { sweepOrphanedLspDaemonProxies } from "./sweeper"
-import { OWNED_PROCESS_STOP_BOUND_MS, runOwnedProcess } from "./owned-process"
+import { holdWithin, OWNED_PROCESS_STOP_BOUND_MS, runOwnedProcess } from "./owned-process"
 import { aliveAfter, createWedgedTrees } from "./wedged-tree.test-support"
 
 const trees = createWedgedTrees()
@@ -134,5 +134,20 @@ describe("owned process cancellation", () => {
     // then
     expect(result.action).toBe("failed")
     expect(Date.now() - abortedAt).toBeLessThan(2_000)
+  })
+})
+
+describe("bounded pin lookup", () => {
+  it("#given a lookup that never settles #when waited on #then it answers null within the bound", async () => {
+    // given
+    const never = new Promise<null>(() => {})
+
+    // when
+    const startedAt = Date.now()
+    const hold = await holdWithin(never, 50)
+
+    // then
+    expect(hold).toBeNull()
+    expect(Date.now() - startedAt).toBeLessThan(2_000)
   })
 })

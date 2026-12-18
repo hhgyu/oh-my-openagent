@@ -47,7 +47,7 @@ export function windowsTreeKillArgsAsync(rootPid, selfPid = process.pid, rootSta
     try {
       execFile("powershell.exe", LISTING_ARGS, { ...LISTING_OPTIONS, signal: options?.signal }, (error, stdout) => {
         const result = error ? { error, status: null } : { status: 0, stdout }
-        resolve(planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, options?.identities))
+        resolve(planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, options?.identities, options?.rootExitedAt))
       })
     } catch (error) {
       resolve(planTreeKillArgs(rootPid, { error, status: null }, selfPid, rootStartedAt))
@@ -55,7 +55,8 @@ export function windowsTreeKillArgsAsync(rootPid, selfPid = process.pid, rootSta
   })
 }
 
-function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, identities) {
+// rootExitedAt (UTC FILETIME) bounds a missing root: a process created after it cannot be its child.
+function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, identities, rootExitedAt) {
   if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
     // /T follows a live owned root downward, not into the caller's ancestors. If the root has
     // already exited, taskkill cannot recover its orphans without a successful process listing.
@@ -66,10 +67,16 @@ function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, identities) {
   if (identities && rows.length === 0) return []
   if (rows.length === 0) return ["/F", "/PID", String(rootPid)]
   const byPid = new Map(rows.map((row) => [row.pid, row]))
-  if (identities && (byPid.size !== rows.length || !byPid.get(rootPid)?.createdAt || rows.some((row) => !row.name)))
-    return []
   const rootExists = byPid.has(rootPid)
   if (!rootExists && (typeof rootStartedAt !== "bigint" || rootStartedAt <= 0n)) return []
+  const exitBound = !rootExists && typeof rootExitedAt === "bigint" && rootExitedAt > 0n ? rootExitedAt : undefined
+  if (
+    identities &&
+    (byPid.size !== rows.length ||
+      !(rootExists ? byPid.get(rootPid)?.createdAt : exitBound) ||
+      rows.some((row) => !row.name))
+  )
+    return []
   const tree = new Set([rootPid])
   let grew = true
   while (grew) {
@@ -82,7 +89,8 @@ function planTreeKillArgs(rootPid, result, selfPid, rootStartedAt, identities) {
         parentCreatedAt === undefined ||
         parentCreatedAt === 0n ||
         row.createdAt === 0n ||
-        row.createdAt < parentCreatedAt
+        row.createdAt < parentCreatedAt ||
+        (exitBound !== undefined && row.parentPid === rootPid && row.createdAt > exitBound)
       )
         continue
       tree.add(row.pid)

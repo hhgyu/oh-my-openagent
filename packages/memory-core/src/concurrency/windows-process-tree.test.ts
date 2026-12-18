@@ -151,3 +151,27 @@ test("#given an invalid or own root #when selecting a tree #then no process prob
     ).toEqual([])
   }
 })
+
+test("#given a missing root with an exit time #when planned asynchronously #then later-created children are excluded", async () => {
+  mockListing((_options, callback) => callback(null, "101 100 250 node.exe\n102 100 400 recycled-parent.exe"))
+  expect(await windowsTreeKillArgsAsync(100, 900, 200n, { rootExitedAt: 300n })).toEqual(["/F", "/PID", "101"])
+  const identities = new Map<number, bigint>()
+  expect(await windowsTreeKillArgsAsync(100, 900, 200n, { rootExitedAt: 300n, identities })).toEqual([
+    "/F",
+    "/PID",
+    "101",
+  ])
+  expect([...identities]).toEqual([[101, 250n]])
+})
+
+test("#given only a cancellation signal #when planned asynchronously #then identities are optional", async () => {
+  mockListing((options, callback) => {
+    expect(options.signal).toBeInstanceOf(AbortSignal)
+    callback(null, "100 1 200 bun.exe")
+  })
+  expect(await windowsTreeKillArgsAsync(100, 900, undefined, { signal: new AbortController().signal })).toEqual([
+    "/F",
+    "/PID",
+    "100",
+  ])
+})
