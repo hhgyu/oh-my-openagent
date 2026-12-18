@@ -175,8 +175,8 @@ describe("secret scanner: quoted credential values that span lines", () => {
   it("#given a long run of horizontal whitespace inside a quoted value #when scanned #then the scan stays linear", () => {
     // given
     const input = (size: number) => `password: "${" ".repeat(size)}x`
-    const small = input(50_000)
-    const large = input(200_000)
+    const small = input(12_500)
+    const large = input(50_000)
     const fastest = (text: string) => {
       let best = Number.POSITIVE_INFINITY
       for (let run = 0; run < 5; run++) {
@@ -189,7 +189,7 @@ describe("secret scanner: quoted credential values that span lines", () => {
     }
 
     // when
-    expect(containsSecretLikeMaterial(large)).toBe(true)
+    expect(containsSecretLikeMaterial(input(200_000))).toBe(true)
     const growth = fastest(large) / fastest(small)
 
     // then
