@@ -8,6 +8,24 @@ const IDS = ["Y2Gw9vTZ9pnH2K5a", "87U3F2ZseCw7bLMz", "2Fc9uTN3x7DPCCxs"]
 const labels = (paths: readonly string[]): string[] => groupDirectories(paths, undefined).map((group) => group.label)
 
 describe("groupDirectories directory classes", () => {
+  it("#given two masked parents with three IDs each #then the combined listing counts six directories", () => {
+    const paths = ["alice", "bob"].flatMap((user, index) =>
+      IDS.map((id) => `notes/https:/${user}:pass@host/${id}${index}/MEMORY.md`),
+    )
+    expect(labels(paths)).toEqual(["notes/https:/***:***@host/<id>/ (6 dirs)"])
+  })
+
+  it("#given identical masked destinations #then they share one allowance but a literal directory stays separate", () => {
+    const paths = ["alpha", "beta", "gamma"].map((name) => `notes/https:/${name}:pass@host/${name}.md`)
+    const input = { times: new Map<string, number>(), limits: { maxEntriesPerDirectory: 1, maxBytes: 8192 } }
+    const literal = "notes/https:/***:***@host/"
+
+    expect(renderExternalProjectionStats(paths, input)).toMatchObject({ shown: 1, omitted: 2, overflow: false })
+    expect(renderExternalProjection(paths, input)).toContain("+2 more; read $MEMORY_DIR/notes/https:/ to list")
+    const groups = groupDirectories([...paths, `${literal}other.md`], undefined)
+    expect(groups.map(({ pointer }) => pointer).sort()).toEqual(["$MEMORY_DIR/notes/https:/", `$MEMORY_DIR/${literal}`])
+  })
+
   it("#given literal stars and masked URL userinfo #then only the masked pointer stops at its parent", () => {
     const paths = ["reference/***/a.md", "reference/part***name/b.md", "notes/https:/user:pass@host/c.md"]
     const pointers = groupDirectories(paths, undefined).map((group) => group.pointer)

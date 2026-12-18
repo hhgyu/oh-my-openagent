@@ -42,10 +42,25 @@ export function groupDirectories(
     .filter(([directory]) => !grouped.has(directory))
     .map(([directory, files]) => ({ ...labelled(directory), files, grouped: false }))
   for (const group of groups) lines.push(group.line)
-  const root = lines.filter((line) => line.label === `${MEMORY_DIR}/`)
+  return mergeDisplayedDirectories(lines)
+}
+
+function mergeDisplayedDirectories(lines: readonly DirectoryGroup[]): DirectoryGroup[] {
+  const displayed = new Map<string, { label: string; pointer: string; files: NamedFile[]; grouped: boolean }>()
+  for (const { label, pointer, files, grouped } of lines) {
+    const key = JSON.stringify([label, pointer])
+    const existing = displayed.get(key)
+    if (!existing) displayed.set(key, { label, pointer, files: [...files], grouped })
+    else {
+      for (const file of files) existing.files.push(file)
+      existing.grouped ||= grouped
+    }
+  }
+  const result = [...displayed.values()]
+  const root = result.filter((line) => line.label === `${MEMORY_DIR}/`)
   return [
     ...root,
-    ...lines.filter((line) => line.label !== `${MEMORY_DIR}/`).sort((a, b) => a.label.localeCompare(b.label)),
+    ...result.filter((line) => line.label !== `${MEMORY_DIR}/`).sort((a, b) => a.label.localeCompare(b.label)),
   ]
 }
 
@@ -94,16 +109,26 @@ function idFamilies(
   byDirectory: ReadonlyMap<string, readonly NamedFile[]>,
   leaves: ReadonlyMap<string, readonly string[]>,
 ): SiblingGroup[] {
-  const groups: SiblingGroup[] = []
+  const families = new Map<string, { prefix: string; pointer: string; members: string[] }>()
   for (const [parent, siblings] of leaves) {
     const ids = generatedIds(siblings.map((directory) => segment(directory, parent)))
-    const members = siblings.filter((directory) => ids.has(segment(directory, parent)))
-    if (members.length < MIN_SIBLINGS) continue
+    if (ids.size === 0) continue
     const { label, pointer } = labelled(parent)
+    const prefix = parent === "" ? "" : label
+    const key = JSON.stringify([prefix, pointer])
+    const family = families.get(key) ?? { prefix, pointer, members: [] }
+    for (const directory of siblings) {
+      if (ids.has(segment(directory, parent))) family.members.push(directory)
+    }
+    families.set(key, family)
+  }
+  const groups: SiblingGroup[] = []
+  for (const { prefix, pointer, members } of families.values()) {
+    if (members.length < MIN_SIBLINGS) continue
     groups.push({
       members,
       line: {
-        label: `${parent === "" ? "" : label}<id>/ (${members.length} dirs)`,
+        label: `${prefix}<id>/ (${members.length} dirs)`,
         pointer,
         files: members.flatMap((directory) => byDirectory.get(directory) ?? []),
         grouped: true,
