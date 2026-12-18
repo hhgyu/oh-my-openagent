@@ -29,7 +29,7 @@ const DRIVE_ABSOLUTE = /^[A-Za-z]:[\\/]/
 const UNC = /^[\\/]{2}[^\\/]+[\\/][^\\/]+/
 
 /** A PATH entry Windows would not resolve against the working directory: `X:\...` or `\\server\share\...`. */
-export function isFullyQualifiedWin32(path: string): boolean {
+function isFullyQualifiedWin32(path: string): boolean {
   return DRIVE_ABSOLUTE.test(path) || UNC.test(path)
 }
 
