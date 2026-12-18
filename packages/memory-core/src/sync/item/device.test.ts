@@ -26,7 +26,7 @@ describe("openItemDevice", () => {
       const script = `import { openItemDevice } from ${JSON.stringify(join(import.meta.dir, "device.ts"))}
         process.env.SystemRoot = ${JSON.stringify(dir)}
         try { await openItemDevice(${JSON.stringify(options)}) }
-        catch (error) { if (error.name === "DevicePeerError") process.exit(0); throw error }
+        catch (error) { if (error.name === "DevicePeerError" && error.message.includes("MachineGuid")) process.exit(0); throw error }
         process.exit(1)`
       const child = Bun.spawnSync([process.execPath, "-e", script], { windowsHide: true })
       expect(child.stderr.toString()).toBe("")

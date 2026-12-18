@@ -243,7 +243,9 @@ describe("resolveSpaceInRepo / git-backed config", () => {
       try { listRemotes(${JSON.stringify(dir)}) }
       catch (error) { if (error.code === "EACCES") process.exit(0); throw error }
       process.exit(1)`
-    const child = Bun.spawnSync([Bun.which("node")!, "--input-type=module", "-e", script], { env: { PATH: dir } })
+    const node = Bun.which("node")
+    if (!node) throw new Error("Node is required to exercise EACCES on PATH")
+    const child = Bun.spawnSync([node, "--input-type=module", "-e", script], { env: { PATH: dir } })
     expect(child.stderr.toString()).toBe("")
     expect(child.exitCode).toBe(0)
   })
@@ -359,6 +361,5 @@ describe("resolveSpaceInRepo / git-backed config", () => {
         hasCommit: false,
       })
     },
-    20_000,
   )
 })

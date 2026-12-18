@@ -93,6 +93,7 @@ export function isWin32BatchFile(path: string): boolean {
 
 // The Windows tools memory-core starts, where Windows itself installs them under %SystemRoot%.
 const SYSTEM_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  "cmd.exe": ["System32", "cmd.exe"],
   reg: ["System32", "reg.exe"],
   taskkill: ["System32", "taskkill.exe"],
   "tasklist.exe": ["System32", "tasklist.exe"],

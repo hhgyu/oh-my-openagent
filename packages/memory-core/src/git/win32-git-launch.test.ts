@@ -136,29 +136,32 @@ describe("memory git on Windows starts from PATH only (#12146, #15784)", () => {
     expect(resolveWin32Executable("git", environment, onDisk(["C:\\First\\git.com"]))).toBe("C:\\First\\git.com")
   })
 
-  test("#given git on PATH is only a batch wrapper #when memory git runs #then cmd.exe runs it by its absolute path with verbatim arguments", async () => {
-    // given
-    const wrapper = "C:\\Tools\\git.cmd"
-    const { calls, run } = recording()
-    const exec = createNodeGitExec({ platform: "win32", runCommand: run, isFile: onDisk([wrapper]) })
+  test.each(["SystemRoot", "windir"])(
+    "#given git on PATH is only a batch wrapper #when memory git runs #then cmd.exe uses the absolute %s path with verbatim arguments",
+    async (root) => {
+      // given
+      const wrapper = "C:\\Tools\\git.cmd"
+      const { calls, run } = recording()
+      const exec = createNodeGitExec({ platform: "win32", runCommand: run, isFile: onDisk([wrapper]) })
 
-    // when
-    await exec.run(["status", "--porcelain"], {
-      cwd: MEMORY_REPO,
-      timeoutMs: 5000,
-      env: { PATH: "C:\\Tools", SystemRoot: "C:\\Windows" },
-    })
+      // when
+      await exec.run(["status", "--porcelain"], {
+        cwd: MEMORY_REPO,
+        timeoutMs: 5000,
+        env: { PATH: "C:\\Tools", [root]: "C:\\Windows" },
+      })
 
-    // then: cmd.exe gets the absolute wrapper, so it never searches the working directory for the first token
-    expect(calls).toEqual([
-      {
-        executable: CMD_EXE,
-        // The hooks pin (#12367) travels in the environment, so argv holds no path (#15981).
-        argv: ["/d", "/s", "/c", `""C:\\Tools\\git.cmd" "-c" "core.fsmonitor=false" "status" "--porcelain""`],
-        verbatim: true,
-      },
-    ])
-  })
+      // then: cmd.exe gets the absolute wrapper, so it never searches the working directory for the first token
+      expect(calls).toEqual([
+        {
+          executable: CMD_EXE,
+          // The hooks pin (#12367) travels in the environment, so argv holds no path (#15981).
+          argv: ["/d", "/s", "/c", `""C:\\Tools\\git.cmd" "-c" "core.fsmonitor=false" "status" "--porcelain""`],
+          verbatim: true,
+        },
+      ])
+    },
+  )
 
   for (const wrapper of ["C:\\Tools\\git.cmd", "C:\\Tools\\git.bat"]) {
     test(`#given a memory root whose path holds & and % #when memory git runs through ${wrapper} #then it starts and the hooks pin reaches git through the environment`, async () => {

@@ -10,9 +10,9 @@ import type { GitExecOptions, GitExecResult } from "./exec"
 import {
   type IsFile,
   isFileOnDisk,
-  isFullyQualifiedWin32,
   isWin32BatchFile,
   resolveWin32Executable,
+  systemCommand,
   win32EnvironmentValue,
   win32PathValue,
 } from "./win32-executable"
@@ -102,13 +102,13 @@ export function createWin32GitResolver(isFile?: IsFile): Win32GitResolver {
 }
 
 function commandProcessor(environment: NodeJS.ProcessEnv): string {
-  const systemRoot = win32EnvironmentValue(environment, "SystemRoot")
-  if (systemRoot === undefined || !isFullyQualifiedWin32(systemRoot)) {
+  const command = systemCommand("cmd.exe", environment, "win32")
+  if (command === null) {
     throw new GitNotFoundError({
-      cause: new Error("SystemRoot is not set, so cmd.exe cannot be located to run a batch-wrapper git"),
+      cause: new Error("Cannot locate cmd.exe without an absolute SystemRoot or windir"),
     })
   }
-  return win32.join(systemRoot, "System32", "cmd.exe")
+  return command
 }
 
 /** The process Windows is asked to start for an absolute git: git itself, or cmd.exe running a batch wrapper by path. */

@@ -3,7 +3,8 @@
 // to another path on the same machine (a second profile, a cloned image) mints a new peer,
 // while a backup restored to the same path on the same machine keeps it.
 // Sources: /etc/machine-id (Linux), IOPlatformUUID (macOS), MachineGuid (Windows). Without one,
-// a fixed marker stands in, so the path binding still applies and nothing changes with the
+// Windows refuses to replace the peer on an inconclusive registry read. Other platforms use
+// a fixed marker, so the path binding still applies and nothing changes with the
 // network (the hostname fallback churned the peer, review r5 L2).
 
 import { execFile } from "node:child_process"

@@ -2,6 +2,7 @@ import { join } from "node:path"
 
 import { readFileSync } from "../fs/resilient"
 import { spawnGitSync } from "../git/git-sync-spawn"
+import { parseLsTreeBlobs } from "../git/repo-tree"
 import { requiresLiteralBatchInput } from "../git/win32-git-launch"
 
 export interface StagedEntry {
@@ -60,11 +61,7 @@ export function treeBlob(cwd: string, rev: string, path: string): string | undef
   const scan = process.platform === "win32" && requiresLiteralBatchInput(path)
   const listed = git(cwd, scan ? ["ls-tree", "-z", "-r", rev] : ["ls-tree", "-z", rev, "--", path])
   if (listed === undefined) return undefined
-  for (const record of listed.split("\0")) {
-    const match = /^\d+ blob ([0-9a-f]+)\t([^]*)$/.exec(record)
-    if (match?.[2] === path) return match[1]
-  }
-  return undefined
+  return parseLsTreeBlobs(listed).find((entry) => entry.path === path)?.oid
 }
 
 export function mergeHeads(cwd: string): string[] {
