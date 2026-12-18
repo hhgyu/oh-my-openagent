@@ -50,6 +50,7 @@ export function captureParkTree(pid: number, parents = readParentPids) {
   if (process.platform === "win32" && !root) return undefined
   return {
     census,
+    hasExited: () => Boolean(root?.afterExit()),
     close: () => root?.close(),
     survivors: () => {
       if (!census) return []

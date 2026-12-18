@@ -53,26 +53,70 @@ describe("terminateRpcChild", () => {
     }
   })
 
-  test("#given a root ignoring EOF and no census #when parking #then it is ended by handle without taskkill", async () => {
-    const child = spawn(process.execPath, ["-e", "process.stdin.resume();setInterval(()=>{},1000)"], {
-      stdio: ["pipe", "ignore", "ignore"],
+  test.each([true, false])(
+    "#given no census #when terminating with park=%s #then only the child handle is used",
+    async (park) => {
+      const child = spawn(process.execPath, ["-e", "process.stdin.resume();setInterval(()=>{},1000)"], {
+        stdio: ["pipe", "ignore", "ignore"],
+        windowsHide: true,
+      })
+      const closed = once(child, "close")
+      let forced = 0
+      try {
+        await once(child, "spawn")
+        await terminateWindowsProcessTree(
+          child,
+          { park },
+          () => null,
+          () => {
+            forced++
+            throw new Error("taskkill attempted without an owned census")
+          },
+        )
+        expect(forced).toBe(0)
+        expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+        await closed
+      }
+    },
+  )
+
+  test("#given a native exit without JS exit state #when terminating #then the captured descendants are reaped", async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+      stdio: "ignore",
       windowsHide: true,
     })
     const closed = once(child, "close")
-    let forced = 0
+    const observed = new Proxy(child, {
+      get(target, key) {
+        if (key === "exitCode" || key === "signalCode") return null
+        const value = Reflect.get(target, key)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const events: string[] = []
     try {
       await once(child, "spawn")
       await terminateWindowsProcessTree(
-        child,
+        observed,
         { park: true },
-        () => null,
+        undefined,
         () => {
-          forced++
-          throw new Error("taskkill attempted without an owned census")
+          child.kill("SIGKILL")
+          return child
         },
+        () => ({
+          census: true,
+          hasExited: () => child.exitCode !== null || child.signalCode !== null,
+          close: () => events.push("close"),
+          survivors: () => {
+            events.push("survivors")
+            return []
+          },
+        }),
       )
-      expect(forced).toBe(0)
-      expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
+      expect(events).toEqual(["survivors", "close"])
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
       await closed
@@ -162,6 +206,7 @@ describe("terminateRpcChild", () => {
         },
         () => ({
           census: true,
+          hasExited: () => false,
           close: () => events.push("close"),
           survivors: () => {
             events.push("survivors")

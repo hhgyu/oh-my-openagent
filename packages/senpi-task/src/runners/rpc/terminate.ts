@@ -84,7 +84,7 @@ export async function terminateWindowsProcessTree(
   child: ChildProcess,
   options?: TerminateOptions,
   readParents?: () => Map<number, number> | null,
-  spawnTaskkill: (pid: number, recursive: boolean) => ChildProcess = startTaskkill,
+  spawnTaskkill: (pid: number, recursive: false) => ChildProcess = startTaskkill,
   captureTree: typeof captureParkTree = captureParkTree,
 ): Promise<void> {
   const pid = child.pid
@@ -96,9 +96,8 @@ export async function terminateWindowsProcessTree(
   let observationMs = PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   const input = options?.park ? child.stdin : null
   const writable = input?.writable && !input.destroyed && !input.writableEnded
-  const tree = options?.park ? captureTree(pid, readParents) : undefined
-  // A parked root stays pinned through lookup. Reap only verified descendants after it exits.
-  const canLookup = !options?.park || tree?.census === true
+  const tree = captureTree(pid, readParents)
+  const rootExited = () => hasExited(child) || tree?.hasExited() === true
   let lookup: ChildProcess | undefined
   try {
     if (writable) {
@@ -110,9 +109,9 @@ export async function terminateWindowsProcessTree(
         await waitForExitOrDelay(exited, grace)
       }
     }
-    if (!hasExited(child)) {
-      if (canLookup) {
-        lookup = spawnTaskkill(pid, !options?.park)
+    if (!rootExited()) {
+      if (tree?.census) {
+        lookup = spawnTaskkill(pid, false)
         await forceWindowsTree(child, lookup, exited, observationMs, deadline)
       } else {
         child.kill("SIGKILL")
@@ -123,7 +122,7 @@ export async function terminateWindowsProcessTree(
     // The root can exit *after* grace but before taskkill finds it. Keep
     // ownership through that race, sharing the original two windows.
     try {
-      if (tree && hasExited(child)) await reapParkedDescendants(tree.survivors(), deadline)
+      if (tree && rootExited()) await reapOwnedDescendants(tree.survivors(), deadline)
     } finally {
       // A detached lookup may still be resolving the PID. Don't block
       // parking on it, but keep the original root handle until it exits.
@@ -133,8 +132,8 @@ export async function terminateWindowsProcessTree(
   }
 }
 
-function startTaskkill(pid: number, recursive: boolean): ChildProcess {
-  return spawn("taskkill.exe", ["/PID", String(pid), ...(recursive ? ["/T"] : []), "/F"], {
+function startTaskkill(pid: number): ChildProcess {
+  return spawn("taskkill.exe", ["/PID", String(pid), "/F"], {
     shell: false,
     stdio: "ignore",
     windowsHide: true,
@@ -167,13 +166,12 @@ async function forceWindowsTree(
   ]).finally(() => {
     if (observationWindow) clearTimeout(observationWindow)
   })
-  // A still-running tree kill is left to finish detached: killing the tool would stop /T /F partway
-  // and orphan descendants the child's own exit cannot reach (#14300 review M1).
+  // The caller keeps the root pinned while a detached lookup may still resolve the PID.
   if (taskkill.exitCode === null) taskkill.unref()
   if (!hasExited(child)) {
     child.kill("SIGKILL")
   }
-  // taskkill /T /F and the SIGKILL fallback both force OS-level termination, but the ChildProcess exit
+  // taskkill /F and the SIGKILL fallback both force OS-level termination, but the ChildProcess exit
   // event is a runtime courtesy, not a guarantee: Bun on Windows can leave it undelivered when the
   // stdio pipes outlive the process, and the unbounded wait held a cleanup hook for 46.8 s until its
   // bound (hosted run 44169815547, job 134346049552). The POSIX path already races post-kill liveness
@@ -185,7 +183,7 @@ function remainingObservation(deadline: number): number {
   return Math.max(0, Math.min(PROCESS_EXIT_OBSERVATION_TIMEOUT_MS, deadline - performance.now()))
 }
 
-async function reapParkedDescendants(owned: [number, bigint][], deadline: number): Promise<void> {
+async function reapOwnedDescendants(owned: [number, bigint][], deadline: number): Promise<void> {
   for (const [pid, born] of owned) {
     if (process.platform === "win32") endWindowsDescendant(pid, born)
     else if (readProcessStartTime(pid) === born) {
@@ -199,7 +197,7 @@ async function reapParkedDescendants(owned: [number, bigint][], deadline: number
   if (!owned.length) return
   const alive = () => owned.some(([pid, born]) => readProcessStartTime(pid) === born)
   await waitForCondition(alive, remainingObservation(deadline))
-  if (alive()) throw new Error("An owned RPC descendant survived cooperative exit")
+  if (alive()) throw new Error("An owned RPC descendant survived root exit")
 }
 
 function finishInput(input: NonNullable<ChildProcess["stdin"]>): boolean {
