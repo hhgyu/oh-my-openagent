@@ -40,13 +40,9 @@ export interface CappedFactsBatch {
 }
 
 function redactTranscriptText(text: string): string {
-  // A quote at the tail boundary may have lost its escaping backslash.
-  // Keep the boundary when the tail starts a new assignment, even if the
-  // preceding closing quote was lost entirely.
-  const cut =
-    /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?![\s,;]*[\w-]+\s*[:=])(?:[\\"']+(?![\\"']|[\s,;]*[\w-]+\s*[:=]))?/i.exec(
-      text,
-    )
+  // Join a split value across the journal marker, but keep the line break
+  // when the tail starts a separate assignment. Decode the intact tail below.
+  const cut = /(?:(?<!\\)\\+(?:u[\da-f]{0,3})?)?\n(…\[truncated \d+ chars\]…)\n(?![\s,;]*[\w-]+\s*[:=])/i.exec(text)
   if (cut) text = text.replace(cut[0], cut[1])
   // The journal can clip either end of a JSON string. Decode intact runs of string content
   // without requiring the surrounding quotes, then scan the outer assignments.
