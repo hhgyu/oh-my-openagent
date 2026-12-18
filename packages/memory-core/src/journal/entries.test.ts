@@ -15,6 +15,27 @@ function toolResultText(resultText: string): string {
 }
 
 describe("transcript entry projection", () => {
+  it.each([JSON.stringify('\\"').slice(1, -1), "\\u0022"])(
+    "#given %s split at the tail #then projection keeps its original escape context within budget",
+    (escaped) => {
+      const suffix = "x".repeat(TOOL_RESULT_TRUNCATE_LIMIT / 4 - 2)
+      const result = "h".repeat(6000) + escaped + suffix
+      const stored = toolResultText(result)
+      const [head, tail] = stored.split(`\n…[truncated ${result.length - TOOL_RESULT_TRUNCATE_LIMIT} chars]…\n`)
+      expect(tail).toBe(escaped + suffix)
+      expect(head.length + tail.length).toBe(TOOL_RESULT_TRUNCATE_LIMIT)
+    },
+  )
+
+  it("#given a backslash run spanning the omitted window #then projection keeps a non-empty head within budget", () => {
+    const result = "\\".repeat(11000) + "x".repeat(1000)
+    const stored = toolResultText(result)
+    const [head, tail] = stored.split(`\n…[truncated ${result.length - TOOL_RESULT_TRUNCATE_LIMIT} chars]…\n`)
+    expect(head.length).toBeGreaterThan(0)
+    expect(tail).toBe("x".repeat(1000))
+    expect(head.length + tail.length).toBe(TOOL_RESULT_TRUNCATE_LIMIT)
+  })
+
   it("#given an oversized tool result #when projected #then it is stored as a head+tail window with a truncation marker", () => {
     // given
     const result = `${"h".repeat(6000)}${"t".repeat(6000)}`

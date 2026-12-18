@@ -1,4 +1,4 @@
-import { redactSecretLikeMaterial } from "../sync/redact"
+import { maskUrlUserinfo, redactUrl } from "../sync/redact"
 import { generatedIds, type NamedFile } from "./external-projection-names"
 
 const MEMORY_DIR = "$MEMORY_DIR"
@@ -26,8 +26,9 @@ export function groupDirectories(
   const byDirectory = new Map<string, NamedFile[]>()
   for (const path of paths) {
     const parts = path.split("/").filter(Boolean)
-    const name = parts.pop()
-    if (name === undefined) continue
+    const basename = parts.pop()
+    if (basename === undefined) continue
+    const name = maskUserinfo(parts.at(-1), basename)
     const directory = parts.length > 0 ? `${parts.join("/")}/` : ""
     const file = { name, time: times?.get(path) ?? Number.NEGATIVE_INFINITY, files: 1 }
     const files = byDirectory.get(directory)
@@ -41,10 +42,25 @@ export function groupDirectories(
     .filter(([directory]) => !grouped.has(directory))
     .map(([directory, files]) => ({ ...labelled(directory), files, grouped: false }))
   for (const group of groups) lines.push(group.line)
-  const root = lines.filter((line) => line.label === `${MEMORY_DIR}/`)
+  return mergeDisplayedDirectories(lines)
+}
+
+function mergeDisplayedDirectories(lines: readonly DirectoryGroup[]): DirectoryGroup[] {
+  const displayed = new Map<string, { label: string; pointer: string; files: NamedFile[]; grouped: boolean }>()
+  for (const { label, pointer, files, grouped } of lines) {
+    const key = JSON.stringify([label, pointer])
+    const existing = displayed.get(key)
+    if (!existing) displayed.set(key, { label, pointer, files: [...files], grouped })
+    else {
+      for (const file of files) existing.files.push(file)
+      existing.grouped ||= grouped
+    }
+  }
+  const result = [...displayed.values()]
+  const root = result.filter((line) => line.label === `${MEMORY_DIR}/`)
   return [
     ...root,
-    ...lines.filter((line) => line.label !== `${MEMORY_DIR}/`).sort((a, b) => a.label.localeCompare(b.label)),
+    ...result.filter((line) => line.label !== `${MEMORY_DIR}/`).sort((a, b) => a.label.localeCompare(b.label)),
   ]
 }
 
@@ -53,19 +69,23 @@ interface SiblingGroup {
   readonly line: DirectoryGroup
 }
 
+// Git tree paths collapse the two separators after a URL scheme into one.
+function maskUserinfo(previous: string | undefined, part: string): string {
+  if (!previous?.endsWith(":")) return part
+  const prefix = `${previous}//`
+  return maskUrlUserinfo(prefix + part).slice(prefix.length)
+}
+
 function labelled(directory: string): Pick<DirectoryGroup, "label" | "pointer"> {
   if (directory === "") return { label: `${MEMORY_DIR}/`, pointer: `${MEMORY_DIR}/` }
   const parts = directory.split("/").filter(Boolean)
-  const readable = parts.slice(0, firstRedacted(parts))
+  const safe = parts.map((part, index) => redactUrl(maskUserinfo(parts[index - 1], part)))
+  const firstRedacted = parts.findIndex((part, index) => part !== safe[index])
+  const readable = firstRedacted === -1 ? parts : parts.slice(0, firstRedacted)
   return {
-    label: `${parts.map(redactSecretLikeMaterial).join("/")}/`,
+    label: `${safe.join("/")}/`,
     pointer: `${MEMORY_DIR}/${readable.length === 0 ? "" : `${readable.join("/")}/`}`,
   }
-}
-
-function firstRedacted(parts: readonly string[]): number {
-  const index = parts.findIndex((part) => redactSecretLikeMaterial(part) !== part)
-  return index === -1 ? parts.length : index
 }
 
 /** Directories with no directory below them, keyed by parent: only those can share a line. */
@@ -74,7 +94,8 @@ function leafDirectories(directories: readonly string[]): Map<string, string[]> 
   for (const directory of directories) {
     if (directory === "" || directories.some((other) => other !== directory && other.startsWith(directory))) continue
     const parent = directory.slice(0, directory.slice(0, -1).lastIndexOf("/") + 1)
-    if (redactSecretLikeMaterial(segment(directory, parent)) !== segment(directory, parent)) continue
+    const leaf = segment(directory, parent)
+    if (redactUrl(maskUserinfo(parent.split("/").at(-2), leaf)) !== leaf) continue
     const siblings = leaves.get(parent)
     if (siblings) siblings.push(directory)
     else leaves.set(parent, [directory])
@@ -88,16 +109,26 @@ function idFamilies(
   byDirectory: ReadonlyMap<string, readonly NamedFile[]>,
   leaves: ReadonlyMap<string, readonly string[]>,
 ): SiblingGroup[] {
-  const groups: SiblingGroup[] = []
+  const families = new Map<string, { prefix: string; pointer: string; members: string[] }>()
   for (const [parent, siblings] of leaves) {
     const ids = generatedIds(siblings.map((directory) => segment(directory, parent)))
-    const members = siblings.filter((directory) => ids.has(segment(directory, parent)))
-    if (members.length < MIN_SIBLINGS) continue
+    if (ids.size === 0) continue
     const { label, pointer } = labelled(parent)
+    const prefix = parent === "" ? "" : label
+    const key = JSON.stringify([prefix, pointer])
+    const family = families.get(key) ?? { prefix, pointer, members: [] }
+    for (const directory of siblings) {
+      if (ids.has(segment(directory, parent))) family.members.push(directory)
+    }
+    families.set(key, family)
+  }
+  const groups: SiblingGroup[] = []
+  for (const { prefix, pointer, members } of families.values()) {
+    if (members.length < MIN_SIBLINGS) continue
     groups.push({
       members,
       line: {
-        label: `${parent === "" ? "" : label}<id>/ (${members.length} dirs)`,
+        label: `${prefix}<id>/ (${members.length} dirs)`,
         pointer,
         files: members.flatMap((directory) => byDirectory.get(directory) ?? []),
         grouped: true,

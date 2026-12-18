@@ -1,3 +1,5 @@
+import { REFERENCE_WITH_LITERAL } from "../credential-reference"
+
 /**
  * Secret-like material scanner and redactor for the memory boundary.
  *
@@ -45,29 +47,60 @@ const VALUE_END = "(?![^\\s\"'<>,}\\])])"
  * value: `process.env.X||hunter2`, `{{x}}secret` and `nullable-9fQ2...` keep the literal after the reference
  * and still match. `memfs/hooks-scripts.ts` mirrors this list as its ERE exclusion.
  */
+const BALANCED_REFERENCE = "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\{\\{[^}\\n]*\\}\\}|\\[(?:redacted|filtered)\\]"
 const REFERENCE_TOKEN = [
   "process\\.env\\.[A-Za-z_][A-Za-z0-9_]*",
   "os\\.environ(?:\\.get\\(|\\[)?",
   "env\\.[A-Za-z_][A-Za-z0-9_]*",
   // Balanced or bare, never half: `${FOO}secret` and `[FILTERED]secret` keep the literal and must match.
-  "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+  BALANCED_REFERENCE,
   "\\$[A-Za-z_][A-Za-z0-9_]*",
-  "\\{\\{[^}\\n]*\\}\\}",
-  "\\[(?:redacted|filtered)\\]",
+  "\\*{3}",
   "(?:redacted|filtered)",
   "(?:bearer|changeme|placeholder|example|none|null|undefined|true|false)",
 ].join("|")
 
 const REFERENCE_VALUE = `(?!(?:${REFERENCE_TOKEN})${VALUE_END})`
+const bareValue = (minLength: number) =>
+  `${REFERENCE_VALUE}(?:(?:${BALANCED_REFERENCE})+${SECRET_VALUE_TAIL}*|${SECRET_VALUE_TAIL}{${minLength},256})`
+
+/**
+ * A quoted value runs to its matching closing quote, so a value holding spaces or the other quote is masked whole and
+ * the closing quote ends it. The reference exclusion holds for the whole quoted value; an empty or blank value, or one
+ * consisting of a `<placeholder>` is no hit; horizontal whitespace may pad the reference or placeholder. A backslash
+ * escapes the next character, so an escaped quote (`\"`) stays inside the value and only an unescaped quote closes it;
+ * a run of backslashes pairs off, so `\\"` still closes. A value may span lines. Journal clipping can remove the
+ * closing quote; in that case everything after the opening quote, line breaks included, is part of the credential.
+ * The padding follows the leading whitespace run only through a reference, which never starts with whitespace, so
+ * the lookahead scans a whitespace run once instead of backtracking over it.
+ */
+function quotedValue(quote: string, minLength: number): string {
+  const unit = `(?:\\\\[\\s\\S]|[^${quote}\\\\])`
+  const padded = `[ \\t]*(?:(?:${REFERENCE_TOKEN}|<[^<>${quote}\\r\\n]*>)[ \\t]*)?`
+  const closed = `(?!${padded}${quote})${unit}{${minLength},}${quote}`
+  const unclosed = `(?!${unit}*${quote}|${padded}$)[\\s\\S]{${Math.max(1, minLength - 1)},}`
+  return `${quote}(?:${closed}|${unclosed})`
+}
+
+/** A key written as a JSON or YAML string (`"password": ...`) closes its quote before the separator. */
+const KEY_CLOSING_QUOTE = `["']?`
+
+/**
+ * The value of an assignment-style class: double-quoted, single-quoted, or a bare tail. The bare tail may follow one
+ * unclosed opening quote, which counts toward the minimum length: the pre-commit hook (memfs/hooks-scripts.ts) screens
+ * such a value, so this screen must refuse it too, before the write lands (#9982).
+ */
+const assignedValue = (minLength: number): string =>
+  `(?:${quotedValue('"', minLength)}|${quotedValue("'", minLength)}|${REFERENCE_WITH_LITERAL}|${bareValue(minLength)})`
 
 export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass, string, string]> = [
   ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", ""],
   [
     "credential_assignment",
-    `\\b(?:bearer|token|api[_-]?key|secret|password|passwd|pwd)\\s*[=:]\\s*${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{1,256}`,
+    `\\b(?:bearer|token|api[_-]?key|secret|password|passwd|pwd)${KEY_CLOSING_QUOTE}\\s*[=:]\\s*${assignedValue(1)}`,
     "i",
   ],
-  ["authorization_header", `\\bAuthorization\\s*:\\s*Bearer\\s+${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{1,256}`, "i"],
+  ["authorization_header", `\\bAuthorization\\s*:\\s*Bearer\\s+${bareValue(1)}`, "i"],
   ["openai_key", "\\bsk-(?:proj-)?[-_A-Za-z0-9]+\\b", ""],
   ["vendor_token", "\\b(?:ghp|github_pat|glpat|xox[baprs])[-_][-_A-Za-z0-9]+\\b", ""],
 ]
@@ -77,7 +110,7 @@ export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass,
  * which the unsplit class cannot match. Applied only where no plain match
  * covers the span, so a normal assignment is never double-reported.
  */
-const SPLIT_CREDENTIAL_ASSIGNMENT_SOURCE = `(?:a\\s*u\\s*t\\s*h\\s*o\\s*r\\s*i\\s*z\\s*a\\s*t\\s*i\\s*o\\s*n|p\\s*a\\s*s\\s*s\\s*w\\s*(?:o\\s*r\\s*)?d|s\\s*e\\s*c\\s*r\\s*e\\s*t|t\\s*o\\s*k\\s*e\\s*n|a\\s*p\\s*i\\s*[_-]?\\s*k\\s*e\\s*y)\\s*[:=]\\s*${REFERENCE_VALUE}${SECRET_VALUE_TAIL}{6,256}`
+const SPLIT_CREDENTIAL_ASSIGNMENT_SOURCE = `(?:a\\s*u\\s*t\\s*h\\s*o\\s*r\\s*i\\s*z\\s*a\\s*t\\s*i\\s*o\\s*n|p\\s*a\\s*s\\s*s\\s*w\\s*(?:o\\s*r\\s*)?d|s\\s*e\\s*c\\s*r\\s*e\\s*t|t\\s*o\\s*k\\s*e\\s*n|a\\s*p\\s*i\\s*[_-]?\\s*k\\s*e\\s*y)${KEY_CLOSING_QUOTE}\\s*[:=]\\s*${assignedValue(6)}`
 
 const FORMAT_CHARACTER = /\p{Cf}/u
 
@@ -144,7 +177,9 @@ function patternMatches(scan: Shadow, patternClass: SecretPatternClass, source: 
  * "Is this span fully inside an existing match?" in O(log n): existing matches sorted by start, with the
  * running maximum end, so the check is one binary search instead of a scan of every match.
  */
-function containmentIndex(matches: readonly SecretMatch[]): (span: SecretMatch) => boolean {
+export function containmentIndex(
+  matches: readonly Pick<SecretMatch, "start" | "end">[],
+): (span: SecretMatch) => boolean {
   const sorted = [...matches].sort((a, b) => a.start - b.start)
   const maxEnd: number[] = []
   for (const [index, match] of sorted.entries()) maxEnd.push(Math.max(match.end, maxEnd[index - 1] ?? -1))
@@ -273,9 +308,14 @@ export function containsSecretLikeMaterial(value: string): boolean {
 
 export function redactSecretLikeMaterial(value: string): string {
   if (!value) return ""
-  const matches = scanSecretLikeMaterial(value)
+  return maskSecretMatches(value, scanSecretLikeMaterial(value))
+}
+
+type MaskRange = { start: number; end: number }
+
+export function maskSecretMatches(value: string, matches: readonly MaskRange[]): string {
   if (matches.length === 0) return value
-  const merged: Array<{ start: number; end: number }> = []
+  const merged: MaskRange[] = []
   for (const match of matches) {
     const last = merged[merged.length - 1]
     if (last !== undefined && match.start <= last.end) {
@@ -287,10 +327,24 @@ export function redactSecretLikeMaterial(value: string): string {
   let redacted = ""
   let cursor = 0
   for (const span of merged) {
-    redacted += `${value.slice(cursor, span.start)}${MASK}`
+    redacted += value.slice(cursor, span.start) + maskSpan(value.slice(span.start, span.end))
     cursor = span.end
   }
   return `${redacted}${value.slice(cursor)}`
+}
+
+/** A key written as a string (`apiKey": "..."`) up to the opening quote of its quoted value, then that value. */
+const QUOTED_KEY_QUOTED_VALUE = /^([^"'\r\n]*["']\s*[:=]\s*)(["'])[^\r\n]*\2$/
+
+/**
+ * A credential written as a quoted key and a quoted value (JSON, YAML) keeps its key, separator and quotes, and only
+ * the value between the quotes is masked, so `{"apiKey":"v"}` stays readable JSON (`{"apiKey":"***"}`).
+ */
+function maskSpan(span: string): string {
+  const quoted = QUOTED_KEY_QUOTED_VALUE.exec(span)
+  if (quoted === null) return MASK
+  const [, key, quote] = quoted
+  return `${key}${quote}${MASK}${quote}`
 }
 
 function findPemBlock(value: string, from = 0): { readonly start: number; readonly end: number } | undefined {
@@ -317,14 +371,50 @@ function findPemBlock(value: string, from = 0): { readonly start: number; readon
  *
  * The userinfo character class deliberately excludes `/` and `@` so the match
  * cannot run past an authority boundary and swallow a path segment.
+ *
+ * The scheme is matched backwards from each "://" instead of by a leading
+ * `[a-z][a-z0-9+.-]*` (#14864): a regex scheme can start at every letter of a
+ * long run and rescan the run each time, quadratic in the run's length. The
+ * walk back stops at the previous match's end, as the global regex's resume
+ * point did, and the scheme starts at the first letter of the run, which is the
+ * leftmost start the regex would have tried, so the matches are the same.
  */
-const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)([^/@\s:]{1,256})(?::([^/@\s]{0,256}))?@/gi
+const URL_SCHEME_CHARACTER = /[a-z0-9+.-]/i
+const URL_SCHEME_FIRST = /[a-z]/i
+const URL_USERINFO_AFTER_SCHEME = /([^/@\s:]{1,256})(?::([^/@\s]{0,256}))?@/y
+
+export function maskUrlUserinfo(value: string): string {
+  let redacted = ""
+  let cursor = 0
+  let from = 0
+  for (let separator = value.indexOf("://", from); separator >= 0; separator = value.indexOf("://", from)) {
+    let start = separator
+    while (start > cursor && URL_SCHEME_CHARACTER.test(value.charAt(start - 1))) start--
+    while (start < separator && !URL_SCHEME_FIRST.test(value.charAt(start))) start++
+    URL_USERINFO_AFTER_SCHEME.lastIndex = separator + 3
+    const userinfo = start < separator ? URL_USERINFO_AFTER_SCHEME.exec(value) : null
+    if (userinfo === null) {
+      from = separator + 1
+      continue
+    }
+    redacted += `${value.slice(cursor, separator + 3)}${userinfo[2] === undefined ? MASK : `${MASK}:${MASK}`}@`
+    cursor = URL_USERINFO_AFTER_SCHEME.lastIndex
+    from = cursor
+  }
+  return `${redacted}${value.slice(cursor)}`
+}
 
 /**
  * scp-style `user@host:path` (no scheme), anchored on a word boundary so a
  * plain email address inside a sentence is not rewritten into a URL shape.
  */
 const SCP_USERINFO = /(^|[\s'"(<])([^\s:/@]{1,256})@([^\s:/@]{1,256}):/g
+
+/** Only a configured Git remote disambiguates an SCP destination from a password suffix. */
+export function redactRemoteUrl(value: string): string {
+  const [scp] = value.matchAll(SCP_USERINFO)
+  return redactUrl(scp?.index === 0 && !scp[1] ? MASK + value.slice(scp[2].length) : value)
+}
 
 /**
  * Mask credentials in a URL, or in free text containing URLs.
@@ -336,17 +426,16 @@ const SCP_USERINFO = /(^|[\s'"(<])([^\s:/@]{1,256})@([^\s:/@]{1,256}):/g
  * returned unchanged.
  */
 export function redactUrl(value: string): string {
-  if (!value) return ""
-  const withUrlCredentials = value.includes("://")
-    ? value.replace(URL_USERINFO, (_match, scheme: string, _user: string, password?: string) =>
-        password === undefined ? `${scheme}${MASK}@` : `${scheme}${MASK}:${MASK}@`,
-      )
-    : value
-  const withScpCredentials = withUrlCredentials.includes("@")
-    ? withUrlCredentials.replace(
-        SCP_USERINFO,
-        (_match, prefix: string, _user: string, host: string) => `${prefix}${MASK}@${host}:`,
-      )
-    : withUrlCredentials
-  return redactSecretLikeMaterial(withScpCredentials)
+  if (value.includes("://")) value = maskUrlUserinfo(value)
+  if (!value.includes("@")) return redactSecretLikeMaterial(value)
+  // SCP userinfo may include the assignment key. Merge both ranges before replacing either.
+  const ranges: MaskRange[] = [...scanSecretLikeMaterial(value)]
+  for (const match of value.matchAll(SCP_USERINFO)) {
+    const start = match.index + match[1].length
+    ranges.push({ start, end: start + match[2].length })
+  }
+  return maskSecretMatches(
+    value,
+    ranges.sort((a, b) => a.start - b.start),
+  )
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { existsSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { scheduler } from "node:timers/promises"
 import {
@@ -127,7 +127,7 @@ describe("facts extractor child", () => {
     f.addSession("root")
     const { ports } = await register(f)
     // when
-    await settle(f, "root")
+    await settle(f, "root", 'I always use tabs in this project. password="private fixture phrase"')
     const child = await ports.started(1)
     // then
     expect(child.request.agent).toBe(FACTS_AGENT_ID)
@@ -136,6 +136,11 @@ describe("facts extractor child", () => {
     expect(child.request.parentSessionId).toBe("root")
     expect(child.start.model).toMatchObject({ providerID: "test", id: "model" })
     expect(child.start.prompt).toContain("I always use tabs in this project")
+    expect(child.start.prompt).not.toContain("private fixture phrase")
+    const [run] = runDirs(identityPaths(f))
+    const payload = readFileSync(join(run, "facts-payload.json"), "utf8")
+    expect(payload).toContain("I always use tabs in this project")
+    expect(payload).not.toContain("private fixture phrase")
     const childTools = {
       read: { description: "", input: {} },
       [FACTS_RECORD_TOOL_NAME]: { description: "", input: {} },
@@ -183,7 +188,7 @@ describe("facts extractor child", () => {
     // when
     const recorded = await f.runTool(FACTS_RECORD_TOOL_NAME, child.sessionID, {
       scope: "project",
-      text: "The project indents with tabs",
+      text: 'The project indents with tabs and logs {"password":"***"}',
       date: "2026-11-11",
     })
     child.finish()
@@ -192,6 +197,7 @@ describe("facts extractor child", () => {
     expect(recorded.content).toBe("Fact recorded (1).")
     expect(await factsCommits(paths)).toBe(1)
     expect(filesContaining(paths.repo, "The project indents with tabs").length).toBeGreaterThan(0)
+    expect(filesContaining(paths.repo, '{"password":"***"}').length).toBeGreaterThan(0)
     expect(await new FactsQueue({ identityPaths: paths }).listPending()).toHaveLength(0)
     expect(existsSync(join(runDirs(paths)[0] ?? "", "extraction.jsonl"))).toBe(false)
   })

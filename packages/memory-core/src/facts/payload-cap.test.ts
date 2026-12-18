@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { projectTranscriptEntries, TOOL_RESULT_TRUNCATE_LIMIT, type TranscriptEntry } from "../journal/entries"
 
 import {
   MAX_FACTS_PAYLOAD_BYTES,
@@ -71,6 +72,267 @@ function entrySizedTo(
 }
 
 describe("facts payload measurement", () => {
+  for (const assignment of ['token=${FOO}${BAR}"private-tail"', "password=alice@example.org:private-tail"]) {
+    test(`#given ${assignment} #then both plain and JSON commands mask the entire value`, () => {
+      for (const text of [assignment, JSON.stringify({ command: assignment })]) {
+        const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+        const result = JSON.parse(serialized).entries[0].entries[0].text
+        expect(text === assignment ? result : JSON.parse(result).command).toBe("***")
+      }
+    })
+  }
+
+  test("#given a backslash run longer than the retained window #then a password suffix remains masked", () => {
+    const resultText = JSON.stringify({
+      command: `keep password="first ${"\\".repeat(5000)}private-tail" token="$TOKEN"`,
+    })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+      T0.toISOString(),
+    )
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+    expect(serialized).not.toContain("private-tail")
+    expect(serialized).toContain("$TOKEN")
+  })
+
+  test("#given an escaped JSON credential key #then dispatch masks its value in context", () => {
+    const text = String.raw`{"nested":{"pass\u0077ord":"hunter2Abrx9","other":"visible"}}`
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+    expect(JSON.parse(JSON.parse(serialized).entries[0].entries[0].text)).toEqual({
+      nested: { password: "***", other: "visible" },
+    })
+  })
+
+  test("#given URLs in free text and escaped tool JSON #then dispatch removes userinfo", () => {
+    const text = String.raw`https://alice:private-value@example.org git@host:path {"url":"https:\/\/bob:private-value@example.org"}`
+    const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text })] })
+    expect(serialized).not.toContain("private-value")
+    expect(serialized).toContain("https://***:***@example.org ***@host:path")
+  })
+
+  test("#given credentials outside transcript bodies #then dispatch masks metadata without changing the queue", () => {
+    const queued = entry("alpha", "m1", 1)
+    const tool = { ...queued.entries[0], kind: "tool_call" as const, name: "tool password=private-name" }
+    const payload = {
+      ...ENVELOPE,
+      knownPeople: [{ slug: "person", displayName: "password=private-display", aliases: ["token=private-alias"] }],
+      primaryHuman: { ...ENVELOPE.primaryHuman, aliases: ["password=private-human"] },
+      entries: [{ ...queued, entries: [tool] }],
+    }
+    const before = JSON.stringify(payload)
+    const serialized = serializeFactsPayload(payload)
+    expect(serialized).not.toContain("private-")
+    expect(JSON.parse(serialized).entries[0].entries[0].name).toBe("tool ***")
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
+  test.each(["x", "\\"])(
+    "#given a journal cut through %s inside a quoted credential #then both ends are masked",
+    (boundary) => {
+      const prefix = 'keep-this password="first private-suffix'
+      const padding =
+        Math.ceil((TOOL_RESULT_TRUNCATE_LIMIT * 3) / 4) - 1 - JSON.stringify({ command: prefix }).slice(0, -2).length
+      const text = JSON.stringify({
+        command: `${prefix}${"x".repeat(padding)}${boundary}${"x".repeat(2000)}private-end"`,
+      })
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", argsText: text, resultText: text }] },
+        T0.toISOString(),
+      )
+      const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+      const before = JSON.stringify(payload)
+      expect(before.match(/private-suffix/g)).toHaveLength(2)
+
+      const serialized = serializeFactsPayload(payload)
+
+      expect(serialized).not.toContain("private-suffix")
+      expect(serialized).not.toContain("private-end")
+      expect(serialized.match(/keep-this/g)).toHaveLength(2)
+      expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+      expect(JSON.stringify(payload)).toBe(before)
+    },
+  )
+
+  test("#given a retained tail starting inside an escaped quote #then the quote cannot end the secret", () => {
+    const tailLength = Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4)
+    const suffix = "private-tail".padEnd(tailLength - '\\"\\""}'.length, "x")
+    const resultText = JSON.stringify({ command: `keep password="first ${"x".repeat(5000)}\\"${suffix}"` })
+    expect(resultText.slice(-tailLength)).toStartWith('\\"private-tail')
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const serialized = serializeFactsPayload(payload)
+    expect(serialized).toContain("keep")
+    expect(serialized).not.toContain("private-tail")
+  })
+
+  test.each([
+    '\\"private-tail',
+    '\\" region=prod private-tail',
+    '\\" region=$PROD private-tail',
+    `\\" region='$PROD' private-tail`,
+    ` region='$PROD' private-tail`,
+    "\\u0022 region=$PROD private-tail",
+    " region=$PROD private-tail",
+    '\\\\" region=prod private-tail',
+    "\\u0022 region=prod private-tail",
+    " region=prod private-tail",
+  ])(
+    "#given a legacy queue row split inside an escape before %s #then dispatch masks it without reprojection",
+    (suffix) => {
+      const head = '{"command":"keep password=\\"first '.padEnd(3072, "x")
+      const tail = `${suffix}\\" token=\\"$TOKEN\\"`.padEnd(1022, " ") + '"}'
+      const queued = entry("alpha", "m1", 1)
+      const tool = {
+        ...queued.entries[0],
+        kind: "tool_call" as const,
+        resultText: `${head}\n…[truncated 2000 chars]…\n${tail}`,
+      }
+      const payload = { ...ENVELOPE, entries: [{ ...queued, entries: [tool] }] }
+      const before = JSON.stringify(payload)
+      const serialized = serializeFactsPayload(payload)
+      expect(serialized).not.toContain("private-tail")
+      expect(serialized).toContain("$TOKEN")
+      expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+      expect(JSON.stringify(payload)).toBe(before)
+    },
+  )
+
+  test.each(['\\" region=prod', " region='$PROD'"])(
+    "#given a cut before %s inside a password #then its suffix stays masked",
+    (fragment) => {
+      const tail = `${fragment} private-tail\\" token=\\"$TOKEN\\"`
+      const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
+      const escaped = fragment.startsWith(" ") ? '\\\\\\"' : "\\\\"
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${escaped}${suffix}"}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+      expect(serialized).not.toContain("private-tail")
+      expect(serialized).toContain("$TOKEN")
+    },
+  )
+
+  test.each([
+    ['\\"', "private-token", '\\"'],
+    ['\\"', "$TOKEN", '\\"'],
+    ["\\u0022", "private-token", '\\"'],
+    ["\\u0022", "$TOKEN", '\\"'],
+    ["\\u0022", "private-token", "\\u0022"],
+    ["\\u0022", "$TOKEN", "\\u0022"],
+    ["\\u0022", "$TOKEN", ""],
+    ['\\"', "$TOKEN retries=3", ""],
+  ])(
+    "#given a retained closing quote %s before token=%s delimited by %s #then the adjacent assignment is scanned independently",
+    (quote, token, delimiter) => {
+      const tail = `${quote} token=${delimiter}${token}${delimiter}`
+      const suffix = tail.padEnd(Math.floor(TOOL_RESULT_TRUNCATE_LIMIT / 4) - 2, " ")
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${suffix}"}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+      const serialized = serializeFactsPayload(payload)
+      expect(serialized).not.toContain("private-token")
+      const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
+      expect(JSON.parse(tool.resultText).command.trim()).toBe(
+        token.startsWith("$") ? (delimiter ? 'keep *** token="$TOKEN"' : `keep *** token=${token}`) : "keep *** ***",
+      )
+    },
+  )
+
+  test.each(["token=$TOKEN retries=3", 'token="$TOKEN" retries=3;'])(
+    "#given a clipped command ending in %s before another JSON field #then both fields remain readable",
+    (options) => {
+      const tail = `\\" ${JSON.stringify(options).slice(1, -1)}","cwd":"C:/tmp"}`
+      const resultText = `{"command":"keep password=\\"first ${"x".repeat(5000)}${tail.padEnd(TOOL_RESULT_TRUNCATE_LIMIT / 4)}`
+      const entries = projectTranscriptEntries(
+        { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", resultText }] },
+        T0.toISOString(),
+      )
+      const serialized = serializeFactsPayload({ ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] })
+      const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
+      expect(JSON.parse(tool.resultText)).toEqual({ command: `keep *** ${options}`, cwd: "C:/tmp" })
+    },
+  )
+
+  test("#given a quoted reference beside a secret #then tool JSON remains readable and retains the reference", () => {
+    const argsText = JSON.stringify({
+      command: 'password="synthetic phrase" token="$TOKEN"',
+      password: "private-value",
+    })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", argsText }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const serialized = serializeFactsPayload(payload)
+    const tool = JSON.parse(serialized).entries[0].entries.find((item: TranscriptEntry) => item.kind === "tool_call")
+    expect(JSON.parse(tool.argsText)).toEqual({ command: '*** token="$TOKEN"', password: "***" })
+  })
+
+  test("#given clipped JSON tool fields #then the captured fragments are masked only at dispatch", () => {
+    const command = 'password="private-command with spaces" keep-this'
+    const text = JSON.stringify({ command: command + "x".repeat(5000) + ' token="private-tail value"' })
+    const entries = projectTranscriptEntries(
+      { kind: "assistant", messageId: "m1", toolCalls: [{ callId: "t1", argsText: text, resultText: text }] },
+      T0.toISOString(),
+    )
+    const payload = { ...ENVELOPE, entries: [{ ...entry("alpha", "m1", 1), entries }] }
+    const before = JSON.stringify(payload)
+    expect(before).toContain("private-tail")
+
+    const serialized = serializeFactsPayload(payload)
+
+    expect(serialized).not.toContain("private-")
+    expect(serialized.match(/keep-this/g)).toHaveLength(2)
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
+  test("#given quoted secrets in messages and tool data #then only the serialized payload is masked", () => {
+    const queued = entry("alpha", "m1", 1, { text: 'password="  private-message"' })
+    const payload: FactsPayload = {
+      ...ENVELOPE,
+      entries: [
+        {
+          ...queued,
+          entries: [
+            ...queued.entries,
+            {
+              kind: "tool_call",
+              argsText: JSON.stringify({
+                token: `${"x".repeat(270)} private-args`,
+                input: { command: 'password="private-command with spaces" keep-this' },
+                keep: "visible",
+              }),
+              resultText: 'secret="  private-result"',
+              captured_at: T0.toISOString(),
+              source_line_id: "m2:tool",
+              source_message_id: "m2",
+            },
+          ],
+        },
+      ],
+    }
+    const before = JSON.stringify(payload)
+
+    const serialized = serializeFactsPayload(payload)
+
+    expect(serialized).not.toContain("private-")
+    expect(serialized).not.toContain("x".repeat(270))
+    expect(serialized).toContain("visible")
+    expect(serialized).toContain("keep-this")
+    expect(measureFactsPayloadBytes(payload)).toBe(Buffer.byteLength(serialized))
+    expect(JSON.stringify(payload)).toBe(before)
+  })
+
   test("#given a payload #when it is measured #then the bytes equal the shared serializer's utf8 length", () => {
     // given
     const payload: FactsPayload = { ...ENVELOPE, entries: [entry("alpha", "m1", 1, { text: "café ☕" })] }
