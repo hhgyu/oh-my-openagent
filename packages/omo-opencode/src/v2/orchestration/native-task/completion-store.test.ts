@@ -428,6 +428,30 @@ test("unknown channel commits once and outer ledger observes canonical replace/m
     expect(f.trace).toEqual(["mutation:" + other.task_id, "edge:" + other.task_id])
   }))
 
+test("durable spawn failure routes through the parent observer exactly once and spares a newer child", async () =>
+  withFixture((f) => {
+    const c = f.channel(),
+      row = f.draft()
+    f.backing.save(row)
+    const failed = f.chain.store.markSpawnFailed(row, "spawn bookkeeping failed")
+    expect(defined(failed).status).toBe("error")
+    expect(c.messages).toHaveLength(1)
+    expect(defined(c.messages[0]).content).toContain(row.task_id)
+    expect(f.trace.filter((value) => value.startsWith("edge:"))).toEqual(["edge:" + row.task_id])
+    expect(f.trace.filter((value) => value.startsWith("mutation:"))).toEqual(["mutation:" + row.task_id])
+    f.chain.store.markSpawnFailed(row, "spawn bookkeeping failed")
+    expect(c.messages).toHaveLength(1)
+    expect(f.trace.filter((value) => value.startsWith("edge:"))).toHaveLength(1)
+
+    const newer = f.draft()
+    f.backing.save(newer)
+    const stale = { ...newer, host_pid: newer.host_pid + 1 }
+    const kept = f.chain.store.markSpawnFailed(stale, "stale owner")
+    expect(defined(kept).status).toBe("running")
+    expect(defined(f.backing.load(newer.task_id)).status).toBe("running")
+    expect(c.messages).toHaveLength(1)
+  }))
+
 test("two actual issued parent channels keep nested routing local", async () =>
   withFixture(async (f) => {
     const borrowed = await f.childBinding()
@@ -864,7 +888,7 @@ test("canonical generation stamping retains planning generation AND sticky unkno
     expect(defined(f.backing.load(b.task_id)).config_generation).toBeUndefined()
   }))
 
-test("all fifteen actual store methods preserve receiver, results, callback/owner identities and two-phase TTL", async () =>
+test("all sixteen actual store methods preserve receiver, results, callback/owner identities and two-phase TTL", async () =>
   withFixture((f) => {
     const row = f.draft(),
       store = f.chain.store
@@ -891,6 +915,11 @@ test("all fifteen actual store methods preserve receiver, results, callback/owne
     expect(defined(f.calls.findLast((call) => call.method === "transition")).result).toBe(transitioned)
     expect(defined(f.calls.findLast((call) => call.method === "transition")).args[1]).toBe(transition)
     store.replace(defined(f.backing.load(row.task_id)))
+    const spawning = f.draft()
+    store.save(spawning)
+    const spawnFailed = store.markSpawnFailed(spawning, "controlled spawn failure")
+    expect(defined(f.calls.findLast((call) => call.method === "markSpawnFailed")).result).toBe(spawnFailed)
+    expect(defined(f.calls.findLast((call) => call.method === "markSpawnFailed")).args[0]).toBe(spawning)
     const keep = () => true,
       drop = () => false,
       first = { pid: process.pid, token: "controlled-first" },
@@ -921,6 +950,7 @@ test("all fifteen actual store methods preserve receiver, results, callback/owne
     const methods = [
       "save",
       "replace",
+      "markSpawnFailed",
       "mutate",
       "transition",
       "load",

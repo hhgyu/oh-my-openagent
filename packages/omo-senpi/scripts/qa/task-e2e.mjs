@@ -41,6 +41,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url))
 const mockProviderEntry = join(scriptDir, "task-e2e-mock-provider.ts")
 const realSenpiAgentDir = join(homedir(), ".senpi", "agent")
 const OMO_CONFIG = {
+  task: { default_execution_mode: "in-process" },
   categories: {
     mockcat: { description: "Local mock category pinned to the mock provider.", model: "omo-mock/mock-1" },
   },

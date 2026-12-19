@@ -1,0 +1,243 @@
+import { expect, spyOn, test } from "bun:test"
+import { mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import * as resilientFs from "../fs/resilient"
+import { createLockRecord } from "./lock-record"
+import * as ownership from "./lock-owner"
+import { sweepDeadOwnerLocks } from "./dead-owner-sweep"
+import { heldLinkPath, publishRecoveryLock, recoverStaleOwner, releaseRecoveryLock } from "./stale-owner"
+
+test("#given a successor replaces a recovery owner after its nonce check #when release finishes #then the successor survives", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-successor-"))
+  const target = path.join(directory, "task.lock.recovery")
+  const previous = await createLockRecord("task")
+  const next = await createLockRecord("task")
+  const displace = async () => {
+    await rename(target, `${target}.reaping-old`)
+    expect(await publishRecoveryLock(target, next)).toBe(true)
+  }
+  const unlinkFile = resilientFs.unlink
+  const remove = spyOn(resilientFs, "unlink").mockImplementation(async (file) => {
+    if (file === target) await displace()
+    return unlinkFile(file)
+  })
+  const move = spyOn(resilientFs, "rename").mockImplementation(async (from, to) => {
+    if (from === target) await displace()
+    await rename(from, to)
+  })
+  try {
+    expect(await publishRecoveryLock(target, previous)).toBe(true)
+    await releaseRecoveryLock(target, previous)
+    expect((await ownership.readOwner(target))?.record?.nonce).toBe(next.nonce)
+  } finally {
+    move.mockRestore()
+    remove.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given a hand-back before the tombstone scan #when the owner releases #then its restored path is removed", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-handback-scan-"))
+  const target = path.join(directory, "task.lock.recovery")
+  const moved = `${target}.reaping-owner`
+  const read = ownership.readOwner
+  const first = spyOn(ownership, "readOwner").mockImplementationOnce(async (file) => {
+    const result = await read(file)
+    await rename(moved, target)
+    return result
+  })
+  try {
+    const record = await createLockRecord("task")
+    await writeFile(moved, JSON.stringify(record), { mode: 0o600 })
+    await releaseRecoveryLock(target, record)
+    expect(await readdir(directory)).toEqual([])
+  } finally {
+    first.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+// A reaper read dead recovery owner A, then a live successor B replaced it and finished while the
+// reaper held B's record in a tombstone. The hand-back must not re-link B once B has released.
+
+test("#given a live successor released while a reaper holds its record #when the reaper hands back #then the recovery lock stays free", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-reaper-handback-"))
+  const lockPath = path.join(directory, "reflection-run.lock")
+  const recoveryPath = `${lockPath}.recovery`
+  const realRename = resilientFs.rename
+  let successorReleased = false
+  const rename = spyOn(resilientFs, "rename").mockImplementation(async (from, to) => {
+    if (from !== recoveryPath) return realRename(from, to)
+    const live = await createLockRecord("reflection-run")
+    await writeFile(recoveryPath, JSON.stringify(live), { mode: 0o600 })
+    await realRename(from, to)
+    successorReleased = true
+    await releaseRecoveryLock(recoveryPath, live)
+  })
+  try {
+    const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore", windowsHide: true })
+    expect(await child.exited).toBe(0)
+    const dead = { ...(await createLockRecord("reflection-run")), pid: child.pid, process_start: "unavailable" }
+    await writeFile(lockPath, JSON.stringify(dead), { mode: 0o600 })
+    await writeFile(recoveryPath, JSON.stringify(dead), { mode: 0o600 })
+    const snapshot = await ownership.readOwner(lockPath)
+    if (snapshot === null) throw new Error("primary lock missing")
+
+    await recoverStaleOwner(lockPath, snapshot, await createLockRecord("reflection-run"), Date.now(), 0)
+
+    expect(successorReleased).toBe(true)
+    expect(await stat(recoveryPath).catch(() => null)).toBeNull()
+    expect((await readdir(directory)).filter((name) => name.includes(".reaping-"))).toEqual([])
+  } finally {
+    rename.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given a displaced live reaper after its final check #then no second reaper can publish a successor in its unlink window", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-unlink-"))
+  const primary = path.join(directory, "task.lock")
+  const recovery = `${primary}.recovery`
+  const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore", windowsHide: true })
+  await child.exited
+  const owner = await createLockRecord("task")
+  await writeFile(primary, JSON.stringify({ ...owner, pid: child.pid }))
+  const snapshot = await ownership.readOwner(primary)
+  if (!snapshot) throw new Error("missing primary")
+  const original = resilientFs.unlink
+  let displaced = false
+  let secondWon = false
+  const remove = spyOn(resilientFs, "unlink").mockImplementation(async (file) => {
+    if (file === primary && !displaced) {
+      displaced = true
+      await rename(recovery, `${recovery}.reaping-delayed`)
+      secondWon = await recoverStaleOwner(primary, snapshot, await createLockRecord("task"), Date.now(), 0)
+      if (secondWon) await writeFile(primary, JSON.stringify(owner), { flag: "wx" })
+    }
+    return original(file)
+  })
+  try {
+    await recoverStaleOwner(primary, snapshot, await createLockRecord("task"), Date.now(), 0)
+    expect(displaced).toBe(true)
+    expect(secondWon).toBe(false)
+  } finally {
+    remove.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given hard links are unavailable #then a reaper cannot publish an unprotected recovery lock", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-no-link-"))
+  const recovery = path.join(directory, "task.lock.recovery")
+  const link = spyOn(resilientFs, "link").mockRejectedValue(
+    Object.assign(new Error("unsupported"), { code: "ENOTSUP" }),
+  )
+  try {
+    expect(await publishRecoveryLock(recovery, await createLockRecord("task"))).toBe(false)
+    expect(await readdir(directory)).toEqual([])
+  } finally {
+    link.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given two reapers holding dead snapshots #when a live successor's hand-backs straddle its release #then it is never restored", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-two-reapers-"))
+  const lockPath = path.join(directory, "reflection-run.lock")
+  const recoveryPath = `${lockPath}.recovery`
+  const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore", windowsHide: true })
+  expect(await child.exited).toBe(0)
+  const dead = { ...(await createLockRecord("reflection-run")), pid: child.pid, process_start: "unavailable" }
+  await writeFile(lockPath, JSON.stringify(dead), { mode: 0o600 })
+  await writeFile(recoveryPath, JSON.stringify(dead), { mode: 0o600 })
+  const primary = await ownership.readOwner(lockPath)
+  const staleRecovery = await ownership.readOwner(recoveryPath)
+  if (primary === null || staleRecovery === null) throw new Error("fixture missing")
+  await rm(recoveryPath)
+  const successor = await createLockRecord("reflection-run")
+  expect(await publishRecoveryLock(recoveryPath, successor)).toBe(true)
+
+  const gate = () => {
+    let open: () => void = () => {}
+    const opened = new Promise<void>((resolve) => (open = resolve))
+    return { opened, open }
+  }
+  const moves = [gate(), gate()]
+  const moved = [gate(), gate()]
+  let reaper = 0
+  let staleReads = 0
+  const realRename = resilientFs.rename
+  const realReadOwner = ownership.readOwner
+  const rename = spyOn(resilientFs, "rename").mockImplementation(async (from, to) => {
+    await realRename(from, to)
+    if (from !== recoveryPath) return
+    const index = reaper++
+    moved[index]?.open()
+    await moves[index]?.opened
+  })
+  const readOwner = spyOn(ownership, "readOwner").mockImplementation(async (file) => {
+    if (file === recoveryPath && staleReads > 0) {
+      staleReads -= 1
+      return staleRecovery
+    }
+    if (file !== recoveryPath || !releasing) return realReadOwner(file)
+    if (++releases === 1) {
+      const result = await realReadOwner(file)
+      moves[0]?.open()
+      await first
+      return result
+    }
+    releasing = false
+    second = reap()
+    await Promise.race([moved[1]?.opened, second])
+    return realReadOwner(file)
+  })
+  const contender = await createLockRecord("reflection-run")
+  const reap = (): Promise<boolean> => {
+    staleReads = 2
+    return recoverStaleOwner(lockPath, primary, contender, Date.now(), 0)
+  }
+  let second: Promise<boolean> | undefined
+  let releases = 0
+  let releasing = false
+  let first: Promise<boolean> = Promise.resolve(false)
+  try {
+    first = reap()
+    await moved[0]?.opened
+    releasing = true
+    await releaseRecoveryLock(recoveryPath, successor)
+    moves[1]?.open()
+    await second
+
+    expect(await stat(recoveryPath).catch(() => null)).toBeNull()
+    expect((await readdir(directory)).filter((name) => name.includes(".reaping-") || name.includes(".held-"))).toEqual(
+      [],
+    )
+  } finally {
+    moves.forEach((entry) => entry.open())
+    rename.mockRestore()
+    readOwner.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given retained links of a dead and a live recovery holder #when the dead-owner sweep runs #then only the dead holder's link is removed", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-held-sweep-"))
+  const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore", windowsHide: true })
+  expect(await child.exited).toBe(0)
+  try {
+    const dead = { ...(await createLockRecord("task")), pid: child.pid, process_start: "unavailable" }
+    const live = await createLockRecord("task")
+    const recoveryPath = path.join(directory, "task.lock.recovery")
+    await writeFile(heldLinkPath(recoveryPath, dead.nonce), JSON.stringify(dead))
+    await writeFile(heldLinkPath(recoveryPath, live.nonce), JSON.stringify(live))
+
+    await sweepDeadOwnerLocks(directory)
+
+    expect(await readdir(directory)).toEqual([path.basename(heldLinkPath(recoveryPath, live.nonce))])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

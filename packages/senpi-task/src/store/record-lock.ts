@@ -3,6 +3,7 @@ import {
   closeSync,
   linkSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -10,7 +11,7 @@ import {
   utimesSync,
   writeSync,
 } from "node:fs"
-import { dirname } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { formatLockBody, isLockOwnerProvenDead, parseLockOwner } from "./lock-owner"
 import { ensurePrivateDirectory } from "./private-directory"
@@ -136,7 +137,7 @@ function tryAcquire(lockPath: string): AcquireAttempt {
   return reapAbandonedLock(lockPath)
 }
 
-function publishLock(lockPath: string, token: string): boolean {
+function publishLock(lockPath: string, token: string, suffix = ""): boolean {
   let fd: number
   try {
     fd = openSync(lockPath, "wx")
@@ -146,7 +147,7 @@ function publishLock(lockPath: string, token: string): boolean {
     throw error
   }
   try {
-    writeSync(fd, formatLockBody(token))
+    writeSync(fd, formatLockBody(token) + suffix)
   } finally {
     closeSync(fd)
   }
@@ -160,7 +161,8 @@ interface LockIdentity {
   readonly body: string
 }
 
-export type RecordLockReapStage = "recovery_held" | "judged_unchanged"
+export type RecordLockReapStage =
+  "recovery_held" | "judged_unchanged" | "recovery_judged" | "release_checked" | "claim_written"
 let reapHook: ((stage: RecordLockReapStage, lockPath: string) => void) | undefined
 
 /** Test seam: steps a reaper inside its window between the judgement and the unlink. */
@@ -191,10 +193,23 @@ function reapAbandonedLock(lockPath: string): AcquireAttempt {
   if (!isAbandoned(judged)) return held
   const recoveryPath = `${lockPath}.recovery`
   const recoveryToken = randomUUID()
-  if (!publishLock(recoveryPath, recoveryToken)) {
-    if (!reclaimAbandonedRecoveryLock(recoveryPath) || !publishLock(recoveryPath, recoveryToken)) return held
-  }
+  const retained = `${recoveryPath}.held-${recoveryToken}`
+  if (!publishLock(retained, recoveryToken, CLAIM_MARKER)) return held
   try {
+    reapHook?.("claim_written", retained)
+    if (!linkRecoveryClaim(retained, recoveryPath)) {
+      if (!reclaimAbandonedRecoveryLock(recoveryPath) || !linkRecoveryClaim(retained, recoveryPath)) return held
+    }
+    const directory = dirname(recoveryPath)
+    const prefix = `${basename(recoveryPath)}.held-`
+    for (const name of readdirSync(directory)) {
+      if (!name.startsWith(prefix) || name === prefix + recoveryToken) continue
+      const path = join(directory, name)
+      const other = readLockIdentity(path)
+      if (other === undefined) continue
+      if (other === DELETE_PENDING || !isAbandoned(other)) return held
+      rmSync(path, { force: true })
+    }
     reapHook?.("recovery_held", lockPath)
     const current = readLockIdentity(lockPath)
     if (current === DELETE_PENDING) return { held: DELETE_PENDING }
@@ -204,20 +219,49 @@ function reapAbandonedLock(lockPath: string): AcquireAttempt {
     if (readToken(recoveryPath) !== recoveryToken) return held
     return unlinkReapedLock(lockPath) ? "retry" : held
   } finally {
-    releaseLock(recoveryPath, recoveryToken)
+    rmSync(retained, { force: true })
+    const owner = readLockIdentity(recoveryPath)
+    if (owner && owner !== DELETE_PENDING && parseLockOwner(owner.body)?.token === recoveryToken) {
+      reapHook?.("release_checked", recoveryPath)
+      removeRecoveryOwner(recoveryPath, owner)
+    }
+  }
+}
+
+const CLAIM_MARKER = "retained-claim-v1\n"
+const RECOVERY_TOKEN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+function linkRecoveryClaim(retained: string, recoveryPath: string): boolean {
+  try {
+    linkSync(retained, recoveryPath)
+    return true
+  } catch (error) {
+    if (hasCode(error, "ENOENT") || hasCode(error, "EEXIST") || isWindowsSharingError(error)) return false
+    throw error
   }
 }
 
 /**
- * A recovery lock is held for microseconds, so one left behind means its reaper died; it is reclaimed
- * on the same proof. Rename is atomic - exactly one reclaimer obtains the file - and a file that is no
- * longer the judged one is handed back with link. Only when two reapers died in a row can that
- * hand-back lose to a third reaper; the fence in reapAbandonedLock keeps the loser off the primary.
+ * Reclamation and release both inspect the file actually moved. A delayed hand-back may only
+ * publish from the holder's private claim, which the holder retires before releasing.
  */
 function reclaimAbandonedRecoveryLock(recoveryPath: string): boolean {
   const judged = readLockIdentity(recoveryPath)
   if (judged === undefined) return true
-  if (judged === DELETE_PENDING || !isAbandoned(judged)) return false
+  if (judged === DELETE_PENDING) return false
+  // A link already in flight can finish after release. Only marked owners promise a private claim.
+  const token = parseLockOwner(judged.body)?.token
+  const retired =
+    token &&
+    RECOVERY_TOKEN.test(token) &&
+    judged.body.endsWith(CLAIM_MARKER) &&
+    readLockIdentity(`${recoveryPath}.held-${token}`) === undefined
+  if (!retired && !isAbandoned(judged)) return false
+  reapHook?.("recovery_judged", recoveryPath)
+  return removeRecoveryOwner(recoveryPath, judged)
+}
+
+function removeRecoveryOwner(recoveryPath: string, judged: LockIdentity): boolean {
   const tombstone = `${recoveryPath}.reaping-${randomUUID()}`
   try {
     renameSync(recoveryPath, tombstone)
@@ -230,10 +274,12 @@ function reclaimAbandonedRecoveryLock(recoveryPath: string): boolean {
   // A tombstone already being deleted cannot be handed back, and the recovery name is free either way.
   const reclaimed = moved === undefined || moved === DELETE_PENDING || isSameLock(moved, judged)
   if (!reclaimed) {
+    const token = parseLockOwner(moved.body)?.token
+    const source = token && RECOVERY_TOKEN.test(token) ? `${recoveryPath}.held-${token}` : tombstone
     try {
-      linkSync(tombstone, recoveryPath)
+      linkSync(source, recoveryPath)
     } catch (error) {
-      if (!hasCode(error, "EEXIST")) throw error
+      if (!hasCode(error, "EEXIST") && !hasCode(error, "ENOENT")) throw error
     }
   }
   rmSync(tombstone, { force: true })
@@ -268,7 +314,8 @@ function isSameLock(left: LockIdentity, right: LockIdentity): boolean {
 // Only the acquisition that wrote the token releases the lock: a holder whose lock expired and was
 // reaped must not delete the lock the next process has since taken.
 function releaseLock(lockPath: string, token: string): void {
-  if (readToken(lockPath) === token) rmSync(lockPath, { force: true })
+  if (readToken(lockPath) !== token) return
+  rmSync(lockPath, { force: true })
 }
 
 function readToken(lockPath: string): string | undefined {

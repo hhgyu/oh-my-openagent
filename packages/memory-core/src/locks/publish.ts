@@ -124,7 +124,7 @@ export async function publishExclusive(lockPath: string, record: LockRecord): Pr
       if (isCandidatePublishRace(error)) return false
       // Awaited so the finally below removes the candidate only after the fallback settles; a bare
       // return would leave a fallback rejection unhandled while the candidate unlink is pending.
-      if (LINK_FALLBACK_ERRORS.has(errorCode(error) ?? "")) return await publishFallback(lockPath, record)
+      if (isLinkUnsupported(error)) return await publishFallback(lockPath, record)
       throw error
     }
   } finally {
@@ -138,4 +138,8 @@ export async function publishExclusive(lockPath: string, record: LockRecord): Pr
 export function isCandidatePublishRace(error: unknown): boolean {
   const code = errorCode(error)
   return code === "EEXIST" || code === "ENOENT"
+}
+
+export function isLinkUnsupported(error: unknown): boolean {
+  return LINK_FALLBACK_ERRORS.has(errorCode(error) ?? "")
 }

@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto"
-import { link, rename, unlink } from "../fs/resilient"
+import { link, readdir, rename, unlink } from "../fs/resilient"
 import { hostname } from "node:os"
+import path from "node:path"
 
 import type { LockRecord } from "./lock-record"
-import { isSameOwner, readOwner, releaseLock, type OwnerSnapshot } from "./lock-owner"
+import { isSameOwner, readOwner, type OwnerSnapshot } from "./lock-owner"
 import { getPidLiveness, getProcessStartIdentity, startIdentitiesConflict } from "./process-identity"
 import { recordProvenDeadTakeover } from "./proven-dead-takeovers"
-import { isUnlinkSharingError, publishExclusive } from "./publish"
+import {
+  currentCandidateFs,
+  isCandidatePublishRace,
+  isLinkUnsupported,
+  isUnlinkSharingError,
+  publishExclusive,
+} from "./publish"
 
 function errorCode(error: unknown): string | undefined {
   if (!(error instanceof Error) || !("code" in error)) return undefined
@@ -34,7 +41,7 @@ async function isProcessProvenDead(pid: number, recordedStart: string): Promise<
   return startIdentitiesConflict(recordedStart, actualStart)
 }
 
-// The recovery lock's only remover is its holder's nonce-matched releaseLock, so a holder
+// The recovery lock's only voluntary remover is its nonce-matched holder, so a holder
 // SIGKILLed inside recoverStaleOwner leaks a file that would otherwise block every future
 // eviction of the primary. Apply the same proven-dead test the primary gets; an incomplete
 // record stays held through the same grace period before it can be reclaimed.
@@ -59,7 +66,10 @@ async function reclaimStaleRecoveryLock(
 ): Promise<boolean> {
   const stale = await readOwner(recoveryPath)
   if (stale === null || !(await isRecoverableOwner(stale, now, incompleteLockGraceMs))) return false
+  return removeRecoveryOwner(recoveryPath, stale)
+}
 
+async function removeRecoveryOwner(recoveryPath: string, stale: OwnerSnapshot): Promise<boolean> {
   const tombstonePath = `${recoveryPath}.reaping-${randomUUID()}`
   try {
     await rename(recoveryPath, tombstonePath)
@@ -74,11 +84,19 @@ async function reclaimStaleRecoveryLock(
   if (moved === null) return true
   if (isSameOwner(moved, stale)) {
     await unlinkUnlessGone(tombstonePath)
+    if (stale.record !== null && RECOVERY_NONCE.test(stale.record.nonce)) {
+      await unlinkUnlessGone(heldLinkPath(recoveryPath, stale.record.nonce))
+    }
     return true
   }
 
   try {
-    await link(tombstonePath, recoveryPath)
+    // A published record is restored only from its holder's retained link, which the holder retires
+    // before it releases: once retired no reaper can bring the record back, however late its hand-back.
+    // An unparseable record has no holder to retire it, so it keeps the tombstone as its source.
+    if (moved.record === null) await link(tombstonePath, recoveryPath)
+    else if (RECOVERY_NONCE.test(moved.record.nonce))
+      await link(heldLinkPath(recoveryPath, moved.record.nonce), recoveryPath)
   } catch (error) {
     const code = errorCode(error)
     if (code !== "EEXIST" && code !== "ENOENT") throw error
@@ -93,6 +111,56 @@ async function unlinkUnlessGone(target: string): Promise<void> {
   } catch (error) {
     if (errorCode(error) !== "ENOENT") throw error
   }
+}
+
+const RECOVERY_NONCE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+export function heldLinkPath(recoveryPath: string, nonce: string): string {
+  return `${recoveryPath}.held-${nonce}`
+}
+
+// Publish from the holder's own inode. Linking in the opposite order could retain a successor's
+// record if a reaper moved ours before the second link.
+export async function publishRecoveryLock(recoveryPath: string, record: LockRecord): Promise<boolean> {
+  const held = heldLinkPath(recoveryPath, record.nonce)
+  if (!(await publishExclusive(held, record))) return false
+  try {
+    await link(held, recoveryPath)
+  } catch (error) {
+    await unlinkUnlessGone(held)
+    if (isCandidatePublishRace(error)) return false
+    if (isLinkUnsupported(error)) return false
+    throw error
+  }
+  return true
+}
+
+// Retire the retained link before anything else: a reaper holding our record in a tombstone, however
+// many hand-backs it or a second reaper attempts later, can then no longer restore it, so the
+// release below cannot be followed by a revival that leaves this live pid owning the lock forever.
+// The tombstone scan removes a record a reaper still holds, and the path is released once more for
+// a record restored before the retirement.
+export async function releaseRecoveryLock(recoveryPath: string, record: Pick<LockRecord, "nonce">): Promise<boolean> {
+  await unlinkUnlessGone(heldLinkPath(recoveryPath, record.nonce))
+  const release = async () => {
+    const owner = await readOwner(recoveryPath)
+    if (owner?.record?.nonce !== record.nonce) return false
+    return removeRecoveryOwner(recoveryPath, owner)
+  }
+  if (await release()) return true
+  const directory = path.dirname(recoveryPath)
+  const prefix = `${path.basename(recoveryPath)}.reaping-`
+  let removed = false
+  for (const name of await readdir(directory)) {
+    if (!name.startsWith(prefix)) continue
+    const tombstonePath = path.join(directory, name)
+    const owner = await readOwner(tombstonePath)
+    if (owner?.record?.nonce !== record.nonce) continue
+    await unlinkUnlessGone(tombstonePath)
+    removed = true
+  }
+  const released = await release()
+  return released || removed
 }
 
 export async function recoverStaleOwner(
@@ -117,11 +185,20 @@ export async function recoverStaleOwner(
     // Read before publishing, as for the primary: while a live contender visibly holds the recovery
     // lock, a publish here is a doomed create+fsync+link+unlink cycle repeated on every retry tick.
     const recoveryOwner = await readOwner(recoveryPath)
-    if (recoveryOwner === null && (await publishExclusive(recoveryPath, recoveryRecord))) break
+    if (recoveryOwner === null && (await publishRecoveryLock(recoveryPath, recoveryRecord))) break
     if (attempt > 0 || !(await reclaimStaleRecoveryLock(recoveryPath, now, incompleteLockGraceMs))) return false
   }
 
   try {
+    // A delayed reaper can move a live recovery name after its holder's last check.
+    // Its nonce-specific link remains until that holder finishes with the primary.
+    const directory = path.dirname(recoveryPath)
+    const prefix = `${path.basename(recoveryPath)}.held-`
+    for (const name of await readdir(directory)) {
+      if (!name.startsWith(prefix) || name === prefix + recoveryRecord.nonce) continue
+      const owner = await readOwner(path.join(directory, name))
+      if (owner && !(await isRecoverableOwner(owner, now, incompleteLockGraceMs))) return false
+    }
     const current = await readOwner(lockPath)
     if (current === null) return true
     if (!isSameOwner(current, snapshot)) return false
@@ -137,6 +214,10 @@ export async function recoverStaleOwner(
       // Its owner may release after our final read. Retry exclusive acquisition, but do not
       // attribute a dead-owner takeover to a primary this contender did not remove.
       if (errorCode(error) === "ENOENT") return true
+      // A supervisor may still be releasing its exited child's slot. Poll again on a
+      // sharing race, but keep a primary access denial visible to the caller.
+      if (errorCode(error) !== "EACCES" && isUnlinkSharingError(error, currentCandidateFs().isSharingError))
+        return false
       throw error
     }
     // Record the reclaimed previous owner so consumers that gate on dead-owner evidence (the
@@ -145,6 +226,6 @@ export async function recoverStaleOwner(
     if (current.record !== null) recordProvenDeadTakeover(lockPath, current.record, contender.nonce)
     return true
   } finally {
-    await releaseLock(recoveryPath, recoveryRecord)
+    await releaseRecoveryLock(recoveryPath, recoveryRecord)
   }
 }

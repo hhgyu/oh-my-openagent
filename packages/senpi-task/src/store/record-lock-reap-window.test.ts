@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { linkSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -64,6 +64,93 @@ function lockTaken(path: string): unknown {
 }
 
 describe("task record lock reap window", () => {
+  test("#given a hand-back finishing after retirement #then the still-live PID cannot block the next recovery", async () => {
+    const path = recordPath()
+    await writeDeadLock(path)
+    const recovery = `${path}.lock.recovery`
+    const moved = `${recovery}.reaping-delayed`
+    stepReaperOnce("release_checked", () => linkSync(recovery, moved))
+    expect(lockTaken(path)).toBe("ran")
+
+    linkSync(moved, recovery)
+    rmSync(moved)
+    await writeDeadLock(path)
+    expect(lockTaken(path)).toBe("ran")
+  })
+
+  test("#given a scanner removed the incomplete claim #when its writer resumes #then acquisition retries", async () => {
+    const path = recordPath()
+    await writeDeadLock(path)
+    let removed = false
+    restores.push(
+      setRecordLockReapHookForTests((stage, claim) => {
+        if (stage !== "claim_written" || removed) return
+        removed = true
+        rmSync(claim)
+      }),
+    )
+
+    expect(lockTaken(path)).toBe("ran")
+    expect(removed).toBe(true)
+  })
+
+  test("#given a recovery owner #when its public name becomes visible #then it shares the complete private claim", async () => {
+    const path = recordPath()
+    await writeDeadLock(path)
+    const recovery = `${path}.lock.recovery`
+    let links = 0
+    stepReaperOnce("recovery_held", () => {
+      const token = readFileSync(recovery, "utf8").split("\n")[2]
+      const claim = statSync(`${recovery}.held-${token}`)
+      if (claim.ino === statSync(recovery).ino) links = claim.nlink
+    })
+
+    expect(lockTaken(path)).toBe("ran")
+    expect(links).toBe(2)
+  })
+
+  test("#given a retired recovery owner #when a delayed reaper moves its record #then it is not revived", async () => {
+    const path = recordPath()
+    const dead = await writeDeadLock(path)
+    const recovery = `${path}.lock.recovery`
+    writeFileSync(recovery, dead)
+    const retired = liveBody(crypto.randomUUID())
+    stepReaperOnce("recovery_judged", () => writeFileSync(recovery, retired))
+
+    expect(lockTaken(path)).toBe("ran")
+  })
+
+  test("#given a new recovery owner after the release check #then release preserves the successor", async () => {
+    const path = recordPath()
+    await writeDeadLock(path)
+    const recovery = `${path}.lock.recovery`
+    const token = crypto.randomUUID()
+    const successor = liveBody(token)
+    stepReaperOnce("release_checked", () => {
+      renameSync(recovery, `${recovery}.reaping-delayed`)
+      writeFileSync(`${recovery}.held-${token}`, successor)
+      writeFileSync(recovery, successor)
+    })
+
+    expect(lockTaken(path)).toBe("ran")
+    expect(readFileSync(recovery, "utf8")).toBe(successor)
+  })
+
+  test("#given a displaced live reaper #when a contender finds the recovery name free #then the primary is still protected", async () => {
+    const path = recordPath()
+    const dead = await writeDeadLock(path)
+    const token = crypto.randomUUID()
+    const retained = `${path}.lock.recovery.held-${token}`
+    writeFileSync(retained, liveBody(token))
+
+    const result = lockTaken(path)
+
+    expect(result).toBeInstanceOf(Error)
+    expect(readFileSync(`${path}.lock`, "utf8")).toBe(dead)
+    rmSync(retained)
+    expect(lockTaken(path)).toBe("ran")
+  })
+
   test("#given a reaper holding the recovery lock #when a live holder publishes before the reaper re-reads #then the live lock is never removed", async () => {
     // given - the dead lock is judged, then replaced by a live holder's lock inside the window
     const path = recordPath()

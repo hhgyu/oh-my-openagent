@@ -144,10 +144,12 @@ test.each(["remove", "expunge"] as const)(
     expect(store.transition(record.task_id, { type: "start", timestamp: "2026-10-25T00:00:00.000Z" }).applied).toBe(
       false,
     )
+    expect(store.loadExpunging(record.task_id)).toBeNull()
     release()
     if (cleanup === "remove") store.remove(record.task_id)
     else {
       store.tombstoneIfExpired(record.task_id, () => false)
+      expect(reader.load(record.task_id)).toBeNull()
       expect(store.loadExpunging(record.task_id)?.status).toBe("error")
       store.completeExpunge(record.task_id)
     }

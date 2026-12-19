@@ -160,6 +160,39 @@ test("#given a newer live child #when an old launch failure is fenced out #then 
   expect(next.name).toBe("live-2")
 })
 
+test("#given a queued task #when both start and failure persistence are locked #then waits reject without claiming a terminal state", async () => {
+  const inner = createTaskRecordStore({ project_dir: tempProject() })
+  let blocked: string | undefined
+  const runner = new FakeRunner()
+  const { manager } = makeManager({
+    config: settings({ default_concurrency: 1, max_depth: 1 }),
+    inProcess: runner,
+    store: {
+      ...inner,
+      transition(id, event) {
+        if (id === blocked && event.type === "start") throw new Error("start lock unavailable")
+        return inner.transition(id, event)
+      },
+      markSpawnFailed(record, message) {
+        if (record.task_id === blocked) throw new Error("failure lock unavailable")
+        return inner.markSpawnFailed(record, message)
+      },
+    },
+  })
+  const active = await manager.start(baseSpec())
+  const queued = await manager.start(baseSpec({ run_in_background: true }))
+  if (active.kind !== "started" || queued.kind !== "started") throw new Error("expected two admissions")
+  expect(queued.status).toBe("pending")
+  blocked = queued.task_id
+  const signal = AbortSignal.timeout(2000)
+  const waiting = manager.waitFor(blocked, { signal })
+  runner.handles.get(active.task_id)?.settle({ status: "completed", finalResponse: "done" })
+  await expect(waiting).rejects.toMatchObject({ code: "child_observation_uncertain" })
+  await expect(manager.waitFor(blocked, { signal })).rejects.toMatchObject({ code: "child_observation_uncertain" })
+  expect(inner.load(blocked)?.status).toBe("pending")
+  expect(runner.handles.has(blocked)).toBe(false)
+})
+
 test("#given a queued child with a permanent start-write refusal #when capacity frees #then its existing waiter receives terminal failure", async () => {
   // given
   const project = tempProject()

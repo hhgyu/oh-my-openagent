@@ -1,7 +1,6 @@
 import { log } from "@oh-my-opencode/utils/logger"
 
 import type { TaskRecord } from "../state"
-import type { TaskStartFailureKind } from "../state/start-failure"
 import type { TaskRecordStore } from "../store"
 import { describeRecordError, TaskRecordWriteError } from "../store/record-error"
 
@@ -21,12 +20,11 @@ export function recordSpawnFailure(store: TaskRecordStore, record: TaskRecord, e
 export type SpawnRefusal = {
   readonly timestamp: string
   readonly message: string
-  readonly failureKind?: TaskStartFailureKind
   readonly cause?: unknown
 }
 
 export function persistSpawnRefusal(store: TaskRecordStore, record: TaskRecord, refusal: SpawnRefusal): string {
-  const { timestamp, message, failureKind, cause } = refusal
+  const { timestamp, message, cause } = refusal
   try {
     const started = store.transition(record.task_id, { type: "start", timestamp })
     if (!started.applied) throw new Error("spawn bookkeeping failure transitions were not applied")
@@ -34,7 +32,6 @@ export function persistSpawnRefusal(store: TaskRecordStore, record: TaskRecord, 
       type: "fail",
       timestamp,
       error_message: message,
-      ...(failureKind === undefined ? {} : { failure_kind: failureKind }),
     })
     if (!failed.applied) throw new Error("spawn bookkeeping failure transitions were not applied")
   } catch (error) {
