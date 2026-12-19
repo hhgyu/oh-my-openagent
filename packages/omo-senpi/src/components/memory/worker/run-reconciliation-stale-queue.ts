@@ -5,7 +5,7 @@ import type { ReservedRun } from "@oh-my-opencode/memory-core"
 
 import { emitMemoryReceipt } from "../receipts-port"
 import { readRunJson } from "./run-artifacts"
-import { isLauncherDead } from "./run-liveness"
+import { classifyRunProcess, isLauncherDead } from "./run-liveness"
 import type { ReconcileContext } from "./run-reconciliation"
 import { launcherIsLocal } from "./run-reconciliation-prelaunch"
 import { parseReservationRunLedger } from "./reservation-run-ledger"
@@ -36,13 +36,10 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
         deferPromotion = true
         return !(await hasUnfinishedRun(context.identity.paths.reflection))
       }
+      if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return false
       const leaseEndedAt = await readLeaseEnd(context, active)
       if (leaseEndedAt === undefined || now - leaseEndedAt <= STALE_QUEUE_GRACE_MS) return false
-      return (
-        active.launcherPid !== undefined &&
-        (await launcherIsLocal(context, active)) &&
-        (await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))
-      )
+      return isLauncherDead(active.launcherPid, active.launcherProcessStart, context)
     },
     context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
   )
@@ -85,8 +82,13 @@ async function readLeaseEnd(context: ReconcileContext, active: ReservedRun): Pro
   const ledgerPath = join(context.identity.paths.reflection, "runs", active.runId, "ledger.json")
   if (!existsSync(ledgerPath)) return reservedAt + LAUNCH_WINDOW_MS
   try {
-    const { hardDeadlineAt } = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
-    return Math.max(reservedAt + LAUNCH_WINDOW_MS, hardDeadlineAt)
+    const ledger = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
+    // The execution deadline is a placeholder until the supervisor gets an admission slot.
+    if (ledger.queued === true) {
+      const supervisor = await classifyRunProcess(ledger.pid, ledger.processStart, context)
+      if (supervisor === "alive" || supervisor === "unknown") return undefined
+    }
+    return Math.max(reservedAt + LAUNCH_WINDOW_MS, ledger.hardDeadlineAt)
   } catch {
     // An unreadable ledger proves no lease: the queue is kept and the pass quarantines the run as before.
     return undefined

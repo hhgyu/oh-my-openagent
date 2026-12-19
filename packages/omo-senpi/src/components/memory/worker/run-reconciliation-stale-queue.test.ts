@@ -77,6 +77,34 @@ describe("a run queued behind a stale reservation (#15917)", () => {
     ])
   })
 
+  test.each(["dead", "missing PID"] as const)(
+    "#given a live supervisor waiting for admission for days and launcher %s #then pending work survives",
+    async (launcher) => {
+      const item = await reconciliationFixture("dream")
+      await writeRunJsonAtomic(join(item.runDir, "ledger.json"), {
+        ...item.ledger,
+        queued: true,
+        launching: false,
+        pid: SUPERVISOR_PID,
+        processStart: "supervisor-start",
+      })
+      await queuePendingReservation(item)
+      if (launcher === "missing PID") {
+        const activePath = join(item.identity.paths.reflection, "active.lock")
+        const active = JSON.parse(await readFile(activePath, "utf8"))
+        delete active.launcherPid
+        await writeFile(activePath, JSON.stringify({ ...active, launcherMachineId: "machine-a" }))
+      }
+      const before = await item.store.readState()
+      const { state, launched } = await reconcileAt(item, RESERVED_AT + 3 * DAY, new Set([SUPERVISOR_PID]), {
+        machineId: "machine-a",
+      })
+      expect(state).toEqual(before)
+      expect(launched).toEqual([])
+      expect(await setAside(item.identity.paths.reflection)).toEqual([])
+    },
+  )
+
   test("#given a live launcher and supervisor days past the lease #when the session reconciles #then the reservation and the queued run are kept", async () => {
     const item = await staleDreamWithQueuedRun({ hardDeadlineAt: RESERVED_AT + 15 * 60_000 })
 
@@ -210,6 +238,21 @@ describe("the stale-queue check uses the machine-aware launcher ownership rule (
     await writeFile(activePath, `${JSON.stringify({ ...active, launcherMachineId }, null, 2)}\n`)
     return item
   }
+
+  test.each(["machine-b", null])(
+    "#given a machine-bound reservation without PID and local identity %s #then it cannot be reclaimed as a ghost",
+    async (machineId) => {
+      const item = await stalePendingWithMachineId("machine-a")
+      const activePath = join(item.identity.paths.reflection, "active.lock")
+      const active = JSON.parse(await readFile(activePath, "utf8"))
+      delete active.launcherPid
+      await writeFile(activePath, JSON.stringify(active))
+      const before = await item.store.readState()
+      const { state, launched } = await reconcileAt(item, RESERVED_AT + 3 * DAY, new Set(), { machineId })
+      expect(state).toEqual(before)
+      expect(launched).toEqual([])
+    },
+  )
 
   test.each(["machine-b", null])(
     "#given a foreign ledger and local identity %s #then local PID absence cannot settle it",

@@ -59,16 +59,21 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
   }
   const ghost = await classifyGhostActive({ identity: context.identity, active })
   context.signal?.throwIfAborted()
+  const runDir = join(context.identity.paths.reflection, "runs", active.runId)
   if (ghost.ghost && ghost.reason === "missing-identity") {
-    if (active.launcherPid !== undefined && active.launcherHostname !== undefined) {
-      if (!(await launcherIsLocal(context, active))) return {}
+    if (
+      active.launcherMachineId !== undefined ||
+      active.launcherHostname !== undefined ||
+      active.launcherPid !== undefined
+    ) {
+      if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
       if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
     }
+    if (!(await recordedProcessesDead(context, runDir))) return {}
     return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
   }
   if (active.reservedAt === undefined || active.launcherPid === undefined || active.launcherHostname === undefined)
     return {}
-  const runDir = join(context.identity.paths.reflection, "runs", active.runId)
   let retiredGeneration = false
   if (existsSync(join(runDir, "ledger.json"))) {
     const ledger = await readLedger(runDir)
