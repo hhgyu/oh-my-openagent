@@ -125,14 +125,14 @@ export function heldLinkPath(recoveryPath: string, nonce: string): string {
 }
 
 function recoveryCandidate(recoveryPath: string, record: LockRecord): string {
-  return `${recoveryPath}.candidate-${record.pid}-${record.nonce}`
+  return `${recoveryPath}.pending-${record.nonce}`
 }
 
 // Only the publication winner may block other reapers. Promote its private inode, never
 // the public path, which a delayed reaper may already have replaced with a successor.
 export async function publishRecoveryLock(recoveryPath: string, record: LockRecord): Promise<boolean> {
   const candidate = recoveryCandidate(recoveryPath, record)
-  if (!(await publishExclusive(candidate, record))) return false
+  if (!(await publishExclusive(candidate, record, { privateRecoveryClaim: true }))) return false
   try {
     await link(candidate, recoveryPath)
   } catch (error) {

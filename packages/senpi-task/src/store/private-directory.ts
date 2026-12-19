@@ -15,7 +15,8 @@ const PRIVATE_DIRECTORY_MODE = 0o700
  * mode, so a loose directory this process did not make is still refused by the key-root check with its `chmod go-w`
  * hint; one another process creates first (EEXIST) is not ours either. The missing parents come from an `lstat` walk
  * that stops at the filesystem root, not from comparing paths with a recursive `mkdir`'s report, which need not spell
- * the path the same way on Windows. The mode change goes through a no-follow directory descriptor whose identity must
+ * the path the same way on Windows. Darwin creates the leaf under a child-only umask without a later chmod.
+ * Where chmod is needed, it goes through a no-follow directory descriptor whose identity must
  * match the `lstat` of the directory just created, so a concurrent swap for a symlink never redirects the chmod.
  * Linux requires procfs at /proc/self/fd when the umask removes owner read permission from the new directory.
  */

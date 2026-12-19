@@ -129,7 +129,7 @@ async function stopProcessGroup(pid, deadlineMs) {
  * Ends a run's whole process tree and proves it, mirroring memory-core's createWindowsGitTreeStopper.
  * win32: `taskkill /T /F` bounded by `deadlineMs`, resolved only on exit code 0; a taskkill that cannot
  * start, exits nonzero, or misses the deadline (it is then killed) rejects with SenpiRunTreeStopError.
- * POSIX: SIGKILL to the run's process group; ESRCH (no process left in the group) counts as stopped.
+ * POSIX: send SIGKILL once, then probe the group until ESRCH. Reject if it still exists at `deadlineMs`.
  * Resolves with a description of what ended the tree.
  */
 export function stopSenpiRunTree(

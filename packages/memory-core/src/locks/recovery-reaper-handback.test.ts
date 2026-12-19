@@ -4,9 +4,11 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import * as resilientFs from "../fs/resilient"
+import { CANDIDATE_STALE_AGE_MS, sweepStaleLockCandidates } from "./candidate-sweep"
 import { createLockRecord } from "./lock-record"
 import * as ownership from "./lock-owner"
 import { sweepDeadOwnerLocks } from "./dead-owner-sweep"
+import { setLockCandidateFsForTests } from "./publish"
 import { heldLinkPath, publishRecoveryLock, recoverStaleOwner, releaseRecoveryLock } from "./stale-owner"
 
 test("#given a successor replaces a recovery owner after its nonce check #when release finishes #then the successor survives", async () => {
@@ -192,6 +194,7 @@ test("#given a delayed reaper moves a newly published claim #then hand-back work
       await originalLink(source, target)
       if (target === recovery && !paused) {
         paused = true
+        await sweepStaleLockCandidates(directory, () => Date.now() + 2 * CANDIDATE_STALE_AGE_MS)
         published.resolve()
         await delayed
       }
@@ -216,10 +219,16 @@ test("#given hard links are unavailable #then a reaper cannot publish an unprote
   const link = spyOn(resilientFs, "link").mockRejectedValue(
     Object.assign(new Error("unsupported"), { code: "ENOTSUP" }),
   )
+  const restore = setLockCandidateFsForTests({
+    writeFallback: async () => {
+      throw new Error("interrupted fallback write")
+    },
+  })
   try {
     expect(await publishRecoveryLock(recovery, await createLockRecord("task"))).toBe(false)
     expect(await readdir(directory)).toEqual([])
   } finally {
+    restore()
     link.mockRestore()
     await rm(directory, { recursive: true, force: true })
   }
@@ -316,6 +325,7 @@ test("#given retained links of a dead and a live recovery holder #when the dead-
     const live = await createLockRecord("task")
     const recoveryPath = path.join(directory, "task.lock.recovery")
     await writeFile(heldLinkPath(recoveryPath, dead.nonce), JSON.stringify(dead))
+    await writeFile(`${recoveryPath}.pending-${dead.nonce}`, JSON.stringify(dead))
     await writeFile(heldLinkPath(recoveryPath, live.nonce), JSON.stringify(live))
 
     await sweepDeadOwnerLocks(directory)

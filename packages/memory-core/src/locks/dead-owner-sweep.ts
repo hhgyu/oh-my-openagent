@@ -18,7 +18,7 @@ const LOCK_FILE_SUFFIX = ".lock"
 // has released since (#15273 review H1). The rename sets the tombstone's ctime, which its age is measured from.
 const REAPING_NAME = /\.lock(?:\.recovery)?\.reaping-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 // A recovery holder's retained link is retired by its release; one left behind belongs to a holder that died.
-const HELD_NAME = /\.lock\.recovery\.held-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const RECOVERY_LINK_NAME = /\.lock\.recovery\.(?:pending|held)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export const REAPING_STALE_AGE_MS = CANDIDATE_STALE_AGE_MS
 
 function errorCode(error: unknown): string | undefined {
@@ -77,7 +77,7 @@ async function reclaimIfDeadOwner(lockPath: string, options: DeadOwnerSweepOptio
 /**
  * Reclaims every `*.lock` in `lockDirectory` whose recorded owner's pid is gone on this host (the same
  * proof every contender applies; never age). A lock nobody contends for again is otherwise kept
- * forever. Two other leftovers are also removed: a recovery holder's retained `.held-` link whose
+ * forever. Two other leftovers are also removed: a recovery holder's `.pending-` or `.held-` link whose
  * recorded owner is proven dead (same proof), and an abandoned `.reaping-` tombstone once it has aged
  * past the abandonment threshold (the only age-based removal). A link or tombstone another sweep or
  * its reaper already removed counts as removed. Lock reclaim goes through the acquire path with no wait, so it follows the same race-safe
@@ -97,7 +97,7 @@ export async function sweepDeadOwnerLocks(lockDirectory: string, options: DeadOw
   let reclaimed = 0
   for (const name of names) {
     const tombstone = REAPING_NAME.test(name)
-    const held = HELD_NAME.test(name)
+    const held = RECOVERY_LINK_NAME.test(name)
     if (!tombstone && !held && !name.endsWith(LOCK_FILE_SUFFIX)) continue
     const lockPath = path.join(lockDirectory, name)
     try {
