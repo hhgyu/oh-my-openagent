@@ -67,6 +67,7 @@ describe("GitMemoryRepo git process budget", () => {
     // when
     await repo.init()
     const initRuns = counting.runs.length
+    const ownerOnlyRuns = counting.runs.filter((argv) => argv.includes("omo.ownerOnly"))
     counting.runs.length = 0
     await writeFile(join(repo.dir, "one.md"), "one\n")
     await repo.commitWrite(["one.md"], "one", author)
@@ -77,7 +78,14 @@ describe("GitMemoryRepo git process budget", () => {
     const multiRuns = counting.runs.length
 
     // then
-    expect({ initRuns, singleRuns, multiRuns }).toEqual({ initRuns: 9, singleRuns: 4, multiRuns: 4 })
+    // Only POSIX records a completed permission repair. A store moved from Windows still needs that repair.
+    const expectedOwnerOnlyRuns = process.platform === "win32" ? [] : [["config", "--local", "omo.ownerOnly", "1"]]
+    expect(ownerOnlyRuns).toEqual(expectedOwnerOnlyRuns)
+    expect({ initRuns, singleRuns, multiRuns }).toEqual({
+      initRuns: 8 + expectedOwnerOnlyRuns.length,
+      singleRuns: 4,
+      multiRuns: 4,
+    })
     expect(await repo.lsTree()).toEqual(["a.md", "b.md", "c.md", "one.md"])
     expect(await repo.show("HEAD", "b.md")).toBe("b.md\n")
   })

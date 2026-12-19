@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -9,7 +9,7 @@ import { createSandbox } from "./drive.mjs"
 import {
   findCommand,
   parseArgs,
-  processAlive,
+  teardownRestart,
   waitForFileEventCommand,
   waitForState,
   writeArtifact,
@@ -17,8 +17,6 @@ import {
 import { bash, childSessionText, findTaskByName, seedResumeProject, startResumeRun } from "./resume-e2e-runtime.mjs"
 import { CONTINUATION_MARKER, MIDTURN_CONTINUED_TOKEN, resumeOmoConfig } from "./task-resume-e2e-scenarios.mjs"
 import { startMockCompletionsServer } from "./mock-completions-server.mjs"
-import { runBin } from "./task-host-e2e-process.mjs"
-import { endpointSockets } from "./task-host-e2e-shard-cost-process.mjs"
 import { writeHttpModels } from "./task-host-e2e-shards-index-live-support.mjs"
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -49,10 +47,7 @@ function replacementRunScript(sentinel) {
   }
 }
 
-function recordOutcome(sandbox) {
-  const record = findTaskByName(sandbox, "restartchild")
-  if (record === undefined) return undefined
-  const sessionText = childTranscript(sandbox, record)
+function recordOutcome(record, sessionText) {
   if (record.status === "completed") {
     return { kind: sessionText.includes(MIDTURN_CONTINUED_TOKEN) ? "continued" : "missing-continuation", record }
   }
@@ -161,7 +156,11 @@ async function runScenario(options) {
 
     const outcomePromise = waitForState(
       sandbox.root,
-      () => recordOutcome(sandbox),
+      () => {
+        const record = findTaskByName(sandbox, "restartchild")
+        if (record === undefined) return undefined
+        return recordOutcome(record, childTranscript(sandbox, record))
+      },
       (value) => value !== undefined,
       DEFAULT_TIMEOUT_MS,
       stateAbort.signal,
@@ -203,43 +202,23 @@ async function runScenario(options) {
       throw new Error(outcome.record.error_message ?? `task ended with ${outcome.record.status}`)
     }
     if (outcome.record.task_id !== initialRecord.task_id) throw new Error("task id changed across parent restart")
+  } catch (error) {
+    summary.scenarioError = String(error)
+    throw error
   } finally {
     finished = true
-    provider.close()
     stateAbort.abort()
-    for (const run of runs) run.kill()
-    await Promise.all(runs.map((run) => run.completion))
-    const leakedPids = runs.map((run) => run.pid).filter(processAlive)
-    const daemonStops = endpointSockets(sandbox).map((socket) => {
-      const stopped = runBin({ ...sandbox, home: sandbox.homeDir, bin: senpiBin }, [
-        "host",
-        "stop",
-        "--drain",
-        "--json",
-        "--socket",
-        socket,
-      ])
-      const reply = stopped.stdout ? JSON.parse(stopped.stdout) : {}
-      return { status: stopped.status, socket, action: reply.action, reason: reply.reason }
-    })
-    if (daemonStops.length && daemonStops.every((stop) => stop.status === 0)) {
-      await waitForState(
-        sandbox.root,
-        () => endpointSockets(sandbox),
-        (sockets) => sockets.length === 0,
-        DEFAULT_TIMEOUT_MS,
-        new AbortController().signal,
-      )
+    summary.cleanup = await teardownRestart({ ...sandbox, home: sandbox.homeDir, bin: senpiBin }, runs, provider)
+    const { errors, removalSafe, leakedPids, sandboxRemoved } = summary.cleanup
+    try {
+      writeArtifact(join(options.evidenceDir, "parent-restart-summary.json"), `${JSON.stringify(summary, null, 2)}\n`)
+    } catch (error) {
+      errors.push(String(error))
     }
-    rmSync(sandbox.root, { recursive: true, force: true })
-    summary.cleanup = {
-      daemonStops,
-      leakedPids,
-      sandboxRemoved: !existsSync(sandbox.root),
-    }
-    writeArtifact(join(options.evidenceDir, "parent-restart-summary.json"), `${JSON.stringify(summary, null, 2)}\n`)
-    if (daemonStops.some((stop) => stop.status !== 0) || leakedPids.length > 0 || !summary.cleanup.sandboxRemoved) {
-      throw new Error(`cleanup failed: ${JSON.stringify(summary.cleanup)}`)
+    if (errors.length || !removalSafe || leakedPids.length || !sandboxRemoved) {
+      const message = `cleanup failed: ${JSON.stringify(summary.cleanup)}`
+      if (summary.scenarioError === undefined) throw new Error(message)
+      console.error(message)
     }
   }
 
@@ -250,15 +229,17 @@ function runSelfTest() {
   const parsed = parseArgs(["--evidence-dir", "./evidence", "--plugin-path", "./plugin"])
   if (parsed.evidenceDir !== resolve("./evidence")) throw new Error("evidence path parsing failed")
   if (parsed.pluginPath !== resolve("./plugin")) throw new Error("plugin path parsing failed")
-  const continued = recordOutcomeFromValues("running", MIDTURN_CONTINUED_TOKEN)
-  const lost = recordOutcomeFromValues("lost", "")
-  if (continued !== "continued" || lost !== "lost") throw new Error("outcome classification failed")
-}
-
-function recordOutcomeFromValues(status, sessionText) {
-  if (sessionText.includes(MIDTURN_CONTINUED_TOKEN)) return "continued"
-  if (status === "lost") return "lost"
-  return undefined
+  for (const [status, transcript, expected] of [
+    ["running", MIDTURN_CONTINUED_TOKEN, undefined],
+    ["completed", MIDTURN_CONTINUED_TOKEN, "continued"],
+    ["completed", "", "missing-continuation"],
+    ["lost", MIDTURN_CONTINUED_TOKEN, "lost"],
+    ["error", MIDTURN_CONTINUED_TOKEN, "error"],
+  ]) {
+    if (recordOutcome({ status }, transcript)?.kind !== expected) {
+      throw new Error(`outcome classification failed: ${status}`)
+    }
+  }
 }
 
 const options = parseArgs(process.argv.slice(2))

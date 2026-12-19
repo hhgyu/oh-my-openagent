@@ -226,9 +226,10 @@ async function launchAdmitted(initial: LaunchContext, ports: LaunchPorts): Promi
   }
   if (!start.applied) {
     ports.release(initial)
-    if (start.record.status === "cancelled") ports.dropPending(initial.record.task_id)
+    if (start.record.status === "cancelled" && isSameRun(launchRunOf(initial.record), start.record))
+      ports.dropPending(initial.record.task_id)
     ports.settleWaiters(initial.record.task_id)
-    return { ok: false, error: "task was cancelled before launch" }
+    return { ok: false, error: settledSpawnMessage(initial.record, start.record) }
   }
   let context = initial
   let handle: ManagedChildHandle

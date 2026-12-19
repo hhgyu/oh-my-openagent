@@ -128,6 +128,88 @@ test("#given a displaced live reaper after its final check #then no second reape
   }
 })
 
+test("#given a contender paused before publication #then its candidate does not block the winning reaper", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-candidate-"))
+  const primary = path.join(directory, "task.lock")
+  const recovery = `${primary}.recovery`
+  await writeFile(primary, "")
+  const snapshot = await ownership.readOwner(primary)
+  if (!snapshot) throw new Error("missing primary")
+  const original = resilientFs.link
+  let paused = false
+  let reclaimed = false
+  const publish = spyOn(resilientFs, "link").mockImplementation(async (source, target) => {
+    if (target === recovery && !paused) {
+      paused = true
+      reclaimed = await recoverStaleOwner(
+        primary,
+        snapshot,
+        await createLockRecord("task"),
+        snapshot.mtimeMs + 101,
+        100,
+      )
+    }
+    return original(source, target)
+  })
+  const contender = await createLockRecord("task")
+  try {
+    expect(await publishRecoveryLock(recovery, contender)).toBe(true)
+    expect(reclaimed).toBe(true)
+    expect(await releaseRecoveryLock(recovery, contender)).toBe(true)
+    expect(await readdir(directory)).toEqual([])
+  } finally {
+    publish.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("#given a delayed reaper moves a newly published claim #then hand-back works before promotion", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "recovery-promotion-"))
+  const primary = path.join(directory, "task.lock")
+  const recovery = `${primary}.recovery`
+  await writeFile(primary, "")
+  await writeFile(recovery, "")
+  const snapshot = await ownership.readOwner(primary)
+  if (!snapshot) throw new Error("missing primary")
+  const now = Date.now() + 1_000
+  const originalRename = resilientFs.rename
+  const originalLink = resilientFs.link
+  const judged = Promise.withResolvers<void>()
+  const published = Promise.withResolvers<void>()
+  const move = spyOn(resilientFs, "rename").mockImplementation(async (from, to) => {
+    if (from === recovery) {
+      judged.resolve()
+      await published.promise
+    }
+    await originalRename(from, to)
+  })
+  try {
+    const delayed = recoverStaleOwner(primary, snapshot, await createLockRecord("task"), now, 0)
+    await judged.promise
+    await rm(recovery)
+    let paused = false
+    const publish = spyOn(resilientFs, "link").mockImplementation(async (source, target) => {
+      await originalLink(source, target)
+      if (target === recovery && !paused) {
+        paused = true
+        published.resolve()
+        await delayed
+      }
+    })
+    try {
+      expect(await recoverStaleOwner(primary, snapshot, await createLockRecord("task"), now, 0)).toBe(true)
+      expect(await delayed).toBe(false)
+      expect(await readdir(directory)).toEqual([])
+    } finally {
+      publish.mockRestore()
+    }
+  } finally {
+    published.resolve()
+    move.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test("#given hard links are unavailable #then a reaper cannot publish an unprotected recovery lock", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "recovery-no-link-"))
   const recovery = path.join(directory, "task.lock.recovery")

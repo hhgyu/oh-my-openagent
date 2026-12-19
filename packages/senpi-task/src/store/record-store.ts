@@ -1,14 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  type Stats,
-} from "node:fs"
+import { closeSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, type Stats } from "node:fs"
 import { join } from "node:path"
 
 import { parseTaskId, transitionTaskRecord } from "../state"
@@ -219,9 +209,6 @@ export function createTaskRecordStore(
       active()
       const parsedTaskId = parseTaskId(taskId)
       const path = taskPath(stateDir, parsedTaskId)
-      // The lock file lives beside the record, so the tasks dir must exist even when the record
-      // itself was never written (the "missing" outcome is defined and must not throw ENOENT).
-      mkdirSync(join(stateDir, "tasks"), { recursive: true })
       return withTaskRecordLock(path, () => {
         // Re-read + validate + tombstone ONLY: artifact deletion is phase 2, outside the lock,
         // because recursive filesystem work can outlive any lease.

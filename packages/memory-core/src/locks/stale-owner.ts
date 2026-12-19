@@ -91,12 +91,17 @@ async function removeRecoveryOwner(recoveryPath: string, stale: OwnerSnapshot): 
   }
 
   try {
-    // A published record is restored only from its holder's retained link, which the holder retires
-    // before it releases: once retired no reaper can bring the record back, however late its hand-back.
-    // An unparseable record has no holder to retire it, so it keeps the tombstone as its source.
+    // Promotion renames the candidate to the retained link. Try the names in that order
+    // so a concurrent promotion cannot hide both. Release retires the last name.
     if (moved.record === null) await link(tombstonePath, recoveryPath)
-    else if (RECOVERY_NONCE.test(moved.record.nonce))
-      await link(heldLinkPath(recoveryPath, moved.record.nonce), recoveryPath)
+    else if (RECOVERY_NONCE.test(moved.record.nonce)) {
+      try {
+        await link(recoveryCandidate(recoveryPath, moved.record), recoveryPath)
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") throw error
+        await link(heldLinkPath(recoveryPath, moved.record.nonce), recoveryPath)
+      }
+    }
   } catch (error) {
     const code = errorCode(error)
     if (code !== "EEXIST" && code !== "ENOENT") throw error
@@ -119,17 +124,28 @@ export function heldLinkPath(recoveryPath: string, nonce: string): string {
   return `${recoveryPath}.held-${nonce}`
 }
 
-// Publish from the holder's own inode. Linking in the opposite order could retain a successor's
-// record if a reaper moved ours before the second link.
+function recoveryCandidate(recoveryPath: string, record: LockRecord): string {
+  return `${recoveryPath}.candidate-${record.pid}-${record.nonce}`
+}
+
+// Only the publication winner may block other reapers. Promote its private inode, never
+// the public path, which a delayed reaper may already have replaced with a successor.
 export async function publishRecoveryLock(recoveryPath: string, record: LockRecord): Promise<boolean> {
-  const held = heldLinkPath(recoveryPath, record.nonce)
-  if (!(await publishExclusive(held, record))) return false
+  const candidate = recoveryCandidate(recoveryPath, record)
+  if (!(await publishExclusive(candidate, record))) return false
   try {
-    await link(held, recoveryPath)
+    await link(candidate, recoveryPath)
   } catch (error) {
-    await unlinkUnlessGone(held)
+    await unlinkUnlessGone(candidate)
     if (isCandidatePublishRace(error)) return false
     if (isLinkUnsupported(error)) return false
+    throw error
+  }
+  try {
+    await rename(candidate, heldLinkPath(recoveryPath, record.nonce))
+  } catch (error) {
+    await unlinkUnlessGone(candidate)
+    await releaseRecoveryLock(recoveryPath, record)
     throw error
   }
   return true

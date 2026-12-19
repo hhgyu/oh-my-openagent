@@ -529,7 +529,8 @@ jobs:
       - name: Run root test shard 1
         id: root-tests-posix-1
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 20
+        # Run 50432605496 reached the 20-minute step limit while still starting new files.
+        timeout-minutes: 30
         env:
           CI_JUNIT_DIR: ${{ runner.temp }}/junit
         run: |

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { ChildProcess, spawnSync } from "node:child_process"
 
 import { endTreeSync, SenpiRunTreeStopError, stopSenpiRunTree } from "./senpi-run-spawn.mjs"
@@ -27,6 +27,41 @@ const settle = (promise) =>
     (value) => ({ value }),
     (error) => ({ error }),
   )
+
+describe("checked senpi run tree stop on POSIX", () => {
+  test("#given a group still present after SIGKILL #then success requires evidence the group disappeared", async () => {
+    const kill = spyOn(process, "kill")
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockImplementation(() => {
+        throw Object.assign(new Error("group gone"), { code: "ESRCH" })
+      })
+    try {
+      await stopSenpiRunTree(4242, { platform: "linux" })
+      expect(kill.mock.calls).toEqual([
+        [-4242, "SIGKILL"],
+        [-4242, 0],
+        [-4242, 0],
+      ])
+    } finally {
+      kill.mockRestore()
+    }
+  })
+
+  test("#given a group still present at the deadline #then the stop fails without signalling twice", async () => {
+    const kill = spyOn(process, "kill").mockReturnValue(true)
+    try {
+      const result = await settle(stopSenpiRunTree(4242, { platform: "linux", deadlineMs: 0 }))
+      expect(result.error).toBeInstanceOf(SenpiRunTreeStopError)
+      expect(kill.mock.calls).toEqual([
+        [-4242, "SIGKILL"],
+        [-4242, 0],
+      ])
+    } finally {
+      kill.mockRestore()
+    }
+  })
+})
 
 describe("checked senpi run tree stop on win32", () => {
   test("#given taskkill exits 0 #when the tree is stopped #then it resolves after targeting the run's whole tree", async () => {

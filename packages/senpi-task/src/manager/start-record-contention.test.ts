@@ -32,6 +32,9 @@ test.each(["cancel", "transfer"])(
     const result = await manager.start(baseSpec())
     expect(inProcess.startedSpecs).toHaveLength(0)
     if (result.kind !== "start_failed") throw new Error("expected obsolete launch")
+    expect(result.error_message).toBe(
+      change === "cancel" ? "task was cancelled before launch" : "task ownership changed before launch",
+    )
     expect(inner.load(result.task_id)).toMatchObject(
       change === "cancel" ? { status: "cancelled" } : { status: "pending", residency_claim: "successor" },
     )
@@ -60,6 +63,7 @@ test.each(["launch", "refusal", "fail"])(
     expect(inProcess.startedSpecs).toHaveLength(0)
     expect(result.kind).toBe("start_failed")
     if (result.kind !== "start_failed") throw new Error("expected refusal")
+    expect(result.error_message).toBe("task ownership changed before launch")
     expect(inner.load(result.task_id)).toMatchObject({
       residency_claim: "successor",
       status: stage === "fail" ? "running" : "pending",

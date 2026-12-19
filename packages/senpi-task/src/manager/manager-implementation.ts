@@ -1730,7 +1730,7 @@ class TaskManagerImpl implements TaskManager {
       errorMessage = refusal.message
       if (refusal.current === null) {
         this.#refuseUnsettledLaunch(claimed, input.cause, "spawn-failure-settlement-unavailable")
-      } else if (isTerminalRecord(refusal.current)) {
+      } else if (isTerminalRecord(refusal.current) && isSameRun(launchRunOf(claimed), refusal.current)) {
         this.#names.release(spec.parent_session_id, registration.name)
         this.#settleWaiters(claimed.task_id, refusal.current)
       }

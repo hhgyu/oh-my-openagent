@@ -160,8 +160,8 @@ export function psSnapshot() {
 }
 
 /** Every live process whose argv names THIS sandbox - never a foreign session's host on the same machine. */
-export function sandboxProcesses(sandbox) {
-  return psSnapshot().filter((entry) => entry.args.includes(sandbox.root) && !entry.args.includes("ps -axo"))
+export function sandboxProcesses(sandbox, snapshot = psSnapshot()) {
+  return snapshot.filter((entry) => entry.args.includes(sandbox.root) && !entry.args.includes("ps -axo"))
 }
 
 /**

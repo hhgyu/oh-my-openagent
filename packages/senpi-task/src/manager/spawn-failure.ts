@@ -6,8 +6,11 @@ import { describeRecordError, RecordDiagnostic, TaskRecordWriteError } from "../
 import { isSameRun, launchRunOf } from "./launch-fence"
 
 export function settledSpawnMessage(record: TaskRecord, current: TaskRecord | null | undefined): string {
-  if (current?.status === "error" && isSameRun(launchRunOf(record), current) && current.error_message) {
-    return current.error_message
+  if (current) {
+    if (!isSameRun(launchRunOf(record), current)) return "task ownership changed before launch"
+    if (current.status === "cancelled") return "task was cancelled before launch"
+    if (current.status === "error" && current.error_message) return current.error_message
+    if (current.status !== "pending" && current.status !== "running") return `task was ${current.status} before launch`
   }
   return "Task start failed; the child state is uncertain."
 }
@@ -58,6 +61,7 @@ export function persistSpawnRefusal(
     return { message, current: failed.record }
   } catch (error) {
     const combined = `${message}; ${spawnFailureMessage(error)}`
-    return { message: combined, current: recordSpawnFailure(store, record, combined) }
+    const current = recordSpawnFailure(store, record, combined)
+    return { message: current ? settledSpawnMessage(record, current) : combined, current }
   }
 }

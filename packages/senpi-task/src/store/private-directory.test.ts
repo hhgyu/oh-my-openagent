@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -49,6 +49,7 @@ posix("#given an existing loose directory #when ensured #then its mode is kept",
   roots.push(root)
   const loose = join(root, "loose")
   mkdirSync(loose, { mode: 0o755 })
+  chmodSync(loose, 0o755)
   // when
   ensurePrivateDirectory(loose)
   // then

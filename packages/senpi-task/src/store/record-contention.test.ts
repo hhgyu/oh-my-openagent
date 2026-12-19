@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createTaskRecord } from "../state"
-import { createTaskRecordStore } from "./record-store"
+import { createTaskRecordStore, TaskRecordCollisionError } from "./record-store"
 import { TaskRecordWriteError } from "./record-error"
 
 const roots: string[] = []
@@ -188,7 +188,7 @@ test("#given a sidecar without its main record #when a stale writer replaces it 
   const path = join(store.stateDir, "tasks", `${record.task_id}.json`)
   rmSync(path)
 
-  expect(() => store.replace(record)).toThrow()
+  expect(() => store.replace(record)).toThrow(TaskRecordCollisionError)
   expect(existsSync(path)).toBe(false)
 })
 
@@ -196,7 +196,7 @@ test("#given a published spawn failure #when a stale writer replaces the record 
   const { store, record } = fixture("win32", "EPERM", 0)
   store.markSpawnFailed(record, "host refused")
 
-  expect(() => store.replace(record)).toThrow()
+  expect(() => store.replace(record)).toThrow(TaskRecordCollisionError)
   expect(store.load(record.task_id)).toMatchObject({ status: "error", error_message: "host refused" })
 })
 

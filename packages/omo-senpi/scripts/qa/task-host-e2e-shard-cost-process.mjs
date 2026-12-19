@@ -84,20 +84,18 @@ export function supervisorPid(sandbox, socket) {
 }
 
 export function processTable() {
-  const rows = execFileSync("ps", ["-axo", "pid=,ppid=,rss=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-  return new Map(
-    rows.split("\n").flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
-      return match === null
-        ? []
-        : [
-            [
-              Number(match[1]),
-              { pid: Number(match[1]), ppid: Number(match[2]), rssKb: Number(match[3]), args: match[4] },
-            ],
-          ]
-    }),
-  )
+  const rows = execFileSync("ps", ["-axo", "pid=,ppid=,rss=,args="], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  })
+  const table = new Map()
+  for (const match of rows.matchAll(/^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(.*)$/gm)) {
+    const pid = Number(match[1])
+    table.set(pid, { pid, ppid: Number(match[2]), rssKb: Number(match[3]), args: match[4] })
+  }
+  if (!table.has(process.pid)) throw new Error("process table is missing the QA driver")
+  return table
 }
 
 export function treePids(root, table = processTable()) {
@@ -198,26 +196,56 @@ export async function stopEndpoint(sandbox, socket) {
   }
 }
 
-export async function teardownSandbox(sandbox, parents = []) {
-  for (const parent of parents) await stopParent(parent).catch(() => undefined)
+export async function teardownSandbox(sandbox, parents = [], extraParentPids = []) {
+  const errors = []
+  const parentPids = [...parents.map((parent) => parent.child.pid), ...extraParentPids]
+  for (const parent of parents) await stopParent(parent).catch((error) => errors.push(String(error)))
   const endpoints = []
-  for (const socket of endpointSockets(sandbox)) endpoints.push(await stopEndpoint(sandbox, socket))
-  const survivors = await killSurvivors(sandbox)
+  const survivors = []
+  let sockets = []
+  try {
+    sockets = endpointSockets(sandbox)
+  } catch (error) {
+    errors.push(String(error))
+  }
+  for (const socket of sockets) {
+    try {
+      const endpoint = await stopEndpoint(sandbox, socket)
+      endpoints.push(endpoint)
+      if (endpoint.stopExit !== 0) errors.push(`${socket}: stop exited ${endpoint.stopExit}`)
+    } catch (error) {
+      errors.push(`${socket}: ${String(error)}`)
+      endpoints.push({ socket, pids: [], stillAlive: [], stopExit: null, error: String(error) })
+    }
+  }
+  let removalSafe = false
   // A process that was still exiting (a host generation respawned after a crash scenario) can write into
   // the tree while it is removed: sweep again and retry instead of losing the whole section to ENOTEMPTY.
   for (let attempt = 0; ; attempt += 1) {
     try {
+      removalSafe = false
+      survivors.push(...(await killSurvivors(sandbox)))
+      const table = processTable()
+      const tracked = [...parentPids, ...endpoints.flatMap((endpoint) => endpoint.pids), ...survivors]
+      const live = tracked.filter((pid) => table.has(pid) || pidAlive(pid))
+      for (const entry of sandboxProcesses(sandbox, [...table.values()])) live.push(entry.pid)
+      if (live.length) errors.push(`sandbox processes still alive: ${[...new Set(live)].join(", ")}`)
+      removalSafe = errors.length === 0
+      if (!removalSafe) break
       rmSync(sandbox.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       break
     } catch (error) {
-      if (attempt >= 3 || error?.code !== "ENOTEMPTY") throw error
-      survivors.push(...(await killSurvivors(sandbox)))
+      if (removalSafe && attempt < 3 && error?.code === "ENOTEMPTY") continue
+      errors.push(String(error))
+      break
     }
   }
   return {
     sandbox: sandbox.name,
-    parentPids: parents.map((parent) => parent.child.pid),
-    parentsAlive: parents.map((parent) => parent.child.pid).filter(pidAlive),
+    parentPids,
+    parentsAlive: parentPids.filter(pidAlive),
+    errors,
+    removalSafe,
     endpoints,
     killedSurvivors: survivors,
     removed: !existsSync(sandbox.root),
@@ -225,7 +253,9 @@ export async function teardownSandbox(sandbox, parents = []) {
 }
 
 async function killSurvivors(sandbox) {
-  const survivors = sandboxProcesses(sandbox).map((entry) => entry.pid)
+  const survivors = sandboxProcesses(sandbox, [...processTable().values()])
+    .filter((entry) => entry.pid !== process.pid)
+    .map((entry) => entry.pid)
   for (const pid of survivors) {
     try {
       process.kill(pid, "SIGKILL")

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
   closeSync,
   linkSync,
@@ -11,9 +11,10 @@ import {
   utimesSync,
   writeSync,
 } from "node:fs"
+import { hostname } from "node:os"
 import { basename, dirname, join } from "node:path"
 
-import { formatLockBody, isLockOwnerProvenDead, parseLockOwner } from "./lock-owner"
+import { formatLockBody, isLockOwnerProvenDead, ownStartIdentity, parseLockOwner } from "./lock-owner"
 import { ensurePrivateDirectory } from "./private-directory"
 
 const LOCK_RETRY_MS = 10
@@ -240,27 +241,25 @@ function reapAbandonedLock(lockPath: string): AcquireAttempt {
   }
 }
 
-const TOMBSTONE_REAPER = /^(?<pid>[1-9]\d*)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+function reaperHost(): string {
+  return createHash("sha256").update(hostname()).digest("base64url")
+}
 
 // The tombstone name records the REAPER that moved the file. The body is the moved owner's, which says
 // nothing about whether the reaper is still mid-rename.
 function tombstoneName(recoveryPath: string): string {
-  return `${recoveryPath}.reaping-${process.pid}-${randomUUID()}`
+  const start = Buffer.from(ownStartIdentity()).toString("base64url")
+  return `${recoveryPath}.reaping-v2.${process.pid}.${reaperHost()}.${start}.${randomUUID()}`
 }
 
-// A reaper that crashed between the rename and the final removal leaves its tombstone behind. It is
-// collected once that reaper is proven dead; a live reaper's in-flight tombstone is left alone. A
-// tombstone without a recorded reaper (an older build) is judged by its moved owner instead.
+// A legacy PID alone cannot identify a reaper on a shared filesystem. Never fall back to the moved owner.
 function collectOrphanedTombstone(path: string, suffix: string): void {
-  const reaperPid = TOMBSTONE_REAPER.exec(suffix)?.groups?.pid
-  if (reaperPid !== undefined) {
-    const reaper = { pid: Number(reaperPid), startIdentity: "unavailable", hostname: undefined, token: "" }
-    if (isLockOwnerProvenDead(reaper)) unlinkReapedLock(path)
-    return
-  }
-  const tombstone = readLockIdentity(path)
-  if (tombstone === undefined || tombstone === DELETE_PENDING || !isAbandoned(tombstone)) return
-  unlinkReapedLock(path)
+  const [version, pid, host, encoded, token, extra] = suffix.split(".")
+  if (version !== "v2" || !pid || !/^[1-9]\d*$/.test(pid) || host !== reaperHost()) return
+  if (!encoded || !token || !RECOVERY_TOKEN.test(token) || extra !== undefined) return
+  const startIdentity = Buffer.from(encoded, "base64url").toString("utf8")
+  if (Buffer.from(startIdentity).toString("base64url") !== encoded) return
+  if (isLockOwnerProvenDead({ pid: Number(pid), hostname: hostname(), startIdentity, token })) unlinkReapedLock(path)
 }
 
 function finishRetirement(recoveryPath: string, token: string): boolean {

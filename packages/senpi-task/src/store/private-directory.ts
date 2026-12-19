@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
@@ -16,11 +17,22 @@ const PRIVATE_DIRECTORY_MODE = 0o700
  * that stops at the filesystem root, not from comparing paths with a recursive `mkdir`'s report, which need not spell
  * the path the same way on Windows. The mode change goes through a no-follow directory descriptor whose identity must
  * match the `lstat` of the directory just created, so a concurrent swap for a symlink never redirects the chmod.
+ * Linux requires procfs at /proc/self/fd when the umask removes owner read permission from the new directory.
  */
 export function ensurePrivateDirectory(directory: string): void {
   const leaf = resolve(directory)
   for (const missing of missingDirectories(leaf)) {
     const isLeaf = missing === leaf
+    // Darwin denies even O_EVTONLY when the owner lacks read permission. Set the
+    // creation mask in a child so no other thread sees it and no chmod by path is needed.
+    if (isLeaf && process.platform === "darwin") {
+      try {
+        execFileSync("/bin/sh", ["-c", 'umask 077 && exec /bin/mkdir "$1"', "mkdir", missing], { stdio: "pipe" })
+      } catch (error) {
+        if (!lstatSync(missing, { throwIfNoEntry: false })) throw error
+      }
+      continue
+    }
     try {
       mkdirSync(missing, isLeaf ? { mode: PRIVATE_DIRECTORY_MODE } : undefined)
     } catch (error) {
@@ -35,18 +47,24 @@ export function ensurePrivateDirectory(directory: string): void {
 function restrictCreatedDirectory(path: string): void {
   if (process.platform === "win32") return
   const created = lstatSync(path)
-  // O_PATH on Linux and O_EVTONLY on Darwin pin the inode without requesting read access.
+  // O_PATH on Linux pins the inode without requesting read access.
   const pathOnly = process.platform === "linux" && !(created.mode & 0o400)
-  const eventOnly = process.platform === "darwin" && !(created.mode & 0o400)
-  const access = pathOnly ? 0o10000000 : eventOnly ? 0x8000 : constants.O_RDONLY
+  const access = pathOnly ? 0o10000000 : constants.O_RDONLY
   const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW | access)
   try {
     const opened = fstatSync(fd)
     if (!created.isDirectory() || opened.dev !== created.dev || opened.ino !== created.ino) {
       throw new Error(`Refusing to restrict ${path}: it changed after it was created`)
     }
-    if (pathOnly) chmodSync(`/proc/self/fd/${fd}`, PRIVATE_DIRECTORY_MODE)
-    else fchmodSync(fd, PRIVATE_DIRECTORY_MODE)
+    if (pathOnly) {
+      try {
+        chmodSync(`/proc/self/fd/${fd}`, PRIVATE_DIRECTORY_MODE)
+      } catch (cause) {
+        throw new Error("Restoring owner read permission on Linux requires accessible procfs at /proc/self/fd", {
+          cause,
+        })
+      }
+    } else fchmodSync(fd, PRIVATE_DIRECTORY_MODE)
   } finally {
     closeSync(fd)
   }

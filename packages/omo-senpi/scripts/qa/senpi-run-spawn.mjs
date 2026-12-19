@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
+import { setTimeout as delay } from "node:timers/promises"
 
 import { withTelemetryOptOut } from "./telemetry-opt-out-env.mjs"
 
@@ -101,6 +102,29 @@ export function endTreeSync(
 const spawnTaskkill = (executable, args) =>
   spawn(executable, [...args], { stdio: "ignore", windowsHide: true, env: withTelemetryOptOut(process.env) })
 
+async function stopProcessGroup(pid, deadlineMs) {
+  const deadline = performance.now() + deadlineMs
+  let signalled = false
+  try {
+    process.kill(-pid, "SIGKILL")
+    signalled = true
+    // Closing the last pipe does not imply the kernel has reaped every descendant.
+    for (;;) {
+      process.kill(-pid, 0)
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) break
+      await delay(Math.min(10, remaining))
+    }
+  } catch (error) {
+    if (error?.code === "ESRCH")
+      return signalled ? `SIGKILL to process group ${pid}` : `process group ${pid} already gone`
+    throw new SenpiRunTreeStopError(`process group ${pid} could not be ${signalled ? "checked" : "signalled"}`, {
+      cause: error,
+    })
+  }
+  throw new SenpiRunTreeStopError(`process group ${pid} still present after ${deadlineMs}ms`)
+}
+
 /**
  * Ends a run's whole process tree and proves it, mirroring memory-core's createWindowsGitTreeStopper.
  * win32: `taskkill /T /F` bounded by `deadlineMs`, resolved only on exit code 0; a taskkill that cannot
@@ -117,15 +141,7 @@ export function stopSenpiRunTree(
   } catch (error) {
     return Promise.reject(error)
   }
-  if (platform !== "win32") {
-    try {
-      process.kill(-pid, "SIGKILL")
-      return Promise.resolve(`SIGKILL to process group ${pid}`)
-    } catch (error) {
-      if (error?.code === "ESRCH") return Promise.resolve(`process group ${pid} already gone`)
-      return Promise.reject(new SenpiRunTreeStopError(`process group ${pid} could not be signalled`, { cause: error }))
-    }
-  }
+  if (platform !== "win32") return stopProcessGroup(pid, deadlineMs)
   return new Promise((resolve, reject) => {
     let finished = false
     let deadline

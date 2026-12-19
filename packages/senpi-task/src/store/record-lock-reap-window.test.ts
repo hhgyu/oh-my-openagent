@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import {
   linkSync,
@@ -11,8 +12,9 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import * as os from "node:os"
 import { hostname, tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { readProcessStartIdentity } from "./lock-owner"
 import { type RecordLockReapStage, setRecordLockReapHookForTests, withTaskRecordLock } from "./record-lock"
@@ -20,6 +22,7 @@ import { type RecordLockReapStage, setRecordLockReapHookForTests, withTaskRecord
 const dirs: string[] = []
 const children: Bun.Subprocess[] = []
 const restores: Array<() => void> = []
+const childOptions = { stdout: "ignore", stderr: "ignore", windowsHide: true } as const
 
 afterEach(async () => {
   for (const restore of restores.splice(0)) restore()
@@ -37,16 +40,13 @@ function recordPath(): string {
 }
 
 function liveBody(token: string): string {
-  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
-    stdout: "ignore",
-    stderr: "ignore",
-  })
+  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], childOptions)
   children.push(child)
   return `${child.pid}\n${Date.now()}\n${token}\n${readProcessStartIdentity(child.pid)}\n${hostname()}\n`
 }
 
 async function writeDeadLock(path: string): Promise<string> {
-  const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" })
+  const child = Bun.spawn([process.execPath, "-e", ""], childOptions)
   await child.exited
   const body = `${child.pid}\n0\ncrashed-holder\n`
   writeFileSync(`${path}.lock`, body)
@@ -66,6 +66,13 @@ function stepReaperOnce(stage: RecordLockReapStage, step: () => void): void {
   )
 }
 
+function tombstone(path: string, reaper: string): string {
+  const [pid, , , start, host] = reaper.split("\n")
+  const digest = host ? createHash("sha256").update(host).digest("base64url") : ""
+  const identity = Buffer.from(start || "unavailable").toString("base64url")
+  return `${path}.lock.recovery.reaping-v2.${pid}.${digest}.${identity}.${crypto.randomUUID()}`
+}
+
 function lockTaken(path: string): unknown {
   try {
     return withTaskRecordLock(path, () => "ran")
@@ -75,11 +82,24 @@ function lockTaken(path: string): unknown {
 }
 
 describe("task record lock reap window", () => {
-  test("#given tombstones left by a crashed reaper #then recovery collects only the dead-owner one", async () => {
+  test("#given a 63-byte hostname #when recovering a DAG owner lock #then the tombstone fits one component", async () => {
+    const path = join(dirname(recordPath()), "a".repeat(64))
+    await writeDeadLock(path)
+    const host = spyOn(os, "hostname").mockReturnValue("h".repeat(63))
+    restores.push(() => host.mockRestore())
+    const rename = spyOn(fs, "renameSync")
+    restores.push(() => rename.mockRestore())
+    expect(lockTaken(path)).toBe("ran")
+    const moved = rename.mock.calls.find(([from]) => from === `${path}.lock.recovery`)
+    if (!moved) throw new Error("missing recovery rename")
+    expect(Buffer.byteLength(basename(String(moved[1])))).toBeLessThanOrEqual(255)
+  })
+
+  test("#given tombstones during recovery #then recovery collects only the dead reaper's", async () => {
     const path = recordPath()
     const body = await writeDeadLock(path)
-    const orphan = `${path}.lock.recovery.reaping-orphan`
-    const live = `${path}.lock.recovery.reaping-live`
+    const orphan = tombstone(path, `${body}unavailable\n${hostname()}\n`)
+    const live = tombstone(path, liveBody("live-reaper"))
     writeFileSync(orphan, body)
     writeFileSync(live, liveBody("live-reaper"))
 
@@ -163,20 +183,33 @@ describe("task record lock reap window", () => {
 
   test("#given tombstones of a dead and a live reaper #when the next acquisition is uncontended #then only the dead reaper's is collected whatever owner it moved", async () => {
     const path = recordPath()
-    const deadReaper = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" })
+    const deadReaper = Bun.spawn([process.execPath, "-e", ""], childOptions)
     await deadReaper.exited
-    const liveReaper = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
-      stdout: "ignore",
-      stderr: "ignore",
-    })
-    children.push(liveReaper)
-    const orphan = `${path}.lock.recovery.reaping-${deadReaper.pid}-${crypto.randomUUID()}`
-    const inFlight = `${path}.lock.recovery.reaping-${liveReaper.pid}-${crypto.randomUUID()}`
-    writeFileSync(orphan, liveBody("moved-live-owner"))
-    writeFileSync(inFlight, `${deadReaper.pid}\n0\nmoved-dead-owner\n`)
+    const dead = `${deadReaper.pid}\n0\n${crypto.randomUUID()}\nunavailable\n`
+    const orphan = tombstone(path, `${dead}${hostname()}\n`)
+    const inFlight = tombstone(path, liveBody(crypto.randomUUID()))
+    const foreign = tombstone(path, `${dead}remote-${hostname()}\n`)
+    const legacy = `${path}.lock.recovery.reaping-${deadReaper.pid}-${crypto.randomUUID()}`
+    const anonymous = `${path}.lock.recovery.reaping-${crypto.randomUUID()}`
+    const actual = readProcessStartIdentity(process.pid)
+    expect(actual).not.toBeNull()
+    const previous = `${actual?.split(":")[0]}:1`
+    const recycled = tombstone(path, `${process.pid}\n0\n${crypto.randomUUID()}\n${previous}\n${hostname()}\n`)
+    const moved = `${deadReaper.pid}\n0\nmoved-dead-owner\n`
+    const hostless = tombstone(path, moved)
+    for (const file of [foreign, legacy, anonymous, hostless]) writeFileSync(file, moved)
+    const live = liveBody("moved-live-owner")
+    writeFileSync(recycled, live)
+    writeFileSync(orphan, live)
+    writeFileSync(inFlight, moved)
 
     expect(lockTaken(path)).toBe("ran")
 
+    const cases = { foreign, legacy, anonymous, hostless, recycled }
+    const retained = Object.entries(cases)
+      .filter(([, file]) => fs.existsSync(file))
+      .map(([name]) => name)
+    expect(retained).toEqual(["foreign", "legacy", "anonymous", "hostless"])
     expect(() => statSync(orphan)).toThrow()
     expect(statSync(inFlight).isFile()).toBe(true)
   })
