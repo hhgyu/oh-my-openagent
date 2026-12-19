@@ -9,6 +9,42 @@ const runner = fileURLToPath(new URL("./ci-windows-shard-1.ts", import.meta.url)
 const targets = ["omo-opencode", "memory-core"]
 
 describe("Windows shard 1 CLI", () => {
+  test("runs V2 memory once before package overlap and reports its failure alongside both packages", async () => {
+    // given
+    const root = mkdtempSync(join(tmpdir(), "windows-shard-memory-"))
+    try {
+      for (const target of [...targets, "omo-opencode/src/v2/memory"]) {
+        const directory = join(root, "packages", target)
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(
+          join(directory, "fixture.test.ts"),
+          `import { test, expect } from "bun:test"
+import { appendFileSync } from "node:fs"
+test("record execution", () => {
+  appendFileSync("receipts", "${target}\\n")
+  expect(${JSON.stringify(target)}).not.toBe("omo-opencode/src/v2/memory")
+})`,
+        )
+      }
+      // when
+      const child = Bun.spawn([process.execPath, runner, "logs"], { cwd: root, stdout: "pipe", stderr: "pipe" })
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      // then
+      expect(code, stdout + stderr).toBe(1)
+      const [first, ...rest] = readFileSync(join(root, "receipts"), "utf8").trim().split("\n")
+      expect(first).toBe("omo-opencode/src/v2/memory")
+      expect(rest.sort()).toEqual([...targets].sort())
+      expect(stdout).toContain("opencode-memory: exit 1")
+      for (const target of ["omo-opencode", "memory-core-1"]) expect(stdout).toContain(`${target}: exit 0`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   for (const failing of [[], ["omo-opencode"], ["memory-core"], targets]) {
     test(`#given failing packages ${JSON.stringify(failing)} #when both run #then coverage overlaps and both outcomes are joined`, async () => {
       // given: real package trees, with two discovered files per target.
