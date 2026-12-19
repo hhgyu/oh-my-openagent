@@ -197,7 +197,7 @@ export async function abandonReservationRun(
         return finalizeClaimedOutcome(context, runDir, current)
       }
       const abandonedAt = new Date(context.now()).toISOString()
-      const precedence = await checkRunAbandonmentPrecedence(runDir, current.runId, context)
+      const precedence = await checkRunAbandonmentPrecedence(runDir, current.runId, context, current)
       if (precedence.decision === "veto") return undefined
       if (!sameRunGeneration(precedence.ledger, current)) return undefined
       if (precedence.decision === "finalize") {

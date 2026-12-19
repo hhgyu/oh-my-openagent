@@ -3,13 +3,13 @@ import { readdir } from "@oh-my-opencode/memory-core/fs"
 import { hostname as readHostname } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { RESERVATION_GENERATION_SLACK_MS } from "./run-ghost-active"
 
 import {
   currentLauncherMachineId,
   decideStrandedRun,
   quarantineStrandedRun,
   LockContentionError,
+  RESERVATION_GENERATION_SLACK_MS,
   type MemoryIdentity,
   type ProcessLiveness,
   type ReservationState,
@@ -134,18 +134,16 @@ export async function reconcileReflectionRuns(
       const observed = await reserved()
       const { active } = observed
       if (active?.runId === ledger.runId) {
-        if (!isDeepStrictEqual(initial?.active, active)) continue
+        if (active.launcherPid === undefined || !isDeepStrictEqual(initial?.active, active)) continue
         if (!(await launcherIsLocal(context, active))) continue
         if (ledger.reservationGeneration !== undefined) {
           if (ledger.reservationGeneration !== reservationGeneration(active)) continue
         } else if (active.reservedAt !== undefined) {
           const elapsed = Date.parse(ledger.startedAt) - Date.parse(active.reservedAt)
           if (!Number.isFinite(elapsed) || elapsed < -RESERVATION_GENERATION_SLACK_MS) continue
-          if (ledger.launcher && active.launcherPid !== undefined && ledger.launcher.pid !== active.launcherPid)
-            continue
+          if (ledger.launcher && ledger.launcher.pid !== active.launcherPid) continue
           if (
             (ledger.launcher !== undefined || (ledger.pid === undefined && ledger.childPid === undefined)) &&
-            active.launcherPid !== undefined &&
             !(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))
           )
             continue

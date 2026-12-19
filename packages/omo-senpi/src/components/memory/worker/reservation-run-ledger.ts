@@ -6,23 +6,12 @@ import {
   type MemoryIdentity,
   type ReflectionWorktree,
   type ReservationRunLedger,
-  type ReservedRun,
+  reservationGeneration,
 } from "@oh-my-opencode/memory-core"
 
 import { readRunJson } from "./run-artifacts"
 
-export { parseReservationRunLedger, type ReservationRunLedger }
-
-export function reservationGeneration(run: ReservedRun): string {
-  return JSON.stringify([
-    run.runId,
-    run.reservedAt,
-    run.launcherPid,
-    run.launcherHostname,
-    run.launcherMachineId,
-    run.launcherProcessStart,
-  ])
-}
+export { parseReservationRunLedger, reservationGeneration, type ReservationRunLedger }
 
 export function sameRunGeneration(ledger: ReservationRunLedger, expected: ReservationRunLedger): boolean {
   return (

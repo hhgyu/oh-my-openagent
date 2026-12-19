@@ -6,12 +6,16 @@ import type { ReservedRun } from "./machine"
 import { releaseReservationWithoutPromotion } from "./release-without-promotion"
 import {
   NOW,
+  RUN,
   activeLock,
   cleanupReaperFixtures,
   pendingRun,
   reaperIdentity,
   runDir,
+  validLedger,
+  writeJson,
 } from "./stale-lock-reaper.test-support"
+import { reservationGeneration } from "./unfinished-run"
 
 afterEach(() => cleanupReaperFixtures())
 
@@ -31,6 +35,7 @@ function release(
 }
 
 const EXPIRED = { reservedAt: new Date(NOW - 3 * 86_400_000).toISOString() }
+const EXPIRED_DEADLINES = { hardDeadlineAt: NOW - 3 * 86_400_000, deadlineAt: NOW - 3 * 86_400_000 + 100 }
 
 describe("releaseReservationWithoutPromotion", () => {
   test("#given an expired lease and another unfinished run #when released #then the queue is kept", async () => {
@@ -54,6 +59,36 @@ describe("releaseReservationWithoutPromotion", () => {
 
     expect(result).toEqual({ released: true })
     expect(existsSync(join(paths.reflection, "pending.json"))).toBe(false)
+  })
+
+  test("#given the current reservation's own live ledger #when released #then the queue is archived", async () => {
+    const paths = reaperIdentity()
+    const expected = activeLock(paths, EXPIRED) as unknown as ReservedRun
+    pendingRun(paths)
+    writeJson(
+      join(runDir(paths, RUN), "ledger.json"),
+      validLedger(RUN, { ...EXPIRED_DEADLINES, reservationGeneration: reservationGeneration(expected) }),
+    )
+
+    const result = await release(paths, expected)
+
+    expect(result).toEqual({ released: true })
+    expect(existsSync(join(paths.reflection, "pending.json"))).toBe(false)
+  })
+
+  test.each([
+    ["another reservation generation", { reservationGeneration: "{}" }],
+    ["no generation and a start before the reservation", { startedAt: new Date(NOW - 4 * 86_400_000).toISOString() }],
+  ])("#given the same run id still live from %s #when released #then the queue is kept", async (_name, ledger) => {
+    const paths = reaperIdentity()
+    const expected = activeLock(paths, EXPIRED) as unknown as ReservedRun
+    pendingRun(paths)
+    writeJson(join(runDir(paths, RUN), "ledger.json"), validLedger(RUN, { ...EXPIRED_DEADLINES, ...ledger }))
+
+    const result = await release(paths, expected)
+
+    expect(result).toEqual({ released: true, pendingRunId: "reflection-run-65" })
+    expect(existsSync(join(paths.reflection, "pending.json"))).toBe(true)
   })
 
   test("#given beforeRelease declines #when released #then the reservation and queue are untouched", async () => {

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { readRunJson, runOutcomeMatchesLedger, type RunOutcome } from "./run-artifacts"
 import { classifyRunProcess, type RunLivenessSeams } from "./run-liveness"
 import { claimRunTerminal, runTerminalClaimMatches } from "./run-terminal-claim"
-import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import { parseReservationRunLedger, sameRunGeneration, type ReservationRunLedger } from "./reservation-run-ledger"
 
 interface RunPublicationPending {
   readonly version: 1
@@ -39,9 +39,13 @@ export async function checkRunAbandonmentPrecedence(
   runDir: string,
   runId: string,
   seams: RunLivenessSeams,
+  expected?: ReservationRunLedger,
 ): Promise<RunAbandonmentPrecedence> {
-  const ledger = parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
+  const readLedger = async () => parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
+  const ledger = await readLedger()
   if (ledger.runId !== runId) throw new Error(`Finalization ledger mismatch: ${runId}`)
+  // A replacement generation must never inherit a claim made for the one the caller inspected.
+  if (expected !== undefined && !sameRunGeneration(ledger, expected)) return { decision: "veto", ledger }
 
   const published = await readTerminalPublication(runDir, ledger)
   if (published !== undefined) return { decision: published, ledger }
@@ -57,6 +61,7 @@ export async function checkRunAbandonmentPrecedence(
   // filesystem-exclusive claim rather than another check followed by a write.
   const settled = await readTerminalPublication(runDir, ledger)
   if (settled !== undefined) return { decision: settled, ledger }
+  if (!sameRunGeneration(await readLedger(), ledger)) return { decision: "veto", ledger }
   const identity = { runId: ledger.runId, attempt: ledger.attempt ?? 1 }
   const claim = await claimRunTerminal(runDir, identity, "abandon", seams)
   return {

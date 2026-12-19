@@ -1,4 +1,6 @@
 import { createLedgerDeadlineReader } from "./ledger-deadline-reader"
+import { withRunTerminalGate } from "./run-terminal-gate"
+import { runTerminalClaimPath } from "./run-terminal-claim"
 import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "@oh-my-opencode/memory-core/fs"
@@ -170,9 +172,17 @@ async function runSupervisedChild(input: {
     hardDeadlineAt: input.hardDeadlineAt,
     deadlineAt: input.hardDeadlineAt + input.terminationGraceMs,
   }
-  await writeRunJsonAtomic(join(input.runDir, "ledger.json"), ledger)
-  input.onLedgerWritten?.(parseReservationRunLedger(ledger))
-  await writeRunJsonAtomic(join(input.runDir, "launch.json"), launch)
+  await withRunTerminalGate(input.runDir, input.runId, async () => {
+    if (
+      existsSync(runTerminalClaimPath(input.runDir)) ||
+      ["final.json", "abandoned.json", "quarantined.json"].some((name) => existsSync(join(input.runDir, name)))
+    ) {
+      throw new Error(`Existing terminal claim refused launch of ${input.runId}`)
+    }
+    await writeRunJsonAtomic(join(input.runDir, "ledger.json"), ledger)
+    input.onLedgerWritten?.(parseReservationRunLedger(ledger))
+    await writeRunJsonAtomic(join(input.runDir, "launch.json"), launch)
+  })
 
   const supervisor = spawn(process.execPath, [input.supervisorPath ?? defaultSupervisorPath(), input.runDir], {
     env: { ...process.env, ...input.env, BUN_BE_BUN: "1" },

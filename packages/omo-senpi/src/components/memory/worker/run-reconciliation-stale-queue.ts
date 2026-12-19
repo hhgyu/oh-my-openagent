@@ -49,7 +49,7 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
       if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return false
       // Another unfinished run may still be live work this queue waits behind: releasing the active
       // reservation now would promote it, so the whole promotion step waits for a later pass.
-      if (await hasUnfinishedRun(context.identity.paths.reflection, active.runId)) {
+      if (await hasUnfinishedRun(context.identity.paths.reflection, active)) {
         deferPromotion = true
         return false
       }

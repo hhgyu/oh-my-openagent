@@ -62,6 +62,12 @@ export function parseReservationRunLedger(value: unknown): ReservationRunLedger 
   const trigger = value.trigger
   const kind = value.kind
   if (value.version !== 1 || typeof value.runId !== "string") throw new Error("Invalid reservation run ledger identity")
+  if (
+    value.reservationGeneration !== undefined &&
+    (typeof value.reservationGeneration !== "string" || value.reservationGeneration.trim() === "")
+  ) {
+    throw new Error("Invalid reservation generation")
+  }
   if (kind !== "reflection" && kind !== "dream") throw new Error("Invalid reservation run kind")
   if (trigger !== "step-count" && trigger !== "compaction" && trigger !== "manual" && trigger !== "dream") {
     throw new Error("Invalid reservation run trigger")

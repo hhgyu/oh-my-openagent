@@ -54,9 +54,28 @@ function retiredArtifactsIntact(item: Awaited<ReturnType<typeof fixture>>): bool
 }
 
 describe("ghost active reservation reconciliation", () => {
-  test("#given a reservation without launcher identity #when reconciled #then it is reclaimed as failed and the run dir is left intact", async () => {
+  test("#given partial launcher identity #when reconciled #then only complete identity loss permits reclamation without a PID", async () => {
     // given
     const item = await fixture("dream")
+    const { active } = await item.store.readState()
+    if (!active) throw new Error("Expected an active reservation")
+    const path = join(item.identity.paths.reflection, "active.lock")
+    for (const field of ["launcherProcessStart", "launcherHostname"] as const) {
+      await writeRunJsonAtomic(path, active)
+      await stripActiveFields(
+        item,
+        ["reservedAt", "launcherPid", "launcherHostname", "launcherMachineId", "launcherProcessStart"].filter(
+          (key) => key !== field,
+        ),
+      )
+      const before = await item.store.readState()
+      expect(before.active?.[field]).toBe(field === "launcherProcessStart" ? "launcher-start" : "fixture-host")
+      expect(
+        await reconcileReflectionRuns({ identity: item.identity, reservation: item.store, ...deadLauncher() }),
+      ).toEqual([])
+      expect(await item.store.readState()).toEqual(before)
+    }
+    await writeRunJsonAtomic(path, active)
     await stripActiveFields(item, ["reservedAt", "launcherPid", "launcherHostname", "launcherProcessStart"])
 
     // when
@@ -165,25 +184,6 @@ describe("ghost active reservation reconciliation", () => {
     expect(results).toEqual([{ runId: "run-orphan", outcome: "failed" }])
     expect(existsSync(join(item.runDir, "final.json"))).toBe(true)
   }, 30_000)
-
-  test("#given a reservation holding only a launcher process start #when reconciled #then the fragment cannot authorize a reclaim", async () => {
-    // given
-    const item = await fixture()
-    await stripActiveFields(item, ["reservedAt", "launcherPid", "launcherHostname", "launcherMachineId"])
-    const before = await item.store.readState()
-
-    // when
-    const results = await reconcileReflectionRuns({
-      identity: item.identity,
-      reservation: item.store,
-      ...deadLauncher(),
-    })
-
-    // then
-    expect(before.active?.launcherProcessStart).toBe("launcher-start")
-    expect(results).toEqual([])
-    expect(await item.store.readState()).toEqual(before)
-  })
 
   test("#given boundary inputs #when classifying #then only provable ghosts are flagged", async () => {
     // given

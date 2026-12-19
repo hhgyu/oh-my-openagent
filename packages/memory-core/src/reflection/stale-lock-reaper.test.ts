@@ -631,6 +631,24 @@ describe("stale reflection-lock reaper, minimal settle from the CLI (#11976)", (
     expect(treeHash(paths.root)).toBe(before)
   })
 
+  test("#given a torn active.lock whose launcher machine id is malformed but whose hostname matches #when the reaper runs #then the machine stays unknown and the lock is kept", async () => {
+    // given
+    const paths = reaperIdentity()
+    const torn = `{"runId":"${RUN}","launcherPid":4301,"launcherMachineId":7,"launcherHostname":"${HOST}","reque`
+    writeJson(join(paths.reflection, "active.lock"), torn)
+    age(join(paths.reflection, "active.lock"), 2 * 60 * 60_000)
+    const before = treeHash(paths.root)
+
+    // when
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    // then
+    expect(report.decision).toMatchObject({ kind: "stuck", reason: expect.stringContaining("cannot be identified") })
+    expect(report.action).toBe("kept")
+    expect(readFileSync(join(paths.reflection, "active.lock"), "utf8")).toBe(torn)
+    expect(treeHash(paths.root)).toBe(before)
+  })
+
   test("#given a dead launcher whose detached supervisor has not recorded its pid yet, inside the hard deadline #when the reaper runs #then the run and its reservation are kept", async () => {
     // given
     const paths = reaperIdentity()

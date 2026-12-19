@@ -236,6 +236,7 @@ export const TORN_LOCK_MIN_AGE_MS = 60 * 60_000
 const TORN_LAUNCHER_PID = /"launcherPid"\s*:\s*(\d+)/
 const TORN_LAUNCHER_HOST = /"launcherHostname"\s*:\s*"([^"]*)"/
 const TORN_LAUNCHER_MACHINE = /"launcherMachineId"\s*:\s*"([^"]*)"/
+const TORN_LAUNCHER_MACHINE_KEY = /"launcherMachineId"/
 const TORN_LAUNCHER_START = /"launcherProcessStart"\s*:\s*"([^"]*)"/
 
 // The fail-closed conditions under which a torn active.lock may be moved aside (DESIGN.r2 4.4, M4);
@@ -250,10 +251,9 @@ async function tornLockBlocker(
   if (lockAt === undefined || now - lockAt <= TORN_LOCK_MIN_AGE_MS) return "it is recent" // rule:torn-recent
   const host = TORN_LAUNCHER_HOST.exec(bytes)?.[1]
   // The reservation writes the machine id before the hostname, so a complete hostname means any machine id is complete too.
-  const owner =
-    host === undefined
-      ? undefined
-      : await launcherHostOwnership({ hostname: host, machineId: TORN_LAUNCHER_MACHINE.exec(bytes)?.[1] }, probe)
+  // A machine id key whose value is not a complete string is malformed, never absent: it stays unknown.
+  const machineId = TORN_LAUNCHER_MACHINE.exec(bytes)?.[1] ?? (TORN_LAUNCHER_MACHINE_KEY.test(bytes) ? null : undefined)
+  const owner = host === undefined ? undefined : await launcherHostOwnership({ hostname: host, machineId }, probe)
   if (owner === "other-host") return `its launcher is on host ${host}` // rule:torn-other-host
   if (owner === "machine-unknown") return "its launcher machine cannot be identified here" // rule:torn-machine-unknown
   const pid = TORN_LAUNCHER_PID.exec(bytes)?.[1]

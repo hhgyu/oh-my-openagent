@@ -38,7 +38,7 @@ import {
 } from "./reservation-files"
 
 import { archivePending, expiredLauncherLease, QUEUE_GRACE_MS } from "./stale-pending"
-import { hasUnfinishedRun } from "./unfinished-run"
+import { hasUnfinishedRun, holdsOlderGeneration } from "./unfinished-run"
 
 export type { ReflectionLauncherIdentity } from "./reservation-files"
 
@@ -208,8 +208,9 @@ export class ReflectionReservationStore {
           at !== undefined && current.pending !== undefined && (await expiredLauncherLease(dir, current.active, at))
         const preservePending =
           current.pending !== undefined &&
-          (deferred !== undefined || recovery !== undefined || options?.expectedActive !== undefined) &&
-          (await hasUnfinishedRun(dir, runId))
+          (deferred !== undefined || recovery !== undefined || options?.expectedActive !== undefined
+            ? await hasUnfinishedRun(dir, current.active)
+            : await holdsOlderGeneration(dir, current.active))
         if (current.pending && (preservePending || deferred || expired)) {
           if (!preservePending)
             await archivePending(dir, current.pending.runId, at === undefined ? this.now() : new Date(at))

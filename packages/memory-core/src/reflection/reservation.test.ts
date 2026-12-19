@@ -8,6 +8,7 @@ import { TranscriptJournal, type ReflectionSnapshot } from "../journal"
 import { acquireLock, createLockRecord, reflectionSchedulerLockPath, releaseLock } from "../locks"
 import { ReflectionReservationStore, type ReservationResult } from "./reservation"
 import type { ReflectionRequest, ReservedRun } from "./machine"
+import { reservationGeneration } from "./unfinished-run"
 import { realpathSync } from "node:fs"
 import { removeTree } from "../../../../test-support/remove-tree"
 
@@ -298,6 +299,56 @@ describe("persisted reflection reservation", () => {
     expect(cleaned).toBe(false)
     expect((await store.readState()).active).toEqual(active)
   })
+
+  it.each([
+    ["an older generation of the same ID", "older", true],
+    ["an older generation during ordinary completion", "ordinary", true],
+    ["a different legacy launcher within clock slack", "legacy", true],
+    ["the same legacy launcher within clock slack", "same", false],
+    ["its own generation", "own", false],
+  ])(
+    "#given a ledger from %s #when the active run completes #then the queue is preserved only for the older one",
+    async (_name, owner, preserved) => {
+      const { identity, journal, store } = await fixture()
+      const request = await captured(journal, "manual")
+      const active = runOf(await store.tryReserve(request))
+      const pending = runOf(await store.tryReserve({ ...request, focus: "queued" }))
+      await mkdir(join(identity.paths.reflection, "runs", active.runId), { recursive: true })
+      await writeFile(
+        join(identity.paths.reflection, "runs", active.runId, "ledger.json"),
+        JSON.stringify({
+          version: 1,
+          runId: active.runId,
+          kind: "reflection",
+          trigger: "manual",
+          startedAt: active.reservedAt,
+          hardDeadlineAt: 1,
+          terminationGraceMs: 1,
+          deadlineAt: 2,
+          mergePolicy: "auto",
+          worktreeDir: "w",
+          worktreeBranch: "b",
+          baseSha: "0".repeat(40),
+          gitFilePath: "g",
+          gitFileSnapshot: "g",
+          commonConfigPath: "c",
+          commonConfigSnapshot: null,
+          ...(owner === "legacy" || owner === "same"
+            ? { launcher: { runtime: "bun", execPath: process.execPath, pid: owner === "legacy" ? 4243 : 4242 } }
+            : { reservationGeneration: owner === "own" ? reservationGeneration(active) : "{}" }),
+        }),
+      )
+
+      const completion = await store.complete(
+        active.runId,
+        "failed",
+        owner === "older" || owner === "own" ? { expectedActive: active } : undefined,
+      )
+
+      expect(completion.launch?.runId).toBe(preserved ? undefined : pending.runId)
+      expect((await store.readState()).pending?.runId).toBe(preserved ? pending.runId : undefined)
+    },
+  )
 
   it("#given dream outcomes #when runs complete #then dream state advances only for merged and no_changes", async () => {
     const { identity, store } = await fixture()

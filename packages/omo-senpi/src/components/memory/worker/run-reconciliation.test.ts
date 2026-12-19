@@ -12,7 +12,7 @@ import {
 
 import { writeRunJsonAtomic } from "./run-artifacts"
 import { failReservationRun } from "./run-finalization"
-import { reservationGeneration } from "./reservation-run-ledger"
+import { parseReservationRunLedger, reservationGeneration } from "./reservation-run-ledger"
 import { resolveFinalizationDecision } from "./run-finalization-git"
 import { existsSync } from "node:fs"
 import { rmEfaultTolerant } from "../teardown.test-support"
@@ -52,21 +52,31 @@ describe("reflection and dream run reconciliation", () => {
     expect((await item.store.readState()).active).toEqual(active)
     expect(existsSync(item.worktree.dir)).toBe(true)
   })
-  test("a persisted launcher generation protects a same-time replacement after restart", async () => {
+  test("a malformed reservation generation cannot enter reconciliation", async () => {
     const item = await fixture()
-    const { active } = await item.store.readState()
-    if (!active) throw new Error("Expected an active reservation")
-    await writeRunJsonAtomic(join(item.runDir, "ledger.json"), {
-      ...item.ledger,
-      reservationGeneration: reservationGeneration(active),
-    })
-    const replacement = { ...active, launcherProcessStart: "new-process" }
-    await writeRunJsonAtomic(join(item.identity.paths.reflection, "active.lock"), replacement)
-    await reconcileReflectionRuns({ identity: item.identity, reservation: item.store, getPidLiveness: () => "dead" })
-    expect((await item.store.readState()).active).toEqual(replacement)
-    expect(existsSync(item.worktree.dir)).toBe(true)
-    expect(existsSync(join(item.runDir, "final.json"))).toBe(false)
+    for (const reservationGeneration of [null, 5, {}, ""]) {
+      expect(() => parseReservationRunLedger({ ...item.ledger, reservationGeneration })).toThrow("generation")
+    }
   })
+  test.each(["new-process", null])(
+    "a persisted launcher generation protects a same-time replacement after restart (%s)",
+    async (start) => {
+      const item = await fixture()
+      const { active } = await item.store.readState()
+      if (!active) throw new Error("Expected an active reservation")
+      const { launcherProcessStart, ...withoutStart } = active
+      await writeRunJsonAtomic(join(item.runDir, "ledger.json"), {
+        ...item.ledger,
+        reservationGeneration: reservationGeneration(start === null ? withoutStart : active),
+      })
+      const replacement = { ...active, launcherProcessStart: start }
+      await writeRunJsonAtomic(join(item.identity.paths.reflection, "active.lock"), replacement)
+      await reconcileReflectionRuns({ identity: item.identity, reservation: item.store, getPidLiveness: () => "dead" })
+      expect((await item.store.readState()).active).toEqual(replacement)
+      expect(existsSync(item.worktree.dir)).toBe(true)
+      expect(existsSync(join(item.runDir, "final.json"))).toBe(false)
+    },
+  )
   test.each([
     [0, false],
     [1, false],
@@ -710,11 +720,13 @@ describe("reflection and dream run reconciliation", () => {
     await rm(join(item.runDir, "ledger.json"))
     const { active } = await item.store.readState()
     if (!active) throw new Error("Expected an active reservation")
-    const stale = { ...active, reservedAt: "2026-08-09T00:00:00.000Z" }
+    const replacement = { ...active, reservedAt: "2026-08-10T00:01:01.000Z" }
     const reservation = {
       readState: (options?: { readonly waitTimeoutMs?: number }) => item.store.readState(options),
-      complete: (runId: string, outcome: "failed", options?: object) =>
-        item.store.complete(runId, outcome, { ...options, expectedActive: stale }),
+      complete: async (runId: string, outcome: "failed", options?: ReflectionCompletionOptions) => {
+        await writeRunJsonAtomic(join(item.identity.paths.reflection, "active.lock"), replacement)
+        return item.store.complete(runId, outcome, options)
+      },
     }
 
     // when
@@ -728,6 +740,7 @@ describe("reflection and dream run reconciliation", () => {
 
     // then
     await expect(settled).rejects.toThrow("changed before recovery")
+    expect((await item.store.readState()).active).toEqual(replacement)
     expect(existsSync(item.worktree.dir)).toBe(true)
     expect(existsSync(join(item.runDir, "abandoned.json"))).toBe(false)
   })

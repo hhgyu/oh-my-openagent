@@ -81,7 +81,7 @@ export function callerSite(stack: string | undefined): string {
 }
 
 function observeContention(
-  store: ReservationStatePort,
+  store: ReflectionReservationStore,
   contention: SchedulerContention[],
   pass: number,
 ): ReservationStatePort {
@@ -100,6 +100,8 @@ function observeContention(
     }
   }
   return {
+    setAsidePending: store.setAsidePending.bind(store),
+    promotePending: store.promotePending.bind(store),
     readState: (options) =>
       observed("readState", options?.waitTimeoutMs, callerSite(new Error().stack), () => store.readState(options)),
     complete: (runId, outcome, options) =>

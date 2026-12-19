@@ -71,7 +71,7 @@ export async function releaseReservationWithoutPromotion(
       if (
         pendingRunId !== undefined &&
         (await expiredLauncherLease(options.reflectionDir, active, at.getTime())) &&
-        !(await hasUnfinishedRun(options.reflectionDir, active.runId))
+        !(await hasUnfinishedRun(options.reflectionDir, active))
       ) {
         await archivePending(options.reflectionDir, pendingRunId, at)
         pendingRunId = undefined

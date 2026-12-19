@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import * as childProcess from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createNodeGitExec, GitMemoryRepo } from "@oh-my-opencode/memory-core"
 
 import { runReflectionChild } from "./spawn-supervisor"
+import { withRunTerminalGate } from "./run-terminal-gate"
+import { claimRunTerminal } from "./run-terminal-claim"
 import { waitForRunSentinel } from "./run-sentinel"
 import { remainingTestTime, useTestTimeout } from "../../../../../../test-support/test-deadline"
 
@@ -14,7 +16,7 @@ const roots: string[] = []
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))))
 
 describe("supervised child dispatch boundary", () => {
-  test.each(["sandbox", "spawn"] as const)(
+  test.each(["sandbox", "spawn", "terminal claim"] as const)(
     "#given a %s failure before the supervisor starts #when the child runs #then onDispatch never fires",
     async (failure) => {
       // given
@@ -28,7 +30,7 @@ describe("supervised child dispatch boundary", () => {
         spawn: (command: string, args: string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess
       } = childProcess
       const spawn =
-        failure === "spawn"
+        failure !== "sandbox"
           ? spyOn(processes, "spawn").mockImplementationOnce(() => {
               const child = new childProcess.ChildProcess()
               queueMicrotask(() => child.emit("error", new Error("spawn refused")))
@@ -36,56 +38,68 @@ describe("supervised child dispatch boundary", () => {
             })
           : undefined
       try {
-        const run = runReflectionChild(
-          {
-            runId: "run-1",
-            kind: "reflection",
-            trigger: "step-count",
-            origin: "manual",
-            attempt: 1,
-            hardDeadlineAt: Date.now() + 10_000,
-            category: "quick",
-            conversationIds: ["conversation-a"],
-            model: "fixture/model",
-            command: process.execPath,
-            args: [],
-            cwd: runDir,
-            env: {},
-            detached: true,
-            paths: {
-              sessionDir: runDir,
-              worktree: runDir,
-              gitCommonDir: runDir,
-              transcript: join(runDir, "transcript.jsonl"),
-              persona: join(runDir, "persona.md"),
-              prompt: join(runDir, "prompt.md"),
+        const launch = () =>
+          runReflectionChild(
+            {
+              runId: "run-1",
+              kind: "reflection",
+              trigger: "step-count",
+              origin: "manual",
+              attempt: 1,
+              hardDeadlineAt: Date.now() + 10_000,
+              category: "quick",
+              conversationIds: ["conversation-a"],
+              model: "fixture/model",
+              command: process.execPath,
+              args: [],
+              cwd: runDir,
+              env: {},
+              detached: true,
+              paths: {
+                sessionDir: runDir,
+                worktree: runDir,
+                gitCommonDir: runDir,
+                transcript: join(runDir, "transcript.jsonl"),
+                persona: join(runDir, "persona.md"),
+                prompt: join(runDir, "prompt.md"),
+              },
+              mergePolicy: "auto",
+              worktree: {
+                parent: new GitMemoryRepo({ dir: runDir, agentId: "agent-test", exec }),
+                dir: runDir,
+                branch: "reflection/run-1",
+                baseSha: "base-sha",
+                gitFilePath: join(runDir, ".git"),
+                gitFileSnapshot: "gitdir: original\n",
+                commonConfigPath: join(runDir, "config"),
+                commonConfigSnapshot: null,
+                exec,
+              },
             },
-            mergePolicy: "auto",
-            worktree: {
-              parent: new GitMemoryRepo({ dir: runDir, agentId: "agent-test", exec }),
-              dir: runDir,
-              branch: "reflection/run-1",
-              baseSha: "base-sha",
-              gitFilePath: join(runDir, ".git"),
-              gitFileSnapshot: "gitdir: original\n",
-              commonConfigPath: join(runDir, "config"),
-              commonConfigSnapshot: null,
-              exec,
+            {
+              onDispatch: () => {
+                dispatched += 1
+              },
+              sandbox: async (args) => {
+                if (failure === "sandbox") throw new Error("sandbox refused")
+                return args
+              },
             },
-          },
-          {
-            onDispatch: () => {
-              dispatched += 1
-            },
-            sandbox: async (args) => {
-              if (failure === "sandbox") throw new Error("sandbox refused")
-              return args
-            },
-          },
-        )
+          )
 
         // then
-        await expect(run).rejects.toThrow(`${failure} refused`)
+        if (failure === "terminal claim") {
+          const ledger = join(runDir, "ledger.json")
+          await writeFile(ledger, "original")
+          const run = await withRunTerminalGate(runDir, "run-1", async () => {
+            const replacement = launch()
+            await claimRunTerminal(runDir, { runId: "run-1", attempt: 1 }, "abandon")
+            return { replacement }
+          })
+          await expect(run.replacement).rejects.toThrow("terminal claim refused")
+          expect(await readFile(ledger, "utf8")).toBe("original")
+          expect(spawn).not.toHaveBeenCalled()
+        } else await expect(launch()).rejects.toThrow(`${failure} refused`)
         expect(dispatched).toBe(0)
       } finally {
         spawn?.mockRestore()
