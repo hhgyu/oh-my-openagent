@@ -50,6 +50,7 @@ describe("checked senpi run tree stop on POSIX", () => {
     ])
     const expired = await settle(stopSenpiRunTree(4242, { platform: "darwin", deadlineMs: 0 }))
     expect(expired.error).toBeInstanceOf(SenpiRunTreeStopError)
+    expect(expired.error.message).toContain("process group 4242 still present after 0ms")
     const unsignalled = await settle(stopSenpiRunTree(4242, { platform: "darwin" }))
     expect(unsignalled.error).toBeInstanceOf(SenpiRunTreeStopError)
     expect(kill).toHaveBeenCalledTimes(6)

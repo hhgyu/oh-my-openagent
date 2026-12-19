@@ -114,7 +114,7 @@ async function stopProcessGroup(pid, deadlineMs) {
         process.kill(-pid, 0)
       } catch (error) {
         // A denied probe still indicates a present group. Only ESRCH proves it vanished.
-        if (error?.code !== "EPERM" || performance.now() >= deadline) throw error
+        if (error?.code !== "EPERM") throw error
       }
       const remaining = deadline - performance.now()
       if (remaining <= 0) break
