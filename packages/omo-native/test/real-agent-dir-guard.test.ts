@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { spawnSync } from "node:child_process"
+import { afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { spawnSync, type SpawnSyncReturns } from "node:child_process"
 import {
   chmodSync,
   cpSync,
@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   canonicalAgentDir,
   RealAgentDirInTestError,
@@ -64,6 +64,49 @@ function fakeAccount() {
 }
 
 describe("real agent dir guard in test runs (#16911)", () => {
+  describe("#given distinct HOME and USERPROFILE", () => {
+    const coldStartBudgetMs = 60_000
+    let result: SpawnSyncReturns<string>
+    beforeAll(() => {
+      const root = mkdtempSync(join(tmpdir(), "omo-split-home-"))
+      roots.push(root)
+      const home = join(root, "home")
+      const profile = join(root, "profile")
+      const probe = join(root, "split-home.test.ts")
+      const resolver = pathToFileURL(join(SOURCE_ROOT, "bin/lib/agent-dir.js")).href
+      const account = pathToFileURL(join(SOURCE_ROOT, "../omo-opencode/src/cli/service-auth/account-home.ts")).href
+      write(
+        probe,
+        `
+      import { expect, test } from "bun:test"
+      import { canonicalAgentDir, RealAgentDirInTestError } from ${JSON.stringify(resolver)}
+      import { systemAccountFacts } from ${JSON.stringify(account)}
+      import { join } from "node:path"
+      test("native preload protects the account and both environment roots", () => {
+        const homes = ${JSON.stringify([home, profile])}
+        const accountHome = systemAccountFacts.recordHome()
+        if (accountHome) homes.push(accountHome)
+        for (const base of homes) {
+          const dir = join(base, ".omo", "agent")
+          expect(() => canonicalAgentDir({ ...process.env, OMO_CODING_AGENT_DIR: dir })).toThrow(RealAgentDirInTestError)
+        }
+      })
+    `,
+      )
+      result = spawnSync(process.execPath, ["test", probe], {
+        cwd: SOURCE_ROOT,
+        env: { ...process.env, HOME: home, USERPROFILE: profile, [TEST_AGENT_DIR_GUARD_ENV]: "" },
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: coldStartBudgetMs - 5_000,
+      })
+    }, coldStartBudgetMs)
+    test("#when native tests start #then environment and account agent directories are refused", () => {
+      if (result.error) throw result.error
+      expect(result.status, result.stderr).toBe(0)
+    })
+  })
+
   test("#given the test preload #then the real account's agent dir is refused and the hermetic one is allowed", () => {
     expect(process.env[TEST_USE_REAL_AGENT_DIR_ENV]).toBeUndefined()
     const roots = JSON.parse(process.env[TEST_AGENT_DIR_GUARD_ENV] ?? "[]") as string[]

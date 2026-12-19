@@ -1,12 +1,16 @@
 /// <reference types="bun-types" />
-import { afterAll, afterEach } from "bun:test"
+import { afterAll } from "bun:test"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createConnection } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { TEST_AGENT_DIR_GUARD_ENV, TEST_USE_REAL_AGENT_DIR_ENV } from "./packages/omo-native/bin/lib/agent-dir.js"
-import { systemAccountFacts, useAccountFacts } from "@oh-my-opencode/account-core/account-home"
-import { markTestInfrastructureDir, observeTestTempEntries, runTestTempRootTeardown } from "./test-temp-root"
+import { systemAccountFacts, useAccountFacts } from "./packages/omo-opencode/src/cli/service-auth/account-home"
+import { resolveAgentHome } from "./packages/senpi-task/src/agent-home"
+import { resolveProjectStateDirectory } from "./packages/senpi-task/src/store/project-state-directory"
+import { installLiveEnvironmentSpawn } from "./test-support/live-environment-spawn"
+import { isInside, testProjectStateCreatedIn } from "./test-support/real-agent-dir-guard"
+import { markTestInfrastructureDir, runTestTempRootTeardown, testTempRoots } from "./test-temp-root"
 
 const AGENT_DIR_ENV_NAMES = ["OMO_CODING_AGENT_DIR", "SENPI_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"] as const
 
@@ -35,17 +39,19 @@ export function installHermeticHome(): HermeticHome {
   const agentDir = join(home, ".omo", "agent")
   for (const name of AGENT_DIR_ENV_NAMES) delete process.env[name]
   process.env.PI_CODING_AGENT_DIR = agentDir
-  // The user skill roots follow these too, and a developer's shell may export any of them. Left
+  // The user skill roots follow these too: the OpenCode config dir falls back to os.homedir()/.config,
+  // which the HOME change above does not move, and a developer's shell may export any of them. Left
   // alone, a user skill (a `ulw-plan` in ~/.config/opencode/skills) outranks the shared one (#10632).
   process.env.XDG_CONFIG_HOME = join(home, ".config")
   delete process.env.OPENCODE_CONFIG_DIR
   delete process.env.CLAUDE_CONFIG_DIR
   installHermeticSecrets()
   installHermeticGitConfig(home)
+  installLiveEnvironmentSpawn()
+  assertAgentStateIsHermetic(home)
   // Loaded now, not at teardown: a cold engine import costs about a second under load, which must not come out
   // of the stop deadline (#11630).
   const engine = preloadTaskHostEngine()
-  afterEach(observeTestTempEntries)
   afterAll(async () => {
     // The temp-root teardown reads and removes the directory these hosts write into, so it waits for them
     // to exit, and it runs even when the shard check throws: a later preload afterAll does not run
@@ -53,10 +59,12 @@ export function installHermeticHome(): HermeticHome {
     await runCheckThenTeardown(async () => {
       const failures: unknown[] = []
       await stopRunTaskHosts(agentDir, { loadEngine: () => engine }).catch((error: unknown) => failures.push(error))
-      try {
-        failOnShardsInRealAgentDir()
-      } catch (error) {
-        failures.push(error)
+      for (const check of [failOnShardsInRealAgentDir, failOnProjectStateInRealAgentDir]) {
+        try {
+          check()
+        } catch (error) {
+          failures.push(error)
+        }
       }
       if (failures.length === 1) throw failures[0]
       if (failures.length > 1) throw new AggregateError(failures, failures.map(describeError).join("\n"))
@@ -75,8 +83,10 @@ const REAL_CONFIG_DIR_NAMES = [".omo", ".senpi", ".pi"] as const
 function recordRealAgentDirGuard(): void {
   const inherited = process.env[TEST_AGENT_DIR_GUARD_ENV]
   const roots = new Set<string>(inherited ? (JSON.parse(inherited) as string[]) : [])
-  const accountHome = process.env.HOME || process.env.USERPROFILE || homedir()
-  for (const name of REAL_CONFIG_DIR_NAMES) roots.add(resolve(accountHome, name))
+  for (const accountHome of [process.env.HOME, process.env.USERPROFILE, homedir(), systemAccountFacts.recordHome()]) {
+    if (!accountHome) continue
+    for (const name of REAL_CONFIG_DIR_NAMES) roots.add(resolve(accountHome, name))
+  }
   for (const name of AGENT_DIR_ENV_NAMES) {
     const configured = process.env[name]?.trim()
     if (configured) roots.add(resolve(configured))
@@ -103,9 +113,6 @@ function installHermeticSecrets(): void {
       [Symbol.for("omo.test.injectedSecrets")]: true,
     },
   })
-  // A process a test starts with this environment carries the mark, so the keychain helper guard refuses there too
-  // (account-core keychain-helper/test-preload.ts TEST_RUN_MARK; its test spawns children to prove both agree).
-  process.env.OMO_TEST_RUN = "1"
 }
 
 // git >= 2.47 follows a commit, merge, fetch or push with a detached `git maintenance run --auto`. No test started
@@ -356,6 +363,26 @@ function failOnShardsInRealAgentDir(): void {
   throw new Error(
     `test process ${process.pid} registered task host shards in the real agent dir (#9578): ${leaked.join(", ")}`,
   )
+}
+
+// Task records, DAG runs and team state for a test project go under the agent dir's projects folder. A
+// folder there for a project under this process's temp roots was written by a test (or a child it
+// started) that escaped the hermetic agent dir.
+function failOnProjectStateInRealAgentDir(): void {
+  const leaked = REAL_AGENT_DIRS.flatMap((agentDir) =>
+    testProjectStateCreatedIn(join(agentDir, "projects"), testTempRoots()),
+  )
+  if (leaked.length === 0) return
+  throw new Error(`a test wrote project state into the real agent dir: ${leaked.join(", ")}`)
+}
+
+function assertAgentStateIsHermetic(home: string): void {
+  const resolved = [
+    resolveAgentHome({ env: process.env }),
+    resolveProjectStateDirectory(join(home, "agent-dir-probe"), "senpi-task"),
+  ]
+  const escaped = resolved.filter((path) => !isInside(home, path))
+  if (escaped.length > 0) throw new Error(`the hermetic agent dir resolves outside ${home}: ${escaped.join(", ")}`)
 }
 
 // A pid is reused, so a shard left by an earlier process that held this pid names it as creator too.
