@@ -24,6 +24,7 @@ import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult
 import { RunnerError } from "../runners/in-process/runner-error"
 import { createTaskRecord, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
 import { TaskIdSpaceExhaustedError } from "../state/id"
+import { stopOwnerKey } from "../state/run-fence"
 import type {
   AwaitingInputReason,
   EffectiveModelRecord,
@@ -365,10 +366,13 @@ class TaskManagerImpl implements TaskManager {
       runStatsSnapshot: (taskId) => this.#runStats.get(taskId)?.snapshot(this.#now()),
       stopRequested: (taskId) => this.#stopsPending.request(taskId),
       releaseTaskLeases: (taskId) => this.#concurrency.releaseTask(taskId),
-      stopSettled: (taskId) => {
-        this.#concurrency.releaseTask(taskId)
-        this.#settleWaiters(taskId)
-        this.#stopsPending.settle(taskId)
+      stopSettled: (taskId, confirmedOwner) => {
+        const ended = confirmedOwner === undefined ? null : this.#tryLoad(taskId)
+        if (ended?.status === "cancelled" && stopOwnerKey(ended) === confirmedOwner) {
+          this.#concurrency.releaseTask(taskId)
+          this.#settleWaiters(taskId)
+        }
+        this.#stopsPending.settle(taskId, confirmedOwner)
       },
       now: this.#now,
     }
