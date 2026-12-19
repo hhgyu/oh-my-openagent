@@ -213,6 +213,25 @@ test("#given a delayed reaper moves a newly published claim #then hand-back work
   }
 })
 
+test.each(["EPERM", "EBUSY", "EACCES", "EIO"])(
+  "#given private claim rename fails with %s #then only Windows sharing failures defer recovery",
+  async (code) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "recovery-rename-"))
+    const recovery = path.join(directory, "task.lock.recovery")
+    const failure = Object.assign(new Error(code), { code })
+    const move = spyOn(resilientFs, "rename").mockRejectedValue(failure)
+    try {
+      const published = publishRecoveryLock(recovery, await createLockRecord("task"))
+      if (process.platform === "win32" && code !== "EIO") expect(await published).toBe(false)
+      else await expect(published).rejects.toBe(failure)
+      expect(await readdir(directory)).toEqual([])
+    } finally {
+      move.mockRestore()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
 test("#given hard links are unavailable #then a reaper cannot publish an unprotected recovery lock", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "recovery-no-link-"))
   const recovery = path.join(directory, "task.lock.recovery")

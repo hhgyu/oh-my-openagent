@@ -134,7 +134,10 @@ export async function publishExclusive(
       return true
     } catch (error) {
       if (isCandidatePublishRace(error)) return false
-      if (privateRecoveryClaim) throw error
+      if (privateRecoveryClaim) {
+        if (isUnlinkSharingError(error)) return false
+        throw error
+      }
       // Awaited so the finally below removes the candidate only after the fallback settles; a bare
       // return would leave a fallback rejection unhandled while the candidate unlink is pending.
       if (isLinkUnsupported(error)) return await publishFallback(lockPath, record)
