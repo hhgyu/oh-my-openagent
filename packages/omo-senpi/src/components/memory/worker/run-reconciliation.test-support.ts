@@ -10,6 +10,7 @@ import {
   TranscriptJournal,
   buildIdentityPaths,
   createReflectionWorktree,
+  getPidLiveness,
   type LockRecord,
   type MemoryIdentity,
   type ReservedRun,
@@ -36,9 +37,14 @@ export async function cleanupReconciliationFixtures(): Promise<void> {
 }
 
 const fixtureHostname = () => "fixture-host"
+const fixtureLauncherPid = 111
 
 export function reconcileFixtureRuns(options: ReflectionRunReconciliationOptions) {
-  return reconcileReflectionRuns({ hostname: fixtureHostname, ...options })
+  return reconcileReflectionRuns({
+    hostname: fixtureHostname,
+    getPidLiveness: (pid) => (pid === fixtureLauncherPid ? "dead" : getPidLiveness(pid)),
+    ...options,
+  })
 }
 
 export async function reconciliationFixture(trigger: "step-count" | "dream" = "step-count") {
@@ -63,7 +69,7 @@ export async function reconciliationFixture(trigger: "step-count" | "dream" = "s
     createRunId: () => "run-orphan",
     now: () => new Date("2026-08-10T00:00:00.000Z"),
     launcherIdentity: async () => ({
-      pid: 111,
+      pid: fixtureLauncherPid,
       hostname: fixtureHostname(),
       machineId: null,
       processStart: "launcher-start",
