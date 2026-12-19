@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { createLockRecord, LockContentionError, withLock } from "@oh-my-opencode/memory-core"
 
 import { FactsExtractorRunner } from "./facts-runner"
 import {
@@ -13,6 +14,7 @@ import {
   diagnosisMark,
   holderVerdict,
   hostDiesMidPublish,
+  observeContention,
   runReflect,
   settleTurn,
   staleLockFixture,
@@ -21,6 +23,27 @@ import {
 } from "./wiring-reflection-stale-lock.test-support"
 
 afterEach(cleanupStaleLockFixtures)
+
+test("queue archival and promotion record the contended scheduler lock", async () => {
+  // given
+  const item = await staleLockFixture()
+  await settleTurn(item)
+  const port = observeContention(item.store, item.reconciles.contention, 2)
+  const lockPath = join(item.paths.locks, "reflection-scheduler.lock")
+  const options = { waitTimeoutMs: 0 }
+
+  // when
+  await withLock(lockPath, await createLockRecord("reflection-scheduler", {}), async () => {
+    await expect(port.setAsidePending?.(async () => true, options)).rejects.toBeInstanceOf(LockContentionError)
+    await expect(port.promotePending?.(options)).rejects.toBeInstanceOf(LockContentionError)
+  })
+
+  // then
+  expect(item.reconciles.contention).toMatchObject([
+    { pass: 2, read: "setAsidePending", lockPath, waitTimeoutMs: 0 },
+    { pass: 2, read: "promotePending", lockPath, waitTimeoutMs: 0 },
+  ])
+})
 
 describe("memory reflection stale active lock (#10377)", () => {
   test.each([0, 1])(

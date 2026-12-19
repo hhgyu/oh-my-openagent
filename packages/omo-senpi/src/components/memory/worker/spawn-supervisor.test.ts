@@ -8,7 +8,13 @@ import { createNodeGitExec, GitMemoryRepo } from "@oh-my-opencode/memory-core"
 
 import { runReflectionChild } from "./spawn-supervisor"
 import { withRunTerminalGate } from "./run-terminal-gate"
-import { claimRunTerminal } from "./run-terminal-claim"
+import {
+  claimRunTerminal,
+  readRunTerminalClaim,
+  recoverRetryPublication,
+  runTerminalClaimPath,
+} from "./run-terminal-claim"
+import { existsSync } from "node:fs"
 import { waitForRunSentinel } from "./run-sentinel"
 import { remainingTestTime, useTestTimeout } from "../../../../../../test-support/test-deadline"
 
@@ -109,65 +115,101 @@ describe("supervised child dispatch boundary", () => {
 })
 
 describe("supervised child outcome authority", () => {
-  test("#given a matching durable outcome and a later supervisor failure #when the parent completes #then the outcome remains authoritative", async () => {
+  test("retry recovery leaves a live publisher and a replacement generation alone", async () => {
     // given
-    const runDir = await mkdtemp(join(tmpdir(), "supervisor-outcome-authority-"))
+    const runDir = await mkdtemp(join(tmpdir(), "supervisor-retry-"))
     roots.push(runDir)
-    const payloadDir = join(runDir, "payload")
-    await mkdir(payloadDir)
-    const exec = createNodeGitExec()
-    let dispatched = 0
+    await writeFile(
+      join(runDir, "ledger.json"),
+      JSON.stringify({ runId: "run-1", attempt: 2, reservationGeneration: "original" }),
+    )
+    await writeFile(join(runDir, "outcome.json"), JSON.stringify({ version: 1, runId: "run-1", attempt: 1 }))
+    const claim = await claimRunTerminal(runDir, { runId: "run-1", attempt: 1 }, "publish")
 
     // when
-    const result = await runReflectionChild(
-      {
-        runId: "run-1",
-        kind: "reflection",
-        trigger: "step-count",
-        origin: "manual",
-        attempt: 1,
-        hardDeadlineAt: Date.now() + 10_000,
-        category: "quick",
-        conversationIds: ["conversation-a"],
-        model: "fixture/model",
-        command: process.execPath,
-        args: [],
-        cwd: runDir,
-        env: {},
-        detached: true,
-        paths: {
-          sessionDir: runDir,
-          worktree: runDir,
-          gitCommonDir: runDir,
-          transcript: join(payloadDir, "transcript.jsonl"),
-          persona: join(payloadDir, "persona.md"),
-          prompt: join(payloadDir, "prompt.md"),
-        },
-        mergePolicy: "auto",
-        worktree: {
-          parent: new GitMemoryRepo({ dir: runDir, agentId: "agent-test", exec }),
-          dir: runDir,
-          branch: "reflection/run-1",
-          baseSha: "base-sha",
-          gitFilePath: join(runDir, ".git"),
-          gitFileSnapshot: "gitdir: original\n",
-          commonConfigPath: join(runDir, "config"),
-          commonConfigSnapshot: null,
-          exec,
-        },
-      },
-      {
-        supervisorPath: join(import.meta.dir, "__fixtures__", "supervisor-outcome-then-fail.ts"),
-        onDispatch: () => {
-          dispatched += 1
-        },
-      },
-    )
+    await recoverRetryPublication(runDir, "run-1", 2, "original")
+    expect(readRunTerminalClaim(runDir)).toEqual(claim)
+    const stale = { ...claim, claimantPid: 2147483647 }
+    await writeFile(runTerminalClaimPath(runDir), JSON.stringify(stale))
+    await recoverRetryPublication(runDir, "run-1", 2, "replacement")
 
     // then
-    expect(dispatched).toBe(1)
-    expect(result).toMatchObject({ code: null, signal: "SIGTERM", timedOut: true })
-  }, 30_000)
+    expect(readRunTerminalClaim(runDir)).toEqual(stale)
+  })
+
+  test.each([1, 2])(
+    "#given a matching durable outcome and a later supervisor failure #when attempt %i completes #then the outcome remains authoritative",
+    async (attempt) => {
+      // given
+      const runDir = await mkdtemp(join(tmpdir(), "supervisor-outcome-authority-"))
+      roots.push(runDir)
+      const payloadDir = join(runDir, "payload")
+      await mkdir(payloadDir)
+      const exec = createNodeGitExec()
+      let dispatched = 0
+      if (attempt === 2) {
+        await writeFile(
+          join(runDir, "ledger.json"),
+          JSON.stringify({ runId: "run-1", attempt, reservationGeneration: "original" }),
+        )
+        await writeFile(join(runDir, "outcome.json"), JSON.stringify({ version: 1, runId: "run-1", attempt: 1 }))
+        await claimRunTerminal(runDir, { runId: "run-1", attempt: 1 }, "publish", {}, 2147483647)
+      }
+
+      // when
+      const result = await runReflectionChild(
+        {
+          runId: "run-1",
+          kind: "reflection",
+          trigger: "step-count",
+          origin: "manual",
+          attempt,
+          hardDeadlineAt: Date.now() + 10_000,
+          category: "quick",
+          conversationIds: ["conversation-a"],
+          model: "fixture/model",
+          command: process.execPath,
+          args: [],
+          cwd: runDir,
+          env: {},
+          detached: true,
+          paths: {
+            sessionDir: runDir,
+            worktree: runDir,
+            gitCommonDir: runDir,
+            transcript: join(payloadDir, "transcript.jsonl"),
+            persona: join(payloadDir, "persona.md"),
+            prompt: join(payloadDir, "prompt.md"),
+          },
+          mergePolicy: "auto",
+          worktree: {
+            parent: new GitMemoryRepo({ dir: runDir, agentId: "agent-test", exec }),
+            dir: runDir,
+            branch: "reflection/run-1",
+            baseSha: "base-sha",
+            gitFilePath: join(runDir, ".git"),
+            gitFileSnapshot: "gitdir: original\n",
+            commonConfigPath: join(runDir, "config"),
+            commonConfigSnapshot: null,
+            exec,
+          },
+        },
+        {
+          supervisorPath: join(import.meta.dir, "__fixtures__", "supervisor-outcome-then-fail.ts"),
+          reservationGeneration: "original",
+          onDispatch: () => {
+            dispatched += 1
+          },
+        },
+      )
+
+      // then
+      expect(dispatched).toBe(1)
+      expect(existsSync(runTerminalClaimPath(runDir))).toBe(false)
+      expect(result).toMatchObject({ code: null, signal: "SIGTERM", timedOut: true })
+    },
+    30_000,
+  )
 
   test("#given an outcome before launch cleanup and a supervisor failure #when the parent completes #then the incomplete outcome is rejected", async () => {
     // given

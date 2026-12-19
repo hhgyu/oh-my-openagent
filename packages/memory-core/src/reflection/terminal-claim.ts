@@ -89,6 +89,32 @@ export async function claimRunTerminal(
   }
 }
 
+/** Under the terminal gate, recover a publisher that died between writing the retry outcome and unlinking its claim. */
+export async function recoverRetryPublication(
+  runDir: string,
+  runId: string,
+  attempt: number,
+  reservationGeneration: string | undefined,
+): Promise<void> {
+  if (attempt <= 1 || reservationGeneration === undefined) return
+  const path = runTerminalClaimPath(runDir)
+  const snapshot = readClaimSnapshot(path)
+  const claim = snapshot?.claim
+  if (!snapshot || !claim || !runTerminalClaimMatches(claim, { runId, attempt: attempt - 1 }, "publish")) return
+  const ledger = readJsonFile(join(runDir, "ledger.json"))
+  const outcome = readJsonFile(join(runDir, "outcome.json"))
+  if (
+    ledger?.runId !== runId ||
+    ledger.attempt !== attempt ||
+    ledger.reservationGeneration !== reservationGeneration ||
+    outcome?.runId !== runId ||
+    outcome.attempt !== claim.attempt ||
+    !claimantIsConfirmedDead(claim, {})
+  )
+    return
+  await recoverClaim(runDir, path, snapshot, "dead-publish", claim, {})
+}
+
 export function readRunTerminalClaim(runDir: string): RunTerminalClaim {
   return parseRunTerminalClaim(JSON.parse(readFileSync(runTerminalClaimPath(runDir), "utf8")))
 }

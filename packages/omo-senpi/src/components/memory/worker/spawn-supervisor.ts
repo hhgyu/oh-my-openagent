@@ -1,6 +1,6 @@
 import { createLedgerDeadlineReader } from "./ledger-deadline-reader"
 import { withRunTerminalGate } from "./run-terminal-gate"
-import { runTerminalClaimPath } from "./run-terminal-claim"
+import { recoverRetryPublication, runTerminalClaimPath } from "./run-terminal-claim"
 import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "@oh-my-opencode/memory-core/fs"
@@ -134,7 +134,7 @@ async function runSupervisedChild(input: {
   readonly terminationGraceMs: number
   readonly maxOutputBytes: number
   readonly supervisorPath?: string
-  readonly ledger: Readonly<Record<string, unknown>>
+  readonly ledger: Readonly<Record<string, unknown>> & { readonly reservationGeneration?: string }
   readonly onLedgerWritten?: (ledger: ReservationRunLedger) => void
   readonly receiptsDir?: string
   readonly receiptWarn?: ReceiptWarn
@@ -173,10 +173,12 @@ async function runSupervisedChild(input: {
     deadlineAt: input.hardDeadlineAt + input.terminationGraceMs,
   }
   await withRunTerminalGate(input.runDir, input.runId, async () => {
-    if (
-      existsSync(runTerminalClaimPath(input.runDir)) ||
-      ["final.json", "abandoned.json", "quarantined.json"].some((name) => existsSync(join(input.runDir, name)))
-    ) {
+    const settled = ["final.json", "abandoned.json", "quarantined.json"].some((name) =>
+      existsSync(join(input.runDir, name)),
+    )
+    if (!settled)
+      await recoverRetryPublication(input.runDir, input.runId, input.attempt, input.ledger.reservationGeneration)
+    if (settled || existsSync(runTerminalClaimPath(input.runDir))) {
       throw new Error(`Existing terminal claim refused launch of ${input.runId}`)
     }
     await writeRunJsonAtomic(join(input.runDir, "ledger.json"), ledger)

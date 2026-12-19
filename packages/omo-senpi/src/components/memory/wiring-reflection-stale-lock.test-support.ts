@@ -67,7 +67,7 @@ function createEventCtx() {
 // so one CI failure is enough evidence. Observation only: every call is forwarded unchanged.
 type SchedulerContention = {
   readonly pass: number
-  readonly read: "readState" | "complete"
+  readonly read: "readState" | "complete" | "setAsidePending" | "promotePending"
   readonly waitTimeoutMs: number | undefined
   readonly site: string
   readonly lockPath: string
@@ -80,7 +80,7 @@ export function callerSite(stack: string | undefined): string {
   return frames[0]?.trim() ?? "unknown site"
 }
 
-function observeContention(
+export function observeContention(
   store: ReflectionReservationStore,
   contention: SchedulerContention[],
   pass: number,
@@ -100,8 +100,14 @@ function observeContention(
     }
   }
   return {
-    setAsidePending: store.setAsidePending.bind(store),
-    promotePending: store.promotePending.bind(store),
+    setAsidePending: (isStale, options) =>
+      observed("setAsidePending", options?.waitTimeoutMs, callerSite(new Error().stack), () =>
+        store.setAsidePending(isStale, options),
+      ),
+    promotePending: (options) =>
+      observed("promotePending", options?.waitTimeoutMs, callerSite(new Error().stack), () =>
+        store.promotePending(options),
+      ),
     readState: (options) =>
       observed("readState", options?.waitTimeoutMs, callerSite(new Error().stack), () => store.readState(options)),
     complete: (runId, outcome, options) =>
