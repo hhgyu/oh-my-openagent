@@ -468,6 +468,7 @@
     "packages/memory-core/src/reflection/stale-lock-reaper.ts",
     "packages/memory-core/src/reflection/stale-pending.ts",
     "packages/memory-core/src/reflection/terminal-claim.ts",
+    "packages/memory-core/src/reflection/unfinished-run.ts",
     "packages/memory-core/src/reflection/worktree-integration.ts",
     "packages/memory-core/src/reflection/worktree.ts",
     "packages/memory-core/src/reminders/index.ts",
