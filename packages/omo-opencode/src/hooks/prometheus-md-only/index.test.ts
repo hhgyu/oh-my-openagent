@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test, beforeEach, afterEach, mock } from "bun:test"
+import { describe, expect, test, beforeEach, afterEach, spyOn } from "bun:test"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -7,18 +7,9 @@ import { SYSTEM_DIRECTIVE_PREFIX } from "../../shared/system-directive"
 import { PLANNING_CONTEXT_OPEN } from "./constants"
 import { clearSessionAgent, setSessionAgent } from "../../features/claude-code-session-state"
 import { invokeBefore } from "./fixtures/invoke-before"
-// Force stable (JSON) mode for tests that rely on message file storage
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => false,
-  resetSqliteBackendCache: () => {},
-}))
-
-afterAll(() => {
-  mock.restore()
-})
-
-const { createPrometheusMdOnlyHook } = await import("./index")
-const { MESSAGE_STORAGE } = await import("../../features/hook-message-injector")
+import * as storageDetection from "../../shared/opencode-storage-detection"
+import { createPrometheusMdOnlyHook } from "./index"
+import { MESSAGE_STORAGE } from "../../features/hook-message-injector"
 
 describe("prometheus-md-only", () => {
   const TEST_SESSION_ID = "ses_test_prometheus"
@@ -26,6 +17,7 @@ describe("prometheus-md-only", () => {
   let workspaceRoot: string
 
   beforeEach(() => {
+    spyOn(storageDetection, "isSqliteBackend").mockReturnValue(false)
     workspaceRoot = mkdtempSync(join(tmpdir(), "prometheus-md-only-"))
     mkdirSync(join(workspaceRoot, ".omo"))
   })

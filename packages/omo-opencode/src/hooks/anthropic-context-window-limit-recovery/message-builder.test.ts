@@ -1,41 +1,19 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
+import * as storageDetection from "../../shared/opencode-storage-detection"
+import * as emptyText from "./storage/empty-text"
+import * as textPartInjector from "./storage/text-part-injector"
+import { sanitizeEmptyMessagesBeforeSummarize, PLACEHOLDER_TEXT } from "./message-builder"
 
 const replaceEmptyTextPartsAsync = mock(() => Promise.resolve(false))
 const injectTextPartAsync = mock(() => Promise.resolve(false))
 const findMessagesWithEmptyTextPartsFromSDK = mock(() => Promise.resolve([] as string[]))
 
-mock.module("../../shared/logger", () => ({
-  log: () => {},
-}))
-
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => true,
-}))
-
-const emptyTextMockFactory = () => ({
-  findMessagesWithEmptyTextParts: () => [],
-  replaceEmptyTextParts: () => false,
-  replaceEmptyTextPartsAsync,
-  findMessagesWithEmptyTextPartsFromSDK,
-})
-mock.module("./storage/empty-text", emptyTextMockFactory)
-mock.module("./storage/empty-text.ts", emptyTextMockFactory)
-
-const textPartInjectorMockFactory = () => ({
-  injectTextPart: () => false,
-  injectTextPartAsync,
-})
-mock.module("./storage/text-part-injector", textPartInjectorMockFactory)
-mock.module("./storage/text-part-injector.ts", textPartInjectorMockFactory)
-
-const messageBuilderModulePromise = import("./message-builder")
-
-afterAll(() => {
-  mock.restore()
-})
-
 describe("sanitizeEmptyMessagesBeforeSummarize", () => {
   beforeEach(() => {
+    spyOn(storageDetection, "isSqliteBackend").mockReturnValue(true)
+    spyOn(emptyText, "replaceEmptyTextPartsAsync").mockImplementation(replaceEmptyTextPartsAsync)
+    spyOn(emptyText, "findMessagesWithEmptyTextPartsFromSDK").mockImplementation(findMessagesWithEmptyTextPartsFromSDK)
+    spyOn(textPartInjector, "injectTextPartAsync").mockImplementation(injectTextPartAsync)
     replaceEmptyTextPartsAsync.mockReset()
     replaceEmptyTextPartsAsync.mockResolvedValue(false)
     injectTextPartAsync.mockReset()
@@ -45,7 +23,6 @@ describe("sanitizeEmptyMessagesBeforeSummarize", () => {
   })
 
   test("#given sqlite message with tool content and empty text part #when sanitizing #then it fixes the mixed-content message", async () => {
-    const { sanitizeEmptyMessagesBeforeSummarize, PLACEHOLDER_TEXT } = await messageBuilderModulePromise
     const client = {
       session: {
         messages: mock(() =>
@@ -74,7 +51,6 @@ describe("sanitizeEmptyMessagesBeforeSummarize", () => {
   })
 
   test("#given sqlite message with mixed content and failed replacement #when sanitizing #then it injects the placeholder text part", async () => {
-    const { sanitizeEmptyMessagesBeforeSummarize, PLACEHOLDER_TEXT } = await messageBuilderModulePromise
     const client = {
       session: {
         messages: mock(() =>

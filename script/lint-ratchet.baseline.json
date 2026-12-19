@@ -780,9 +780,6 @@
     "disable-directive": 4,
     "typescript/no-non-null-assertion": 8
   },
-  "packages/omo-opencode/src/features/hook-message-injector/injector.test.ts": {
-    "omo-testing/no-module-mock": 1
-  },
   "packages/omo-opencode/src/features/mcp-oauth/callback-server.test.ts": {
     "omo-testing/no-flake-masking": 9
   },
@@ -816,20 +813,11 @@
   "packages/omo-opencode/src/hooks/anthropic-context-window-limit-recovery/aggressive-truncation-strategy.test.ts": {
     "omo-testing/no-module-mock": 1
   },
-  "packages/omo-opencode/src/hooks/anthropic-context-window-limit-recovery/message-builder.test.ts": {
-    "omo-testing/no-module-mock": 6
-  },
   "packages/omo-opencode/src/hooks/anthropic-context-window-limit-recovery/recovery-deduplication.test.ts": {
     "omo-testing/no-module-mock": 2,
     "typescript/no-non-null-assertion": 1
   },
   "packages/omo-opencode/src/hooks/anthropic-context-window-limit-recovery/storage.test.ts": {
-    "omo-testing/no-module-mock": 1
-  },
-  "packages/omo-opencode/src/hooks/anthropic-context-window-limit-recovery/tool-result-storage.test.ts": {
-    "omo-testing/no-module-mock": 4
-  },
-  "packages/omo-opencode/src/hooks/atlas/background-task-retry.test.ts": {
     "omo-testing/no-module-mock": 1
   },
   "packages/omo-opencode/src/hooks/atlas/index.test.ts": {
@@ -908,9 +896,6 @@
     "omo-testing/no-module-mock": 1
   },
   "packages/omo-opencode/src/hooks/preemptive-compaction.test.ts": {
-    "omo-testing/no-module-mock": 1
-  },
-  "packages/omo-opencode/src/hooks/prometheus-md-only/index.test.ts": {
     "omo-testing/no-module-mock": 1
   },
   "packages/omo-opencode/src/hooks/ralph-loop/dispatch-failure-invariant.test.ts": {

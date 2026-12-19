@@ -14,13 +14,11 @@ import {
 } from "../../features/claude-code-session-state"
 import type { AtlasRetryScheduler } from "./types"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
-
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => true,
-  resetSqliteBackendCache: () => {},
-}))
+import { isSqliteBackend, resetSqliteBackendCache } from "../../shared/opencode-storage-detection"
+import { OPENCODE_SQLITE_VERSION, resetVersionCache, setVersionCache } from "../../shared/opencode-version"
 
 describe("atlas background task retry", () => {
+  let previousDataHome: string | undefined
   let testDir: string
   const sessionID = "main-session-123"
   const capturedTimers = new Map<number, { callback: () => Promise<void> | void; cleared: boolean }>()
@@ -78,7 +76,13 @@ describe("atlas background task retry", () => {
     registerAgentName("sisyphus")
 
     testDir = join(tmpdir(), `atlas-background-retry-${randomUUID()}`)
-    mkdirSync(testDir, { recursive: true })
+    previousDataHome = process.env.XDG_DATA_HOME
+    process.env.XDG_DATA_HOME = join(testDir, "data")
+    mkdirSync(join(testDir, "data", "opencode"), { recursive: true })
+    writeFileSync(join(testDir, "data", "opencode", "opencode.db"), "")
+    setVersionCache(OPENCODE_SQLITE_VERSION)
+    resetSqliteBackendCache()
+    expect(isSqliteBackend()).toBe(true)
 
     capturedTimers.clear()
     nextFakeTimerId = 1000
@@ -87,6 +91,10 @@ describe("atlas background task retry", () => {
   })
 
   afterEach(() => {
+    if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = previousDataHome
+    resetVersionCache()
+    resetSqliteBackendCache()
     Date.now = originalDateNow
     _resetForTesting()
     clearBoulderState(testDir)
