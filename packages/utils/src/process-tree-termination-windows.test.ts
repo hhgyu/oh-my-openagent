@@ -131,7 +131,10 @@ test("#given a slow Windows process listing #when a hook times out #then the tim
 
 const FAILED_LISTING = { error: new Error("listing unavailable") }
 
-function mockExecFile(listing: { error: Error } | { stdout: string }, taskkillCalls: string[][]): void {
+function mockExecFile(
+  listing: { error: Error; stdout?: string } | { stdout: string },
+  taskkillCalls: string[][],
+): void {
   spyOn(childProcess, "execFile").mockImplementation(((
     command: string,
     args: string[],
@@ -139,7 +142,7 @@ function mockExecFile(listing: { error: Error } | { stdout: string }, taskkillCa
     callback: (error: Error | null, stdout: string) => void,
   ) => {
     if (command === "powershell.exe") {
-      if ("error" in listing) callback(listing.error, "")
+      if ("error" in listing) callback(listing.error, listing.stdout ?? "")
       else callback(null, listing.stdout)
       return
     }
@@ -264,6 +267,40 @@ const terminateWith = (root: handles.HeldProcess) =>
     waitMs: 0,
     windowsRoot: Promise.resolve(root),
   })
+
+test.each([
+  { stdout: `${ROOT} 4 invalid services.exe` },
+  { stdout: `${ROOT} 4 200 services.exe\nbad output` },
+  { stdout: `${ROOT} 4 200 node.exe\n${process.pid} ${ROOT} 300 bun.exe\nbad output` },
+  { ...FAILED_LISTING, stdout: `${ROOT} 4 200 services.exe` },
+])("#given a refused root in a malformed census #then it is never signalled: %j", async (listing) => {
+  // given
+  const calls: string[][] = []
+  mockExecFile(listing, calls)
+  const root = mockHeldProcesses(() => 200n)
+
+  // when
+  await terminateWith(root)
+
+  // then
+  expect(calls).toEqual([])
+})
+
+test.each([FAILED_LISTING, { stdout: "bad output" }])(
+  "#given a failed census %j #then only the still-pinned root can be signalled",
+  async (listing) => {
+    // given
+    const calls: string[][] = []
+    mockExecFile(listing, calls)
+    const root = mockHeldProcesses(() => (calls.length ? 400n : 200n))
+
+    // when
+    await terminateWith(root)
+
+    // then
+    expect(calls).toEqual([["/PID", String(ROOT)]])
+  },
+)
 
 test("#given a root that exits gracefully with a live child #then the child is forced inside the root's lifetime only", async () => {
   // given

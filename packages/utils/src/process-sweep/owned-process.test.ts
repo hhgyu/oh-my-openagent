@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, jest } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -143,11 +143,15 @@ describe("bounded pin lookup", () => {
     const never = new Promise<null>(() => {})
 
     // when
-    const startedAt = Date.now()
-    const hold = await holdWithin(never, 50)
+    jest.useFakeTimers()
+    try {
+      const hold = holdWithin(never, 50)
+      jest.advanceTimersByTime(50)
 
-    // then
-    expect(hold).toBeNull()
-    expect(Date.now() - startedAt).toBeLessThan(2_000)
+      // then
+      expect(await hold).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })

@@ -60,7 +60,7 @@ export function ownedDescendants(rows: readonly ProcessRow[], root: OwnedRootIde
 const TERMINATE_BATCH_SIZE = 8
 
 /**
- * Terminates `victims` in batches, stopping at `deadlineAt` (but always running the first batch): handle
+ * Terminates `victims` in batches, checking `deadlineAt` before every batch: handle
  * termination is synchronous FFI, so an unbounded tree must neither block the loop nor outlast the stop bound.
  */
 export async function terminateBatchesUntil(
