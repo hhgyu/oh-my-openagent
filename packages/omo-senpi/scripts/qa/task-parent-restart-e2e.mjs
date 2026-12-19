@@ -14,21 +14,18 @@ import {
   waitForState,
   writeArtifact,
 } from "./task-parent-restart-runtime.mjs"
-import {
-  childSessionHasAssistant,
-  childSessionText,
-  findTaskByName,
-  seedResumeProject,
-  startResumeRun,
-} from "./resume-e2e-runtime.mjs"
-import { MIDTURN_CONTINUED_TOKEN, resumeOmoConfig } from "./task-resume-e2e-scenarios.mjs"
+import { bash, childSessionText, findTaskByName, seedResumeProject, startResumeRun } from "./resume-e2e-runtime.mjs"
+import { CONTINUATION_MARKER, MIDTURN_CONTINUED_TOKEN, resumeOmoConfig } from "./task-resume-e2e-scenarios.mjs"
+import { startMockCompletionsServer } from "./mock-completions-server.mjs"
+import { runBin } from "./task-host-e2e-process.mjs"
+import { endpointSockets } from "./task-host-e2e-shard-cost-process.mjs"
+import { writeHttpModels } from "./task-host-e2e-shards-index-live-support.mjs"
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, "../../../..")
 const mockProviderEntry = join(scriptDir, "task-resume-e2e-mock-provider.ts")
 const DEFAULT_TIMEOUT_MS = 45_000
 
-const bash = (command) => ({ type: "tool_call", name: "bash", arguments: { command } })
 const text = (value) => ({ type: "text", text: value })
 const spawnBackground = (prompt, name) => ({
   type: "tool_call",
@@ -55,19 +52,54 @@ function replacementRunScript(sentinel) {
 function recordOutcome(sandbox) {
   const record = findTaskByName(sandbox, "restartchild")
   if (record === undefined) return undefined
-  const sessionText = childSessionText(sandbox, record.task_id)
-  if (sessionText.includes(MIDTURN_CONTINUED_TOKEN)) return { kind: "continued", record }
-  if (record.status === "lost") return { kind: "lost", record }
+  const sessionText = childTranscript(sandbox, record)
+  if (record.status === "completed") {
+    return { kind: sessionText.includes(MIDTURN_CONTINUED_TOKEN) ? "continued" : "missing-continuation", record }
+  }
+  if (record.status === "lost" || record.status === "error") return { kind: record.status, record }
   return undefined
+}
+
+function childTranscript(sandbox, record) {
+  const path = record.host_session?.session_path
+  return path && existsSync(path) ? readFileSync(path, "utf8") : childSessionText(sandbox, record.task_id)
 }
 
 async function runScenario(options) {
   if (options.evidenceDir === undefined) throw new Error("--evidence-dir is required")
+  const senpiBin = findCommand("senpi")
   const sandbox = createSandbox()
   const stateAbort = new AbortController()
   const firstSentinel = join(sandbox.root, "first-parent-release")
   const secondSentinel = join(sandbox.root, "second-parent-release")
   const runs = []
+  let interrupted = false
+  let finished = false
+  const provider = startMockCompletionsServer({
+    steps: (request) => {
+      const last = request.messages?.at(-1)
+      const continuation =
+        runs.length === 2 &&
+        last?.role === "user" &&
+        [CONTINUATION_MARKER, "The user stopped the previous turn and has now resumed."].some((marker) =>
+          JSON.stringify(last.content).includes(marker),
+        )
+      return [
+        { type: "tool_call", name: "read", arguments: { path: "mock-script.json" } },
+        {
+          type: "text",
+          text: "unexpected uninterrupted response",
+          releaseWhen: () => finished,
+          releaseTimeoutMs: 120_000,
+        },
+        { type: "text", text: continuation ? MIDTURN_CONTINUED_TOKEN : "missing continuation" },
+      ]
+    },
+    onRequest: (request) => {
+      if (request.messages?.some((m) => m.role === "tool")) interrupted = true
+    },
+    requestLogPath: join(sandbox.root, "child-requests.jsonl"),
+  })
   const summary = {
     pluginMode: options.pluginPath === undefined ? "fresh-source-install" : "explicit-plugin",
     pluginPath: options.pluginPath ?? join(repoRoot, "packages", "omo-senpi", "plugin"),
@@ -80,7 +112,12 @@ async function runScenario(options) {
   }
 
   try {
-    seedResumeProject(sandbox, resumeOmoConfig())
+    const config = resumeOmoConfig({ default_execution_mode: "process" })
+    seedResumeProject(sandbox, {
+      ...config,
+      categories: { mockcat: { ...config.categories.mockcat, model: "omo-http/mock-1" } },
+    })
+    writeHttpModels(sandbox, await provider.ready)
     if (options.pluginPath === undefined) {
       await runSenpiInstaller({ agentDir: sandbox.agentDir, homeDir: sandbox.homeDir, repoRoot })
     } else {
@@ -90,12 +127,18 @@ async function runScenario(options) {
       writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`)
     }
 
-    const senpiBin = findCommand("senpi")
     const initialRecordPromise = waitForState(
       sandbox.root,
       () => findTaskByName(sandbox, "restartchild"),
-      (record) =>
-        record !== undefined && record.status === "running" && childSessionHasAssistant(sandbox, record.task_id),
+      (record) => {
+        if (record?.status === "error" || record?.status === "lost")
+          throw new Error(record.error_message ?? record.status)
+        return (
+          record?.status === "running" &&
+          interrupted &&
+          /"role"\s*:\s*"assistant"/.test(childTranscript(sandbox, record))
+        )
+      },
       DEFAULT_TIMEOUT_MS,
       stateAbort.signal,
     )
@@ -109,6 +152,8 @@ async function runScenario(options) {
     summary.initialParentPid = firstRun.pid
 
     const initialRecord = await initialRecordPromise
+    if (initialRecord.execution_mode !== "process") throw new Error("expected a process child")
+    summary.executionMode = initialRecord.execution_mode
     summary.taskId = initialRecord.task_id
     firstRun.kill()
     const firstResult = await firstRun.completion
@@ -150,7 +195,7 @@ async function runScenario(options) {
       "REPLACEMENT PARENT STDERR",
       secondResult.stderr,
       "FINAL CHILD SESSION",
-      childSessionText(sandbox, initialRecord.task_id),
+      childTranscript(sandbox, initialRecord),
     ].join("\n")
     writeArtifact(join(options.evidenceDir, "parent-restart-transcript.txt"), transcript)
 
@@ -159,17 +204,41 @@ async function runScenario(options) {
     }
     if (outcome.record.task_id !== initialRecord.task_id) throw new Error("task id changed across parent restart")
   } finally {
+    finished = true
+    provider.close()
     stateAbort.abort()
     for (const run of runs) run.kill()
     await Promise.all(runs.map((run) => run.completion))
     const leakedPids = runs.map((run) => run.pid).filter(processAlive)
+    const daemonStops = endpointSockets(sandbox).map((socket) => {
+      const stopped = runBin({ ...sandbox, home: sandbox.homeDir, bin: senpiBin }, [
+        "host",
+        "stop",
+        "--drain",
+        "--json",
+        "--socket",
+        socket,
+      ])
+      const reply = stopped.stdout ? JSON.parse(stopped.stdout) : {}
+      return { status: stopped.status, socket, action: reply.action, reason: reply.reason }
+    })
+    if (daemonStops.length && daemonStops.every((stop) => stop.status === 0)) {
+      await waitForState(
+        sandbox.root,
+        () => endpointSockets(sandbox),
+        (sockets) => sockets.length === 0,
+        DEFAULT_TIMEOUT_MS,
+        new AbortController().signal,
+      )
+    }
     rmSync(sandbox.root, { recursive: true, force: true })
     summary.cleanup = {
+      daemonStops,
       leakedPids,
       sandboxRemoved: !existsSync(sandbox.root),
     }
     writeArtifact(join(options.evidenceDir, "parent-restart-summary.json"), `${JSON.stringify(summary, null, 2)}\n`)
-    if (leakedPids.length > 0 || !summary.cleanup.sandboxRemoved) {
+    if (daemonStops.some((stop) => stop.status !== 0) || leakedPids.length > 0 || !summary.cleanup.sandboxRemoved) {
       throw new Error(`cleanup failed: ${JSON.stringify(summary.cleanup)}`)
     }
   }

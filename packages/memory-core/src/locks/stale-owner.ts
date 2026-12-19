@@ -215,9 +215,8 @@ export async function recoverStaleOwner(
       // attribute a dead-owner takeover to a primary this contender did not remove.
       if (errorCode(error) === "ENOENT") return true
       // A supervisor may still be releasing its exited child's slot. Poll again on a
-      // sharing race, but keep a primary access denial visible to the caller.
-      if (errorCode(error) !== "EACCES" && isUnlinkSharingError(error, currentCandidateFs().isSharingError))
-        return false
+      // sharing race (EACCES counts as one on Windows only), but keep a POSIX access denial visible.
+      if (isUnlinkSharingError(error, currentCandidateFs().isSharingError)) return false
       throw error
     }
     // Record the reclaimed previous owner so consumers that gate on dead-owner evidence (the

@@ -168,48 +168,50 @@ test("#given two reapers holding dead snapshots #when a live successor's hand-ba
   const moved = [gate(), gate()]
   let reaper = 0
   let staleReads = 0
+  let secondTombstone: string | undefined
+  let secondTombstoneRead = false
   const realRename = resilientFs.rename
   const realReadOwner = ownership.readOwner
   const rename = spyOn(resilientFs, "rename").mockImplementation(async (from, to) => {
     await realRename(from, to)
     if (from !== recoveryPath) return
     const index = reaper++
-    moved[index]?.open()
-    await moves[index]?.opened
+    if (index === 0) {
+      moved[0]?.open()
+      await moves[0]?.opened
+    } else secondTombstone = String(to)
   })
   const readOwner = spyOn(ownership, "readOwner").mockImplementation(async (file) => {
     if (file === recoveryPath && staleReads > 0) {
       staleReads -= 1
       return staleRecovery
     }
-    if (file !== recoveryPath || !releasing) return realReadOwner(file)
-    if (++releases === 1) {
-      const result = await realReadOwner(file)
-      moves[0]?.open()
-      await first
-      return result
+    const result = await realReadOwner(file)
+    if (secondTombstone !== undefined && file === secondTombstone && !secondTombstoneRead) {
+      secondTombstoneRead = true
+      moved[1]?.open()
+      await moves[1]?.opened
     }
-    releasing = false
-    second = reap()
-    await Promise.race([moved[1]?.opened, second])
-    return realReadOwner(file)
+    return result
   })
   const contender = await createLockRecord("reflection-run")
   const reap = (): Promise<boolean> => {
     staleReads = 2
     return recoverStaleOwner(lockPath, primary, contender, Date.now(), 0)
   }
-  let second: Promise<boolean> | undefined
-  let releases = 0
-  let releasing = false
-  let first: Promise<boolean> = Promise.resolve(false)
   try {
-    first = reap()
+    const first = reap()
     await moved[0]?.opened
-    releasing = true
+    moves[0]?.open()
+    expect(await first).toBe(false)
+    expect((await realReadOwner(recoveryPath))?.record?.nonce).toBe(successor.nonce)
+
+    const second = reap()
+    await moved[1]?.opened
+    expect(reaper).toBe(2)
     await releaseRecoveryLock(recoveryPath, successor)
     moves[1]?.open()
-    await second
+    expect(await second).toBe(false)
 
     expect(await stat(recoveryPath).catch(() => null)).toBeNull()
     expect((await readdir(directory)).filter((name) => name.includes(".reaping-") || name.includes(".held-"))).toEqual(

@@ -15,8 +15,8 @@ afterEach(() => {
 })
 
 test.each([false, true])(
-  "#given a held tmp file #when cleanup %s exhausts retries #then the rename cause is retained",
-  (permanent) => {
+  "#given a held tmp file #when cleanup fails %s #then the rename cause is retained and the lock hold is not extended",
+  (cleanupFails) => {
     // given
     const root = mkdtempSync(join(tmpdir(), "task-record-cleanup-"))
     roots.push(root)
@@ -35,7 +35,7 @@ test.each([false, true])(
         },
         remove: (tmp, options) => {
           removals += 1
-          if (permanent || removals < 3) throw Object.assign(new Error("cleanup refused"), { code: "EBUSY" })
+          if (cleanupFails) throw Object.assign(new Error("cleanup refused"), { code: "EBUSY" })
           rmSync(tmp, options)
         },
         sleep: (ms) => {
@@ -49,10 +49,37 @@ test.each([false, true])(
     expect(caught).toBeInstanceOf(TaskRecordWriteError)
     if (!(caught instanceof TaskRecordWriteError)) throw new Error("expected write error")
     expect(caught.cause).toBe(original)
-    expect(removals).toBe(permanent ? 8 : 3)
-    expect(waits.reduce((total, ms) => total + ms, 0)).toBe(permanent ? 2540 : 1300)
-    expect(readdirSync(root).filter((file) => file.endsWith(".tmp"))).toHaveLength(permanent ? 1 : 0)
-    expect(logs).toHaveLength(permanent ? 1 : 0)
+    expect(removals).toBe(1)
+    expect(waits.reduce((total, ms) => total + ms, 0)).toBe(1270)
+    expect(readdirSync(root).filter((file) => file.endsWith(".tmp"))).toHaveLength(cleanupFails ? 1 : 0)
+    expect(logs).toHaveLength(cleanupFails ? 1 : 0)
     expect(existsSync(path)).toBe(false)
   },
 )
+
+test("#given a throwing logger #when cleanup fails #then the rename cause is still thrown", () => {
+  // given
+  const root = mkdtempSync(join(tmpdir(), "task-record-cleanup-"))
+  roots.push(root)
+  const path = join(root, "held.json")
+  const original = Object.assign(new Error("rename refused"), { code: "ENOSPC", path })
+  configureSharedSubunitLogger(() => {
+    throw new Error("logger broke")
+  })
+  // when
+  let caught: unknown
+  try {
+    atomicReplace(path, "{}", "linux", {
+      rename: () => {
+        throw original
+      },
+      remove: () => {
+        throw Object.assign(new Error("cleanup refused"), { code: "EBUSY" })
+      },
+    })
+  } catch (error) {
+    caught = error
+  }
+  // then
+  expect(caught).toBe(original)
+})

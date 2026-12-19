@@ -77,7 +77,10 @@ async function reclaimIfDeadOwner(lockPath: string, options: DeadOwnerSweepOptio
 /**
  * Reclaims every `*.lock` in `lockDirectory` whose recorded owner's pid is gone on this host (the same
  * proof every contender applies; never age). A lock nobody contends for again is otherwise kept
- * forever. Reclaim goes through the acquire path with no wait, so it follows the same race-safe
+ * forever. Two other leftovers are also removed: a recovery holder's retained `.held-` link whose
+ * recorded owner is proven dead (same proof), and an abandoned `.reaping-` tombstone once it has aged
+ * past the abandonment threshold (the only age-based removal). A link or tombstone another sweep or
+ * its reaper already removed counts as removed. Lock reclaim goes through the acquire path with no wait, so it follows the same race-safe
  * recovery protocol every contender uses, and the lock is released at once. One lock that cannot be
  * read or reclaimed is reported through `onFailure` and skipped; the sweep never throws. Returns how
  * many were reclaimed.
@@ -103,8 +106,8 @@ export async function sweepDeadOwnerLocks(lockDirectory: string, options: DeadOw
       } else if (tombstone) await removeAbandonedTombstone(lockPath, now())
       else if (await reclaimIfDeadOwner(lockPath, options)) reclaimed += 1
     } catch (error) {
-      // A tombstone gone before this sweep reached it was collected by another sweep or its own reaper.
-      if (!(tombstone && errorCode(error) === "ENOENT")) options.onFailure?.(lockPath, error)
+      // A tombstone or held link gone before this sweep reached it was collected by another sweep or its own reaper.
+      if (!((tombstone || held) && errorCode(error) === "ENOENT")) options.onFailure?.(lockPath, error)
     }
   }
   await reapWaitTickets(lockDirectory).catch((error: unknown) => options.onFailure?.(lockDirectory, error))

@@ -2,7 +2,7 @@
 // Scripted parent turns + token contract for task-resume-e2e.mjs (lane-private). Child turns are
 // content-routed inside task-resume-e2e-mock-provider.ts; these tokens MUST mirror the provider's
 // constants (resume-e2e-runtime.test.mjs pins the equality).
-import { waitForFileCommand, waitForRecordStatusCommand } from "./resume-e2e-runtime.mjs"
+import { bash, waitForFileCommand, waitForRecordStatusCommand } from "./resume-e2e-runtime.mjs"
 
 export const CONTINUATION_MARKER = "interrupted by a host process restart"
 export const PING_TOKEN = "RESUME_PING_TOKEN"
@@ -10,20 +10,6 @@ export const PONG_TOKEN = "RESUME_PONG_TOKEN"
 export const MIDTURN_CONTINUED_TOKEN = "MIDTURN_CONTINUED_TOKEN"
 export const FINISHED_CHILD_TOKEN = "FINISHED_CHILD_DONE"
 
-// Senpi withholds `bash` from the direct tool list while codemode's `eval` is registered, so every
-// agent-side wait runs inside an eval cell the way a model calls it. The cell timeout outlasts the
-// waits' own 60 s bound so a wedged drive fails on that bound, never on the 30 s cell default.
-const WAIT_CELL_TIMEOUT_SECONDS = 120
-const bash = (command) => ({
-  type: "tool_call",
-  name: "eval",
-  arguments: {
-    language: "js",
-    summary: "agent-side driver wait",
-    timeout: WAIT_CELL_TIMEOUT_SECONDS,
-    code: `const r = await tool.bash(${JSON.stringify({ command })}); print(r.text)`,
-  },
-})
 const text = (value) => ({ type: "text", text: value })
 const spawnBackground = (prompt, name) => ({
   type: "tool_call",

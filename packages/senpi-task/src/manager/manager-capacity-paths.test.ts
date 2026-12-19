@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { createTaskRecordStore } from "../store"
+import { RecordDiagnostic } from "../store/record-error"
 import type { TaskRecordStore } from "../store"
 import { createTaskManager } from "./manager"
 import type { ChildPlanner, ResolvedChildPlan } from "./types"
@@ -170,7 +171,7 @@ describe("TaskManager capacity paths", () => {
       replace(record) {
         if (failReplace) {
           failReplace = false
-          throw new Error("injected persistence failure")
+          throw new RecordDiagnostic("injected persistence failure")
         }
         inner.replace(record)
       },
@@ -183,7 +184,7 @@ describe("TaskManager capacity paths", () => {
 
     expect(failed.kind).toBe("start_failed")
     if (failed.kind !== "start_failed") throw new Error("expected failure")
-    expect(failed.error_message).toContain("injected persistence failure")
+    expect(failed.error_message).toBe("unexpected spawn failure: Error: injected persistence failure")
     expect(nextTask).toMatchObject({ kind: "started", status: "running" })
     expect(runner.startedSpecs).toHaveLength(1)
   })

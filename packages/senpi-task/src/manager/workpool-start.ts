@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { managedRunnerFor } from "./runner-routing"
 import { createTaskRecord, type TaskRecord } from "../state"
 import { WorkpoolError, type WorkpoolSpec } from "../workpool/types"
@@ -36,7 +37,13 @@ export function prepareWorkpoolLaunch(input: {
     createTaskRecord(
       buildRecordInput({ spec, plan: workerSpec.plan, name: taskId, executionMode, taskSeq: input.taskSeq }),
     )
-  const claimed = { ...draft, task_id: taskId, host_pid: input.hostPid, notify_on_terminal: false }
+  const claimed = {
+    ...draft,
+    task_id: taskId,
+    host_pid: input.hostPid,
+    ...(prior === null ? { residency_claim: randomUUID() } : {}),
+    notify_on_terminal: false,
+  }
   const built = buildManagedSpec({
     record: claimed,
     spec,

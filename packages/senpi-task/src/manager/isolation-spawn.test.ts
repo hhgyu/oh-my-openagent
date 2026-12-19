@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path"
 import { buildCompletionDetails, completionMessageLines } from "../completion"
 import type { DagNodeId, DagRunId } from "../dag/types"
 import { createTaskRecordStore } from "../store"
+import { taskEventLogPath } from "../store/event-log"
 import { recordDetails } from "../tools/task/result-details"
 import {
   WritingRunner,
@@ -94,9 +95,11 @@ describe("isolated child spawn", () => {
     expect(runner.startedSpecs).toHaveLength(0)
   })
 
-  test.each([false, true])(
-    "#given a committed start #when audit fails and failure persistence throws after commit: %s #then the unused clone is removed",
-    async (committed) => {
+  test.each(["uncommitted", "committed", "queued", "drop-failed"])(
+    "#given a committed start #when failure persistence throws (%s) #then only a terminal task releases its clone",
+    async (stage) => {
+      const committed = stage !== "uncommitted"
+      const queued = stage === "queued" || stage === "drop-failed"
       const fixture = tempGitRepo()
       const store = createTaskRecordStore({ project_dir: fixture.projectDir })
       const runner = new WritingRunner([])
@@ -110,9 +113,19 @@ describe("isolated child spawn", () => {
             const outcome = store.transition(id, event)
             if (event.type === "start") {
               clone = outcome.record.isolation?.merged_dir
+              if (queued) {
+                store.mutate(id, (fresh) => ({
+                  ...fresh,
+                  pending_steering: [{ id: "pending", message: "follow up", deliver_as: "steer" }],
+                }))
+              }
               throw new Error("audit append failed")
             }
             return outcome
+          },
+          mutate(id, mutation) {
+            if (stage === "drop-failed" && store.load(id)?.status === "error") throw new Error("queue write failed")
+            return store.mutate(id, mutation)
           },
           markSpawnFailed(record, message) {
             if (committed) store.markSpawnFailed(record, message)
@@ -120,10 +133,30 @@ describe("isolated child spawn", () => {
           },
         },
       })
-      await expect(manager.start(isolatedSpec())).rejects.toThrow("failure lock unavailable")
+      const result = await manager.start(isolatedSpec({ name: "retryable" }))
+      if (result.kind !== "start_failed") throw new Error("expected failed launch")
+      expect(result.error_message).not.toContain("failure lock unavailable")
       if (!clone) throw new Error("start did not persist the clone")
-      expect(existsSync(clone)).toBe(false)
+      const persisted = store.list().records
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0]?.status).toBe(committed ? "error" : "running")
+      if (stage === "queued") {
+        expect(persisted[0]?.pending_steering ?? []).toHaveLength(0)
+        expect(persisted[0]?.error_message).toBe(
+          `${result.error_message}\n1 queued message was not delivered. Resend it to a new task.`,
+        )
+      } else if (committed) expect(persisted[0]?.error_message).toBe(result.error_message)
+      else expect(result.error_message).toContain("uncertain")
+      expect(persisted[0]?.isolation?.merged_dir).toBe(clone)
+      expect(existsSync(clone)).toBe(!committed)
       expect(runner.startedSpecs).toHaveLength(0)
+      if (committed) {
+        const retry = await manager.start(isolatedSpec({ name: "retryable" }))
+        if (retry.kind !== "start_failed") throw new Error("expected repeated refusal")
+        expect(store.load(retry.task_id)?.name).toBe("retryable")
+        const audit = readFileSync(taskEventLogPath(store.stateDir, result.task_id), "utf8")
+        expect(audit.match(/"type":"task_start_failed"/g)).toHaveLength(1)
+      }
     },
   )
 
@@ -150,7 +183,10 @@ describe("isolated child spawn", () => {
         },
       },
     })
-    await expect(manager.start(isolatedSpec())).rejects.toThrow("failure lock unavailable")
+    const result = await manager.start(isolatedSpec())
+    if (result.kind !== "start_failed") throw new Error("expected failed preparation")
+    expect(result.error_message).toContain("uncertain")
+    expect(result.error_message).not.toContain("failure lock unavailable")
     expect(await waiting).toMatchObject({ code: "child_observation_uncertain" })
   })
 

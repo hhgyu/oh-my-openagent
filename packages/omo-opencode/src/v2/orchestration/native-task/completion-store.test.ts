@@ -435,6 +435,7 @@ test("durable spawn failure routes through the parent observer exactly once and 
     f.backing.save(row)
     const failed = f.chain.store.markSpawnFailed(row, "spawn bookkeeping failed")
     expect(defined(failed).status).toBe("error")
+    expect(defined(f.backing.load(row.task_id)).error_message).toBe("spawn bookkeeping failed")
     expect(c.messages).toHaveLength(1)
     expect(defined(c.messages[0]).content).toContain(row.task_id)
     expect(f.trace.filter((value) => value.startsWith("edge:"))).toEqual(["edge:" + row.task_id])

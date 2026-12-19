@@ -52,6 +52,7 @@ export function withTaskRecordLock<T>(recordPath: string, operation: () => T, op
   ensurePrivateDirectory(dirname(lockPath))
   const token = acquireLock(lockPath, options.holderWaitMs ?? LOCK_HOLDER_WAIT_MS)
   try {
+    collectOrphanedTombstones(`${lockPath}.recovery`)
     return operation()
   } finally {
     releaseLock(lockPath, token)
@@ -74,6 +75,7 @@ export async function withTaskRecordLockAsync<T>(
   const heartbeat = setInterval(() => refreshLock(lockPath), LOCK_STALE_MS / 2)
   heartbeat.unref()
   try {
+    collectOrphanedTombstones(`${lockPath}.recovery`)
     return await operation()
   } finally {
     clearInterval(heartbeat)
@@ -202,9 +204,15 @@ function reapAbandonedLock(lockPath: string): AcquireAttempt {
     }
     const directory = dirname(recoveryPath)
     const prefix = `${basename(recoveryPath)}.held-`
+    const tombstonePrefix = `${basename(recoveryPath)}.reaping-`
     for (const name of readdirSync(directory)) {
+      if (name.startsWith(tombstonePrefix)) {
+        collectOrphanedTombstone(join(directory, name), name.slice(tombstonePrefix.length))
+        continue
+      }
       if (!name.startsWith(prefix) || name === prefix + recoveryToken) continue
       const path = join(directory, name)
+      if (finishRetirement(recoveryPath, name.slice(prefix.length))) continue
       const other = readLockIdentity(path)
       if (other === undefined) continue
       if (other === DELETE_PENDING || !isAbandoned(other)) return held
@@ -219,12 +227,58 @@ function reapAbandonedLock(lockPath: string): AcquireAttempt {
     if (readToken(recoveryPath) !== recoveryToken) return held
     return unlinkReapedLock(lockPath) ? "retry" : held
   } finally {
-    rmSync(retained, { force: true })
-    const owner = readLockIdentity(recoveryPath)
-    if (owner && owner !== DELETE_PENDING && parseLockOwner(owner.body)?.token === recoveryToken) {
-      reapHook?.("release_checked", recoveryPath)
-      removeRecoveryOwner(recoveryPath, owner)
+    try {
+      // A sharing hold can outlast this call. Publish retirement before freeing the public name.
+      if (!unlinkReapedLock(retained)) publishLock(`${recoveryPath}.retired-${recoveryToken}`, recoveryToken)
+    } finally {
+      const owner = readLockIdentity(recoveryPath)
+      if (owner && owner !== DELETE_PENDING && parseLockOwner(owner.body)?.token === recoveryToken) {
+        reapHook?.("release_checked", recoveryPath)
+        removeRecoveryOwner(recoveryPath, owner)
+      }
     }
+  }
+}
+
+const TOMBSTONE_REAPER = /^(?<pid>[1-9]\d*)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+// The tombstone name records the REAPER that moved the file. The body is the moved owner's, which says
+// nothing about whether the reaper is still mid-rename.
+function tombstoneName(recoveryPath: string): string {
+  return `${recoveryPath}.reaping-${process.pid}-${randomUUID()}`
+}
+
+// A reaper that crashed between the rename and the final removal leaves its tombstone behind. It is
+// collected once that reaper is proven dead; a live reaper's in-flight tombstone is left alone. A
+// tombstone without a recorded reaper (an older build) is judged by its moved owner instead.
+function collectOrphanedTombstone(path: string, suffix: string): void {
+  const reaperPid = TOMBSTONE_REAPER.exec(suffix)?.groups?.pid
+  if (reaperPid !== undefined) {
+    const reaper = { pid: Number(reaperPid), startIdentity: "unavailable", hostname: undefined, token: "" }
+    if (isLockOwnerProvenDead(reaper)) unlinkReapedLock(path)
+    return
+  }
+  const tombstone = readLockIdentity(path)
+  if (tombstone === undefined || tombstone === DELETE_PENDING || !isAbandoned(tombstone)) return
+  unlinkReapedLock(path)
+}
+
+function finishRetirement(recoveryPath: string, token: string): boolean {
+  if (!RECOVERY_TOKEN.test(token)) return false
+  const marker = `${recoveryPath}.retired-${token}`
+  const retirement = readLockIdentity(marker)
+  if (!retirement || retirement === DELETE_PENDING || retirement.body.split("\n")[2] !== token) return false
+  if (unlinkReapedLock(`${recoveryPath}.held-${token}`)) unlinkReapedLock(marker)
+  return true
+}
+
+function collectOrphanedTombstones(recoveryPath: string): void {
+  const directory = dirname(recoveryPath)
+  const prefix = `${basename(recoveryPath)}.reaping-`
+  const retired = `${basename(recoveryPath)}.retired-`
+  for (const name of readdirSync(directory)) {
+    if (name.startsWith(prefix)) collectOrphanedTombstone(join(directory, name), name.slice(prefix.length))
+    if (name.startsWith(retired)) finishRetirement(recoveryPath, name.slice(retired.length))
   }
 }
 
@@ -255,14 +309,14 @@ function reclaimAbandonedRecoveryLock(recoveryPath: string): boolean {
     token &&
     RECOVERY_TOKEN.test(token) &&
     judged.body.endsWith(CLAIM_MARKER) &&
-    readLockIdentity(`${recoveryPath}.held-${token}`) === undefined
+    (finishRetirement(recoveryPath, token) || readLockIdentity(`${recoveryPath}.held-${token}`) === undefined)
   if (!retired && !isAbandoned(judged)) return false
   reapHook?.("recovery_judged", recoveryPath)
   return removeRecoveryOwner(recoveryPath, judged)
 }
 
 function removeRecoveryOwner(recoveryPath: string, judged: LockIdentity): boolean {
-  const tombstone = `${recoveryPath}.reaping-${randomUUID()}`
+  const tombstone = tombstoneName(recoveryPath)
   try {
     renameSync(recoveryPath, tombstone)
   } catch (error) {
@@ -275,6 +329,10 @@ function removeRecoveryOwner(recoveryPath: string, judged: LockIdentity): boolea
   const reclaimed = moved === undefined || moved === DELETE_PENDING || isSameLock(moved, judged)
   if (!reclaimed) {
     const token = parseLockOwner(moved.body)?.token
+    if (token && finishRetirement(recoveryPath, token)) {
+      unlinkReapedLock(tombstone)
+      return true
+    }
     const source = token && RECOVERY_TOKEN.test(token) ? `${recoveryPath}.held-${token}` : tombstone
     try {
       linkSync(source, recoveryPath)
@@ -342,7 +400,7 @@ function unlinkReapedLock(lockPath: string): boolean {
       rmSync(lockPath, { force: true })
       return true
     } catch (error) {
-      if (!hasCode(error, "EPERM") && !hasCode(error, "EBUSY")) throw error
+      if (!hasCode(error, "EPERM") && !hasCode(error, "EBUSY") && !isWindowsSharingError(error)) throw error
       if (attempt === REAP_UNLINK_ATTEMPTS) return false
       Atomics.wait(sleeper, 0, 0, REAP_UNLINK_RETRY_MS)
     }

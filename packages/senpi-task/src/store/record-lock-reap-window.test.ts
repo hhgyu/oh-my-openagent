@@ -1,7 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { linkSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import * as fs from "node:fs"
+import {
+  linkSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { hostname, tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { readProcessStartIdentity } from "./lock-owner"
 import { type RecordLockReapStage, setRecordLockReapHookForTests, withTaskRecordLock } from "./record-lock"
@@ -64,6 +75,20 @@ function lockTaken(path: string): unknown {
 }
 
 describe("task record lock reap window", () => {
+  test("#given tombstones left by a crashed reaper #then recovery collects only the dead-owner one", async () => {
+    const path = recordPath()
+    const body = await writeDeadLock(path)
+    const orphan = `${path}.lock.recovery.reaping-orphan`
+    const live = `${path}.lock.recovery.reaping-live`
+    writeFileSync(orphan, body)
+    writeFileSync(live, liveBody("live-reaper"))
+
+    expect(lockTaken(path)).toBe("ran")
+
+    expect(() => statSync(orphan)).toThrow()
+    expect(statSync(live).isFile()).toBe(true)
+  })
+
   test("#given a hand-back finishing after retirement #then the still-live PID cannot block the next recovery", async () => {
     const path = recordPath()
     await writeDeadLock(path)
@@ -135,6 +160,68 @@ describe("task record lock reap window", () => {
     expect(lockTaken(path)).toBe("ran")
     expect(readFileSync(recovery, "utf8")).toBe(successor)
   })
+
+  test("#given tombstones of a dead and a live reaper #when the next acquisition is uncontended #then only the dead reaper's is collected whatever owner it moved", async () => {
+    const path = recordPath()
+    const deadReaper = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" })
+    await deadReaper.exited
+    const liveReaper = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    children.push(liveReaper)
+    const orphan = `${path}.lock.recovery.reaping-${deadReaper.pid}-${crypto.randomUUID()}`
+    const inFlight = `${path}.lock.recovery.reaping-${liveReaper.pid}-${crypto.randomUUID()}`
+    writeFileSync(orphan, liveBody("moved-live-owner"))
+    writeFileSync(inFlight, `${deadReaper.pid}\n0\nmoved-dead-owner\n`)
+
+    expect(lockTaken(path)).toBe("ran")
+
+    expect(() => statSync(orphan)).toThrow()
+    expect(statSync(inFlight).isFile()).toBe(true)
+  })
+
+  test.skipIf(process.platform !== "win32")(
+    "#given the private claim stays shared through every retirement attempt #when the reaper releases #then the retirement is retried and later reapers proceed",
+    async () => {
+      const path = recordPath()
+      await writeDeadLock(path)
+      let refusals = 0
+      let sharing = true
+      const realRm = fs.rmSync
+      const spy = spyOn(fs, "rmSync").mockImplementation(((target: fs.PathLike, options?: fs.RmOptions) => {
+        if (String(target).includes(".recovery.held-") && sharing) {
+          refusals += 1
+          throw Object.assign(new Error("EACCES: sharing violation"), { code: "EACCES" })
+        }
+        return realRm(target, options)
+      }) as typeof fs.rmSync)
+      restores.push(() => spy.mockRestore())
+
+      expect(lockTaken(path)).toBe("ran")
+
+      expect(refusals).toBeGreaterThanOrEqual(3)
+      sharing = false
+      let denied = 0
+      const read = fs.readFileSync
+      const readSpy = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof read>) => {
+        if (String(args[0]).includes(".recovery.retired-")) {
+          denied++
+          throw Object.assign(new Error("sharing violation"), { code: "EACCES" })
+        }
+        return read(...args)
+      }) as typeof read)
+      try {
+        expect(lockTaken(path)).toBe("ran")
+        expect(denied).toBeGreaterThan(0)
+      } finally {
+        readSpy.mockRestore()
+      }
+      await writeDeadLock(path)
+      expect(lockTaken(path)).toBe("ran")
+      expect(readdirSync(dirname(path)).filter((name) => name.includes(".recovery"))).toEqual([])
+    },
+  )
 
   test("#given a displaced live reaper #when a contender finds the recovery name free #then the primary is still protected", async () => {
     const path = recordPath()

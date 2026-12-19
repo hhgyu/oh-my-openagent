@@ -70,7 +70,7 @@ export function atomicReplace(
 ): void {
   mkdirSync(dirname(path), { recursive: true })
   // pid + random segment: two writers in one process (or a pid reused across a crash) never share
-  // a temp name. Cleanup retries a held tmp without masking the write error.
+  // a temp name. Cleanup never masks the write error.
   const tmpPath = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
   try {
     writeFileSync(tmpPath, payload, "utf8")
@@ -82,10 +82,19 @@ export function atomicReplace(
     }
   } finally {
     try {
-      withWindowsRetry(() => (deps.remove ?? rmSync)(tmpPath, { force: true }), platform, deps)
+      // One attempt only: the caller holds the record lock, so a retry here would stretch the hold past the
+      // rename budget and its waiters' holder wait. A held tmp is ignored by every reader.
+      ;(deps.remove ?? rmSync)(tmpPath, { force: true })
     } catch (error) {
-      // Cleanup must never replace the write's cause. A held tmp is ignored by every reader.
-      log("senpi-task temporary record cleanup failed", { file: basename(tmpPath), error: describeRecordError(error) })
+      // Cleanup and its diagnostics must never replace the write's cause.
+      try {
+        log("senpi-task temporary record cleanup failed", {
+          file: basename(tmpPath),
+          error: describeRecordError(error),
+        })
+      } catch {
+        // @allow a throwing logger must not mask the write failure
+      }
     }
   }
 }

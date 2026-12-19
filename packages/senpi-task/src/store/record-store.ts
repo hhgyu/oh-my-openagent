@@ -123,7 +123,19 @@ export function createTaskRecordStore(
       const taskId = parseTaskId(record.task_id)
       const path = taskPath(stateDir, taskId)
       withTaskRecordLock(path, () => {
-        writeRecord(recordWritePath(path), record, "replace", platform, options)
+        if (existsSync(spawnFailurePath(path))) throw new TaskRecordCollisionError({ taskId, path })
+        // Preparation publishes the spawn spec before the first start, after async isolation work.
+        if (record.status === "pending" && record.started_at === undefined && record.spawn_spec !== undefined) {
+          const current = readRecord(path)
+          if (
+            current?.status !== "pending" ||
+            current.host_pid !== record.host_pid ||
+            current.notification.run_epoch !== record.notification.run_epoch ||
+            current.residency_claim !== record.residency_claim
+          )
+            throw new TaskRecordCollisionError({ taskId, path })
+        }
+        writeRecord(path, record, "replace", platform, options)
         cacheSet(path)
       })
     },
@@ -133,7 +145,11 @@ export function createTaskRecordStore(
       return withTaskRecordLock(path, () => {
         const fresh = readRecord(path)
         if (fresh === null) return null
-        if (fresh.host_pid !== record.host_pid || fresh.notification.run_epoch !== record.notification.run_epoch)
+        if (
+          fresh.host_pid !== record.host_pid ||
+          fresh.notification.run_epoch !== record.notification.run_epoch ||
+          fresh.residency_claim !== record.residency_claim
+        )
           return fresh
         if (fresh.status !== "pending" && fresh.status !== "running") return fresh
         if (fresh.child_session_id !== undefined || fresh.host_session !== undefined || fresh.pid !== undefined)

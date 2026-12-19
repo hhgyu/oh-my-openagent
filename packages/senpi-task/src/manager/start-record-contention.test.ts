@@ -1,16 +1,112 @@
 import { afterEach, expect, test } from "bun:test"
-import { readdirSync, renameSync } from "node:fs"
+import { readFileSync, readdirSync, renameSync } from "node:fs"
 import { join } from "node:path"
 
 import { configureSharedSubunitLogger } from "@oh-my-opencode/utils"
 
 import { createTaskRecordStore } from "../store"
+import { taskEventLogPath } from "../store/event-log"
+import { RecordDiagnostic } from "../store/record-error"
 import type { TaskRecordStore } from "../store"
 import { runTaskOutput } from "../tools/output/output"
 import { baseSpec, cleanupProjects, FakeRunner, makeManager, settings, tempProject } from "./__fixtures__/manager-fakes"
 
 afterEach(cleanupProjects)
 afterEach(() => configureSharedSubunitLogger(undefined))
+
+test.each(["cancel", "transfer"])(
+  "#given a %s during preparation #when the draft is published #then the newer state wins",
+  async (change) => {
+    const inner = createTaskRecordStore({ project_dir: tempProject() })
+    const { manager, inProcess } = makeManager({
+      store: {
+        ...inner,
+        replace(record) {
+          if (change === "cancel")
+            inner.transition(record.task_id, { type: "cancel", timestamp: new Date().toISOString() })
+          else inner.mutate(record.task_id, (fresh) => ({ ...fresh, residency_claim: "successor" }))
+          inner.replace(record)
+        },
+      },
+    })
+    const result = await manager.start(baseSpec())
+    expect(inProcess.startedSpecs).toHaveLength(0)
+    if (result.kind !== "start_failed") throw new Error("expected obsolete launch")
+    expect(inner.load(result.task_id)).toMatchObject(
+      change === "cancel" ? { status: "cancelled" } : { status: "pending", residency_claim: "successor" },
+    )
+  },
+)
+
+test.each(["launch", "refusal", "fail"])(
+  "#given a successor claim #when an obsolete %s transition runs #then the successor is untouched",
+  async (stage) => {
+    const inner = createTaskRecordStore({ project_dir: tempProject() })
+    const { manager, inProcess } = makeManager({
+      store: {
+        ...inner,
+        replace(record) {
+          if (stage !== "launch") throw new Error("preparation failed")
+          inner.replace(record)
+        },
+        transition(id, event) {
+          if (event.type === (stage === "fail" ? "fail" : "start"))
+            inner.mutate(id, (fresh) => ({ ...fresh, residency_claim: "successor" }))
+          return inner.transition(id, event)
+        },
+      },
+    })
+    const result = await manager.start(baseSpec())
+    expect(inProcess.startedSpecs).toHaveLength(0)
+    expect(result.kind).toBe("start_failed")
+    if (result.kind !== "start_failed") throw new Error("expected refusal")
+    expect(inner.load(result.task_id)).toMatchObject({
+      residency_claim: "successor",
+      status: stage === "fail" ? "running" : "pending",
+    })
+  },
+)
+
+test("#given removal during preparation #when failure cannot be saved #then registered waits reject", async () => {
+  const inner = createTaskRecordStore({ project_dir: tempProject() })
+  let waiting: Promise<unknown> | undefined
+  const { manager } = makeManager({
+    store: {
+      ...inner,
+      replace(record) {
+        waiting = manager
+          .waitFor(record.task_id, { signal: AbortSignal.timeout(2000) })
+          .catch((error: unknown) => error)
+        inner.remove(record.task_id)
+        throw new Error("removed during preparation")
+      },
+    },
+  })
+  expect((await manager.start(baseSpec())).kind).toBe("start_failed")
+  expect(await waiting).toMatchObject({ code: "child_observation_uncertain" })
+})
+
+test("#given unavailable diagnostics #when a start fails #then the durable failure still reaches the caller", async () => {
+  const inner = createTaskRecordStore({ project_dir: tempProject() })
+  const { manager } = makeManager({
+    store: {
+      ...inner,
+      transition() {
+        throw new Error("start unavailable opaque-secret")
+      },
+      appendEvent() {
+        throw new Error("audit unavailable")
+      },
+    },
+  })
+  configureSharedSubunitLogger((message) => {
+    if (message.includes("spawn")) throw new Error("logger unavailable")
+  })
+  const result = await manager.start(baseSpec())
+  if (result.kind !== "start_failed") throw new Error("expected refusal")
+  expect(result.error_message).toBe("unexpected spawn failure: Error")
+  expect(inner.load(result.task_id)).toMatchObject({ status: "error", error_message: result.error_message })
+})
 
 test.each(["bookkeeping", "start"] as const)(
   "#given a permanently held %s record rename #when spawning #then failure is terminal and capacity is reusable",
@@ -110,17 +206,17 @@ test.each(["launch", "refusal"] as const)(
         inner.save(record)
       },
       replace(record) {
-        if (stage === "refusal") throw new Error("initial persistence fault")
+        if (stage === "refusal") throw new RecordDiagnostic("initial persistence fault token=private-fixture")
         inner.replace(record)
       },
       transition(taskId, transition) {
-        if (stage === "launch") throw new Error("spawn bookkeeping failure transitions were not applied")
+        if (stage === "launch") throw new RecordDiagnostic("spawn bookkeeping failure transitions were not applied")
         return { ...inner.transition(taskId, transition), applied: false }
       },
     }
     const { manager, inProcess } = makeManager({ store })
     // when
-    await manager.start(baseSpec({ name: "invariant" }))
+    const result = await manager.start(baseSpec({ name: "invariant" }))
     // then
     const output = await runTaskOutput({ manager, stateDir: store.stateDir }, { task_id: claimedId }, "parent-1")
     expect(JSON.stringify(output)).toContain("transitions were not applied")
@@ -129,6 +225,13 @@ test.each(["launch", "refusal"] as const)(
     const failures = logs.filter((line) => line.includes("transitions were not applied"))
     expect(failures).toHaveLength(1)
     expect(failures[0]).toContain("unexpected")
+    if (stage === "refusal") {
+      if (result.kind !== "start_failed") throw new Error("expected a refused start")
+      expect(result.error_message).toContain("initial persistence fault")
+      expect(result.error_message).toContain("transitions were not applied")
+      expect(inner.load(claimedId)?.error_message).toBe(result.error_message)
+      expect(JSON.stringify([result, output, logs])).not.toContain("private-fixture")
+    }
   },
 )
 
@@ -221,6 +324,7 @@ test("#given a queued child with a permanent start-write refusal #when capacity 
   const queued = await manager.start(baseSpec({ run_in_background: true }))
   if (active.kind !== "started" || queued.kind !== "started") throw new Error("expected admitted and queued tasks")
   expect(queued.status).toBe("pending")
+  expect((await manager.sendToTask({ idOrName: queued.task_id, message: "queued instruction" })).kind).toBe("queued")
   blockedId = queued.task_id
   const controller = new AbortController()
   const waiting = manager.waitFor(queued.task_id, { signal: controller.signal })
@@ -233,6 +337,9 @@ test("#given a queued child with a permanent start-write refusal #when capacity 
     expect(result.status).toBe("error")
     expect(result.error_message).not.toBe("")
     expect(store.load(queued.task_id)?.status).toBe("error")
+    expect(store.load(queued.task_id)?.pending_steering ?? []).toHaveLength(0)
+    const audit = readFileSync(taskEventLogPath(store.stateDir, queued.task_id), "utf8")
+    expect(audit.match(/"type":"task_start_failed"/g)).toHaveLength(1)
     expect(runner.handles.has(queued.task_id)).toBe(false)
     // Retaining the terminal record preserves its background origin, not a live registration.
     expect(manager.wasBackground(queued.task_id)).toBe(true)

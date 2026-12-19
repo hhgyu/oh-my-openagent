@@ -8,7 +8,9 @@ import { createTaskRecordStore } from "./record-store"
 import { TaskRecordWriteError } from "./record-error"
 
 const roots: string[] = []
+const stores: ReturnType<typeof createTaskRecordStore>[] = []
 afterEach(() => {
+  for (const store of stores.splice(0)) store.close()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -39,6 +41,7 @@ function fixture(
       },
     },
   )
+  stores.push(store)
   const record = {
     ...createTaskRecord({
       parent_session_id: "parent",
@@ -134,12 +137,15 @@ test.each(["remove", "expunge"] as const)(
     // given
     const { project, store, record, release } = fixture("win32", "EPERM", Infinity)
     const reader = createTaskRecordStore({ project_dir: project })
+    stores.push(reader)
     expect(reader.load(record.task_id)?.status).toBe("pending")
     // when
     store.markSpawnFailed(record)
     // then
     expect(reader.load(record.task_id)?.status).toBe("error")
-    expect(createTaskRecordStore({ project_dir: project }).load(record.task_id)?.residency_state).toBe("disposed")
+    const reopened = createTaskRecordStore({ project_dir: project })
+    stores.push(reopened)
+    expect(reopened.load(record.task_id)?.residency_state).toBe("disposed")
     expect(reader.list().records[0]?.status).toBe("error")
     expect(store.transition(record.task_id, { type: "start", timestamp: "2026-10-25T00:00:00.000Z" }).applied).toBe(
       false,
@@ -166,6 +172,32 @@ test("#given a task claimed by another owner #when an obsolete spawn fails #then
   // then
   expect(current?.status).toBe("pending")
   expect(existsSync(join(store.stateDir, "tasks", `${record.task_id}.json.spawn-failed`))).toBe(false)
+})
+
+test("#given a new residency claim on the same host and epoch #when the old spawn fails #then the successor stays pending", () => {
+  const { store, record } = fixture("win32", "EPERM", 0)
+  store.replace({ ...record, residency_claim: "successor" })
+
+  expect(store.markSpawnFailed(record)).toMatchObject({ status: "pending", residency_claim: "successor" })
+  expect(store.load(record.task_id)?.status).toBe("pending")
+})
+
+test("#given a sidecar without its main record #when a stale writer replaces it #then the main record stays absent", () => {
+  const { store, record } = fixture("win32", "EPERM", 0)
+  store.markSpawnFailed(record, "host refused")
+  const path = join(store.stateDir, "tasks", `${record.task_id}.json`)
+  rmSync(path)
+
+  expect(() => store.replace(record)).toThrow()
+  expect(existsSync(path)).toBe(false)
+})
+
+test("#given a published spawn failure #when a stale writer replaces the record #then the failure survives", () => {
+  const { store, record } = fixture("win32", "EPERM", 0)
+  store.markSpawnFailed(record, "host refused")
+
+  expect(() => store.replace(record)).toThrow()
+  expect(store.load(record.task_id)).toMatchObject({ status: "error", error_message: "host refused" })
 })
 
 test("#given a failed start write #when reading the audit #then no unapplied start event is published", () => {

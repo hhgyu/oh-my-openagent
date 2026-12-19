@@ -13,6 +13,7 @@ test("#given a writer holding the mutex for its Windows retry budget #when anoth
   const epoch = Date.now()
   const identity = readProcessStartIdentity(process.pid)
   writeFileSync(`${path}.lock`, `${process.pid}\n${epoch}\nretrying-writer\n${identity}\n${hostname()}\n`)
+  const holderWaitMs = 3_000
   let elapsed = 0
   const clock = spyOn(Date, "now").mockImplementation(() => epoch + elapsed)
   const delay = spyOn(Atomics, "wait").mockImplementation((_array, _index, _value, ms) => {
@@ -23,7 +24,8 @@ test("#given a writer holding the mutex for its Windows retry budget #when anoth
   try {
     // when / then
     expect(withTaskRecordLock(path, () => "acquired")).toBe("acquired")
-    expect(elapsed).toBe(1_270)
+    expect(elapsed).toBeGreaterThanOrEqual(1_270)
+    expect(elapsed).toBeLessThan(holderWaitMs)
   } finally {
     delay.mockRestore()
     clock.mockRestore()

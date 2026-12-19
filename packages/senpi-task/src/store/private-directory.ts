@@ -1,28 +1,54 @@
-import { chmodSync, lstatSync, mkdirSync } from "node:fs"
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
 const PRIVATE_DIRECTORY_MODE = 0o700
 
 /**
- * Creates `directory` and every missing parent as 0700 whatever the umask (omo#12194). The task store index lives
- * at `<agentDir>/rpc/task-stores.json`, and its lock is the first writer of `<agentDir>/rpc` on a fresh agent dir;
- * senpi's RPC host takes that directory as part of its key root and refuses it once group or others can write it, so
- * a plain `mkdir -p` under umask 0002 kept the task daemon from starting.
+ * Creates `directory` and its missing parents, and makes `directory` itself 0700 whatever the umask (omo#12194). The
+ * task store index lives at `<agentDir>/rpc/task-stores.json`, and its lock is the first writer of `<agentDir>/rpc` on
+ * a fresh agent dir; senpi's RPC host takes that directory as part of its key root and refuses it once group or others
+ * can write it, so a plain `mkdir -p` under umask 0002 kept the task daemon from starting.
  *
- * Only directories this call created are re-moded. An existing one keeps its mode, so a loose directory this process
- * did not make is still refused by the key-root check with its `chmod go-w` hint; one another process creates first
- * (EEXIST) is not ours either. The missing parents come from an `lstat` walk that stops at the filesystem root, not
- * from comparing paths with a recursive `mkdir`'s report, which need not spell the path the same way on Windows.
+ * Only the leaf is re-moded, and only when this call created it. Created ancestors (for example a shared
+ * `task.state_dir` root) keep the umask mode so other users are not locked out of them. An existing directory keeps its
+ * mode, so a loose directory this process did not make is still refused by the key-root check with its `chmod go-w`
+ * hint; one another process creates first (EEXIST) is not ours either. The missing parents come from an `lstat` walk
+ * that stops at the filesystem root, not from comparing paths with a recursive `mkdir`'s report, which need not spell
+ * the path the same way on Windows. The mode change goes through a no-follow directory descriptor whose identity must
+ * match the `lstat` of the directory just created, so a concurrent swap for a symlink never redirects the chmod.
  */
 export function ensurePrivateDirectory(directory: string): void {
-  for (const missing of missingDirectories(resolve(directory))) {
+  const leaf = resolve(directory)
+  for (const missing of missingDirectories(leaf)) {
+    const isLeaf = missing === leaf
     try {
-      mkdirSync(missing, { mode: PRIVATE_DIRECTORY_MODE })
+      mkdirSync(missing, isLeaf ? { mode: PRIVATE_DIRECTORY_MODE } : undefined)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") continue
       throw error
     }
-    chmodSync(missing, PRIVATE_DIRECTORY_MODE)
+    if (isLeaf) restrictCreatedDirectory(missing)
+  }
+}
+
+// Windows ignores POSIX modes and cannot open a directory descriptor, so there is nothing to restrict there.
+function restrictCreatedDirectory(path: string): void {
+  if (process.platform === "win32") return
+  const created = lstatSync(path)
+  // O_PATH on Linux and O_EVTONLY on Darwin pin the inode without requesting read access.
+  const pathOnly = process.platform === "linux" && !(created.mode & 0o400)
+  const eventOnly = process.platform === "darwin" && !(created.mode & 0o400)
+  const access = pathOnly ? 0o10000000 : eventOnly ? 0x8000 : constants.O_RDONLY
+  const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW | access)
+  try {
+    const opened = fstatSync(fd)
+    if (!created.isDirectory() || opened.dev !== created.dev || opened.ino !== created.ino) {
+      throw new Error(`Refusing to restrict ${path}: it changed after it was created`)
+    }
+    if (pathOnly) chmodSync(`/proc/self/fd/${fd}`, PRIVATE_DIRECTORY_MODE)
+    else fchmodSync(fd, PRIVATE_DIRECTORY_MODE)
+  } finally {
+    closeSync(fd)
   }
 }
 

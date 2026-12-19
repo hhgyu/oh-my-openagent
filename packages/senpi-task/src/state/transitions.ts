@@ -129,6 +129,25 @@ function applyTransitionFields(record: TaskRecord, transition: TaskTransition): 
 }
 
 export function transitionTaskRecord(record: TaskRecord, transition: TaskTransition): TaskTransitionResult {
+  if (transition.type === "start" || transition.type === "fail") {
+    const run = transition.expected_launch
+    if (
+      run &&
+      (record.host_pid !== run.owner ||
+        record.residency_claim !== run.claim ||
+        record.notification.run_epoch !== run.epoch)
+    ) {
+      return {
+        applied: false,
+        record,
+        audit: {
+          type: "invalid_transition_ignored",
+          attempted_status: transition.type === "start" ? "running" : "error",
+          current_status: record.status,
+        },
+      }
+    }
+  }
   if (
     transition.type === "cancel" &&
     transition.expected_run_epoch !== undefined &&

@@ -6,7 +6,8 @@ import type { ManagedChildHandle } from "./child-handle"
 import type { describeStartFailure } from "./start-failure"
 import { isAdmissionHeld, isHostStartAdmissionRefused, type HeldStart } from "./start-admission"
 import type { ManagedRunner, ManagedStartSpec, StartResult } from "./types"
-import { recordSpawnFailure, spawnFailureMessage } from "./spawn-failure"
+import { logSpawnFailure, recordSpawnFailure, settledSpawnMessage, spawnFailureMessage } from "./spawn-failure"
+import { isSameRun, launchRunOf } from "./launch-fence"
 import { isTerminalRecord } from "./manager-helpers"
 
 export type LaunchContext = {
@@ -51,7 +52,7 @@ export type LaunchPorts = {
   settleWaiters(taskId: string, terminal?: TaskRecord): void
   refusalUnsettled?(context: LaunchContext, error: unknown, reason: string): void
   discardIsolation?(taskId: string): Promise<void>
-  dropPending(taskId: string): void
+  dropPending(taskId: string, reason?: "target_gone"): void
   advance(context: LaunchContext, error: unknown): LaunchAdvance | undefined
   failure(record: TaskRecord, error: unknown): ReturnType<typeof describeStartFailure>
   load(taskId: string): TaskRecord | null | undefined
@@ -90,6 +91,7 @@ async function discardUnstartedIsolation({ record }: LaunchContext, ports: Launc
   const current = ports.load(record.task_id)
   if (
     current &&
+    isTerminalRecord(current) &&
     current.child_session_id === undefined &&
     current.host_session === undefined &&
     current.pid === undefined &&
@@ -167,25 +169,58 @@ async function launchAdmitted(initial: LaunchContext, ports: LaunchPorts): Promi
   try {
     start = ports.store.transition(initial.record.task_id, {
       type: "start",
+      expected_launch: launchRunOf(initial.record),
       timestamp,
     })
   } catch (cause) {
     // The runner has not been called. A sidecar commits the failure even while the Windows
     // target refuses both replacement and deletion.
     let failed: TaskRecord | null
+    const error = spawnFailureMessage(cause)
     try {
-      failed = recordSpawnFailure(ports.store, initial.record, cause)
+      failed = recordSpawnFailure(ports.store, initial.record, error)
     } catch (failure) {
-      ports.refusalUnsettled?.(initial, failure, "spawn-failure-settlement-unavailable")
-      await discardUnstartedIsolation(initial, ports)
-      throw failure
+      const current = ports.load(initial.record.task_id)
+      if (
+        current?.status !== "error" ||
+        !isSameRun(launchRunOf(initial.record), current) ||
+        current.error_message !== error
+      ) {
+        ports.refusalUnsettled?.(initial, failure, "spawn-failure-settlement-unavailable")
+        await discardUnstartedIsolation(initial, ports)
+        return { ok: false, error: settledSpawnMessage(initial.record, current) }
+      }
+      logSpawnFailure(current.task_id, spawnFailureMessage(failure))
+      failed = current
     } finally {
       ports.release(initial)
     }
-    const error = spawnFailureMessage(cause)
-    if (failed !== null && isTerminalRecord(failed)) {
-      await discardUnstartedIsolation(initial, ports)
-      ports.settleWaiters(initial.record.task_id, failed)
+    if (failed === null) {
+      ports.refusalUnsettled?.(initial, cause, "spawn-failure-settlement-unavailable")
+    } else if (isTerminalRecord(failed)) {
+      // Claim the unused checkout before dropping steering advances the terminal run epoch.
+      const cleanup = discardUnstartedIsolation(initial, ports)
+      try {
+        if (
+          failed.status === "error" &&
+          isSameRun(launchRunOf(initial.record), failed) &&
+          failed.error_message === error
+        ) {
+          if (failed.pending_steering?.length) {
+            try {
+              ports.dropPending(failed.task_id, "target_gone")
+            } catch (secondary) {
+              logSpawnFailure(failed.task_id, spawnFailureMessage(secondary))
+            }
+          }
+          ports.store.appendEvent(failed.task_id, { type: "task_start_failed", payload: { error_message: error } })
+        }
+      } catch (secondary) {
+        logSpawnFailure(failed.task_id, spawnFailureMessage(secondary))
+      } finally {
+        ports.settleWaiters(initial.record.task_id, ports.load(failed.task_id) ?? failed)
+        await cleanup
+      }
     }
     return { ok: false, error }
   }
