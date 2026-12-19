@@ -115,7 +115,7 @@ export function treeHash(root: string): string {
 }
 
 export async function killedChild(): Promise<{ readonly pid: number; readonly start: string | null }> {
-  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore" })
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: "ignore", windowsHide: true })
   const pid = child.pid
   if (pid === undefined) throw new Error("child did not start")
   const start = await getProcessStartIdentity(pid)

@@ -54,9 +54,28 @@ function retiredArtifactsIntact(item: Awaited<ReturnType<typeof fixture>>): bool
 }
 
 describe("ghost active reservation reconciliation", () => {
-  test("#given a reservation without launcher identity #when reconciled #then it is reclaimed as failed and the run dir is left intact", async () => {
+  test("#given partial launcher identity #when reconciled #then only complete identity loss permits reclamation without a PID", async () => {
     // given
     const item = await fixture("dream")
+    const { active } = await item.store.readState()
+    if (!active) throw new Error("Expected an active reservation")
+    const path = join(item.identity.paths.reflection, "active.lock")
+    for (const field of ["launcherProcessStart", "launcherHostname"] as const) {
+      await writeRunJsonAtomic(path, active)
+      await stripActiveFields(
+        item,
+        ["reservedAt", "launcherPid", "launcherHostname", "launcherMachineId", "launcherProcessStart"].filter(
+          (key) => key !== field,
+        ),
+      )
+      const before = await item.store.readState()
+      expect(before.active?.[field]).toBe(field === "launcherProcessStart" ? "launcher-start" : "fixture-host")
+      expect(
+        await reconcileReflectionRuns({ identity: item.identity, reservation: item.store, ...deadLauncher() }),
+      ).toEqual([])
+      expect(await item.store.readState()).toEqual(before)
+    }
+    await writeRunJsonAtomic(path, active)
     await stripActiveFields(item, ["reservedAt", "launcherPid", "launcherHostname", "launcherProcessStart"])
 
     // when

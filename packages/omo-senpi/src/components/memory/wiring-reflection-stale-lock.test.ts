@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { createLockRecord, withLock } from "@oh-my-opencode/memory-core"
 
 import { FactsExtractorRunner } from "./facts-runner"
+import { reconcileReflectionRuns } from "./worker/run-reconciliation"
 import {
   activeRunId,
   afterMark,
@@ -13,6 +15,7 @@ import {
   diagnosisMark,
   holderVerdict,
   hostDiesMidPublish,
+  observeContention,
   runReflect,
   settleTurn,
   staleLockFixture,
@@ -21,6 +24,41 @@ import {
 } from "./wiring-reflection-stale-lock.test-support"
 
 afterEach(cleanupStaleLockFixtures)
+
+test("queue archival and promotion record the contended scheduler lock", async () => {
+  // given
+  const item = await staleLockFixture()
+  await settleTurn(item)
+  const request = { trigger: "manual" as const, conversationIds: [], snapshots: [] }
+  await item.store.tryReserve(request)
+  const queued = await item.store.tryReserve({ ...request, focus: "pending" })
+  if (queued.status !== "pending") throw new Error("Expected queued work")
+  await rm(join(item.paths.reflection, "active.lock"))
+  const lockPath = join(item.paths.locks, "reflection-scheduler.lock")
+  const holder = await createLockRecord("reflection-scheduler", {})
+  const options = { identity: item.memoryIdentity, deferOnSchedulerContention: true }
+  const archival = observeContention(item.store, item.reconciles.contention, 2)
+  const promotion = observeContention(item.store, item.reconciles.contention, 3)
+
+  // when
+  const first = await withLock(lockPath, holder, () => reconcileReflectionRuns({ ...options, reservation: archival }))
+  const second = await reconcileReflectionRuns({
+    ...options,
+    reservation: {
+      ...promotion,
+      promotePending: (lockOptions) => withLock(lockPath, holder, async () => promotion.promotePending?.(lockOptions)),
+    },
+  })
+
+  // then
+  expect(first).toEqual([])
+  expect(second).toEqual([])
+  expect((await item.store.readState()).pending).toEqual(queued.run)
+  expect(item.reconciles.contention).toMatchObject([
+    { pass: 2, read: "setAsidePending", lockPath, waitTimeoutMs: 0, owner: { pid: process.pid } },
+    { pass: 3, read: "promotePending", lockPath, waitTimeoutMs: 0, owner: { pid: process.pid } },
+  ])
+})
 
 describe("memory reflection stale active lock (#10377)", () => {
   test.each([0, 1])(

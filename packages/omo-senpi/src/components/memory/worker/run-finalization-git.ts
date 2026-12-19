@@ -18,9 +18,9 @@ import {
 } from "@oh-my-opencode/memory-core"
 
 import { estimateSystemTokens } from "../commands/tokens"
-import { readRunJson, readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
+import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
-import { parseReservationRunLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
 
 export async function resolveFinalizationDecision(
@@ -30,8 +30,8 @@ export async function resolveFinalizationDecision(
   child: RunOutcome,
 ): Promise<DurableFinalizationDecision> {
   const ledgerPath = join(runDir, "ledger.json")
-  let ledger = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
-  if (ledger.runId !== inputLedger.runId || child.runId !== ledger.runId) {
+  let ledger = await readFinalizationLedger(runDir, inputLedger)
+  if (child.runId !== ledger.runId) {
     throw new Error("Finalization run id changed")
   }
   const succeeded = !child.timedOut && child.childExit.code === 0 && child.childExit.signal === null
@@ -98,7 +98,7 @@ export async function resolveFinalizationDecision(
       await cleanupAndRecord(context, ledger, runDir)
       return decision
     }
-    ledger = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
+    ledger = await readFinalizationLedger(runDir, inputLedger)
   }
 
   if (validated === undefined) {

@@ -2,10 +2,10 @@
 // gone (the post-#7095 repair state reconcile now reclaims automatically at session start).
 
 import { existsSync, readFile } from "../fs/resilient"
-import { hostname } from "node:os"
 import { join } from "node:path"
 
 import type { MemoryCommandIdentity } from "../commands/types"
+import { launcherHostOwnership, type LauncherHostProbe } from "../reflection/launcher-host"
 import { defaultIsProcessAlive, type DoctorCheck } from "./checks"
 
 const GHOST_REMEDIATION =
@@ -13,7 +13,7 @@ const GHOST_REMEDIATION =
 
 export async function checkGhostReservation(
   identityPaths: MemoryCommandIdentity["identityPaths"],
-  deps: { readonly isProcessAlive?: (pid: number) => boolean },
+  deps: LauncherHostProbe & { readonly isProcessAlive?: (pid: number) => boolean },
 ): Promise<DoctorCheck> {
   const activePath = join(identityPaths.reflection, "active.lock")
   if (!existsSync(activePath)) return { name: "reservation", level: "ok", detail: "no active reservation" }
@@ -45,7 +45,20 @@ export async function checkGhostReservation(
   }
   if (Date.now() - reservedAtMs <= 60_000)
     return { name: "reservation", level: "ok", detail: `reservation ${runId} is recent` }
-  if (launcherHostname !== hostname())
+  if (typeof record.launcherMachineId === "string" && !/^[0-9a-f]{64}$/.test(record.launcherMachineId))
+    return {
+      name: "reservation",
+      level: "warn",
+      detail: `reservation ${runId} has an invalid launcher machine hash; ownership is unknown`,
+    }
+  const owner = await launcherHostOwnership({ hostname: launcherHostname, machineId: record.launcherMachineId }, deps)
+  if (owner === "machine-unknown")
+    return {
+      name: "reservation",
+      level: "ok",
+      detail: `reservation ${runId} is owned by ${launcherHostname}, whose machine cannot be identified here`,
+    }
+  if (owner === "other-host")
     return { name: "reservation", level: "ok", detail: `reservation ${runId} is owned by ${launcherHostname}` }
   const alive = (deps.isProcessAlive ?? defaultIsProcessAlive)(launcherPid)
   if (alive)

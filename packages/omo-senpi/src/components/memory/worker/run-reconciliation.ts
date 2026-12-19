@@ -2,11 +2,14 @@ import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { readdir } from "@oh-my-opencode/memory-core/fs"
 import { hostname as readHostname } from "node:os"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import {
+  currentLauncherMachineId,
   decideStrandedRun,
   quarantineStrandedRun,
   LockContentionError,
+  RESERVATION_GENERATION_SLACK_MS,
   type MemoryIdentity,
   type ProcessLiveness,
   type ReservationState,
@@ -20,12 +23,24 @@ import {
   finalizeRecordedOutcome,
   type ReservationRunResult,
   type ReservationStatePort,
+  type RunFinalizationContext,
 } from "./run-finalization"
 import { backfillRunReceipt } from "./run-receipt-backfill"
-import { classifyRunProcess, signalRecordedProcessGroup, waitUntil as waitForTime } from "./run-liveness"
-import { quarantineRun, reconcilePrelaunch } from "./run-reconciliation-prelaunch"
+import {
+  classifyRunProcess,
+  isLauncherDead,
+  signalRecordedProcessGroup,
+  waitUntil as waitForTime,
+} from "./run-liveness"
+import { launcherIsLocal, quarantineRun, reconcilePrelaunch } from "./run-reconciliation-prelaunch"
+import { setAsideStaleQueue } from "./run-reconciliation-stale-queue"
 import { RunTerminalClaimUnrecoverableError } from "./run-terminal-claim"
-import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import {
+  parseReservationRunLedger,
+  reservationGeneration,
+  sameRunGeneration,
+  type ReservationRunLedger,
+} from "./reservation-run-ledger"
 import { emitMemoryReceipt, type MemoryReceiptsPort, type ReceiptWarn } from "../receipts-port"
 import { sweepReflectionRunOrphans, type ReflectionSweepLogger } from "./run-reconciliation-sweep"
 import { waitForRunSentinel, type SentinelWaitResult } from "./run-sentinel"
@@ -41,6 +56,7 @@ export interface ReflectionRunReconciliationOptions {
   readonly launch?: (run: ReservedRun) => void
   readonly now?: () => number
   readonly hostname?: () => string
+  readonly machineId?: () => Promise<string | null>
   readonly getPidLiveness?: (pid: number) => ProcessLiveness
   readonly getProcessStartIdentity?: (pid: number) => Promise<string | null>
   readonly waitForOutcome?: (path: string, deadlineAt: number, signal?: AbortSignal) => Promise<SentinelWaitResult>
@@ -59,7 +75,7 @@ export interface ReflectionRunReconciliationOptions {
   readonly warn?: ReceiptWarn
 }
 
-export type ReconcileContext = Required<Pick<ReflectionRunReconciliationOptions, "now" | "hostname">> &
+export type ReconcileContext = Required<Pick<ReflectionRunReconciliationOptions, "now" | "hostname" | "machineId">> &
   ReflectionRunReconciliationOptions
 
 export async function reconcileReflectionRuns(
@@ -69,11 +85,16 @@ export async function reconcileReflectionRuns(
     ...options,
     now: options.now ?? Date.now,
     hostname: options.hostname ?? readHostname,
+    machineId: options.machineId ?? currentLauncherMachineId,
   }
   try {
     context.signal?.throwIfAborted()
     const results: ReflectionRunReconcileResult[] = []
-    const prelaunch = await reconcilePrelaunch(context)
+    const queue = await setAsideStaleQueue(context)
+    context.signal?.throwIfAborted()
+    const lockOptions = context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined
+    const initial = queue === "defer" ? undefined : await context.reservation.readState(lockOptions)
+    const prelaunch = initial === undefined ? {} : await reconcilePrelaunch(context, initial.active)
     context.signal?.throwIfAborted()
     if (prelaunch.result !== undefined) results.push(prelaunch.result)
     await sweepStrandedRunTemporaries(
@@ -84,9 +105,7 @@ export async function reconcileReflectionRuns(
     const runsDir = join(options.identity.paths.reflection, "runs")
     let reservation: ReservationState | undefined
     const reserved = async (): Promise<ReservationState> => {
-      reservation ??= await context.reservation.readState(
-        context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
-      )
+      reservation ??= await context.reservation.readState(lockOptions)
       return reservation
     }
     for (const name of await directoryNames(runsDir)) {
@@ -112,11 +131,39 @@ export async function reconcileReflectionRuns(
         if (settled !== undefined) results.push(settled)
         continue
       }
-      const result = await reconcileRunOrQuarantine(context, runDir, ledger)
-      if (result !== undefined) results.push({ runId: result.runId, outcome: result.outcome })
+      const observed = await reserved()
+      const { active } = observed
+      if (active?.runId === ledger.runId) {
+        if (active.launcherPid === undefined || !isDeepStrictEqual(initial?.active, active)) continue
+        if (!(await launcherIsLocal(context, active))) continue
+        if (ledger.reservationGeneration !== undefined) {
+          if (ledger.reservationGeneration !== reservationGeneration(active)) continue
+        } else if (active.reservedAt !== undefined) {
+          const elapsed = Date.parse(ledger.startedAt) - Date.parse(active.reservedAt)
+          if (!Number.isFinite(elapsed) || elapsed < -RESERVATION_GENERATION_SLACK_MS) continue
+          if (ledger.launcher && ledger.launcher.pid !== active.launcherPid) continue
+          if (
+            (ledger.launcher !== undefined || (ledger.pid === undefined && ledger.childPid === undefined)) &&
+            !(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))
+          )
+            continue
+        }
+      }
+      const result = await reconcileRunOrQuarantine({ ...context, observedReservation: observed }, runDir, ledger)
+      if (result !== undefined) {
+        results.push({ runId: result.runId, outcome: result.outcome })
+        reservation = undefined
+      }
     }
     context.signal?.throwIfAborted()
     await sweepReflectionRunOrphans(context)
+    if (prelaunch.promoteAfterSettlement) {
+      context.signal?.throwIfAborted()
+      const promoted = await context.reservation.promotePending?.(
+        context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
+      )
+      if (promoted !== undefined) context.launch?.(promoted)
+    }
     return results
   } catch (error) {
     if (context.deferOnSchedulerContention && error instanceof LockContentionError) return []
@@ -125,7 +172,7 @@ export async function reconcileReflectionRuns(
 }
 
 async function reconcileRunOrQuarantine(
-  context: ReconcileContext,
+  context: ReconcileContext & Pick<RunFinalizationContext, "observedReservation">,
   runDir: string,
   ledger: ReservationRunLedger,
 ): Promise<ReflectionRunReconcileResult | undefined> {
@@ -133,9 +180,7 @@ async function reconcileRunOrQuarantine(
     return await reconcileRun(context, runDir, ledger)
   } catch (error) {
     if (!(error instanceof RunTerminalClaimUnrecoverableError)) throw error
-    const active = (
-      await context.reservation.readState(context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined)
-    ).active
+    const active = context.observedReservation?.active
     context.signal?.throwIfAborted()
     return quarantineRun(
       context,
@@ -201,6 +246,7 @@ async function reconcileRun(
     // leave its artifacts and reservation intact for the next observer before any terminal claim.
     context.signal?.throwIfAborted()
     const refreshed = parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
+    if (!sameRunGeneration(refreshed, ledger)) return undefined
     const matching = await hasMatchingOutcome(outcomePath, refreshed)
     context.signal?.throwIfAborted()
     if (matching) {

@@ -1,5 +1,6 @@
 export {
   claimRunTerminal,
+  recoverRetryPublication,
   readRunTerminalClaim,
   runTerminalClaimMatches,
   runTerminalClaimPath,

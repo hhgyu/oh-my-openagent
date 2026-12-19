@@ -5,15 +5,23 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildIdentityPaths, type MemoryIdentity } from "../identity"
 import { TranscriptJournal, type ReflectionSnapshot } from "../journal"
+import { acquireLock, createLockRecord, reflectionSchedulerLockPath, releaseLock } from "../locks"
 import { ReflectionReservationStore, type ReservationResult } from "./reservation"
 import type { ReflectionRequest, ReservedRun } from "./machine"
+import { reservationGeneration } from "./unfinished-run"
 import { realpathSync } from "node:fs"
 import { removeTree } from "../../../../test-support/remove-tree"
 
 const roots: string[] = []
 afterEach(async () => Promise.all(roots.splice(0).map((root) => removeTree(root, { maxRetries: 10, retryDelay: 200 }))))
 
-async function fixture(stepCount = 2, createRunId?: () => string | Promise<string>) {
+const FIXTURE_MACHINE = "c".repeat(64)
+
+async function fixture(
+  stepCount = 2,
+  createRunId?: () => string | Promise<string>,
+  machineId: string | null = FIXTURE_MACHINE,
+) {
   const root = realpathSync.native(await mkdtemp(join(tmpdir(), "reflection-reservation-")))
   roots.push(root)
   const identity: MemoryIdentity = {
@@ -33,7 +41,7 @@ async function fixture(stepCount = 2, createRunId?: () => string | Promise<strin
     identity,
     config: { stepCount, onCompaction: true },
     now: () => new Date("2026-08-10T00:00:00.000Z"),
-    launcherIdentity: async () => ({ pid: 4242, hostname: "fixture-host", processStart: "fixture-start" }),
+    launcherIdentity: async () => ({ pid: 4242, hostname: "fixture-host", machineId, processStart: "fixture-start" }),
     getJournal: async (id) => {
       const found = journals.get(id)
       if (!found) throw new Error(`missing journal: ${id}`)
@@ -204,10 +212,53 @@ describe("persisted reflection reservation", () => {
     expect(runOf(result)).toMatchObject({
       reservedAt: "2026-08-10T00:00:00.000Z",
       launcherPid: 4242,
+      launcherMachineId: FIXTURE_MACHINE,
       launcherHostname: "fixture-host",
       launcherProcessStart: "fixture-start",
     })
     expect(persisted).toMatchObject(runOf(result))
+    // A torn active.lock with a complete hostname must also hold the complete machine id (stale-lock-reaper torn rules).
+    const keys = Object.keys(persisted)
+    expect(keys.indexOf("launcherMachineId")).toBeLessThan(keys.indexOf("launcherHostname"))
+  })
+
+  it("#given a platform with no machine id #when a reservation is published #then it records no machine id and readers fall back to the hostname", async () => {
+    const { identity, journal, store } = await fixture(2, undefined, null)
+
+    const result = await store.tryReserve(await captured(journal, "step-count"))
+    const persisted = JSON.parse(await readFile(join(identity.paths.reflection, "active.lock"), "utf8"))
+
+    expect(runOf(result)).toMatchObject({ launcherPid: 4242, launcherHostname: "fixture-host" })
+    expect(persisted).not.toHaveProperty("launcherMachineId")
+  })
+
+  it("#given scheduler contention #when a failed launch is released #then cleanup queues without expiry and clears the reservation", async () => {
+    const { identity, journal, store } = await fixture()
+    const run = runOf(await store.tryReserve(await captured(journal, "manual")))
+    const schedulerLock = reflectionSchedulerLockPath(identity.paths.locks)
+    const holder = await createLockRecord("reflection-scheduler", {})
+    await acquireLock(schedulerLock, holder)
+
+    const write = fs.writeFile
+    let ticket: unknown
+    const intercepted = spyOn(fs, "writeFile").mockImplementation(async (path, data, options) => {
+      await write(path, data, options)
+      if (String(path).startsWith(`${schedulerLock}.wait-`)) {
+        ticket = JSON.parse(await readFile(String(path), "utf8"))
+        await releaseLock(schedulerLock, holder)
+      }
+    })
+    try {
+      await store.releaseFailedLaunch(run)
+    } finally {
+      intercepted.mockRestore()
+      if (ticket === undefined) await releaseLock(schedulerLock, holder)
+    }
+
+    expect(ticket).toMatchObject({ expires_at_ms: null })
+    await expect(readFile(join(identity.paths.reflection, "active.lock"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    })
   })
 
   it("#given simultaneous trigger requests #when reserved #then one becomes active and all others collapse into one atomic pending record", async () => {
@@ -232,6 +283,72 @@ describe("persisted reflection reservation", () => {
     expect(state.pending?.request).toMatchObject({ trigger: "manual", focus: "remember names", recentN: 5 })
     expect(await readFile(join(identity.paths.reflection, "pending.json"), "utf8")).toContain('"trigger": "manual"')
   })
+
+  it("#given a reused run ID #when an older supervisor completes #then the replacement survives without cleanup", async () => {
+    const { journal, store } = await fixture()
+    const active = runOf(await store.tryReserve(await captured(journal, "manual")))
+    let cleaned = false
+    await expect(
+      store.complete(active.runId, "failed", {
+        expectedActive: { ...active, launcherProcessStart: "previous" },
+        beforeRelease: async () => {
+          cleaned = true
+        },
+      }),
+    ).rejects.toThrow("reservation changed")
+    expect(cleaned).toBe(false)
+    expect((await store.readState()).active).toEqual(active)
+  })
+
+  it.each([
+    ["an older generation of the same ID", "older", true],
+    ["an older generation during ordinary completion", "ordinary", true],
+    ["a different legacy launcher within clock slack", "legacy", true],
+    ["the same legacy launcher within clock slack", "same", false],
+    ["its own generation", "own", false],
+  ])(
+    "#given a ledger from %s #when the active run completes #then the queue is preserved only for the older one",
+    async (_name, owner, preserved) => {
+      const { identity, journal, store } = await fixture()
+      const request = await captured(journal, "manual")
+      const active = runOf(await store.tryReserve(request))
+      const pending = runOf(await store.tryReserve({ ...request, focus: "queued" }))
+      await mkdir(join(identity.paths.reflection, "runs", active.runId), { recursive: true })
+      await writeFile(
+        join(identity.paths.reflection, "runs", active.runId, "ledger.json"),
+        JSON.stringify({
+          version: 1,
+          runId: active.runId,
+          kind: "reflection",
+          trigger: "manual",
+          startedAt: active.reservedAt,
+          hardDeadlineAt: 1,
+          terminationGraceMs: 1,
+          deadlineAt: 2,
+          mergePolicy: "auto",
+          worktreeDir: "w",
+          worktreeBranch: "b",
+          baseSha: "0".repeat(40),
+          gitFilePath: "g",
+          gitFileSnapshot: "g",
+          commonConfigPath: "c",
+          commonConfigSnapshot: null,
+          ...(owner === "legacy" || owner === "same"
+            ? { launcher: { runtime: "bun", execPath: process.execPath, pid: owner === "legacy" ? 4243 : 4242 } }
+            : { reservationGeneration: owner === "own" ? reservationGeneration(active) : "{}" }),
+        }),
+      )
+
+      const completion = await store.complete(
+        active.runId,
+        "failed",
+        owner === "older" || owner === "own" ? { expectedActive: active } : undefined,
+      )
+
+      expect(completion.launch?.runId).toBe(preserved ? undefined : pending.runId)
+      expect((await store.readState()).pending?.runId).toBe(preserved ? pending.runId : undefined)
+    },
+  )
 
   it("#given dream outcomes #when runs complete #then dream state advances only for merged and no_changes", async () => {
     const { identity, store } = await fixture()

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { writeFileSync } from "node:fs"
+import { existsSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -41,7 +41,7 @@ async function fixture() {
     processStart: null,
   }
   await writeRunJsonAtomic(join(runDir, "ledger.json"), ledger)
-  return { runDir }
+  return { runDir, ledger }
 }
 
 describe("run abandonment precedence", () => {
@@ -102,6 +102,40 @@ describe("run abandonment precedence", () => {
     expect(precedence.decision).toBe("veto")
     expect(readRunTerminalClaim(runDir).kind).toBe("publish")
   }, 30_000)
+
+  test("#given a replacement generation that arrives before the claim #when precedence is checked #then it vetoes without claiming", async () => {
+    // given
+    const { runDir, ledger } = await fixture()
+    const replacement = { ...ledger, startedAt: "2026-08-11T10:05:00.000Z", reservationGeneration: "replacement" }
+    await writeRunJsonAtomic(join(runDir, "ledger.json"), replacement)
+
+    // when
+    const precedence = await checkRunAbandonmentPrecedence(runDir, "run-1", { getPidLiveness: () => "dead" }, ledger)
+
+    // then
+    expect(precedence.decision).toBe("veto")
+    expect(existsSync(join(runDir, "terminal-claim.json"))).toBe(false)
+  })
+
+  test("#given a replacement generation written during liveness classification #when precedence is checked #then it vetoes without claiming", async () => {
+    // given
+    const { runDir, ledger } = await fixture()
+
+    // when
+    const precedence = await checkRunAbandonmentPrecedence(runDir, "run-1", {
+      getPidLiveness: () => {
+        writeFileSync(
+          join(runDir, "ledger.json"),
+          JSON.stringify({ ...ledger, startedAt: "2026-08-11T10:05:00.000Z", reservationGeneration: "replacement" }),
+        )
+        return "dead"
+      },
+    })
+
+    // then
+    expect(precedence.decision).toBe("veto")
+    expect(existsSync(join(runDir, "terminal-claim.json"))).toBe(false)
+  })
 
   test("#given a genuinely dead run with unknown liveness #when precedence is checked #then it still abandons", async () => {
     // given

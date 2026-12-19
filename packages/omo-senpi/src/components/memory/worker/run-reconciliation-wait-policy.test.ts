@@ -9,12 +9,13 @@ import { cleanupReconciliationFixtures, reconciliationFixture as fixture } from 
 afterEach(cleanupReconciliationFixtures)
 
 const NOW = Date.parse("2026-08-10T00:10:00.000Z")
-const WAITING_SUPERVISOR = 111
+const WAITING_SUPERVISOR = 222
 
 describe("per-turn reconcile never waits on a run's deadline (#11976, DESIGN.r3 c.15)", () => {
   test("#given a reapable dead run and a sibling whose supervisor cannot be checked #when reconciled with waitPolicy none #then the dead run settles, the sibling is left untouched and no wait seam runs (C19)", async () => {
     // given
     const item = await fixture()
+    expect((await item.store.readState()).active?.launcherPid).not.toBe(WAITING_SUPERVISOR)
     const sibling = join(item.identity.paths.reflection, "runs", "run-a-waiting")
     await mkdir(sibling, { recursive: true })
     const { processStart: _start, ...ledger } = item.ledger as unknown as Record<string, unknown>

@@ -183,7 +183,7 @@ describe("memory reflection wiring", () => {
       }
       await reflectionStore(bound, {
         createRunId: () => "run-dead",
-        launcherIdentity: async () => ({ pid: deadPid, hostname: hostname(), processStart: null }),
+        launcherIdentity: async () => ({ pid: deadPid, hostname: hostname(), machineId: null, processStart: null }),
       }).tryReserve({ trigger: "manual", conversationIds: [], snapshots: [] })
       // when
       launcher = "dead"

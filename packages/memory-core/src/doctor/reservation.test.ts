@@ -35,6 +35,43 @@ const GHOST_ACTIVE = {
 }
 
 describe("checkGhostReservation", () => {
+  test.each([
+    ["another machine sharing this hostname (#11822)", hostname(), "b".repeat(64), "a".repeat(64), "ok"],
+    ["this machine under an earlier hostname (#11818)", "Mac-765", "a".repeat(64), "a".repeat(64), "warn"],
+    ["a machine id this platform cannot read", hostname(), "a".repeat(64), null, "ok"],
+  ] as const)(
+    "#given an old reservation with a dead launcher owned by %s #then only this machine's ghost warns",
+    async (_name, launcherHostname, launcherMachineId, current, level) => {
+      const paths = await identityPathsWithActive({ ...GHOST_ACTIVE, launcherHostname, launcherMachineId })
+      const check = await checkGhostReservation(paths, { isProcessAlive: () => false, machineId: async () => current })
+      expect(check.level).toBe(level)
+    },
+  )
+
+  test("#given a malformed machine hash #then doctor warns without attributing the PID to this host", async () => {
+    const paths = await identityPathsWithActive({ ...GHOST_ACTIVE, launcherMachineId: "not-a-hash" })
+    const check = await checkGhostReservation(paths, {
+      isProcessAlive: () => {
+        throw new Error("unverified local pid")
+      },
+    })
+    expect(check.level).toBe("warn")
+    expect(check.detail).toContain("invalid launcher machine")
+  })
+
+  test.each([[7], [null], [{}], [[]]] as const)(
+    "#given a dead launcher whose recorded machine id is %p #then it is never treated as this machine's ghost",
+    async (launcherMachineId) => {
+      const paths = await identityPathsWithActive({ ...GHOST_ACTIVE, launcherMachineId })
+      const check = await checkGhostReservation(paths, {
+        isProcessAlive: () => false,
+        machineId: async () => "machine-a",
+      })
+      expect(check).toMatchObject({ level: "ok" })
+      expect(check.detail).toContain("cannot be identified")
+    },
+  )
+
   test("#given no active.lock #then the check is ok", async () => {
     const paths = await identityPathsWithActive(undefined)
     expect(await checkGhostReservation(paths, {})).toMatchObject({ name: "reservation", level: "ok" })

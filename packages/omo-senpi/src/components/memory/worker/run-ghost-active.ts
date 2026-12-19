@@ -12,13 +12,10 @@
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
-import type { MemoryIdentity, ReservedRun } from "@oh-my-opencode/memory-core"
+import { RESERVATION_GENERATION_SLACK_MS, type MemoryIdentity, type ReservedRun } from "@oh-my-opencode/memory-core"
 
 import { readRunJson } from "./run-artifacts"
 import { parseReservationRunLedger } from "./reservation-run-ledger"
-
-/** Generous attribution slack: reservation stamping and ledger writing are sequential same-host ops. */
-export const RESERVATION_GENERATION_SLACK_MS = 5_000
 
 export type GhostActiveReason = "missing-identity" | "older-ledger"
 

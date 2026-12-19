@@ -723,8 +723,6 @@
     "packages/omo-senpi/src/components/memory/worker/reflection-recap.ts": ["REFLECTION_REPORT_MAX_BYTES"],
     // pre-existing at origin dev 4686e425b5: unused export(s) recoverUnpublishedWorktreeTip
     "packages/omo-senpi/src/components/memory/worker/run-finalization.ts": ["recoverUnpublishedWorktreeTip"],
-    // pre-existing at origin dev 4686e425b5: unused export(s) RESERVATION_GENERATION_SLACK_MS
-    "packages/omo-senpi/src/components/memory/worker/run-ghost-active.ts": ["RESERVATION_GENERATION_SLACK_MS"],
     // pre-existing at origin dev 4686e425b5: unused export(s) authFailureNote
     "packages/omo-senpi/src/components/model-profile/notice.ts": ["authFailureNote"],
     // pre-existing at origin dev 4686e425b5: unused export(s) NATIVE_BADGE_DEV_BUILD_TEXT, NATIVE_BADGE_STATUS_KEY, NATIVE_BADGE_TEXT, createNativeBadgeStatus, resolveNativeBadgeText

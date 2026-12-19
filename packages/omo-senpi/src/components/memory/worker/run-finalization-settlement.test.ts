@@ -158,11 +158,14 @@ describe("run finalization settlement", () => {
         snapshots: [],
       },
     }
+    const reserved = active
     let completeCalls = 0
+    let completeOptions: unknown
     const reservation = {
       readState: async () => ({ ...(active === undefined ? {} : { active }) }),
-      complete: async () => {
+      complete: async (_runId: string, _outcome: string, options?: unknown) => {
         completeCalls += 1
+        completeOptions = options
         active = undefined
         return { outcome: "merged" as const }
       },
@@ -179,6 +182,7 @@ describe("run finalization settlement", () => {
 
     // then
     expect(completeCalls).toBe(1)
+    expect(completeOptions).toEqual({ expectedActive: reserved })
   })
 
   test("#given a legacy ledger without category after settlement #when completion identity cannot be reconstructed #then no falsified record is published", async () => {

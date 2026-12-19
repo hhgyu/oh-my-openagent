@@ -9,6 +9,8 @@ import { projectionLimits } from "../projection-limits"
 import { checkReflectionHealth } from "./doctor-reflection-health"
 import type { MemoryCommandContext, MemoryCommandDeps } from "./types"
 
+export { reconcileReflectionRuns } from "../worker/run-reconciliation"
+
 export async function runDoctor(deps: MemoryCommandDeps, ctx: MemoryCommandContext, args = ""): Promise<string> {
   return runCoreDoctor(
     {

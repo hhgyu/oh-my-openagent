@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path"
 
 import {
+  LockContentionError,
   ReflectionReservationStore,
   TranscriptJournal,
   sanitizeToSlug,
@@ -20,13 +21,24 @@ import { resolveAgentReflectionSettings, resolveMemorySettings } from "./reflect
 import { resolveReflectionTriggerConfig } from "./trigger-wiring"
 import {
   SenpiSubprocessRunner,
-  reconcileReflectionRuns,
+  type ReflectionRunReconciliationOptions,
   type ReflectionLiveSession,
   type ReflectionReservationPort,
   type ReflectionSessionModel,
 } from "./worker"
 import type { ReflectionSpawnArgs } from "./worker"
 export { resolveMemorySettings } from "./reflection-settings"
+
+async function reconcileReflectionRuns(options: ReflectionRunReconciliationOptions): Promise<void> {
+  const recovery = await import("#omo-memory-doctor-runtime")
+  try {
+    await recovery.reconcileReflectionRuns(options)
+  } catch (error) {
+    // The store belongs to the main bundle, so its error class differs from the sidecar's.
+    if (options.deferOnSchedulerContention && error instanceof LockContentionError) return
+    throw error
+  }
+}
 
 export interface MemoryIdentityRuntimeDeps {
   readonly loadConfig: (options: { readonly cwd?: string }) => SenpiOmoConfigResult
@@ -214,11 +226,9 @@ export function createIdentityRuntime(
             launch,
             deferOnSchedulerContention: true,
             ...(signal === undefined ? {} : { signal }),
-          })
-            .then(() => undefined)
-            .finally(() => {
-              reconciliation = undefined
-            }),
+          }).finally(() => {
+            reconciliation = undefined
+          }),
         })
         try {
           await flight.promise

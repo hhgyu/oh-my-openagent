@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { join } from "node:path"
 
 import { withLock } from "../locks/acquire"
-import { runFinalizationLockPath } from "../locks/domains"
+import { reflectionSchedulerLockPath, runFinalizationLockPath } from "../locks/domains"
 import { createLockRecord } from "../locks/lock-record"
 import { readMemoryReceipts } from "../receipts"
 import { ReflectionReservationStore } from "./reservation"
@@ -64,6 +64,22 @@ function readOnlyPayload(dir: string): void {
 }
 
 describe("stale reflection-lock reaper, minimal settle from the CLI (#11976)", () => {
+  test("#given a dead launcher whose lease expired days ago #when doctor releases it #then its queue is archived before release", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths, { reservedAt: new Date(NOW - 2 * 86_400_000).toISOString() })
+    pendingRun(paths)
+    const bytes = readFileSync(join(paths.reflection, "pending.json"))
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.action).toBe("reaped")
+    expect(report.pendingKept).toBeUndefined()
+    expect(existsSync(join(paths.reflection, "pending.json"))).toBe(false)
+    const archived = readdirSync(paths.reflection).filter((name) => name.startsWith("pending.json.stale-"))
+    expect(archived).toHaveLength(1)
+    expect(readFileSync(join(paths.reflection, archived[0]))).toEqual(bytes)
+  })
+
   test("#given case A: the launcher was SIGKILLed before any run dir existed #when the reaper runs #then the lock is released with abandoned.json(launch_interrupted) and a receipt", async () => {
     // given
     const paths = reaperIdentity()
@@ -154,7 +170,7 @@ describe("stale reflection-lock reaper, minimal settle from the CLI (#11976)", (
       identity: { id: "agent-a", safeSlug: "agent-a", paths },
       config: {},
       getJournal: async () => journal,
-      launcherIdentity: async () => ({ pid: 777, hostname: HOST, processStart: null }),
+      launcherIdentity: async () => ({ pid: 777, hostname: HOST, machineId: null, processStart: null }),
     })
 
     // when
@@ -340,6 +356,127 @@ describe("stale reflection-lock reaper, minimal settle from the CLI (#11976)", (
     expect(await receiptEvents(paths.runtime)).toEqual([])
   })
 
+  test("#given a failed final from an older generation #when doctor reaps #then the new reservation and queue survive", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    pendingRun(paths)
+    writeJson(join(runDir(paths, RUN), "final.json"), {
+      version: 1,
+      runId: RUN,
+      outcome: "failed",
+      startedAt: new Date(NOW - 3_600_000).toISOString(),
+      finishedAt: new Date(NOW - 1_800_000).toISOString(),
+    })
+    const before = treeHash(paths.reflection)
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.decision.kind).toBe("stuck")
+    expect(treeHash(paths.reflection)).toEqual(before)
+  })
+
+  test("#given a final that records only when it finished #when doctor reaps #then it cannot prove the generation and keeps the reservation", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    pendingRun(paths)
+    writeJson(join(runDir(paths, RUN), "final.json"), {
+      version: 1,
+      runId: RUN,
+      outcome: "failed",
+      finishedAt: new Date(NOW).toISOString(),
+    })
+    const before = treeHash(paths.reflection)
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.decision).toMatchObject({ kind: "stuck", reason: "cannot verify the final record's generation" })
+    expect(treeHash(paths.reflection)).toEqual(before)
+  })
+
+  test("#given a final whose generation is this reservation's #when doctor reaps #then the terminal state is recorded and the lock released", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    writeJson(join(runDir(paths, RUN), "final.json"), {
+      version: 1,
+      runId: RUN,
+      outcome: "failed",
+      generation: new Date(NOW - 9 * 60_000).toISOString(),
+      finishedAt: new Date(NOW).toISOString(),
+    })
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.decision).toMatchObject({ kind: "reap", action: "terminal-recorded" })
+    expect(existsSync(join(paths.reflection, "active.lock"))).toBe(false)
+  })
+
+  test("#given a stale abandoned sentinel that matches the old ledger of a replaced reservation #when doctor reaps #then it is another generation and nothing is released", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    pendingRun(paths)
+    const oldStart = new Date(NOW - 3 * 3_600_000).toISOString()
+    writeJson(join(runDir(paths, RUN), "ledger.json"), validLedger(RUN, { startedAt: oldStart }))
+    writeJson(join(runDir(paths, RUN), "abandoned.json"), {
+      version: 1,
+      runId: RUN,
+      reason: "processes_dead",
+      generation: oldStart,
+    })
+    const before = treeHash(paths.reflection)
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.decision).toMatchObject({ kind: "stuck", reason: expect.stringContaining("another generation") })
+    expect(treeHash(paths.reflection)).toEqual(before)
+  })
+
+  test("#given a dead run #when doctor abandons it #then the sentinel and receipt are written only while the scheduler lock is held", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    writeJson(join(runDir(paths, RUN), "ledger.json"), validLedger(RUN))
+    const schedulerLock = reflectionSchedulerLockPath(join(paths.runtime, "locks"))
+    const heldDuringReceipt: boolean[] = []
+
+    const report = await runStaleLockReaper({
+      runtimeDir: paths.runtime,
+      probe: probe(),
+      appendReceipt: async () => {
+        heldDuringReceipt.push(existsSync(schedulerLock))
+      },
+    })
+
+    expect(report.action).toBe("reaped")
+    expect(heldDuringReceipt).toEqual([true])
+  })
+
+  test("#given the scheduler lock is held by a writer #when doctor settles a dead run #then it writes no sentinel", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths)
+    writeJson(join(runDir(paths, RUN), "ledger.json"), validLedger(RUN))
+    const schedulerLock = reflectionSchedulerLockPath(join(paths.runtime, "locks"))
+    const before = treeHash(paths.reflection)
+
+    const report = await withLock(schedulerLock, await createLockRecord("reflection-scheduler"), () =>
+      runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() }),
+    )
+
+    expect(report.action).toBe("kept")
+    expect(existsSync(join(runDir(paths, RUN), "abandoned.json"))).toBe(false)
+    expect(treeHash(paths.reflection)).toEqual(before)
+  })
+
+  test("#given a launcher machine id of the wrong type #when doctor reaps #then the owner stays unknown and the lock is kept", async () => {
+    const paths = reaperIdentity()
+    activeLock(paths, { launcherMachineId: 7 })
+    writeJson(join(runDir(paths, RUN), "ledger.json"), validLedger(RUN))
+    const before = treeHash(paths.reflection)
+
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    expect(report.decision.kind).toBe("stuck")
+    expect(treeHash(paths.reflection)).toEqual(before)
+  })
+
   test("#given the active run finished merged under a dead launcher #when the CLI reaper runs #then it keeps the lock for a session to settle", async () => {
     // given
     const paths = reaperIdentity()
@@ -489,6 +626,24 @@ describe("stale reflection-lock reaper, minimal settle from the CLI (#11976)", (
       runId: "unknown",
       reason: "active.lock is not valid JSON and its launcher host is unknown",
     })
+    expect(report.action).toBe("kept")
+    expect(readFileSync(join(paths.reflection, "active.lock"), "utf8")).toBe(torn)
+    expect(treeHash(paths.root)).toBe(before)
+  })
+
+  test("#given a torn active.lock whose launcher machine id is malformed but whose hostname matches #when the reaper runs #then the machine stays unknown and the lock is kept", async () => {
+    // given
+    const paths = reaperIdentity()
+    const torn = `{"runId":"${RUN}","launcherPid":4301,"launcherMachineId":7,"launcherHostname":"${HOST}","reque`
+    writeJson(join(paths.reflection, "active.lock"), torn)
+    age(join(paths.reflection, "active.lock"), 2 * 60 * 60_000)
+    const before = treeHash(paths.root)
+
+    // when
+    const report = await runStaleLockReaper({ runtimeDir: paths.runtime, probe: probe() })
+
+    // then
+    expect(report.decision).toMatchObject({ kind: "stuck", reason: expect.stringContaining("cannot be identified") })
     expect(report.action).toBe("kept")
     expect(readFileSync(join(paths.reflection, "active.lock"), "utf8")).toBe(torn)
     expect(treeHash(paths.root)).toBe(before)

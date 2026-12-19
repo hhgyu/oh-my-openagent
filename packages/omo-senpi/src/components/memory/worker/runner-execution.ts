@@ -21,10 +21,9 @@ import type { MemoryLaunchRoute } from "./fork-cost"
 import { prepareReflectionCandidateSpawn } from "./reflection-spawn-input"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
 import type { ReflectionModelResolution } from "./resolve-model"
-import { readRunJson } from "./run-artifacts"
 import { failReservationRun, finalizeRecordedOutcome, overrideFailedReservationRun } from "./run-finalization"
 import type { RunFinalizationContext } from "./run-finalization-types"
-import { parseReservationRunLedger } from "./reservation-run-ledger"
+import { readFinalizationLedger, reservationGeneration, type ReservationRunLedger } from "./reservation-run-ledger"
 import { requireFinalizedResult } from "./runner-finalization-result"
 import { cleanupSucceeded, errorMessage } from "./runner-results"
 import type { ExecutionResult, ReflectionRunResult, SenpiSubprocessRunnerOptions } from "./runner-types"
@@ -40,6 +39,7 @@ export async function executeReflectionRun(input: {
   readonly now: () => number
   readonly finalizationContext: () => RunFinalizationContext
   readonly appendLaunched: () => Promise<void>
+  readonly onDispatch: () => void
 }): Promise<ExecutionResult | ReflectionRunResult> {
   const { run, resolution, loaded, options } = input
   const repo = new GitMemoryRepo({ dir: options.identity.paths.repo, agentId: options.identity.id })
@@ -58,6 +58,8 @@ export async function executeReflectionRun(input: {
     return { outcome: "failed", reason: "repo_init_failed", detail: errorMessage(error) }
   }
   let worktree: ReflectionWorktree | undefined
+  let launchedLedger: ReservationRunLedger | undefined
+  const runDir = join(options.identity.paths.reflection, "runs", run.runId)
   try {
     maybeKillAt("after-reserve")
     worktree = await createRunWorktree(repo, run.runId, options.identity.paths)
@@ -86,9 +88,8 @@ export async function executeReflectionRun(input: {
       attempt: async (candidate, attemptNumber, nextAttempt) => {
         // Queue time is excluded, but previous model attempts still consume the SAME run budget.
         if (attemptNumber > 1) {
-          const previous = parseReservationRunLedger(
-            await readRunJson<unknown>(join(options.identity.paths.reflection, "runs", run.runId, "ledger.json")),
-          )
+          if (!launchedLedger) throw new Error("Missing previous reflection attempt")
+          const previous = await readFinalizationLedger(runDir, launchedLedger)
           hardDeadlineAt = previous.hardDeadlineAt
         }
         const parentSessionFile = input.route?.route === "fork" ? options.resolveParentSessionFile?.() : undefined
@@ -117,6 +118,11 @@ export async function executeReflectionRun(input: {
           launched = true
         }
         return runReflectionChild(spawnArgs, {
+          onDispatch: input.onDispatch,
+          reservationGeneration: reservationGeneration(run),
+          onLedgerWritten: (ledger) => {
+            launchedLedger = ledger
+          },
           terminationGraceMs: options.terminationGraceMs,
           maxOutputBytes: options.maxOutputBytes,
           sandbox: options.sandbox,
@@ -127,22 +133,22 @@ export async function executeReflectionRun(input: {
       },
     })
   } catch (error) {
-    return finalizeExecutionFailure(input, worktree, error)
+    return finalizeExecutionFailure(input, worktree, launchedLedger, error)
   }
-  const runDir = join(options.identity.paths.reflection, "runs", run.runId)
-  const ledger = parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
-  const finalized = await finalizeRecordedOutcome(input.finalizationContext(), runDir, ledger)
+  if (!launchedLedger) throw new Error("Missing reflection launch ledger")
+  const finalized = await finalizeRecordedOutcome(input.finalizationContext(), runDir, launchedLedger)
   return requireFinalizedResult(finalized)
 }
 
 async function finalizeExecutionFailure(
   input: Parameters<typeof executeReflectionRun>[0],
   worktree: ReflectionWorktree | undefined,
+  ledger: ReservationRunLedger | undefined,
   error: unknown,
 ): Promise<ExecutionResult | ReflectionRunResult> {
   const runDir = join(input.options.identity.paths.reflection, "runs", input.run.runId)
   if (existsSync(join(runDir, "ledger.json"))) {
-    const ledger = parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
+    if (!ledger) throw new Error(`Finalization ledger mismatch: ${input.run.runId}`)
     const finalized =
       error instanceof MemoryModelExhaustedError
         ? await overrideFailedReservationRun(input.finalizationContext(), runDir, ledger, error.message)
