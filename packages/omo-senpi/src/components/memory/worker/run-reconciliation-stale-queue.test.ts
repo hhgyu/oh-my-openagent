@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { readMemoryReceipts, type ReservedRun } from "@oh-my-opencode/memory-core"
+import { readMemoryReceipts, ReflectionReservationStore, type ReservedRun } from "@oh-my-opencode/memory-core"
 
 import { writeRunJsonAtomic } from "./run-artifacts"
 import { reconcileReflectionRuns } from "./run-reconciliation"
@@ -114,6 +114,30 @@ describe("a run queued behind a stale reservation (#15917)", () => {
     expect(await setAside(item.identity.paths.reflection)).toEqual([])
   })
 
+  test("#given deferred work behind a fresh run #when another request arrives #then only the new request is promoted", async () => {
+    const item = await loneQueueWrittenDaysAgo()
+    const dir = item.identity.paths.reflection
+    const before = await readFile(join(dir, "pending.json"))
+    let id = 0
+    const store = new ReflectionReservationStore({
+      identity: item.identity,
+      config: { stepCount: 1, onCompaction: true },
+      getJournal: async () => item.journal,
+      createRunId: () => `new-${++id}`,
+    })
+    await store.tryReserve({ trigger: "manual", conversationIds: [], snapshots: [] })
+
+    const queued = await store.tryReserve({ trigger: "manual", conversationIds: ["conversation-b"], snapshots: [] })
+    const completed = await store.complete("new-1", "no_changes")
+
+    expect(queued).toMatchObject({ status: "pending", run: { runId: "new-2" } })
+    expect(completed.launch?.runId).toBe("new-2")
+    expect(completed.launch?.request.conversationIds).toEqual(["conversation-b"])
+    const archived = await setAside(dir)
+    expect(archived).toHaveLength(1)
+    expect(await readFile(join(dir, archived[0]))).toEqual(before)
+  })
+
   test("#given a lone queued run whose file was last written over a day ago #when the session reconciles #then it is set aside with a receipt, not launched", async () => {
     const item = await loneQueueWrittenDaysAgo()
     await rm(item.runDir, { recursive: true })
@@ -144,25 +168,61 @@ describe("a run queued behind a stale reservation (#15917)", () => {
   test("#given a lone queued run over a day old while a run dir still holds an unfinished run #when the session reconciles #then the queued run is not set aside", async () => {
     const item = await loneQueueWrittenDaysAgo()
     const unfinished = join(item.identity.paths.reflection, "runs", "run-elsewhere")
+    await rm(item.runDir, { recursive: true })
     await mkdir(unfinished, { recursive: true })
-    await writeRunJsonAtomic(join(unfinished, "ledger.json"), { ...item.ledger, runId: "run-elsewhere" })
+    await writeRunJsonAtomic(join(unfinished, "ledger.json"), {
+      ...item.ledger,
+      runId: "run-elsewhere",
+      pid: SUPERVISOR_PID,
+      processStart: "supervisor-start",
+    })
+    const pending = join(item.identity.paths.reflection, "pending.json")
+    const written = new Date(RESERVED_AT - 2 * DAY)
+    await utimes(pending, written, written)
+    const before = await readFile(pending)
 
-    await reconcileAt(item, Date.now(), new Set([SUPERVISOR_PID]))
+    const first = await reconcileAt(item, RESERVED_AT, new Set([SUPERVISOR_PID]))
 
+    expect(first.launched).toEqual([])
+    expect(first.state.active).toBeUndefined()
+    expect(await readFile(pending)).toEqual(before)
     expect(await setAside(item.identity.paths.reflection)).toEqual([])
+    const fresh = await item.store.tryReserve({ trigger: "manual", conversationIds: [], snapshots: [] })
+    if (fresh.status !== "active") throw new Error("Expected a fresh active reservation")
+    const completion = await item.store.complete(fresh.run.runId, "no_changes")
+    expect(completion.launch).toBeUndefined()
+    expect(await readFile(pending)).toEqual(before)
+    await writeRunJsonAtomic(join(unfinished, "abandoned.json"), { runId: "run-elsewhere" })
+    const second = await reconcileAt(item, RESERVED_AT + 1)
+    expect(second.launched).toEqual([])
+    expect(second.state).toEqual({})
+    expect(await setAside(item.identity.paths.reflection)).toHaveLength(1)
   })
 })
 
 describe("the stale-queue check uses the machine-aware launcher ownership rule (#11818, #11822)", () => {
   // The reservation's launcher is dead by PID and its lease ended 19 days ago; only who owns the launcher differs.
-  async function stalePendingWithMachineId(launcherMachineId: string) {
+  async function stalePendingWithMachineId(launcherMachineId: string, keepLedger = false) {
     const item = await staleDreamWithQueuedRun({ hardDeadlineAt: RESERVED_AT + 15 * 60_000 })
-    await rm(item.runDir, { recursive: true })
+    if (!keepLedger) await rm(item.runDir, { recursive: true })
     const activePath = join(item.identity.paths.reflection, "active.lock")
     const active = JSON.parse(await readFile(activePath, "utf8")) as ReservedRun
     await writeFile(activePath, `${JSON.stringify({ ...active, launcherMachineId }, null, 2)}\n`)
     return item
   }
+
+  test.each(["machine-b", null])(
+    "#given a foreign ledger and local identity %s #then local PID absence cannot settle it",
+    async (machineId) => {
+      const item = await stalePendingWithMachineId("machine-a", true)
+      const before = await item.store.readState()
+      const { launched, results, state } = await reconcileAt(item, RESERVED_AT + 19 * DAY, new Set(), { machineId })
+      expect(launched).toEqual([])
+      expect(results).toEqual([])
+      expect(state).toEqual(before)
+      expect(existsSync(join(item.runDir, "final.json"))).toBe(false)
+    },
+  )
 
   test("#given the same hostname but a different machine id #when the session reconciles #then the foreign reservation and its queued run are kept", async () => {
     const item = await stalePendingWithMachineId("machine-a")

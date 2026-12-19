@@ -14,6 +14,17 @@ export interface ReflectionLauncherIdentity {
   readonly processStart: string | null
 }
 
+export function sameReservation(active: ReservedRun | null | undefined, expected: ReservedRun): boolean {
+  return (
+    active?.runId === expected.runId &&
+    active.reservedAt === expected.reservedAt &&
+    active.launcherPid === expected.launcherPid &&
+    active.launcherHostname === expected.launcherHostname &&
+    active.launcherMachineId === expected.launcherMachineId &&
+    active.launcherProcessStart === expected.launcherProcessStart
+  )
+}
+
 export async function readRun(path: string): Promise<ReservedRun | null> {
   const parsed = await readJsonOptional(path)
   if (parsed === null) return null

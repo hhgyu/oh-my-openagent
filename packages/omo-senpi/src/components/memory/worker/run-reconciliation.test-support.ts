@@ -16,6 +16,7 @@ import {
 } from "@oh-my-opencode/memory-core"
 
 import type { ReservationStatePort } from "./run-finalization"
+import { reconcileReflectionRuns, type ReflectionRunReconciliationOptions } from "./run-reconciliation"
 import { writeRunJsonAtomic } from "./run-artifacts"
 import { rmEfaultTolerant } from "../teardown.test-support"
 
@@ -32,6 +33,12 @@ export async function cleanupReconciliationFixtures(): Promise<void> {
       .splice(0)
       .map((root) => rmEfaultTolerant(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })),
   )
+}
+
+const fixtureHostname = () => "fixture-host"
+
+export function reconcileFixtureRuns(options: ReflectionRunReconciliationOptions) {
+  return reconcileReflectionRuns({ hostname: fixtureHostname, ...options })
 }
 
 export async function reconciliationFixture(trigger: "step-count" | "dream" = "step-count") {
@@ -57,7 +64,7 @@ export async function reconciliationFixture(trigger: "step-count" | "dream" = "s
     now: () => new Date("2026-08-10T00:00:00.000Z"),
     launcherIdentity: async () => ({
       pid: 111,
-      hostname: "fixture-host",
+      hostname: fixtureHostname(),
       machineId: null,
       processStart: "launcher-start",
     }),

@@ -7,11 +7,11 @@ import { readMemoryReceipts } from "@oh-my-opencode/memory-core"
 
 import { readRunJson, writeRunJsonAtomic } from "./run-artifacts"
 import type { ReservationRunLedger } from "./reservation-run-ledger"
-import { reconcileReflectionRuns } from "./run-reconciliation"
 import {
   cleanupReconciliationFixtures,
   commitOrphanWorktree,
   reconciliationFixture as fixture,
+  reconcileFixtureRuns as reconcileReflectionRuns,
 } from "./run-reconciliation.test-support"
 
 afterEach(cleanupReconciliationFixtures)

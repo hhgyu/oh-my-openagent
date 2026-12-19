@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionLauncherIdentity } from "@oh-my-opencode/memory-core"
@@ -31,6 +31,7 @@ const APP = { name: "opencode", version: "2.2.6", channel: "stable" } as never
 const deadLauncher = async (): Promise<ReflectionLauncherIdentity> => ({
   pid: DEAD_PID,
   hostname: hostname(),
+  machineId: null,
   processStart: null,
 })
 const AFTER_LAUNCH_WINDOW_MS = 2 * 60_000
@@ -102,6 +103,26 @@ function fakeSessions(directory: string) {
 }
 
 describe("reflection recovery at bind", () => {
+  test("#given an interrupted launch days past its lease #when the session binds #then stale work is archived instead of dispatched", async () => {
+    const { bound, store } = await strandedRun()
+    const pending = { runId: "run-queued", request: { trigger: "manual", conversationIds: [], snapshots: [] } }
+    writeFileSync(join(bound.paths.reflection, "pending.json"), JSON.stringify(pending))
+    const launched: string[] = []
+    const recovery = createReflectionRecovery({
+      host: { session: {} },
+      warn: (message) => {
+        throw new Error(message)
+      },
+      probe: probe("dead", 2 * 86_400_000),
+      runPromoted: async (_, run) => launched.push(run.runId),
+    })
+
+    expect(await recovery.onBound(bound)).toEqual({ lock: "released" })
+    expect(launched).toEqual([])
+    expect(await store.readState()).toEqual({})
+    expect(readdirSync(bound.paths.reflection).filter((name) => name.startsWith("pending.json.stale-"))).toHaveLength(1)
+  })
+
   test("#given a reservation whose in-process launcher died #when the session binds #then its worktree is discarded, the run abandoned and the reservation released", async () => {
     // given
     const { bound, worktree, store } = await strandedRun()

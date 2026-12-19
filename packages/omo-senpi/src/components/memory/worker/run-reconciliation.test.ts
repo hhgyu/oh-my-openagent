@@ -4,7 +4,6 @@ import { join } from "node:path"
 
 import { createLockRecord, parseLockRecord, reflectionSchedulerLockPath, withLock } from "@oh-my-opencode/memory-core"
 
-import { reconcileReflectionRuns } from "./run-reconciliation"
 import { writeRunJsonAtomic } from "./run-artifacts"
 import { existsSync } from "node:fs"
 import { rmEfaultTolerant } from "../teardown.test-support"
@@ -13,6 +12,7 @@ import {
   commitOrphanWorktree,
   contendedReservation,
   reconciliationFixture as fixture,
+  reconcileFixtureRuns as reconcileReflectionRuns,
   retireRunGeneration,
   queuePendingReservation,
   withinPhase,

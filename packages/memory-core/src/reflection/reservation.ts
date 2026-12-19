@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
-import { mkdir, readFile, stat } from "../fs/resilient"
+import { mkdir, stat } from "../fs/resilient"
 import type { MemoryIdentity } from "../identity"
 import type { TranscriptJournal } from "../journal"
 import { createLockRecord, reflectionSchedulerLockPath, withLock } from "../locks"
@@ -29,15 +29,15 @@ import {
 import { PARK_FILENAME, ReflectionParkFile, type ReflectionParkTransition } from "./park-file"
 import {
   currentLauncherIdentity,
-  moveReservationFileAside,
   readRun,
+  sameReservation,
   sweepReservationTemporaries,
   writeJsonAtomic,
   writeOptionalRun,
   type ReflectionLauncherIdentity,
 } from "./reservation-files"
 
-import { recordReflectionRunIdMark, reflectionRunNumber } from "./run-id-high-water"
+import { archivePending, expiredLauncherLease, QUEUE_GRACE_MS } from "./stale-pending"
 
 export type { ReflectionLauncherIdentity } from "./reservation-files"
 
@@ -59,6 +59,7 @@ export interface ReflectionReservationLockOptions {
 }
 
 export interface ReflectionCompletionOptions extends ReflectionReservationLockOptions {
+  readonly deadLauncher?: { readonly active: ReservedRun; readonly checkedAt: number }
   readonly failure?: ReflectionFailureSignal
 }
 
@@ -133,8 +134,13 @@ export class ReflectionReservationStore {
         if (gate.kind === "parked") return { status: "parked", park, nextProbeAt: gate.nextProbeAt }
         const runId = await this.createRunId()
         signal?.throwIfAborted()
-        const current = await this.readStateUnlocked()
+        let current = await this.readStateUnlocked()
         signal?.throwIfAborted()
+        const deferred = await this.deferredPending(current)
+        if (deferred) {
+          await archivePending(this.options.identity.paths.reflection, deferred.runId, new Date(now))
+          current = { active: current.active }
+        }
         const transition = reserveTransition(current, request, runId)
         const state =
           transition.result === "active"
@@ -143,7 +149,12 @@ export class ReflectionReservationStore {
         signal?.throwIfAborted()
         if (gate.kind === "probe" && transition.result === "active")
           await this.parkFile.write(markReflectionProbe(park, now))
-        await this.writeStateUnlocked(state)
+        // Preserve a lone queue's original age and bytes while a fresh reservation runs.
+        if (transition.result === "active" && current.pending !== undefined) {
+          await writeOptionalRun(this.activePath, state.active)
+        } else {
+          await this.writeStateUnlocked(state)
+        }
         const run = transition.result === "active" ? state.active : state.pending
         if (!run) throw new Error("Reservation transition did not produce a run")
         return { status: transition.result, run }
@@ -157,14 +168,7 @@ export class ReflectionReservationStore {
     await this.locked(run.runId, async () => {
       const active = await readRun(this.activePath)
       // A late rejection may refer to a prior generation of the same legacy run ID.
-      if (
-        active?.runId === run.runId &&
-        active.reservedAt === run.reservedAt &&
-        active.launcherPid === run.launcherPid &&
-        active.launcherHostname === run.launcherHostname &&
-        active.launcherMachineId === run.launcherMachineId &&
-        active.launcherProcessStart === run.launcherProcessStart
-      ) {
+      if (sameReservation(active, run)) {
         await writeOptionalRun(this.activePath, undefined)
       }
     })
@@ -178,7 +182,24 @@ export class ReflectionReservationStore {
     return this.locked(
       runId,
       async () => {
-        const current = await this.readStateUnlocked()
+        let current = await this.readStateUnlocked()
+        const recovery = options?.deadLauncher
+        if (recovery && !sameReservation(current.active, recovery.active)) {
+          throw new Error(`Reflection reservation changed before recovery: ${runId}`)
+        }
+        const at = recovery?.checkedAt
+        const dir = this.options.identity.paths.reflection
+        const deferred = await this.deferredPending(current)
+        if (deferred) current = { active: current.active }
+        if (
+          at !== undefined &&
+          current.active?.runId === runId &&
+          current.pending !== undefined &&
+          (await expiredLauncherLease(dir, current.active, at))
+        ) {
+          await archivePending(dir, current.pending.runId, new Date(at))
+          current = { active: current.active }
+        }
         const conversationIds = new Set([
           ...(current.active?.request.conversationIds ?? []),
           ...(current.pending?.request.conversationIds ?? []),
@@ -225,7 +246,8 @@ export class ReflectionReservationStore {
           promoted === undefined
             ? { ...transition.state, active: undefined }
             : { ...transition.state, active: promoted }
-        await this.writeStateUnlocked(nextState)
+        if (deferred) await writeOptionalRun(this.activePath, undefined)
+        else await this.writeStateUnlocked(nextState)
         return {
           outcome,
           ...(promoted === undefined ? {} : { launch: promoted }),
@@ -294,11 +316,8 @@ export class ReflectionReservationStore {
         )
         if (!(await isStale(state, writtenAt))) return undefined
         const reflectionDir = this.options.identity.paths.reflection
-        const runNumber = reflectionRunNumber(state.pending.runId)
-        if (runNumber > 0) await recordReflectionRunIdMark(reflectionDir, runNumber)
-        const bytes = await readFile(this.pendingPath, "utf8")
-        const moved = await moveReservationFileAside(reflectionDir, "pending.json", "stale", bytes, this.now())
-        return moved === undefined ? undefined : state.pending
+        await archivePending(reflectionDir, state.pending.runId, this.now())
+        return state.pending
       },
       undefined,
       lockOptions,
@@ -311,6 +330,12 @@ export class ReflectionReservationStore {
 
   async readPark(lockOptions?: ReflectionReservationLockOptions): Promise<ReflectionParkState> {
     return this.locked(undefined, () => this.parkFile.read(), undefined, lockOptions)
+  }
+
+  private async deferredPending(state: ReservationState): Promise<ReservedRun | undefined> {
+    if (!state.pending || !state.active?.reservedAt) return undefined
+    const ageAtReservation = Date.parse(state.active.reservedAt) - (await stat(this.pendingPath)).mtimeMs
+    return ageAtReservation > QUEUE_GRACE_MS ? state.pending : undefined
   }
 
   private async withLaunchOwner(run: ReservedRun | undefined): Promise<ReservedRun | undefined> {

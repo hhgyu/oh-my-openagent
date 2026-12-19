@@ -26,16 +26,16 @@ const LAUNCH_WINDOW_MS = 60_000
  * run on purpose by copying it back (worker/AGENTS.md). The active reservation itself is settled by the
  * rest of the pass as before; the triggers then request whatever the current state needs.
  */
-export async function setAsideStaleQueue(context: ReconcileContext): Promise<void> {
+export async function setAsideStaleQueue(context: ReconcileContext): Promise<"defer" | "continue"> {
+  let deferPromotion = false
   const setAside = await context.reservation.setAsidePending?.(
     async ({ active }, pendingWrittenAt) => {
       const now = context.now()
-      if (active === undefined)
-        return (
-          pendingWrittenAt !== undefined &&
-          now - pendingWrittenAt > STALE_QUEUE_GRACE_MS &&
-          !(await hasUnfinishedRun(context.identity.paths.reflection))
-        )
+      if (active === undefined) {
+        if (pendingWrittenAt === undefined || now - pendingWrittenAt <= STALE_QUEUE_GRACE_MS) return false
+        deferPromotion = true
+        return !(await hasUnfinishedRun(context.identity.paths.reflection))
+      }
       const leaseEndedAt = await readLeaseEnd(context, active)
       if (leaseEndedAt === undefined || now - leaseEndedAt <= STALE_QUEUE_GRACE_MS) return false
       return (
@@ -46,7 +46,7 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<voi
     },
     context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
   )
-  if (setAside === undefined) return
+  if (setAside === undefined) return deferPromotion ? "defer" : "continue"
   const { trigger, origin } = setAside.request
   await emitMemoryReceipt(
     context.identity.paths.runtime,
@@ -61,6 +61,7 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<voi
     context.receipts,
     context.warn,
   )
+  return "continue"
 }
 
 const TERMINAL_SENTINELS = ["final.json", "abandoned.json", "quarantined.json"]

@@ -43,7 +43,7 @@ test("failed launch leaves pending work for a healthy launcher", async () => {
 
 test("a late launch failure cannot release the next reservation", async () => {
   const { runner, run, store, error, reserveAgain } = await retiredExtension()
-  await store.complete(run.runId, "failed", { deferPending: true })
+  await store.complete(run.runId, "failed")
   const next = await reserveAgain()
   await expect(runner.launch(run)).rejects.toBe(error)
   expect((await store.readState()).active).toEqual(next)

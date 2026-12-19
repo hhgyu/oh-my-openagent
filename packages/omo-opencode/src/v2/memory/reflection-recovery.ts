@@ -125,12 +125,12 @@ export function createReflectionRecovery(deps: ReflectionRecoveryDeps) {
       return { kind: "kept", runId: decision.runId, reason: keptReason(decision) }
     const { runId, action } = decision
     const settled = await underFinalizeLock(bound, runId, async () => {
-      const again = (await decideStaleReflectionLock(bound.paths.reflection, probe)).decision
-      if (again.kind !== "reap" || again.action !== action || again.runId !== runId)
-        return { kind: "kept", runId, reason: "its state changed while it was being settled" }
       const store = reflectionStore(bound, deps)
       const active = (await store.readState()).active
       if (active?.runId !== runId) return { kind: "kept", runId, reason: "the reservation changed" }
+      const again = (await decideStaleReflectionLock(bound.paths.reflection, probe)).decision
+      if (again.kind !== "reap" || again.action !== action || again.runId !== runId)
+        return { kind: "kept", runId, reason: "its state changed while it was being settled" }
       if (action === "launch-interrupted") {
         const prelaunch = await readPrelaunch(bound, runId)
         if (prelaunch !== undefined) {
@@ -147,7 +147,9 @@ export function createReflectionRecovery(deps: ReflectionRecoveryDeps) {
           at: (deps.now?.() ?? new Date()).toISOString(),
         })
       }
-      const completion = await store.complete(runId, "failed")
+      const completion = await store.complete(runId, "failed", {
+        deadLauncher: { active, checkedAt: (probe.now ?? Date.now)() },
+      })
       return { kind: "released", ...(completion.launch === undefined ? {} : { launch: completion.launch }) }
     })
     if (settled.kind === "released" && settled.launch !== undefined && deps.runPromoted !== undefined) {
