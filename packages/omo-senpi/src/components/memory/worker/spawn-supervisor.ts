@@ -1,4 +1,5 @@
 import { createLedgerDeadlineReader } from "./ledger-deadline-reader"
+import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "@oh-my-opencode/memory-core/fs"
 import { mkdir } from "@oh-my-opencode/memory-core/fs"
@@ -37,6 +38,10 @@ export async function runReflectionChild(
     readonly now?: () => number
     readonly receiptsDir?: string
     readonly receiptWarn?: ReceiptWarn
+    readonly onLedgerWritten?: (ledger: ReservationRunLedger) => void
+    readonly reservationGeneration?: string
+    /** Fires only when the OS confirms that the supervisor started. */
+    readonly onDispatch?: () => void
   },
 ): Promise<ReflectionChildResult> {
   const graceMs = options.terminationGraceMs ?? DEFAULT_GRACE_MS
@@ -70,8 +75,11 @@ export async function runReflectionChild(
     supervisorPath: options.supervisorPath,
     ...(options.receiptsDir === undefined ? {} : { receiptsDir: options.receiptsDir }),
     ...(options.receiptWarn === undefined ? {} : { receiptWarn: options.receiptWarn }),
+    ...(options.onDispatch === undefined ? {} : { onDispatch: options.onDispatch }),
+    onLedgerWritten: options.onLedgerWritten,
     ledger: {
       version: 1,
+      reservationGeneration: options.reservationGeneration,
       runId: metadata.runId,
       kind: metadata.kind,
       category: prepared.category,
@@ -125,8 +133,10 @@ async function runSupervisedChild(input: {
   readonly maxOutputBytes: number
   readonly supervisorPath?: string
   readonly ledger: Readonly<Record<string, unknown>>
+  readonly onLedgerWritten?: (ledger: ReservationRunLedger) => void
   readonly receiptsDir?: string
   readonly receiptWarn?: ReceiptWarn
+  readonly onDispatch?: () => void
 }): Promise<ReflectionChildResult> {
   await mkdir(input.runDir, { recursive: true, mode: 0o700 })
   const stdoutPath = join(input.runDir, "child-stdout.log")
@@ -161,6 +171,7 @@ async function runSupervisedChild(input: {
     deadlineAt: input.hardDeadlineAt + input.terminationGraceMs,
   }
   await writeRunJsonAtomic(join(input.runDir, "ledger.json"), ledger)
+  input.onLedgerWritten?.(parseReservationRunLedger(ledger))
   await writeRunJsonAtomic(join(input.runDir, "launch.json"), launch)
 
   const supervisor = spawn(process.execPath, [input.supervisorPath ?? defaultSupervisorPath(), input.runDir], {
@@ -210,7 +221,16 @@ async function runSupervisedChild(input: {
   // already emitted `close`, and a listener attached afterwards would wait for an outcome it cannot publish.
   supervisor.once("error", onError)
   supervisor.once("close", onClose)
-  if (input.receiptsDir !== undefined && input.attempt === 1) {
+  const started = await Promise.race([
+    new Promise<boolean>((resolve) =>
+      supervisor.once("spawn", () => {
+        input.onDispatch?.()
+        resolve(true)
+      }),
+    ),
+    completion.then(() => false),
+  ])
+  if (started && input.receiptsDir !== undefined && input.attempt === 1) {
     await emitMemoryReceipt(
       input.receiptsDir,
       runReceipt(launchedRun(input.ledger), "launched"),

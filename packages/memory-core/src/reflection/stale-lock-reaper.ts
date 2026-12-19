@@ -20,7 +20,7 @@ import { REFLECTION_ORPHAN_GRACE_MS } from "./orphan-sweep"
 import { RESERVATION_EVIDENCE_FILENAME, writeQuarantine, type QuarantineReason } from "./quarantine"
 import { claimRunTerminal, readRunTerminalPublication, runTerminalClaimMatches } from "./terminal-claim"
 import { releaseReservationWithoutPromotion } from "./release-without-promotion"
-import { isReservedRun, moveReservationFileAside } from "./reservation-files"
+import { isReservedRun, moveReservationFileAside, sameReservation } from "./reservation-files"
 import { recordReflectionRunIdMark, scanReflectionRunHighWater } from "./run-id-high-water"
 import { parseReservationRunLedger } from "./run-ledger"
 import { classifyRecordedProcess, classifyRecordedProcessLenient, type RecordedProcessClassifier } from "./run-process"
@@ -129,7 +129,8 @@ async function readFinalOutcome(
   if (read.kind === "missing") return undefined
   const parsed = read.kind === "text" ? parseJson(read.text) : { ok: false as const }
   const final = parsed.ok ? fieldsOf(parsed.value) : {}
-  const start = final.startedAt ?? final.generation ?? final.finishedAt
+  // finishedAt says when a run ended, not which reservation it served: only a start or generation can prove it.
+  const start = final.startedAt ?? final.generation
   const reserved = Date.parse(active.reservedAt ?? "")
   if (final.runId !== active.runId || typeof start !== "string" || !(Date.parse(start) >= reserved)) return "unknown"
   const outcome = final.outcome
@@ -137,7 +138,8 @@ async function readFinalOutcome(
 }
 
 // An abandoned.json or quarantined.json that settles THIS reservation (DESIGN.r3 13b c.14): same run id,
-// and a generation no older than the reservation (or equal to the ledger's start).
+// and a generation no older than the reservation. A ledger start proves nothing: a replaced reservation
+// can leave an old ledger and the sentinel written for it side by side.
 async function settledSentinel(
   runDir: string,
   runId: string,
@@ -152,14 +154,9 @@ async function settledSentinel(
     if (sentinel.runId !== runId || typeof sentinel.generation !== "string") return "other-generation"
     const generation = Date.parse(sentinel.generation)
     const reservedAt = typeof active.reservedAt === "string" ? Date.parse(active.reservedAt) : Number.NaN
-    const ledger = await readLedger(runDir, probe)
-    const startedAt = ledger.present ? ledger.fields.startedAt : undefined
-    if (
-      (Number.isFinite(generation) && Number.isFinite(reservedAt) && generation >= reservedAt) ||
-      startedAt === sentinel.generation
-    )
-      return "match"
-    return "other-generation"
+    return Number.isFinite(generation) && Number.isFinite(reservedAt) && generation >= reservedAt
+      ? "match"
+      : "other-generation"
   }
   return undefined
 }
@@ -617,6 +614,7 @@ async function readActiveFields(reflectionDir: string): Promise<Record<string, u
 async function releaseReservation(
   context: ReaperContext,
   expected: ReservedRun,
+  beforeRelease?: (active: ReservedRun) => Promise<boolean>,
 ): Promise<{ readonly released: boolean; readonly pendingRunId?: string }> {
   try {
     return await releaseReservationWithoutPromotion({
@@ -624,6 +622,7 @@ async function releaseReservation(
       transcriptsDir: context.transcriptsDir,
       locksDir: context.locksDir,
       expected,
+      ...(beforeRelease === undefined ? {} : { beforeRelease }),
       now: () => new Date(context.now()),
     })
   } catch (error) {
@@ -633,78 +632,70 @@ async function releaseReservation(
 }
 
 type MinimalSettle =
-  | { readonly settled: true; readonly pendingRunId?: string; readonly alreadyReleased?: boolean }
-  | { readonly settled: false; readonly reason: string }
+  { readonly settled: true; readonly pendingRunId?: string } | { readonly settled: false; readonly reason: string }
+
+// Everything that decides or writes happens inside the scheduler lock the release holds, because every
+// reservation writer takes that lock: nothing can replace the reservation between the recheck and the
+// sentinel. The finalize lock stays outermost, the order sessions use.
+async function settleUnderSchedulerLock(
+  context: ReaperContext,
+  decision: Extract<StaleLockDecision, { kind: "reap" }>,
+  active: Record<string, unknown> & ReservedRun,
+): Promise<string | undefined> {
+  const runId = decision.runId
+  const runDir = join(context.reflectionDir, "runs", runId)
+  const again = (await decideStaleReflectionLock(context.reflectionDir, context.probe)).decision
+  if (again.kind !== "reap" || again.action !== decision.action || again.runId !== runId) return "the decision changed"
+  const identity = identityFromReservation(active)
+  const reservedAt = isoOr(active.reservedAt, new Date(context.now()).toISOString())
+  if (decision.action === "launch-interrupted") {
+    await abandonRun(context, runDir, runId, "launch_interrupted", reservedAt, identity, active)
+    return undefined
+  }
+  // An earlier settle wrote the sentinel and stopped before releasing (REVIEW-2 N2): only release.
+  if (decision.action === "terminal-recorded" || decision.action === "release-settled") return undefined
+  if (decision.action !== "processes-dead" && decision.action !== "ledger-unreadable")
+    return `${decision.action} is not settled from here`
+  const ledger = await readLedger(runDir, {})
+  const fields = ledger.present ? ledger.fields : {}
+  const attempt = typeof fields.attempt === "number" ? fields.attempt : undefined
+  const published = readRunTerminalPublication(runDir, attempt)
+  if (published !== undefined)
+    return `the run is already ${published === "settled" ? "settled" : "publishing its outcome"}`
+  const claim = await claimRunTerminal(runDir, { runId, attempt: attempt ?? 1 }, "abandon", context.probe)
+  if (!runTerminalClaimMatches(claim, { runId, attempt: attempt ?? 1 }, "abandon"))
+    return "another process claimed the run"
+  const generation = isoOr(fields.startedAt, reservedAt)
+  if (decision.action === "processes-dead") {
+    await abandonRun(context, runDir, runId, "processes_dead", generation, identityFromLedger(fields, identity))
+  } else {
+    await quarantineRun(context, runDir, runId, generation, identityFromLedger(fields, identity), active)
+  }
+  return undefined
+}
 
 async function settleActiveMinimally(
   context: ReaperContext,
   decision: Extract<StaleLockDecision, { kind: "reap" }>,
 ): Promise<MinimalSettle> {
   const runId = decision.runId
-  const runDir = join(context.reflectionDir, "runs", runId)
   const active = await readActiveFields(context.reflectionDir)
   if (!isReservedRun(active) || active.runId !== runId) return { settled: false, reason: "the reservation changed" }
   const written = await underLock(
     runFinalizationLockPath(context.locksDir, runId),
     "reflection-finalize",
     async (): Promise<MinimalSettle> => {
-      const again = (await decideStaleReflectionLock(context.reflectionDir, context.probe)).decision
-      if (again.kind !== "reap" || again.action !== decision.action || again.runId !== runId)
-        return { settled: false, reason: "the decision changed" }
-      const identity = identityFromReservation(active)
-      const reservedAt = isoOr(active.reservedAt, new Date(context.now()).toISOString())
-      if (decision.action === "launch-interrupted") {
-        await abandonRun(context, runDir, runId, "launch_interrupted", reservedAt, identity, active)
-        return { settled: true }
-      }
-      // An earlier settle wrote the sentinel and stopped before releasing (REVIEW-2 N2): only release,
-      // inside this finalize lock and after the re-decide above (DESIGN.r4 c.20).
-      if (decision.action === "terminal-recorded" || decision.action === "release-settled") {
-        const released = await releaseReservation(context, active)
-        return released.released
-          ? {
-              settled: true,
-              alreadyReleased: true,
-              ...(released.pendingRunId === undefined ? {} : { pendingRunId: released.pendingRunId }),
-            }
-          : { settled: false, reason: "the reservation changed before it could be released" }
-      }
-      if (decision.action !== "processes-dead" && decision.action !== "ledger-unreadable")
-        return { settled: false, reason: `${decision.action} is not settled from here` }
-      const ledger = await readLedger(runDir, {})
-      const fields = ledger.present ? ledger.fields : {}
-      const attempt = typeof fields.attempt === "number" ? fields.attempt : undefined
-      const published = readRunTerminalPublication(runDir, attempt)
-      if (published !== undefined)
-        return {
-          settled: false,
-          reason: `the run is already ${published === "settled" ? "settled" : "publishing its outcome"}`,
-        }
-      const claim = await claimRunTerminal(runDir, { runId, attempt: attempt ?? 1 }, "abandon", context.probe)
-      if (!runTerminalClaimMatches(claim, { runId, attempt: attempt ?? 1 }, "abandon"))
-        return { settled: false, reason: "another process claimed the run" }
-      const generation = isoOr(fields.startedAt, reservedAt)
-      if (decision.action === "processes-dead") {
-        await abandonRun(context, runDir, runId, "processes_dead", generation, identityFromLedger(fields, identity))
-      } else {
-        await quarantineRun(
-          context,
-          runDir,
-          runId,
-          generation,
-          identityFromLedger(fields, identity),
-          isReservedRun(active) ? active : undefined,
-        )
-      }
-      return { settled: true }
+      let refusal: string | undefined
+      const released = await releaseReservation(context, active, async () => {
+        refusal = await settleUnderSchedulerLock(context, decision, active)
+        return refusal === undefined
+      })
+      if (!released.released)
+        return { settled: false, reason: refusal ?? "the reservation changed before it could be released" }
+      return { settled: true, ...(released.pendingRunId === undefined ? {} : { pendingRunId: released.pendingRunId }) }
     },
   )
-  if (written === "busy") return { settled: false, reason: "a session is finalizing it" }
-  if (!written.settled) return written
-  if (written.alreadyReleased === true) return written
-  const released = await releaseReservation(context, active)
-  if (!released.released) return { settled: false, reason: "the reservation changed before it could be released" }
-  return { settled: true, ...(released.pendingRunId === undefined ? {} : { pendingRunId: released.pendingRunId }) }
+  return written === "busy" ? { settled: false, reason: "a session is finalizing it" } : written
 }
 
 async function reapTornLock(

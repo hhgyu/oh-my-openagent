@@ -85,7 +85,7 @@ export async function writeOptionalRun(path: string, run: ReservedRun | undefine
 }
 
 /**
- * Moves a reservation file aside as `<file>.<label>-<time>`, bytes unchanged, never deleting it: a torn
+ * Moves a reservation file aside as `<file>.<label>-<time>-<uuid>`, bytes unchanged, never deleting it: a torn
  * `active.lock` (#11976 case E) or a `pending.json` queued behind a stale holder (#15917). The caller holds the
  * scheduler lock and has decided the file must never run. Returns the new name, or undefined when the file is
  * gone or no longer the bytes the caller decided on.
@@ -106,7 +106,7 @@ export async function moveReservationFileAside(
     throw error
   }
   if (current !== expected) return undefined
-  const name = `${file}.${label}-${at.toISOString().replace(/[:.]/g, "-")}`
+  const name = `${file}.${label}-${at.toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`
   await rename(path, join(reflectionDir, name))
   return name
 }

@@ -18,6 +18,12 @@ function probe(hostname: string, machineId: string | null | "fails-if-read") {
 describe("reflection launcher host ownership (#11818, #11822)", () => {
   test.each([
     [
+      "a malformed machine id with a matching hostname",
+      { hostname: "host-a", machineId: null },
+      probe("host-a", "fails-if-read"),
+      "machine-unknown",
+    ],
+    [
       "the same machine under a new hostname",
       { hostname: "Mac-765", machineId: MACHINE },
       probe("Mac-424", MACHINE),

@@ -22,6 +22,9 @@ export interface ReflectionReservationLockOptions {
 
 export interface ReflectionReservationCompleteOptions extends ReflectionReservationLockOptions {
   readonly failure?: ReflectionFailureSignal
+  readonly expectedActive?: ReservedRun
+  readonly beforeRelease?: () => Promise<void>
+  readonly deadLauncher?: { readonly active: ReservedRun; readonly checkedAt: number }
 }
 
 export interface ReflectionReservationPort {

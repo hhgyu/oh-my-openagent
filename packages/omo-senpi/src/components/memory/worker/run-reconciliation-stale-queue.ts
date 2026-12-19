@@ -1,7 +1,7 @@
-import { existsSync, readdir } from "@oh-my-opencode/memory-core/fs"
+import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
-import type { ReservedRun } from "@oh-my-opencode/memory-core"
+import { hasUnfinishedRun, type ReservedRun } from "@oh-my-opencode/memory-core"
 
 import { emitMemoryReceipt } from "../receipts-port"
 import { readRunJson } from "./run-artifacts"
@@ -27,8 +27,15 @@ const LAUNCH_WINDOW_MS = 60_000
  * rest of the pass as before; the triggers then request whatever the current state needs.
  */
 export async function setAsideStaleQueue(context: ReconcileContext): Promise<"defer" | "continue"> {
+  // Promotion without an archival port could launch a queued run that must never run late.
+  if (context.reservation.setAsidePending === undefined) {
+    const state = await context.reservation.readState(
+      context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
+    )
+    return state.pending === undefined ? "continue" : "defer"
+  }
   let deferPromotion = false
-  const setAside = await context.reservation.setAsidePending?.(
+  const setAside = await context.reservation.setAsidePending(
     async ({ active }, pendingWrittenAt) => {
       const now = context.now()
       if (active === undefined) {
@@ -39,7 +46,14 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
       if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return false
       const leaseEndedAt = await readLeaseEnd(context, active)
       if (leaseEndedAt === undefined || now - leaseEndedAt <= STALE_QUEUE_GRACE_MS) return false
-      return isLauncherDead(active.launcherPid, active.launcherProcessStart, context)
+      if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return false
+      // Another unfinished run may still be live work this queue waits behind: releasing the active
+      // reservation now would promote it, so the whole promotion step waits for a later pass.
+      if (await hasUnfinishedRun(context.identity.paths.reflection, active.runId)) {
+        deferPromotion = true
+        return false
+      }
+      return true
     },
     context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
   )
@@ -61,19 +75,6 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
   return "continue"
 }
 
-const TERMINAL_SENTINELS = ["final.json", "abandoned.json", "quarantined.json"]
-
-async function hasUnfinishedRun(reflectionDir: string): Promise<boolean> {
-  const runsDir = join(reflectionDir, "runs")
-  const names = await readdir(runsDir).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
-    throw error
-  })
-  return names.some(
-    (name) => !name.startsWith(".") && !TERMINAL_SENTINELS.some((file) => existsSync(join(runsDir, name, file))),
-  )
-}
-
 // A lease never ends before the launch window after `reservedAt`: a ledger left by an older generation of the same
 // run id carries an earlier hard deadline that says nothing about this reservation.
 async function readLeaseEnd(context: ReconcileContext, active: ReservedRun): Promise<number | undefined> {
@@ -83,6 +84,8 @@ async function readLeaseEnd(context: ReconcileContext, active: ReservedRun): Pro
   if (!existsSync(ledgerPath)) return reservedAt + LAUNCH_WINDOW_MS
   try {
     const ledger = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
+    // A ledger for another run proves nothing about this reservation's lease.
+    if (ledger.runId !== active.runId) return undefined
     // The execution deadline is a placeholder until the supervisor gets an admission slot.
     if (ledger.queued === true) {
       const supervisor = await classifyRunProcess(ledger.pid, ledger.processStart, context)

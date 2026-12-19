@@ -283,6 +283,22 @@ describe("persisted reflection reservation", () => {
     expect(await readFile(join(identity.paths.reflection, "pending.json"), "utf8")).toContain('"trigger": "manual"')
   })
 
+  it("#given a reused run ID #when an older supervisor completes #then the replacement survives without cleanup", async () => {
+    const { journal, store } = await fixture()
+    const active = runOf(await store.tryReserve(await captured(journal, "manual")))
+    let cleaned = false
+    await expect(
+      store.complete(active.runId, "failed", {
+        expectedActive: { ...active, launcherProcessStart: "previous" },
+        beforeRelease: async () => {
+          cleaned = true
+        },
+      }),
+    ).rejects.toThrow("reservation changed")
+    expect(cleaned).toBe(false)
+    expect((await store.readState()).active).toEqual(active)
+  })
+
   it("#given dream outcomes #when runs complete #then dream state advances only for merged and no_changes", async () => {
     const { identity, store } = await fixture()
     const outcomes = ["failed", "timed_out", "merged", "no_changes"] as const

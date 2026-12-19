@@ -124,7 +124,7 @@ export class SenpiSubprocessRunner implements ReflectionRunner {
       startedAt,
       options: this.options,
       now: () => this.now().getTime(),
-      finalizationContext: () => this.finalizationContext(),
+      finalizationContext: () => ({ ...this.finalizationContext(), observedReservation: { active: run } }),
       appendLaunched: () => this.appendLaunched(run, resolution, startedAt),
     })
     if ("runId" in execution) return this.deliverFinalized(execution)

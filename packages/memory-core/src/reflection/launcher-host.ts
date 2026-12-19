@@ -48,8 +48,9 @@ export async function launcherHostOwnership(
   record: { readonly hostname: string; readonly machineId: unknown },
   probe: LauncherHostProbe,
 ): Promise<LauncherHostOwnership> {
-  if (typeof record.machineId !== "string")
+  if (record.machineId === undefined)
     return record.hostname === (probe.hostname ?? readHostname)() ? "local" : "other-host"
+  if (typeof record.machineId !== "string" || !record.machineId.trim()) return "machine-unknown"
   const current = await (probe.machineId ?? currentLauncherMachineId)()
   if (current === null) return "machine-unknown"
   return current === record.machineId ? "local" : "other-host"

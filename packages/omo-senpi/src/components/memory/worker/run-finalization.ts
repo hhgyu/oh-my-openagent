@@ -16,7 +16,7 @@ import {
 } from "./run-artifacts"
 import { withRunFinalizationClaim, type ClaimedRunResult } from "./run-finalization-claim"
 import { cleanupAndRecord, resolveFinalizationDecision } from "./run-finalization-git"
-import { settleReservationRun } from "./run-finalization-settlement"
+import { readFinalizationActive, settleReservationRun } from "./run-finalization-settlement"
 import { withRunTerminalGate } from "./run-terminal-gate"
 import { checkRunAbandonmentPrecedence } from "./run-terminal-precedence"
 import type {
@@ -24,7 +24,12 @@ import type {
   ReservationRunResult,
   RunFinalizationContext,
 } from "./run-finalization-types"
-import { parseReservationRunLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import {
+  readFinalizationLedger,
+  sameRunGeneration,
+  worktreeFromLedger,
+  type ReservationRunLedger,
+} from "./reservation-run-ledger"
 
 export type { ReservationRunResult, ReservationStatePort, RunFinalizationContext } from "./run-finalization-types"
 
@@ -36,7 +41,7 @@ export async function finalizeRecordedOutcome(
 ): Promise<ReservationRunResult | undefined> {
   const claimed = await withRunFinalizationClaim(context.identity, runDir, ledger.runId, async () => {
     if (options.recovered === true) await emitRecovered(context, ledger)
-    return finalizeClaimedOutcome(context, runDir, ledger.runId)
+    return finalizeClaimedOutcome(context, runDir, ledger)
   })
   return claimedValue(claimed)
 }
@@ -120,11 +125,11 @@ export async function failReservationRun(
   const claimed = await withRunFinalizationClaim(context.identity, runDir, ledger.runId, async () =>
     withRunTerminalGate(runDir, ledger.runId, async () => {
       if ((await readMatchingOutcome(runDir, ledger)) !== undefined) {
-        return finalizeClaimedOutcome(context, runDir, ledger.runId)
+        return finalizeClaimedOutcome(context, runDir, ledger)
       }
-      const current = await readLedger(runDir, ledger.runId)
+      const current = await readFinalizationLedger(runDir, ledger)
       if (options.recoverWorktreeTip === true && (await recoverUnpublishedWorktreeTip(context, runDir, current))) {
-        return finalizeClaimedOutcome(context, runDir, current.runId)
+        return finalizeClaimedOutcome(context, runDir, current)
       }
       const described = await describeUnpublishedFailure(runDir, detail)
       const decision: DurableFinalizationDecision = {
@@ -162,7 +167,7 @@ export async function overrideFailedReservationRun(
 ): Promise<ReservationRunResult | undefined> {
   const claimed = await withRunFinalizationClaim(context.identity, runDir, ledger.runId, async () =>
     withRunTerminalGate(runDir, ledger.runId, async () => {
-      const current = await readLedger(runDir, ledger.runId)
+      const current = await readFinalizationLedger(runDir, ledger)
       const decision: DurableFinalizationDecision = {
         outcome: "failed",
         reason: "spawn_failed",
@@ -184,19 +189,20 @@ export async function abandonReservationRun(
   const claimed = await withRunFinalizationClaim(context.identity, runDir, ledger.runId, async () =>
     withRunTerminalGate(runDir, ledger.runId, async () => {
       if ((await readMatchingOutcome(runDir, ledger)) !== undefined) {
-        return finalizeClaimedOutcome(context, runDir, ledger.runId)
+        return finalizeClaimedOutcome(context, runDir, ledger)
       }
-      const current = await readLedger(runDir, ledger.runId)
-      const active = (await context.reservation.readState()).active
+      const current = await readFinalizationLedger(runDir, ledger)
+      const active = await readFinalizationActive(context)
       if ((await readMatchingOutcome(runDir, current)) !== undefined) {
-        return finalizeClaimedOutcome(context, runDir, current.runId)
+        return finalizeClaimedOutcome(context, runDir, current)
       }
       const abandonedAt = new Date(context.now()).toISOString()
       const precedence = await checkRunAbandonmentPrecedence(runDir, current.runId, context)
-      if (precedence.decision === "finalize") {
-        return finalizeClaimedOutcome(context, runDir, precedence.ledger.runId)
-      }
       if (precedence.decision === "veto") return undefined
+      if (!sameRunGeneration(precedence.ledger, current)) return undefined
+      if (precedence.decision === "finalize") {
+        return finalizeClaimedOutcome(context, runDir, current)
+      }
       await writeRunJsonAtomic(join(runDir, "abandoned.json"), {
         version: 1,
         runId: precedence.ledger.runId,
@@ -211,7 +217,9 @@ export async function abandonReservationRun(
         context.warn,
       )
       if (active?.runId === precedence.ledger.runId) {
-        const transition = await context.reservation.complete(precedence.ledger.runId, "failed")
+        const transition = await context.reservation.complete(precedence.ledger.runId, "failed", {
+          expectedActive: active,
+        })
         if (transition.launch !== undefined) context.launch?.(transition.launch)
       }
       return { runId: precedence.ledger.runId, outcome: "abandoned_unknown" as const }
@@ -223,9 +231,9 @@ export async function abandonReservationRun(
 async function finalizeClaimedOutcome(
   context: RunFinalizationContext,
   runDir: string,
-  runId: string,
+  expected: ReservationRunLedger,
 ): Promise<ReservationRunResult> {
-  const ledger = await readLedger(runDir, runId)
+  const ledger = await readFinalizationLedger(runDir, expected)
   const outcome = await readRunJson<RunOutcome>(join(runDir, "outcome.json"))
   if (!runOutcomeMatchesLedger(ledger, outcome)) {
     throw new Error(`Run outcome attempt ${outcome.attempt ?? "legacy"} does not match ${ledger.attempt ?? "legacy"}`)
@@ -243,12 +251,6 @@ async function finalizeClaimedOutcome(
         }
       : decision,
   )
-}
-
-async function readLedger(runDir: string, runId: string): Promise<ReservationRunLedger> {
-  const ledger = parseReservationRunLedger(await readRunJson<unknown>(join(runDir, "ledger.json")))
-  if (ledger.runId !== runId) throw new Error(`Finalization ledger mismatch: ${runId}`)
-  return ledger
 }
 
 async function readMatchingOutcome(runDir: string, ledger: ReservationRunLedger): Promise<RunOutcome | undefined> {

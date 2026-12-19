@@ -29,30 +29,23 @@ import { parseReservationRunLedger, type ReservationRunLedger } from "./reservat
 const LAUNCH_WINDOW_MS = 60_000
 
 export interface PrelaunchReconcile {
+  readonly promoteAfterSettlement?: boolean
   readonly result?: ReflectionRunReconcileResult
   readonly retiredRunId?: string
 }
 
-export async function reconcilePrelaunch(context: ReconcileContext): Promise<PrelaunchReconcile> {
+export async function reconcilePrelaunch(
+  context: ReconcileContext,
+  active: ReservedRun | undefined,
+): Promise<PrelaunchReconcile> {
   context.signal?.throwIfAborted()
-  const active = (
-    await context.reservation.readState(context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined)
-  ).active
-  context.signal?.throwIfAborted()
-  if (active === undefined) {
-    const promoted = await context.reservation.promotePending?.(
-      context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
-    )
-    context.signal?.throwIfAborted()
-    if (promoted !== undefined) context.launch?.(promoted)
-    return {}
-  }
+  if (active === undefined) return { promoteAfterSettlement: true }
   // An earlier settle wrote this generation's sentinel and stopped before releasing (DESIGN.r3 c.14).
   if (await isSettledUnderDeadLauncher(context.identity.paths.reflection, context)) {
     // Under the run's finalize lock without waiting (REVIEW-3 R2): a settler still holding it finishes first.
     const released = await withRunFinalizeLock(context.identity.paths.locks, active.runId, async () =>
       (await isSettledUnderDeadLauncher(context.identity.paths.reflection, context))
-        ? releaseReservationAsFailed(context, active.runId)
+        ? releaseReservationAsFailed(context, active, true)
         : undefined,
     )
     return released === undefined ? {} : { result: released, retiredRunId: active.runId }
@@ -61,16 +54,20 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
   context.signal?.throwIfAborted()
   const runDir = join(context.identity.paths.reflection, "runs", active.runId)
   if (ghost.ghost && ghost.reason === "missing-identity") {
-    if (
+    const partialIdentity =
       active.launcherMachineId !== undefined ||
       active.launcherHostname !== undefined ||
-      active.launcherPid !== undefined
-    ) {
+      active.launcherPid !== undefined ||
+      active.launcherProcessStart !== undefined
+    if (partialIdentity) {
       if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
       if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
     }
     if (!(await recordedProcessesDead(context, runDir))) return {}
-    return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
+    return {
+      result: await releaseReservationAsFailed(context, active, partialIdentity),
+      retiredRunId: active.runId,
+    }
   }
   if (active.reservedAt === undefined || active.launcherPid === undefined || active.launcherHostname === undefined)
     return {}
@@ -119,24 +116,38 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
   }
   // Retired artifacts are historical evidence, not resources owned by this reservation.
   if (retiredGeneration)
-    return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
-  if (existsSync(prelaunchPath)) {
-    const prelaunch = parseRunPrelaunchArtifact(await readRunJson<unknown>(prelaunchPath))
-    context.signal?.throwIfAborted()
-    if (prelaunch.runId !== active.runId) throw new Error("Reflection prelaunch run id does not match reservation")
-    const repo = new GitMemoryRepo({ dir: context.identity.paths.repo, agentId: context.identity.id })
-    const cleanup = await discardReflectionWorktree(repo, prelaunch.worktreeDir, prelaunch.worktreeBranch)
-    if (!cleanup.worktreeRemoved || !cleanup.branchRemoved) return {}
-  }
+    return { result: await releaseReservationAsFailed(context, active, true), retiredRunId: active.runId }
+  const prelaunch = existsSync(prelaunchPath)
+    ? parseRunPrelaunchArtifact(await readRunJson<unknown>(prelaunchPath))
+    : undefined
   context.signal?.throwIfAborted()
-  // The sentinel and its release share the finalize lock (REVIEW-4 M-a): a concurrent release-settled
-  // in another session cannot slip in between them.
+  if (prelaunch !== undefined && prelaunch.runId !== active.runId) {
+    throw new Error("Reflection prelaunch run id does not match reservation")
+  }
+  // The worktree cleanup and the sentinel run in `beforeRelease`, after the scheduler lock re-validated
+  // the exact reservation, so a replaced generation never loses its worktree or gets an abandoned marker.
+  // They share the finalize lock with the release (REVIEW-4 M-a): a concurrent release-settled in another
+  // session cannot slip in between them.
   const interrupted = await withRunFinalizeLock(context.identity.paths.locks, active.runId, async () => {
-    await recordInterruptedLaunch(context, runDir, active)
-    return releaseReservationAsFailed(context, active.runId)
+    try {
+      return await releaseReservationAsFailed(context, active, true, async () => {
+        if (prelaunch !== undefined) {
+          const repo = new GitMemoryRepo({ dir: context.identity.paths.repo, agentId: context.identity.id })
+          const cleanup = await discardReflectionWorktree(repo, prelaunch.worktreeDir, prelaunch.worktreeBranch)
+          if (!cleanup.worktreeRemoved || !cleanup.branchRemoved) throw new WorktreeKeptError()
+        }
+        context.signal?.throwIfAborted()
+        await recordInterruptedLaunch(context, runDir, active)
+      })
+    } catch (error) {
+      if (error instanceof WorktreeKeptError) return undefined
+      throw error
+    }
   })
   return interrupted === undefined ? {} : { result: interrupted }
 }
+
+class WorktreeKeptError extends Error {}
 
 /** The shared rule (memory-core reflection/launcher-host.ts): only a launcher on this machine may be released here. */
 export async function launcherIsLocal(context: ReconcileContext, active: ReservedRun): Promise<boolean> {
@@ -211,7 +222,7 @@ async function releaseFinishedUnderDeadLauncher(
 ): Promise<PrelaunchReconcile> {
   if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
   if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
-  return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
+  return { result: await releaseReservationAsFailed(context, active, true), retiredRunId: active.runId }
 }
 
 /**
@@ -252,7 +263,7 @@ async function quarantineUnderDeadLauncher(
   if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
   if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
   const result = await withRunFinalizeLock(context.identity.paths.locks, active.runId, () =>
-    quarantineRun(context, runDir, active.runId, reason, ledger, active),
+    quarantineRun(context, runDir, active.runId, reason, ledger, active, true),
   )
   return result === undefined ? {} : { result, retiredRunId: active.runId }
 }
@@ -265,6 +276,7 @@ export async function quarantineRun(
   reason: QuarantineReason,
   ledger: ReservationRunLedger | undefined,
   active: ReservedRun | undefined,
+  launcherProvenDead = false,
 ): Promise<ReflectionRunReconcileResult> {
   const generation = ledger?.startedAt ?? active?.reservedAt
   if (generation === undefined) throw new Error(`No durable generation to quarantine ${runId}`)
@@ -278,43 +290,53 @@ export async function quarantineRun(
   }
   const evidence = [...(await readdir(runDir)).sort(), ...(active === undefined ? [] : [RESERVATION_EVIDENCE_FILENAME])]
   context.signal?.throwIfAborted()
-  await writeQuarantine(
-    runDir,
-    {
-      version: 1,
-      runId,
-      kind: run.kind,
-      trigger: run.trigger,
-      ...(origin === undefined ? {} : { origin }),
-      generation,
-      reason,
-      quarantinedAt: new Date(context.now()).toISOString(),
-      evidence,
-    },
-    active,
-  )
-  await emitMemoryReceipt(
-    context.identity.paths.runtime,
-    runReceipt(run, "quarantined", { reason }),
-    context.receipts,
-    context.warn,
-  )
-  return active === undefined ? { runId, outcome: "failed" } : releaseReservationAsFailed(context, runId)
+  const record = async (): Promise<void> => {
+    await writeQuarantine(
+      runDir,
+      {
+        version: 1,
+        runId,
+        kind: run.kind,
+        trigger: run.trigger,
+        ...(origin === undefined ? {} : { origin }),
+        generation,
+        reason,
+        quarantinedAt: new Date(context.now()).toISOString(),
+        evidence,
+      },
+      active,
+    )
+    await emitMemoryReceipt(
+      context.identity.paths.runtime,
+      runReceipt(run, "quarantined", { reason }),
+      context.receipts,
+      context.warn,
+    )
+  }
+  if (active === undefined) {
+    await record()
+    return { runId, outcome: "failed" }
+  }
+  return releaseReservationAsFailed(context, active, launcherProvenDead, record)
 }
 
 // No abort check here (DESIGN.r4 c.21): callers check before any sentinel write, so a written sentinel
 // is always followed by its release in the same call.
+// The exact snapshot travels into the scheduler-locked completion, which refuses a reused run id's
+// newer generation. Only a launcher proven dead (`deadLauncherChecked`) may carry the dead-launcher recovery.
 async function releaseReservationAsFailed(
   context: ReconcileContext,
-  runId: string,
+  active: ReservedRun,
+  deadLauncherChecked = false,
+  beforeRelease?: () => Promise<void>,
 ): Promise<ReflectionRunReconcileResult> {
-  const transition = await context.reservation.complete(
-    runId,
-    "failed",
-    context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
-  )
+  const transition = await context.reservation.complete(active.runId, "failed", {
+    ...(context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : {}),
+    ...(beforeRelease === undefined ? {} : { beforeRelease }),
+    ...(deadLauncherChecked ? { deadLauncher: { active, checkedAt: context.now() } } : { expectedActive: active }),
+  })
   if (transition.launch !== undefined) context.launch?.(transition.launch)
-  return { runId, outcome: "failed" }
+  return { runId: active.runId, outcome: "failed" }
 }
 
 async function readLedger(runDir: string): Promise<ReservationRunLedger | undefined> {

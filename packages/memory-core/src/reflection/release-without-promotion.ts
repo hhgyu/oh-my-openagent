@@ -9,6 +9,7 @@ import { ReflectionParkFile } from "./park-file"
 import type { ReservedRun } from "./machine"
 import { readRun, sameReservation } from "./reservation-files"
 import { archivePending, expiredLauncherLease } from "./stale-pending"
+import { hasUnfinishedRun } from "./unfinished-run"
 
 export interface ReleaseWithoutPromotionOptions {
   readonly reflectionDir: string
@@ -16,6 +17,11 @@ export interface ReleaseWithoutPromotionOptions {
   readonly locksDir: string
   readonly expected: ReservedRun
   readonly now?: () => Date
+  /**
+   * Runs under the scheduler lock once `expected` is confirmed as the active reservation, so no writer can
+   * replace it meanwhile. Returning false leaves the reservation and queue untouched.
+   */
+  readonly beforeRelease?: (active: ReservedRun) => Promise<boolean>
 }
 
 export interface ReleaseWithoutPromotionResult {
@@ -59,9 +65,14 @@ export async function releaseReservationWithoutPromotion(
       const activePath = join(options.reflectionDir, "active.lock")
       const active = await readRun(activePath)
       if (!active || !sameReservation(active, options.expected)) return { released: false }
+      if (options.beforeRelease !== undefined && !(await options.beforeRelease(active))) return { released: false }
       let pendingRunId = await readPendingRunId(options.reflectionDir)
       const at = now()
-      if (pendingRunId !== undefined && (await expiredLauncherLease(options.reflectionDir, active, at.getTime()))) {
+      if (
+        pendingRunId !== undefined &&
+        (await expiredLauncherLease(options.reflectionDir, active, at.getTime())) &&
+        !(await hasUnfinishedRun(options.reflectionDir, active.runId))
+      ) {
         await archivePending(options.reflectionDir, pendingRunId, at)
         pendingRunId = undefined
       }

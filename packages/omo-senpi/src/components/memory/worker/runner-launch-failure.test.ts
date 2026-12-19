@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import { readFile, rm } from "node:fs/promises"
+import { readFile, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 
 import { createRunnerHarness } from "./runner.test-support"
@@ -54,4 +55,28 @@ test("a reused run ID does not authorize cleanup of another launch generation", 
   const earlier = { ...run, reservedAt: "2000-01-01T00:00:00.000Z" }
   await expect(runner.launch(earlier)).rejects.toBe(error)
   expect((await store.readState()).active).toEqual(run)
+})
+
+test("a late runner failure leaves a replacement ledger and its worktree untouched", async () => {
+  let ledgerPath = ""
+  let replacement = ""
+  const harness = await createRunnerHarness({
+    childMode: "noop",
+    resolveAndPreflightLaunch: async ({ attempt, candidates }) => {
+      await attempt(candidates[0], 1, undefined)
+      const ledger = JSON.parse(await readFile(ledgerPath, "utf8"))
+      replacement = JSON.stringify({
+        ...ledger,
+        startedAt: new Date(Date.parse(ledger.startedAt) + 1000).toISOString(),
+      })
+      await writeFile(ledgerPath, replacement)
+      throw new Error("late launcher failure")
+    },
+  })
+  roots.push(harness.root)
+  ledgerPath = join(harness.identity.paths.reflection, "runs", harness.run.runId, "ledger.json")
+  await expect(harness.runner.launch(harness.run)).rejects.toThrow("Finalization ledger mismatch")
+  expect(await readFile(ledgerPath, "utf8")).toBe(replacement)
+  expect(existsSync(JSON.parse(replacement).worktreeDir)).toBe(true)
+  expect((await harness.store.readState()).active).toEqual(harness.run)
 })

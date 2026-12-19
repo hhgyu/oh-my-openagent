@@ -31,6 +31,8 @@ export interface ReservationStatePort extends ReflectionReservationPort {
 export interface RunFinalizationContext extends RunLivenessSeams {
   readonly identity: MemoryIdentity
   readonly reservation: ReservationStatePort
+  /** The reservation a caller observed before its liveness decision; finalization completes against exactly this. */
+  readonly observedReservation?: { readonly active?: ReservedRun }
   readonly launch?: (run: ReservedRun) => void
   readonly now: () => number
   readonly withWriterLock?: <T>(operation: () => Promise<T>) => Promise<T>

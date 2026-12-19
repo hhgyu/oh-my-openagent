@@ -45,6 +45,12 @@ export async function checkGhostReservation(
   }
   if (Date.now() - reservedAtMs <= 60_000)
     return { name: "reservation", level: "ok", detail: `reservation ${runId} is recent` }
+  if (typeof record.launcherMachineId === "string" && !/^[0-9a-f]{64}$/.test(record.launcherMachineId))
+    return {
+      name: "reservation",
+      level: "warn",
+      detail: `reservation ${runId} has an invalid launcher machine hash; ownership is unknown`,
+    }
   const owner = await launcherHostOwnership({ hostname: launcherHostname, machineId: record.launcherMachineId }, deps)
   if (owner === "machine-unknown")
     return {

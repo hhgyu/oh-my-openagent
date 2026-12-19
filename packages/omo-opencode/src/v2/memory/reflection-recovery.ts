@@ -65,6 +65,8 @@ const V2_SETTLES: ReadonlySet<StaleLockReapAction> = new Set([
   "terminal-recorded",
 ])
 
+class WorktreeKeptError extends Error {}
+
 function isBackendSession(session: object): session is SessionBackendApi {
   return hasJoinedSessionCancellation(session)
 }
@@ -131,26 +133,38 @@ export function createReflectionRecovery(deps: ReflectionRecoveryDeps) {
       const again = (await decideStaleReflectionLock(bound.paths.reflection, probe)).decision
       if (again.kind !== "reap" || again.action !== action || again.runId !== runId)
         return { kind: "kept", runId, reason: "its state changed while it was being settled" }
-      if (action === "launch-interrupted") {
-        const prelaunch = await readPrelaunch(bound, runId)
-        if (prelaunch !== undefined) {
-          const repo = new GitMemoryRepo({ dir: bound.paths.repo, agentId: bound.identity })
-          const cleanup = await discardReflectionWorktree(repo, prelaunch.worktreeDir, prelaunch.worktreeBranch)
-          if (!cleanup.worktreeRemoved || !cleanup.branchRemoved) {
-            deps.warn("stale reflection run kept: its worktree could not be removed", { runId, ...cleanup })
-            return { kind: "kept", runId, reason: "its worktree could not be removed" }
-          }
-        }
-        await writeRunTerminal(bound, active, {
-          kind: "abandoned",
-          reason: "launch_interrupted",
-          at: (deps.now?.() ?? new Date()).toISOString(),
+      // Destructive cleanup runs inside the scheduler lock, after complete() re-validated the active
+      // generation, so a replaced reservation never loses its worktree or gets an abandoned marker.
+      const beforeRelease =
+        action === "launch-interrupted"
+          ? async () => {
+              const prelaunch = await readPrelaunch(bound, runId)
+              if (prelaunch !== undefined) {
+                const repo = new GitMemoryRepo({ dir: bound.paths.repo, agentId: bound.identity })
+                const cleanup = await discardReflectionWorktree(repo, prelaunch.worktreeDir, prelaunch.worktreeBranch)
+                if (!cleanup.worktreeRemoved || !cleanup.branchRemoved) {
+                  deps.warn("stale reflection run kept: its worktree could not be removed", { runId, ...cleanup })
+                  throw new WorktreeKeptError()
+                }
+              }
+              await writeRunTerminal(bound, active, {
+                kind: "abandoned",
+                reason: "launch_interrupted",
+                at: (deps.now?.() ?? new Date()).toISOString(),
+              })
+            }
+          : undefined
+      try {
+        const completion = await store.complete(runId, "failed", {
+          deadLauncher: { active, checkedAt: (probe.now ?? Date.now)() },
+          ...(beforeRelease === undefined ? {} : { beforeRelease }),
         })
+        return { kind: "released", ...(completion.launch === undefined ? {} : { launch: completion.launch }) }
+      } catch (error) {
+        if (error instanceof WorktreeKeptError)
+          return { kind: "kept", runId, reason: "its worktree could not be removed" }
+        throw error
       }
-      const completion = await store.complete(runId, "failed", {
-        deadLauncher: { active, checkedAt: (probe.now ?? Date.now)() },
-      })
-      return { kind: "released", ...(completion.launch === undefined ? {} : { launch: completion.launch }) }
     })
     if (settled.kind === "released" && settled.launch !== undefined && deps.runPromoted !== undefined) {
       void deps.runPromoted(bound, settled.launch).catch((error: unknown) => {

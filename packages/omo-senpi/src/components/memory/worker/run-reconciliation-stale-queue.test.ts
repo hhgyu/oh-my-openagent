@@ -142,6 +142,35 @@ describe("a run queued behind a stale reservation (#15917)", () => {
     expect(await setAside(item.identity.paths.reflection)).toEqual([])
   })
 
+  test("#given deferred work with no unfinished runs #when the fresh run completes #then pending bytes are archived before promotion", async () => {
+    const item = await loneQueueWrittenDaysAgo()
+    await rm(item.runDir, { recursive: true })
+    const dir = item.identity.paths.reflection
+    const pending = join(dir, "pending.json")
+    const written = new Date(RESERVED_AT - 2 * DAY)
+    await utimes(pending, written, written)
+    const before = await readFile(pending)
+    const fresh = await item.store.tryReserve({ trigger: "manual", conversationIds: [], snapshots: [] })
+    if (fresh.status !== "active") throw new Error("Expected a fresh active reservation")
+    expect((await item.store.complete(fresh.run.runId, "no_changes")).launch).toBeUndefined()
+    expect(await item.store.promotePending()).toBeUndefined()
+    const archives = await setAside(dir)
+    expect(archives).toHaveLength(1)
+    expect(await readFile(join(dir, archives[0]))).toEqual(before)
+  })
+
+  test("#given a stale active reservation and another unfinished run #then the queue is neither archived nor promoted", async () => {
+    const item = await staleDreamWithQueuedRun({ hardDeadlineAt: RESERVED_AT + HOUR })
+    const dir = item.identity.paths.reflection
+    await mkdir(join(dir, "runs", "other"), { recursive: true })
+    const pending = join(dir, "pending.json")
+    const before = await readFile(pending)
+    const { launched } = await reconcileAt(item, RESERVED_AT + 3 * DAY)
+    expect(launched).toEqual([])
+    expect(await readFile(pending)).toEqual(before)
+    expect(await setAside(dir)).toEqual([])
+  })
+
   test("#given deferred work behind a fresh run #when another request arrives #then only the new request is promoted", async () => {
     const item = await loneQueueWrittenDaysAgo()
     const dir = item.identity.paths.reflection

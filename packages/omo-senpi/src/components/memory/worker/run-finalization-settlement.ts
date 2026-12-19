@@ -1,6 +1,6 @@
 import { join } from "node:path"
 
-import { maybeKillAt } from "@oh-my-opencode/memory-core"
+import { maybeKillAt, type ReservedRun } from "@oh-my-opencode/memory-core"
 
 import { emitMemoryReceipt, runOutcomeReceipt } from "../receipts-port"
 import { ensureReflectionCompletion, readReflectionCompletion } from "./completion"
@@ -12,7 +12,13 @@ import type {
   ReservationRunResult,
   RunFinalizationContext,
 } from "./run-finalization-types"
-import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+import { readFinalizationLedger, type ReservationRunLedger } from "./reservation-run-ledger"
+
+export async function readFinalizationActive(context: RunFinalizationContext): Promise<ReservedRun | undefined> {
+  return context.observedReservation === undefined
+    ? (await context.reservation.readState()).active
+    : context.observedReservation.active
+}
 
 export async function settleReservationRun(
   context: RunFinalizationContext,
@@ -21,8 +27,7 @@ export async function settleReservationRun(
   decision: DurableFinalizationDecision,
 ): Promise<ReservationRunResult> {
   const ledgerPath = join(runDir, "ledger.json")
-  const current = parseReservationRunLedger(await readRunJson<unknown>(ledgerPath))
-  if (current.runId !== inputLedger.runId) throw new Error("Finalization ledger run id changed")
+  const current = await readFinalizationLedger(runDir, inputLedger)
   const finalizedAt = current.finalizedAt ?? new Date(context.now()).toISOString()
   await updateRunLedger(ledgerPath, {
     finalizeOutcome: decision.outcome,
@@ -32,7 +37,7 @@ export async function settleReservationRun(
     finalizedAt,
   })
 
-  const active = (await context.reservation.readState()).active
+  const active = await readFinalizationActive(context)
   const completionsDir = join(context.identity.paths.reflection, "completions")
   const existing = await readReflectionCompletion(completionsDir, current.runId)
   const category = current.category ?? existing?.category
@@ -48,11 +53,10 @@ export async function settleReservationRun(
   let park
   if (active?.runId === current.runId) {
     const failure = classifyReflectionFailure(decision)
-    const transition = await context.reservation.complete(
-      current.runId,
-      decision.outcome,
-      failure === undefined ? undefined : { failure },
-    )
+    const transition = await context.reservation.complete(current.runId, decision.outcome, {
+      expectedActive: active,
+      ...(failure === undefined ? {} : { failure }),
+    })
     if (transition.launch !== undefined) context.launch?.(transition.launch)
     launch = transition.launch
     park = transition.park

@@ -17,6 +17,8 @@ export async function expiredLauncherLease(dir: string, active: ReservedRun, now
     const raw = await readFile(join(dir, "runs", active.runId, "ledger.json"), "utf8")
     const ledger = parseReservationRunLedger(JSON.parse(raw))
     if (ledger.runId !== active.runId) return false
+    // A queued supervisor still holds its lease, and its deadlines are placeholders until admission.
+    if (ledger.queued === true) return false
     end = Math.max(end, ledger.hardDeadlineAt)
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return false

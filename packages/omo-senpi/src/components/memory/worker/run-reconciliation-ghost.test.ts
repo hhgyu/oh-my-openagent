@@ -166,6 +166,25 @@ describe("ghost active reservation reconciliation", () => {
     expect(existsSync(join(item.runDir, "final.json"))).toBe(true)
   }, 30_000)
 
+  test("#given a reservation holding only a launcher process start #when reconciled #then the fragment cannot authorize a reclaim", async () => {
+    // given
+    const item = await fixture()
+    await stripActiveFields(item, ["reservedAt", "launcherPid", "launcherHostname", "launcherMachineId"])
+    const before = await item.store.readState()
+
+    // when
+    const results = await reconcileReflectionRuns({
+      identity: item.identity,
+      reservation: item.store,
+      ...deadLauncher(),
+    })
+
+    // then
+    expect(before.active?.launcherProcessStart).toBe("launcher-start")
+    expect(results).toEqual([])
+    expect(await item.store.readState()).toEqual(before)
+  })
+
   test("#given boundary inputs #when classifying #then only provable ghosts are flagged", async () => {
     // given
     const item = await fixture()

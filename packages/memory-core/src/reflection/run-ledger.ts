@@ -29,6 +29,7 @@ export interface ReservationRunLedger {
   readonly childPid?: number
   readonly childProcessStart?: string | null
   readonly launcher?: ReservationRunLedgerLauncher
+  readonly reservationGeneration?: string
   readonly startedAt: string
   readonly hardDeadlineAt: number
   readonly terminationGraceMs: number

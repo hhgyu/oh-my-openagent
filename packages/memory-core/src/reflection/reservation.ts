@@ -38,6 +38,7 @@ import {
 } from "./reservation-files"
 
 import { archivePending, expiredLauncherLease, QUEUE_GRACE_MS } from "./stale-pending"
+import { hasUnfinishedRun } from "./unfinished-run"
 
 export type { ReflectionLauncherIdentity } from "./reservation-files"
 
@@ -59,6 +60,8 @@ export interface ReflectionReservationLockOptions {
 }
 
 export interface ReflectionCompletionOptions extends ReflectionReservationLockOptions {
+  readonly expectedActive?: ReservedRun
+  readonly beforeRelease?: () => Promise<void>
   readonly deadLauncher?: { readonly active: ReservedRun; readonly checkedAt: number }
   readonly failure?: ReflectionFailureSignal
 }
@@ -191,20 +194,25 @@ export class ReflectionReservationStore {
       async () => {
         let current = await this.readStateUnlocked()
         const recovery = options?.deadLauncher
-        if (recovery && !sameReservation(current.active, recovery.active)) {
-          throw new Error(`Reflection reservation changed before recovery: ${runId}`)
+        for (const expected of [options?.expectedActive, recovery?.active]) {
+          if (expected && (expected.runId !== runId || !sameReservation(current.active, expected))) {
+            throw new Error(`Reflection reservation changed before recovery: ${runId}`)
+          }
         }
+        if (current.active?.runId !== runId) throw new Error(`Reflection run is not active: ${runId}`)
+        await options?.beforeRelease?.()
         const at = recovery?.checkedAt
         const dir = this.options.identity.paths.reflection
         const deferred = await this.deferredPending(current)
-        if (deferred) current = { active: current.active }
-        if (
-          at !== undefined &&
-          current.active?.runId === runId &&
+        const expired =
+          at !== undefined && current.pending !== undefined && (await expiredLauncherLease(dir, current.active, at))
+        const preservePending =
           current.pending !== undefined &&
-          (await expiredLauncherLease(dir, current.active, at))
-        ) {
-          await archivePending(dir, current.pending.runId, new Date(at))
+          (deferred !== undefined || recovery !== undefined || options?.expectedActive !== undefined) &&
+          (await hasUnfinishedRun(dir, runId))
+        if (current.pending && (preservePending || deferred || expired)) {
+          if (!preservePending)
+            await archivePending(dir, current.pending.runId, at === undefined ? this.now() : new Date(at))
           current = { active: current.active }
         }
         const conversationIds = new Set([
@@ -253,7 +261,7 @@ export class ReflectionReservationStore {
           promoted === undefined
             ? { ...transition.state, active: undefined }
             : { ...transition.state, active: promoted }
-        if (deferred) await writeOptionalRun(this.activePath, undefined)
+        if (preservePending) await writeOptionalRun(this.activePath, undefined)
         else await this.writeStateUnlocked(nextState)
         return {
           outcome,
@@ -276,6 +284,7 @@ export class ReflectionReservationStore {
       async () => {
         const current = await this.readStateUnlocked()
         if (current.active !== undefined || current.pending === undefined) return undefined
+        if (await hasUnfinishedRun(this.options.identity.paths.reflection)) return undefined
         const snapshots = new Map<string, JournalSnapshot>()
         for (const conversationId of current.pending.request.conversationIds) {
           const journal = await this.options.getJournal(conversationId)
