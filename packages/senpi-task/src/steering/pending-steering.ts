@@ -7,7 +7,8 @@ import {
   HostSessionUnresponsiveError,
   SessionHeldElsewhereError,
 } from "../runners/rpc-host/session-wire"
-import type { SendDelivery, SendOutcome, SteeringPort } from "./types"
+import { runMoved, staleSend } from "./stale-run"
+import type { SendDelivery, SendInput, SendOutcome, SteeringPort } from "./types"
 
 const TASK_OUTPUT_SUGGESTION = "Use task_output to read the final result."
 const NOT_FOUND_SUGGESTION = "Use /tasks to see available tasks, or task_output to read a known task."
@@ -26,9 +27,23 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
   const requestedAgain = new Set<string>()
   const nowIso = () => new Date(port.now()).toISOString()
 
-  function enqueuePending(record: TaskRecord, message: string, deliverAs: SendDelivery): SendOutcome {
+  function enqueuePending(
+    record: TaskRecord,
+    input: SendInput,
+    deliverAs: SendDelivery,
+    detachReason?: "host_draining" | "daemon_unavailable",
+  ): SendOutcome {
     let position = 0
+    let stale: SendOutcome | undefined
     const updated = port.store.mutate(record.task_id, (fresh) => {
+      // A send may survive reattachment within a run, but only the refusing epoch can be parked.
+      if (
+        runMoved(fresh, input.expectedRunEpoch) ||
+        (detachReason !== undefined && fresh.notification.run_epoch !== record.notification.run_epoch)
+      ) {
+        stale = staleSend(fresh)
+        return fresh
+      }
       if (
         (fresh.status !== "pending" && fresh.status !== "running") ||
         fresh.killed === true ||
@@ -39,13 +54,16 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
         // Unique per entry: a clock-plus-length id repeats after a partial drain, and clearing a
         // delivered id would then also drop the later entry that reused it.
         id: `ps-${port.now()}-${randomUUID()}`,
-        message,
+        message: input.message,
         deliver_as: deliverAs,
       }
       const queue = [...(fresh.pending_steering ?? []), entry]
       position = queue.length
-      return { ...fresh, pending_steering: queue }
+      return detachReason === undefined
+        ? { ...fresh, pending_steering: queue }
+        : { ...fresh, pending_steering: queue, residency_state: "rpc_detached", suspension_reason: detachReason }
     })
+    if (stale !== undefined) return stale
     if (updated === null) {
       return { kind: "not_found", reason: `No task found for "${record.task_id}".`, suggestion: NOT_FOUND_SUGGESTION }
     }
