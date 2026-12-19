@@ -29,6 +29,32 @@ const settle = (promise) =>
   )
 
 describe("checked senpi run tree stop on POSIX", () => {
+  test("#given a denied probe after SIGKILL #then only ESRCH proves the group is gone", async () => {
+    const denied = () => {
+      throw Object.assign(new Error("probe denied"), { code: "EPERM" })
+    }
+    using kill = spyOn(process, "kill")
+      .mockReturnValueOnce(true)
+      .mockImplementationOnce(denied)
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error("group gone"), { code: "ESRCH" })
+      })
+      .mockReturnValueOnce(true)
+      .mockImplementation(denied)
+
+    await stopSenpiRunTree(4242, { platform: "darwin" })
+    expect(kill.mock.calls).toEqual([
+      [-4242, "SIGKILL"],
+      [-4242, 0],
+      [-4242, 0],
+    ])
+    const expired = await settle(stopSenpiRunTree(4242, { platform: "darwin", deadlineMs: 0 }))
+    expect(expired.error).toBeInstanceOf(SenpiRunTreeStopError)
+    const unsignalled = await settle(stopSenpiRunTree(4242, { platform: "darwin" }))
+    expect(unsignalled.error).toBeInstanceOf(SenpiRunTreeStopError)
+    expect(kill).toHaveBeenCalledTimes(6)
+  })
+
   test("#given a group still present after SIGKILL #then success requires evidence the group disappeared", async () => {
     const kill = spyOn(process, "kill")
       .mockReturnValueOnce(true)

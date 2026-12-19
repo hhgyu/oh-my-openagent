@@ -110,7 +110,12 @@ async function stopProcessGroup(pid, deadlineMs) {
     signalled = true
     // Closing the last pipe does not imply the kernel has reaped every descendant.
     for (;;) {
-      process.kill(-pid, 0)
+      try {
+        process.kill(-pid, 0)
+      } catch (error) {
+        // A denied probe still indicates a present group. Only ESRCH proves it vanished.
+        if (error?.code !== "EPERM" || performance.now() >= deadline) throw error
+      }
       const remaining = deadline - performance.now()
       if (remaining <= 0) break
       await delay(Math.min(10, remaining))
