@@ -7,6 +7,8 @@ import { readMemoryReceipts } from "@oh-my-opencode/memory-core"
 
 import { readRunJson, writeRunJsonAtomic } from "./run-artifacts"
 import type { ReservationRunLedger } from "./reservation-run-ledger"
+import { readReflectionCompletion } from "./completion-records"
+import { validateRunTip } from "./run-finalization-git"
 import {
   cleanupReconciliationFixtures,
   commitOrphanWorktree,
@@ -92,6 +94,37 @@ describe("tip recovery after a dead supervisor", () => {
     expect(existsSync(join(item.identity.paths.repo, "system", "orphan.md"))).toBe(true)
     expect(await events(item)).toEqual(["recovered", "merged"])
   }, 30_000)
+
+  test.each([false, true])(
+    "a clean child with all entries dropped survives supervisor loss (repeat: %s)",
+    async (repeat) => {
+      const item = await deadSupervisorRun(CLEAN_EXIT)
+      const cwd = item.worktree.dir
+      await writeFile(join(cwd, "system/orphan.md"), "---\ndescription: Orphan\n---\ntoken=synthetic-fixture-value\n")
+      const committed = await item.worktree.exec.run(["commit", "-am", "rejected entry"], { cwd, timeoutMs: 30_000 })
+      expect(committed.code).toBe(0)
+      if (repeat) {
+        const ledger = await readRunJson<ReservationRunLedger>(join(item.runDir, "ledger.json"))
+        const validated = await validateRunTip(
+          { identity: item.identity, reservation: item.store, now: () => HARD_DEADLINE_AT },
+          item.runDir,
+          ledger,
+        )
+        expect(validated.status).toBe("no_changes")
+        expect(existsSync(join(item.runDir, "outcome.json"))).toBe(false)
+      }
+      expect(await reconcile(item)).toEqual([{ runId: "run-orphan", outcome: "no_changes" }])
+      expect(
+        await readReflectionCompletion(join(item.identity.paths.reflection, "completions"), "run-orphan"),
+      ).toMatchObject({
+        outcome: "no_changes",
+        droppedCount: 1,
+        dropReason: "secret_like_content",
+        consecutiveFailures: 0,
+      })
+      expect(existsSync(join(item.identity.paths.repo, "system", "orphan.md"))).toBe(false)
+    },
+  )
 
   test.each([
     ["no exit record", undefined],

@@ -24,6 +24,15 @@ import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
 
+export async function validateRunTip(context: RunFinalizationContext, runDir: string, ledger: ReservationRunLedger) {
+  const worktree = worktreeFromLedger(context.identity, ledger)
+  await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
+  return validateCompletion(worktree, ledger.baseSha, worktree.exec, async (entries) => {
+    // A rejected final entry leaves no Git trailer after the branch returns to base.
+    await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+  })
+}
+
 export async function resolveFinalizationDecision(
   context: RunFinalizationContext,
   runDir: string,
@@ -56,10 +65,9 @@ export async function resolveFinalizationDecision(
   const worktree = worktreeFromLedger(context.identity, ledger)
   let validated = validatedFromLedger(ledger)
   if (validated === undefined && existsSync(worktree.dir)) {
-    await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
-    const validation = await validateCompletion(worktree, ledger.baseSha, worktree.exec)
+    const validation = await validateRunTip(context, runDir, ledger)
     const dropped = "dropped" in validation ? (validation.dropped ?? []) : []
-    const drop = dropMetadata(dropped)
+    const drop = dropped.length > 0 ? dropMetadata(dropped) : ledgerDrop(ledger)
     if (validation.status === "valid") {
       maybeKillAt("after-validate")
       if (ledger.targetDoc !== undefined && pathsOutsideTarget(validation, [ledger.targetDoc]).length > 0) {
@@ -87,8 +95,8 @@ export async function resolveFinalizationDecision(
         finalizePhase: "validated",
         validatedTipSha: validation.tipSha,
         validatedChangedPaths: [],
-        finalizeOutcome: decision.outcome,
         ...drop,
+        finalizeOutcome: decision.outcome,
         ...(note === undefined ? {} : { finalizeDetail: note }),
       })
       await cleanupAndRecord(context, ledger, runDir)

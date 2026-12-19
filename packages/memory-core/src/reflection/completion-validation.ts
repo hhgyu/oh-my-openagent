@@ -71,6 +71,7 @@ export async function validateCompletion(
   worktree: ReflectionWorktree,
   recordedBase: string,
   exec: GitExec = createNodeGitExec(),
+  beforeDrop?: (entries: readonly DroppedEntry[]) => Promise<void>,
 ): Promise<CompletionValidation> {
   try {
     const gitFile = await readFile(worktree.gitFilePath, "utf8")
@@ -98,7 +99,7 @@ export async function validateCompletion(
     const { applyLinkRepair, recognizeLinkRepair } = await import("#memory-completion-links")
     const prior = await recognizeLinkRepair(exec, worktree.dir, recordedBase, tipSha)
     if (prior !== undefined) await git(exec, worktree.dir, ["reset", "-q", "--hard", prior.runTip])
-    const screened = await screenEntries(exec, worktree, recordedBase, prior?.runTip ?? tipSha)
+    const screened = await screenEntries(exec, worktree, recordedBase, prior?.runTip ?? tipSha, beforeDrop)
     if (screened.status !== "valid") return screened
     const dropped = (screened.dropped ?? []).map((entry) => entry.path)
     const repair = await applyLinkRepair(exec, worktree.dir, recordedBase, screened.tipSha, dropped, prior)
@@ -142,6 +143,7 @@ async function screenEntries(
   worktree: ReflectionWorktree,
   recordedBase: string,
   startTip: string,
+  beforeDrop?: (entries: readonly DroppedEntry[]) => Promise<void>,
 ): Promise<CompletionValidation> {
   const dir = worktree.dir
   const dropped = new Map<string, string>()
@@ -196,7 +198,9 @@ async function screenEntries(
     const now = new Map<string, string>(frontmatter)
     if (!multiCommit) for (const { path, detail } of secrets) now.set(path, detail)
     for (const [path, reason] of now) if (!dropped.has(path)) dropped.set(path, reason)
-    tipSha = await squashWithoutPaths(exec, dir, recordedBase, tipSha, new Set(now.keys()), droppedList().dropped ?? [])
+    const entries = droppedList().dropped ?? []
+    if (entries.length > 0) await beforeDrop?.(entries)
+    tipSha = await squashWithoutPaths(exec, dir, recordedBase, tipSha, new Set(now.keys()), entries)
   }
 }
 

@@ -19,6 +19,10 @@ afterEach(() => {
   for (const created of fixtures.splice(0)) created.cleanup()
 })
 
+function hasRetentionStamp(stamp: string): boolean {
+  return existsSync(stamp) && typeof JSON.parse(readFileSync(stamp, "utf8")).retentionAt === "number"
+}
+
 /** `<identity runtime>/maintenance.json` stamps under the memory home, wherever the identity landed. */
 function maintenanceStamps(home: string): string[] {
   if (!existsSync(home)) return []
@@ -68,12 +72,16 @@ describe("memory repo maintenance lifecycle (S7b)", () => {
 
     // when
     await f.context("root")
-    await until(() => maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "").length === 1, 30_000)
+    await until(() => maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "").some(hasRetentionStamp), 30_000)
     await cleanup()
 
     // then
     const [stamp] = maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "")
-    expect(JSON.parse(readFileSync(stamp ?? "", "utf8"))).toEqual({ version: 1, attemptedAt: 1_800_000_000_000 })
+    expect(JSON.parse(readFileSync(stamp ?? "", "utf8"))).toEqual({
+      version: 1,
+      attemptedAt: 1_800_000_000_000,
+      retentionAt: 1_800_000_000_000,
+    })
   })
 
   test("#given a stamp from the last 12 hours #when another root session binds #then no second pass rewrites it", async () => {
@@ -85,7 +93,7 @@ describe("memory repo maintenance lifecycle (S7b)", () => {
       f.options({ maintenance: { delayMs: 0, minLooseObjects: 0, now: () => 1_800_000_000_000 } }),
     )
     await f.context("root")
-    await until(() => maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "").length === 1, 30_000)
+    await until(() => maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "").some(hasRetentionStamp), 30_000)
     await first()
     f.addSession("second")
     let entered = 0
@@ -111,7 +119,11 @@ describe("memory repo maintenance lifecycle (S7b)", () => {
 
     // then
     const [stamp] = maintenanceStamps(f.env.OMO_MEMORY_HOME ?? "")
-    expect(JSON.parse(readFileSync(stamp ?? "", "utf8"))).toEqual({ version: 1, attemptedAt: 1_800_000_000_000 })
+    expect(JSON.parse(readFileSync(stamp ?? "", "utf8"))).toEqual({
+      version: 1,
+      attemptedAt: 1_800_000_000_000,
+      retentionAt: 1_800_000_000_000,
+    })
   })
 })
 
@@ -179,7 +191,7 @@ async function crashedTransientRun(home: string, name: string): Promise<string> 
 }
 
 describe("runtime retention, size cap and transient sweep in V2 maintenance (followups 1, 6)", () => {
-  test("#given memory.runtime.max_bytes 1, a folded run past its window and a live session journal #when a root session binds #then one runtime retention line is logged, the old run is removed, omo.retentionAt is stamped and the live journal stays", async () => {
+  test("#given memory.runtime.max_bytes 1, a folded run past its window and a live session journal #when a root session binds #then one runtime retention line is logged, the old run is removed, retentionAt is stamped and the live journal stays", async () => {
     // given
     const f = createMemoryFixture({ runtime: { max_bytes: 1 } })
     fixtures.push(f)
@@ -202,11 +214,11 @@ describe("runtime retention, size cap and transient sweep in V2 maintenance (fol
         maintenance: { delayMs: 0 },
       }),
     )
-    const repo = new GitMemoryRepo({ dir: join(root, "repo"), agentId: "fixture" })
+    const stamp = join(root, "runtime", "maintenance.json")
 
     // when
     await f.context("root")
-    await until(async () => (await repo.configGet("omo.retentionAt")) !== null, 30_000)
+    await until(() => hasRetentionStamp(stamp), 30_000)
     await cleanup()
 
     // then
@@ -214,7 +226,7 @@ describe("runtime retention, size cap and transient sweep in V2 maintenance (fol
     expect(lines).toHaveLength(1)
     expect(lines[0]?.details?.capBytes).toBe(1)
     expect(existsSync(oldRun)).toBe(false)
-    expect(Number(await repo.configGet("omo.retentionAt"))).toBeGreaterThan(Date.now() - 60 * 60 * 1000)
+    expect(JSON.parse(readFileSync(stamp, "utf8")).retentionAt).toBeGreaterThan(Date.now() - 60 * 60 * 1000)
     expect(existsSync(join(live, "transcript.jsonl"))).toBe(true)
     expect(existsSync(join(gone, "transcript.jsonl"))).toBe(false)
   })
@@ -259,9 +271,9 @@ describe("runtime retention, size cap and transient sweep in V2 maintenance (fol
         f.options({ maintenance: { delayMs: 0, transientSweepDeferMs: deferMs } }),
       )
       try {
-        const repo = new GitMemoryRepo({ dir: join(identityRoot(home), "repo"), agentId: "fixture" })
+        const stamp = join(identityRoot(home), "runtime", "maintenance.json")
         await f.context("second")
-        await until(async () => (await repo.configGet("omo.retentionAt")) !== null, 30_000)
+        await until(() => hasRetentionStamp(stamp), 30_000)
       } finally {
         await second()
       }

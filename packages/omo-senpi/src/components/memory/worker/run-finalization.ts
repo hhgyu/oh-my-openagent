@@ -1,8 +1,6 @@
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
-import { preflightReflectionDescriptions, validateCompletion } from "@oh-my-opencode/memory-core"
-
 import { emitMemoryReceipt, runReceipt } from "../receipts-port"
 import {
   CHILD_EXIT_FILENAME,
@@ -15,7 +13,7 @@ import {
   type RunOutcome,
 } from "./run-artifacts"
 import { withRunFinalizationClaim, type ClaimedRunResult } from "./run-finalization-claim"
-import { cleanupAndRecord, resolveFinalizationDecision } from "./run-finalization-git"
+import { cleanupAndRecord, resolveFinalizationDecision, validateRunTip } from "./run-finalization-git"
 import { readFinalizationActive, settleReservationRun } from "./run-finalization-settlement"
 import { withRunTerminalGate } from "./run-terminal-gate"
 import { checkRunAbandonmentPrecedence } from "./run-terminal-precedence"
@@ -63,9 +61,12 @@ export async function recoverUnpublishedWorktreeTip(
   if (exit === undefined) return false
   const worktree = worktreeFromLedger(context.identity, ledger)
   if (!existsSync(worktree.dir)) return false
-  await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
-  const validation = await validateCompletion(worktree, ledger.baseSha, worktree.exec)
-  if (validation.status !== "valid") return false
+  const validation = await validateRunTip(context, runDir, ledger)
+  if (
+    validation.status !== "valid" &&
+    !(validation.status === "no_changes" && (validation.dropped?.length ?? ledger.droppedCount ?? 0) > 0)
+  )
+    return false
   const outcome: RunOutcome = {
     version: 1,
     runId: ledger.runId,
