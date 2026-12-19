@@ -849,10 +849,6 @@
   "packages/omo-opencode/src/hooks/atlas/final-wave-approval-gate-regression.test.ts": {
     "omo-testing/no-module-mock": 3
   },
-  "packages/omo-opencode/src/hooks/atlas/idle-event-persisted-lineage.test.ts": {
-    "omo-testing/no-module-mock": 3,
-    "typescript/no-explicit-any": 1
-  },
   "packages/omo-opencode/src/hooks/atlas/index.test.ts": {
     "omo-testing/no-flake-masking": 1
   },
