@@ -17,3 +17,16 @@ export function windowsTreeKillArgs(
   selfPid?: number,
   rootStartedAt?: bigint,
 ): string[]
+
+/** windowsTreeKillArgs with a non-blocking, time-bounded process listing; never rejects. */
+export function windowsTreeKillArgsAsync(
+  rootPid: number,
+  selfPid?: number,
+  rootStartedAt?: bigint,
+  options?: {
+    identities?: Map<number, bigint> | undefined
+    /** UTC FILETIME at which a missing root exited; later-created processes are not its children. */
+    rootExitedAt?: bigint | undefined
+    signal?: AbortSignal | undefined
+  },
+): Promise<string[]>

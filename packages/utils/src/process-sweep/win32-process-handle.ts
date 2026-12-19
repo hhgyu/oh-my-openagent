@@ -2,6 +2,8 @@
 // pid that was reused by another process is never signalled. Any failure (not Windows, no bun:ffi, access
 // denied, process gone) answers null/false, which callers treat as "identity not proven".
 
+import { createRequire } from "node:module"
+
 const PROCESS_TERMINATE = 0x0001
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 const SYNCHRONIZE = 0x0010_0000
@@ -21,13 +23,14 @@ type Kernel32 = {
   readonly CloseHandle: (handle: Handle) => number
 }
 
-let kernel32Lookup: Promise<Kernel32 | null> | null = null
+let kernel32Lookup: Kernel32 | null | undefined
 
-async function kernel32(): Promise<Kernel32 | null> {
-  if (process.platform !== "win32") return null
-  kernel32Lookup ??= (async () => {
+function kernel32(): Kernel32 | null {
+  if (process.platform !== "win32" || !process.versions.bun) return null
+  if (kernel32Lookup !== undefined) return kernel32Lookup
+  kernel32Lookup = (() => {
     try {
-      const { dlopen, FFIType } = await import("bun:ffi")
+      const { dlopen, FFIType } = createRequire(import.meta.url)("bun:ffi") as typeof import("bun:ffi")
       return dlopen("kernel32.dll", {
         OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
         GetProcessTimes: {
@@ -68,14 +71,36 @@ export interface HeldProcess {
   release(): void
 }
 
-/** Opens and keeps a handle to `pid`: while it is held Windows cannot hand the pid to another process. */
-export async function holdProcess(pid: number): Promise<HeldProcess | null> {
-  const api = await kernel32()
+const FILETIME_TICKS_PER_MS = 10_000n
+const FILETIME_UNIX_EPOCH_OFFSET_MS = 11_644_473_600_000n
+
+/** Converts a `Date.now()` reading to the FILETIME ticks GetProcessTimes reports. */
+export function filetimeFromUnixMs(unixMs: number): bigint {
+  return (BigInt(Math.trunc(unixMs)) + FILETIME_UNIX_EPOCH_OFFSET_MS) * FILETIME_TICKS_PER_MS
+}
+
+/** The creation time range (FILETIME ticks) a process must fall in to be the one the caller just spawned. */
+export interface ExpectedCreationWindow {
+  readonly earliestTicks: bigint
+  readonly latestTicks: bigint
+}
+
+/**
+ * Opens and keeps a handle to `pid`: while it is held Windows cannot hand the pid to another process. With an
+ * `expected` window, a process created outside it is a pid that was reused after the original exited, so it is
+ * released and never claimed.
+ */
+export async function holdProcess(pid: number, expected?: ExpectedCreationWindow): Promise<HeldProcess | null> {
+  // Open before yielding: the child can exit before even the first import promise resolves.
+  const api = kernel32()
   if (api === null || !Number.isSafeInteger(pid) || pid <= 0) return null
   const handle = api.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
   if (isNullHandle(handle)) return null
   const creationTicks = creationOf(api, handle)
-  if (creationTicks === null) {
+  if (
+    creationTicks === null ||
+    (expected !== undefined && (creationTicks < expected.earliestTicks || creationTicks > expected.latestTicks))
+  ) {
     api.CloseHandle(handle)
     return null
   }
@@ -102,7 +127,7 @@ export async function terminateExactProcess(
   creationTicks: bigint,
   toleranceTicks: bigint,
 ): Promise<boolean> {
-  const api = await kernel32()
+  const api = kernel32()
   if (api === null) return false
   const handle = api.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
   if (isNullHandle(handle)) return false

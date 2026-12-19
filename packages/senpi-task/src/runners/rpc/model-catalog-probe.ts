@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { RpcSpawnDescriptor } from "./spawn"
-import { terminateRpcChild } from "./terminate"
+import { rememberRpcRoot, terminateRpcChild } from "./terminate"
 
 // Bun 1.4 cold starts of the full Senpi CLI on Windows have exceeded the original 20s budget.
 // Keep the established POSIX ceiling while giving Windows ~46% headroom over the observed 20.5s probe.
@@ -115,6 +115,7 @@ export function probeModelCatalog(
           windowsHide: true,
           detached: process.platform !== "win32",
         })
+        if (process.platform === "win32") rememberRpcRoot(child)
       } finally {
         closeSync(stdoutFd)
       }

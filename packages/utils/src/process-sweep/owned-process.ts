@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 
-import { holdProcess, type HeldProcess } from "./win32-process-handle"
-import { killOwnedDescendants, taskkillTree, WINDOWS_TREE_STEP_TIMEOUT_MS } from "./windows-owned-tree"
+import { filetimeFromUnixMs, holdProcess, type HeldProcess } from "./win32-process-handle"
+import { killOwnedDescendants, WINDOWS_TREE_STEP_TIMEOUT_MS } from "./windows-owned-tree"
 
 export interface OwnedProcessOptions {
   readonly signal?: AbortSignal
@@ -14,17 +14,18 @@ const DEFAULT_TERM_GRACE_MS = 1_000
 const DEFAULT_REAP_WAIT_MS = 5_000
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024
 const KILLED_TREE_CLOSE_WAIT_MS = 500
+const HOLD_LOOKUP_WAIT_MS = 500
 
-// Windows worst case: taskkill, the close wait, a process snapshot, then the reap wait.
+// Windows worst case: the pin lookup wait, two bounded tree steps (snapshot plus terminations), the close wait
+// and the reap wait.
 export const OWNED_PROCESS_STOP_BOUND_MS =
   2 * WINDOWS_TREE_STEP_TIMEOUT_MS + KILLED_TREE_CLOSE_WAIT_MS + DEFAULT_TERM_GRACE_MS + DEFAULT_REAP_WAIT_MS + 1_000
 
 /**
  * Runs a command whose whole process tree belongs to the caller. An abort stops that tree within a bound:
  * on POSIX the child leads its own process group, which gets SIGTERM, then SIGKILL after the grace (always,
- * so a descendant that outlived the child goes too); on Windows `taskkill /T /F` ends the tree, and when the
- * child already exited but a descendant still holds its pipes, the descendants it provably created are killed by
- * exact identity (a handle held on the child from spawn keeps its pid from being reused). The promise settles once the stdio pipes closed (the whole tree is gone), and never later than the bound.
+ * so a descendant that outlived the child goes too). On Windows a handle held from spawn pins the root PID.
+ * Check descendants by creation time and terminate by handle, including when the root has already exited.
  */
 export function runOwnedProcess(
   command: string,
@@ -40,13 +41,20 @@ export function runOwnedProcess(
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let stdoutBytes = 0
+    const spawnedFromMs = Date.now()
     const child = spawn(command, [...args], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: platform !== "win32",
     })
+    const spawnedToMs = Date.now()
     const held: Promise<HeldProcess | null> =
-      platform === "win32" && child.pid !== undefined ? holdProcess(child.pid) : Promise.resolve(null)
+      platform === "win32" && child.pid !== undefined
+        ? holdProcess(child.pid, {
+            earliestTicks: filetimeFromUnixMs(spawnedFromMs),
+            latestTicks: filetimeFromUnixMs(spawnedToMs + 1) - 1n,
+          }).catch(() => null)
+        : Promise.resolve(null)
     const closed = new Promise<boolean>((resolve) => {
       child.once("close", () => resolve(true))
       child.once("error", () => resolve(true))
@@ -111,10 +119,11 @@ async function stopOwnedTree(tree: OwnedTree, platform: NodeJS.Platform, options
   if (pid === undefined) return
   const reapWaitMs = options.reapWaitMs ?? DEFAULT_REAP_WAIT_MS
   if (platform === "win32") {
-    if (!exited(child)) await taskkillTree(pid)
+    const hold = await holdWithin(tree.held, HOLD_LOOKUP_WAIT_MS)
+    if (hold && !exited(child))
+      await killOwnedDescendants({ pid, creationTicks: hold.creationTicks, exitTicks: hold.exitTicks() })
     if (!exited(child)) child.kill()
     if (await within(closed, KILLED_TREE_CLOSE_WAIT_MS)) return
-    const hold = await tree.held
     if (hold !== null)
       await killOwnedDescendants({ pid, creationTicks: hold.creationTicks, exitTicks: hold.exitTicks() })
     await within(closed, reapWaitMs)
@@ -124,6 +133,24 @@ async function stopOwnedTree(tree: OwnedTree, platform: NodeJS.Platform, options
   await within(closed, options.termGraceMs ?? DEFAULT_TERM_GRACE_MS)
   signalGroup(pid, "SIGKILL")
   await within(closed, reapWaitMs)
+}
+
+/**
+ * The pinned handle if the lookup settles within `ms`, otherwise null so the caller falls back to the direct
+ * child. A lookup that finishes late is not abandoned with its handle open: the run's release() closes it.
+ */
+export async function holdWithin(held: Promise<HeldProcess | null>, ms: number): Promise<HeldProcess | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      held,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

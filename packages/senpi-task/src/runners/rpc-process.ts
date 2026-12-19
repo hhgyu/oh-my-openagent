@@ -7,6 +7,7 @@ import { DesignatedChainNotHeldError, type DesignatedChainNotHeldReason } from "
 import { designatedChainText } from "./designated-fallback-profile"
 import { childRetryFallbackProfile } from "./retry-fallback-profile"
 import { createRpcChildHandle, type CreateRpcChildHandleOptions } from "./rpc/handle"
+import { rememberRpcRoot } from "./rpc/terminate"
 import { createRpcModelAdmission, type RpcModelAdmission } from "./rpc/model-admission"
 import { type MalformedLineHandler, RpcProtocolClient } from "./rpc/protocol-client"
 import { type RpcSpawnDescriptor, buildRpcSpawn } from "./rpc/spawn"
@@ -113,6 +114,7 @@ export class RpcProcessRunner {
     )
     const descriptor = this.buildSpawn(parent.named(spec))
     const child = this.spawnChild(descriptor)
+    if (process.platform === "win32") rememberRpcRoot(child)
     const client = new RpcProtocolClient({ child, onMalformedLine: this.onMalformedLine, parent })
     const handle = createRpcChildHandle({
       client,

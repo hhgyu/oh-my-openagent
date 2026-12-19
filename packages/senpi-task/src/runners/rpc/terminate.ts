@@ -1,10 +1,19 @@
-import { type ChildProcess, spawn } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 
 import type { TerminateOptions } from "../types"
+import { endWindowsDescendant, readProcessStartTime } from "../../platform/native-process"
+import { captureParkTree } from "./park-descendants"
 
 const DEFAULT_SIGKILL_DELAY_MS = 5_000
 const PROCESS_EXIT_OBSERVATION_TIMEOUT_MS = 2_000
 const PROCESS_EXIT_OBSERVATION_INTERVAL_MS = 10
+const spawnedRoots = new WeakMap<ChildProcess, bigint>()
+
+export function rememberRpcRoot(child: ChildProcess): void {
+  if (child.pid === undefined) return
+  const born = readProcessStartTime(child.pid)
+  if (born !== null) spawnedRoots.set(child, born)
+}
 
 /**
  * THE definition of RPC child termination (single-writer rule): terminate the
@@ -17,7 +26,7 @@ export async function terminateRpcChild(child: ChildProcess, options?: Terminate
     return
   }
   if (process.platform === "win32") {
-    await terminateWindowsProcessTree(child, pid)
+    await terminateWindowsProcessTree(child, options)
     return
   }
   await terminatePosixProcessGroup(child, pid, options?.sigkillDelayMs ?? DEFAULT_SIGKILL_DELAY_MS)
@@ -75,47 +84,90 @@ async function waitForExitOrDelay(exited: Promise<void>, delay: number): Promise
   }
 }
 
-async function terminateWindowsProcessTree(child: ChildProcess, pid: number): Promise<void> {
-  if (hasExited(child)) {
+// Forced termination can interrupt an owner between a
+// transcript append and unlock. An abort ACK only ends the turn. EOF lets
+// the stdio RPC host dispose its session before it exits (#16856).
+export async function terminateWindowsProcessTree(
+  child: ChildProcess,
+  options?: TerminateOptions,
+  readParents?: () => Map<number, number> | null,
+  forceRoot: (root: ChildProcess) => void = stopPinnedRoot,
+  captureTree: typeof captureParkTree = captureParkTree,
+): Promise<void> {
+  const pid = child.pid
+  if (pid === undefined || hasExited(child)) {
     return
   }
+  const deadline = performance.now() + 2 * PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   const exited = childExit(child)
-  const taskkill = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
-    shell: false,
-    stdio: "ignore",
-    windowsHide: true,
-  })
-  // taskkill.exe itself is a process that can hang (AV hooks, a tree member it cannot open): its own
-  // completion is not the cleanup contract. The child's exit EVENT is. Race the tool's close against
-  // the child's exit and the shared observation window, then reap the tool best-effort (#14300: the
-  // open-ended taskkill close held a cleanup hook for 46.8 s, hosted run 44461756495 job 135350180742,
-  // after the exit-event wait below was already bounded for run 44169815547).
-  let observationWindow: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([
-    new Promise<void>((resolve, reject) => {
-      taskkill.once("error", reject)
-      taskkill.once("close", () => resolve())
-    }),
-    exited,
-    new Promise<void>((resolve) => {
-      observationWindow = setTimeout(() => resolve(), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
-      observationWindow.unref?.()
-    }),
-  ]).finally(() => {
-    if (observationWindow) clearTimeout(observationWindow)
-  })
-  // A still-running tree kill is left to finish detached: killing the tool would stop /T /F partway
-  // and orphan descendants the child's own exit cannot reach (#14300 review M1).
-  if (taskkill.exitCode === null) taskkill.unref()
-  if (!hasExited(child)) {
-    child.kill("SIGKILL")
+  let observationMs = PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
+  const input = options?.park ? child.stdin : null
+  const writable = input?.writable && !input.destroyed && !input.writableEnded
+  const tree = captureTree(pid, readParents, spawnedRoots.get(child) ?? null)
+  const rootExited = () => hasExited(child) || tree?.hasExited() === true
+  try {
+    if (writable) {
+      // Spend half the existing observation window, not an extra timeout.
+      const grace = observationMs / 2
+      // A missing snapshot prevents signalling descendants, not closing our own pipe.
+      if (finishInput(input)) {
+        observationMs -= grace
+        await waitForExitOrDelay(exited, grace)
+      }
+    }
+    if (!rootExited()) {
+      if (tree?.census) {
+        forceRoot(child)
+        await waitForExitOrDelay(exited, observationMs)
+      }
+      if (!rootExited()) {
+        child.kill("SIGKILL")
+        await waitForExitOrDelay(exited, remainingObservation(deadline))
+      }
+    }
+  } finally {
+    try {
+      if (tree && rootExited()) await reapOwnedDescendants(tree.survivors(), deadline)
+    } finally {
+      tree?.close()
+    }
   }
-  // taskkill /T /F and the SIGKILL fallback both force OS-level termination, but the ChildProcess exit
-  // event is a runtime courtesy, not a guarantee: Bun on Windows can leave it undelivered when the
-  // stdio pipes outlive the process, and the unbounded wait held a cleanup hook for 46.8 s until its
-  // bound (hosted run 44169815547, job 134346049552). The POSIX path already races post-kill liveness
-  // against an observation window; Windows now matches: bounded observation, never an open-ended wait.
-  await waitForExitOrDelay(exited, PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
+}
+
+function stopPinnedRoot(child: ChildProcess): void {
+  const born = spawnedRoots.get(child)
+  if (child.pid !== undefined && born !== undefined) endWindowsDescendant(child.pid, born)
+}
+
+function remainingObservation(deadline: number): number {
+  return Math.max(0, Math.min(PROCESS_EXIT_OBSERVATION_TIMEOUT_MS, deadline - performance.now()))
+}
+
+async function reapOwnedDescendants(owned: [number, bigint][], deadline: number): Promise<void> {
+  for (const [pid, born] of owned) {
+    if (process.platform === "win32") endWindowsDescendant(pid, born)
+    else if (readProcessStartTime(pid) === born) {
+      try {
+        process.kill(pid, "SIGKILL")
+      } catch (error) {
+        if (!isNoSuchProcess(error)) throw error
+      }
+    }
+  }
+  if (!owned.length) return
+  const alive = () => owned.some(([pid, born]) => readProcessStartTime(pid) === born)
+  await waitForCondition(alive, remainingObservation(deadline))
+  if (alive()) throw new Error("An owned RPC descendant survived root exit")
+}
+
+function finishInput(input: NonNullable<ChildProcess["stdin"]>): boolean {
+  try {
+    input.end()
+    return true
+  } catch {
+    // The pipe may have closed between the writable check and end().
+    return false
+  }
 }
 
 function childExit(child: ChildProcess): Promise<void> {

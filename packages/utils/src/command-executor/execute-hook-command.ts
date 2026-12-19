@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process"
+import { holdProcess } from "../process-sweep/win32-process-handle"
+import { signalWindowsTree } from "../windows-taskkill-args"
 import { getHomeDirectory } from "./home-directory"
 import { findBashPath, findZshPath } from "./shell-path"
 
@@ -151,18 +153,47 @@ export async function executeHookCommand(
       settle({ exitCode: 1, stderr: err.message })
     })
 
-    const killWindowsProcessTree = (onComplete?: () => void) => {
-      if (!proc.pid) {
-        onComplete?.()
-        return
+    // A held handle keeps Windows from recycling the PID while a tree kill is planned.
+    const windowsRoot = isWin32 && proc.pid ? holdProcess(proc.pid) : Promise.resolve(null)
+    let killingTree = false
+    let rootReleased = false
+    const releaseRoot = () => {
+      if (rootReleased) return
+      rootReleased = true
+      void windowsRoot.then((root) => root?.release())
+    }
+    proc.once("close", () => {
+      if (!killingTree) releaseRoot()
+    })
+    proc.once("error", () => {
+      if (!killingTree) releaseRoot()
+    })
+
+    // Runs after the caller has its result: listing the tree takes PowerShell about a second on Windows.
+    const killWindowsProcessTree = () => {
+      const pid = proc.pid
+      if (!pid || killingTree) return
+      const live = () => proc.exitCode === null && proc.signalCode === null
+      if (!live()) return
+      killingTree = true
+      const dispatch = (args: string[]) =>
+        new Promise<void>((resolve, reject) => {
+          const killer = spawn("taskkill", args, { windowsHide: true, stdio: "ignore", timeout: 5_000 })
+          killer.once("error", reject)
+          killer.once("close", (code, signal) => {
+            if (code === 0) resolve()
+            else reject(new Error(`taskkill ${code === null ? `ended by ${signal}` : `exited with ${code}`}`))
+          })
+        })
+      const stopChild = () => {
+        if (live()) proc.kill("SIGKILL")
       }
-      const killer = spawn("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
-        windowsHide: true,
-        stdio: "ignore",
-      })
-      const finish = () => onComplete?.()
-      killer.on("error", finish)
-      killer.on("close", finish)
+      void windowsRoot
+        .then((root) => (root === null ? false : signalWindowsTree(pid, true, dispatch, root)))
+        .then((sent) => {
+          if (!sent) stopChild()
+        }, stopChild)
+        .finally(releaseRoot)
     }
 
     const killProcessGroup = (signal: NodeJS.Signals) => {
@@ -200,12 +231,11 @@ export async function executeHookCommand(
       timedOut = true
       appendTimeoutNotice()
       if (isWin32) {
-        killWindowsProcessTree(() => {
-          settle({
-            exitCode: 124,
-            stdout: stdout.trim(),
-            stderr: stderr.trim(),
-          })
+        killWindowsProcessTree()
+        settle({
+          exitCode: 124,
+          stdout: stdout.trim(),
+          stderr: stderr.trim(),
         })
         return
       }
@@ -213,16 +243,6 @@ export async function executeHookCommand(
       killProcessGroup("SIGTERM")
       killTimer = setTimeout(() => {
         if (settled) return
-        if (isWin32) {
-          killWindowsProcessTree(() => {
-            settle({
-              exitCode: 124,
-              stdout: stdout.trim(),
-              stderr: stderr.trim(),
-            })
-          })
-          return
-        }
         killProcessGroup("SIGKILL")
         settle({
           exitCode: 124,

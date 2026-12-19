@@ -7,6 +7,7 @@
 
 export interface ProcessInfo {
   readonly command: string
+  readonly creationFileTime?: string
   readonly pid: number
   readonly ppid: number
 }
@@ -35,7 +36,8 @@ export function parseWindowsProcessTable(output: string): ProcessInfo[] {
     const ppid = numberField(entry, "ParentProcessId")
     const command = stringField(entry, "CommandLine")
     if (pid === undefined || ppid === undefined || command === undefined || command.trim().length === 0) continue
-    processes.push({ command, pid, ppid })
+    const creationFileTime = stringField(entry, "CreationFileTime")
+    processes.push({ command, pid, ppid, ...(creationFileTime ? { creationFileTime } : {}) })
   }
   return processes
 }

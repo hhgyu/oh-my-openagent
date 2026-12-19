@@ -321,7 +321,7 @@ async function reattachLegacyRecord(
         {
           ...handle,
           kind: handle.kind ?? "rpc",
-          terminate: () => handle.terminate?.() ?? Promise.resolve(),
+          terminate: (options) => handle.terminate?.(options) ?? Promise.resolve(),
         },
         "revived_after_shutdown",
         owns,
@@ -352,7 +352,7 @@ async function reattachLegacyRecord(
         {
           ...handle,
           kind: handle.kind ?? "rpc",
-          terminate: () => handle.terminate?.() ?? Promise.resolve(),
+          terminate: (options) => handle.terminate?.(options) ?? Promise.resolve(),
         },
         "revived_after_shutdown",
         owns,

@@ -230,7 +230,7 @@ export async function reviveClaimed(
         {
           ...handle,
           kind: handle.kind ?? (fresh.execution_mode === "process" ? "rpc" : "in-process"),
-          terminate: () => handle.terminate?.() ?? Promise.resolve(),
+          terminate: (options) => handle.terminate?.(options) ?? Promise.resolve(),
         },
         "revived_after_shutdown",
         () => isSameClaim(context, fresh),
@@ -282,7 +282,7 @@ export async function reviveClaimed(
         {
           ...handle,
           kind: handle.kind ?? (fresh.execution_mode === "process" ? "rpc" : "in-process"),
-          terminate: () => handle.terminate?.() ?? Promise.resolve(),
+          terminate: (options) => handle.terminate?.(options) ?? Promise.resolve(),
         },
         "revived_after_shutdown",
         ownsAttached,

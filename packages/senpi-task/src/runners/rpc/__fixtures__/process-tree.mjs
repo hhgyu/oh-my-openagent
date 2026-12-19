@@ -10,6 +10,7 @@ if (process.argv[2] === "descendant") {
   setInterval(() => {}, 60_000)
 } else {
   const descendant = spawn(process.execPath, [SELF_PATH, "descendant"], {
+    windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"],
   })
   if (descendant.pid === undefined) {
@@ -21,6 +22,15 @@ if (process.argv[2] === "descendant") {
   } catch (error) {
     descendant.kill("SIGKILL")
     throw error
+  }
+  if (process.argv[2] === "park") {
+    process.stdin.on("end", () => process.exit(0))
+    process.stdin.resume()
+  } else if (process.argv[2] === "late-park") {
+    // Don't exit on a timer: the parent releases this barrier only when
+    // the fallback has started, but before it can look up the tree.
+    void Promise.all([once(process.stdin, "end"), once(process, "message")]).then(() => process.exit(0))
+    process.stdin.resume()
   }
   process.stdout.write(`${descendant.pid}\n`)
   setInterval(() => {}, 60_000)

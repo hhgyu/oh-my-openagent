@@ -1,5 +1,22 @@
-import { expect, test } from "bun:test"
-import { windowsTreeKillArgs } from "./windows-process-tree.mjs"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import * as childProcess from "node:child_process"
+import { windowsTreeKillArgs, windowsTreeKillArgsAsync } from "./windows-process-tree.mjs"
+
+afterEach(() => mock.restore())
+
+type ListingCallback = (error: Error | null, stdout: string) => void
+
+function mockListing(reply: (options: childProcess.ExecFileOptions, callback: ListingCallback) => void): void {
+  spyOn(childProcess, "execFile").mockImplementation(((
+    command: string,
+    _args: string[],
+    options: childProcess.ExecFileOptions,
+    callback: ListingCallback,
+  ) => {
+    if (command !== "powershell.exe") throw new Error(`unexpected execFile ${command}`)
+    reply(options, callback)
+  }) as unknown as typeof childProcess.execFile)
+}
 
 const argsFor = (rows: string, selfPid = 900) => windowsTreeKillArgs(100, () => ({ status: 0, stdout: rows }), selfPid)
 
@@ -83,7 +100,49 @@ test.each([
   expect(windowsTreeKillArgs(100, () => result, 900)).toEqual(["/F", "/T", "/PID", "100"])
 })
 
-test("#given an invalid or own root #when selecting a tree #then no process probe executes", () => {
+test("#given a process listing #when planned asynchronously #then the plan matches the synchronous form and the listing is bounded", async () => {
+  // given
+  const rows = "100 1 200 bun.exe\n101 100 210 node.exe\n102 100 150 unrelated.exe"
+  let listingOptions: childProcess.ExecFileOptions = {}
+  mockListing((options, callback) => {
+    listingOptions = options
+    callback(null, rows)
+  })
+
+  // when
+  const args = await windowsTreeKillArgsAsync(100, 900)
+
+  // then
+  expect(args).toEqual(windowsTreeKillArgs(100, () => ({ status: 0, stdout: rows }), 900))
+  expect(args).toEqual(["/F", "/PID", "100", "/PID", "101"])
+  expect(listingOptions.timeout).toBe(5_000)
+})
+
+test.each([
+  {
+    name: "timed out",
+    reply: (_options: childProcess.ExecFileOptions, callback: ListingCallback) =>
+      callback(Object.assign(new Error("timed out"), { killed: true, signal: "SIGTERM" }), ""),
+  },
+  {
+    name: "unspawnable",
+    reply: () => {
+      throw new Error("spawn powershell.exe ENOENT")
+    },
+  },
+])(
+  "#given a $name asynchronous listing #when planning #then it resolves to the synchronous fallback",
+  async ({ reply }) => {
+    mockListing(reply)
+    expect(await windowsTreeKillArgsAsync(100, 900)).toEqual(["/F", "/T", "/PID", "100"])
+  },
+)
+
+test("#given an invalid or own root #when selecting a tree #then no process probe executes", async () => {
+  mockListing(() => {
+    throw new Error("unexpected probe")
+  })
+  for (const pid of [0, -1, Number.NaN, process.pid]) expect(await windowsTreeKillArgsAsync(pid)).toEqual([])
   for (const pid of [0, -1, Number.NaN, process.pid]) {
     expect(
       windowsTreeKillArgs(pid, () => {
@@ -91,4 +150,28 @@ test("#given an invalid or own root #when selecting a tree #then no process prob
       }),
     ).toEqual([])
   }
+})
+
+test("#given a missing root with an exit time #when planned asynchronously #then later-created children are excluded", async () => {
+  mockListing((_options, callback) => callback(null, "101 100 250 node.exe\n102 100 400 recycled-parent.exe"))
+  expect(await windowsTreeKillArgsAsync(100, 900, 200n, { rootExitedAt: 300n })).toEqual(["/F", "/PID", "101"])
+  const identities = new Map<number, bigint>()
+  expect(await windowsTreeKillArgsAsync(100, 900, 200n, { rootExitedAt: 300n, identities })).toEqual([
+    "/F",
+    "/PID",
+    "101",
+  ])
+  expect([...identities]).toEqual([[101, 250n]])
+})
+
+test("#given only a cancellation signal #when planned asynchronously #then identities are optional", async () => {
+  mockListing((options, callback) => {
+    expect(options.signal).toBeInstanceOf(AbortSignal)
+    callback(null, "100 1 200 bun.exe")
+  })
+  expect(await windowsTreeKillArgsAsync(100, 900, undefined, { signal: new AbortController().signal })).toEqual([
+    "/F",
+    "/PID",
+    "100",
+  ])
 })

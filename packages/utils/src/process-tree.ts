@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { StringDecoder } from "node:string_decoder"
 
 import { terminateProcessTree, type ProcessTreeTerminationReport } from "./process-tree-termination"
+import { holdProcess } from "./process-sweep/win32-process-handle"
 
 export type {
   ProcessTreeSignalAttempt,
@@ -44,6 +45,8 @@ export function runProcessWithTreeTimeout(options: ProcessTreeRunOptions): Promi
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     })
+    const windowsRoot =
+      process.platform === "win32" && child.pid !== undefined ? holdProcess(child.pid) : Promise.resolve(null)
     let stderr = ""
     let stderrBytes = 0
     let stdout = ""
@@ -66,6 +69,7 @@ export function runProcessWithTreeTimeout(options: ProcessTreeRunOptions): Promi
           ? Promise.resolve({ attempts: [], survivorPids: [] })
           : terminateProcessTree(child.pid, {
               childClosed,
+              windowsRoot,
               graceMs: options.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS,
               platform: process.platform,
               waitMs: options.terminationWaitMs ?? DEFAULT_TERMINATION_WAIT_MS,
@@ -110,6 +114,7 @@ export function runProcessWithTreeTimeout(options: ProcessTreeRunOptions): Promi
       clearTimeout(timeout)
       removeTimeoutSignal()
       const termination = treeTermination === undefined ? null : await treeTermination
+      void windowsRoot.then((root) => root?.release())
       stderr += stderrDecoder.end()
       stdout += stdoutDecoder.end()
       resolvePromise({ exitCode, signal, stderr, stdout, termination, timedOut })
