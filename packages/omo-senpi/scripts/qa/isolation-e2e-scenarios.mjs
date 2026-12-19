@@ -53,11 +53,11 @@ export const CONFLICT_SCRIPT = {
   childSteps: [
     {
       type: "tool_call",
-      name: "bash",
+      name: "eval",
       arguments: {
-        command:
-          "printf 'child version\\n' > hello.txt && printf 'parent version\\n' > \"$OMO_QA_PARENT_REPO/hello.txt\"",
-        description: "write the clone copy and a conflicting parent-side copy",
+        language: "js",
+        summary: "write the clone copy and a conflicting parent-side copy",
+        code: `const result = await tool.bash({ command: "echo 'child version' > hello.txt && echo 'parent version' > \\"$OMO_QA_PARENT_REPO/hello.txt\\"" }); print(result.text)`,
       },
     },
     { type: "text", text: CHILD_FINAL },

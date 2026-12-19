@@ -6,6 +6,9 @@ import type { ManagedChildHandle } from "./child-handle"
 import type { describeStartFailure } from "./start-failure"
 import { isAdmissionHeld, isHostStartAdmissionRefused, type HeldStart } from "./start-admission"
 import type { ManagedRunner, ManagedStartSpec, StartResult } from "./types"
+import { logSpawnFailure, recordSpawnFailure, settledSpawnMessage, spawnFailureMessage } from "./spawn-failure"
+import { isSameRun, launchRunOf } from "./launch-fence"
+import { isTerminalRecord } from "./manager-helpers"
 
 export type LaunchContext = {
   readonly record: TaskRecord
@@ -46,10 +49,10 @@ export type LaunchPorts = {
   readonly creation?: ChildCreationPort
   isShuttingDown(): boolean
   release(context: LaunchContext): void
-  settleWaiters(taskId: string): void
-  /** Optional host-only local refusal if actual terminal bookkeeping could not persist. */
-  hostRefusalUnsettled?(context: LaunchContext, error: unknown): void
-  dropPending(taskId: string): void
+  settleWaiters(taskId: string, terminal?: TaskRecord): void
+  refusalUnsettled?(context: LaunchContext, error: unknown, reason: string): void
+  discardIsolation?(taskId: string): Promise<void>
+  dropPending(taskId: string, reason?: "target_gone"): void
   advance(context: LaunchContext, error: unknown): LaunchAdvance | undefined
   failure(record: TaskRecord, error: unknown): ReturnType<typeof describeStartFailure>
   load(taskId: string): TaskRecord | null | undefined
@@ -67,13 +70,38 @@ export async function launchTask(initial: LaunchContext, ports: LaunchPorts): Pr
     initial.managedSpec.admission?.assertOpen()
     return await launchAdmitted(initial, ports)
   } catch (error) {
-    if (isHostStartAdmissionRefused(error)) return failRefusedHostAdmission(initial, ports, error)
+    if (isHostStartAdmissionRefused(error)) {
+      try {
+        return failRefusedHostAdmission(initial, ports, error)
+      } finally {
+        await discardUnstartedIsolation(initial, ports)
+      }
+    }
     if (!isAdmissionHeld(error)) throw error
     const held = initial.managedSpec.admission?.hold() ?? error.result
     ports.release(initial)
     return { ok: true, held }
   } finally {
     initial.managedSpec.admission?.leave()
+  }
+}
+
+async function discardUnstartedIsolation({ record }: LaunchContext, ports: LaunchPorts): Promise<void> {
+  if (!record.isolation || !ports.discardIsolation) return
+  const current = ports.load(record.task_id)
+  if (
+    current &&
+    isTerminalRecord(current) &&
+    current.child_session_id === undefined &&
+    current.host_session === undefined &&
+    current.pid === undefined &&
+    current.host_pid === record.host_pid &&
+    current.parent_session_id === record.parent_session_id &&
+    current.notification.run_epoch === record.notification.run_epoch &&
+    current.residency_claim === record.residency_claim &&
+    current.isolation?.merged_dir === record.isolation.merged_dir
+  ) {
+    await ports.discardIsolation(record.task_id)
   }
 }
 
@@ -102,7 +130,7 @@ function failRefusedHostAdmission(initial: LaunchContext, ports: LaunchPorts, er
     try {
       ports.settleWaiters(initial.record.task_id)
     } finally {
-      ports.hostRefusalUnsettled?.(initial, failure)
+      ports.refusalUnsettled?.(initial, failure, "host-start-refusal-settlement-unavailable")
     }
     throw failure
   }
@@ -125,7 +153,7 @@ function failRefusedHostAdmission(initial: LaunchContext, ports: LaunchPorts, er
   }
   if (errors.length) {
     const failure = errors.length === 1 ? errors[0] : new AggregateError(errors, "Host refusal bookkeeping incomplete")
-    ports.hostRefusalUnsettled?.(initial, failure)
+    ports.refusalUnsettled?.(initial, failure, "host-start-refusal-settlement-unavailable")
     throw failure
   }
   if (outcome === undefined) throw new Error("Host refusal bookkeeping produced no launch outcome")
@@ -136,15 +164,72 @@ async function launchAdmitted(initial: LaunchContext, ports: LaunchPorts): Promi
     ports.release(initial)
     return { ok: false, error: "the session is shutting down" }
   }
-  const start = ports.store.transition(initial.record.task_id, {
-    type: "start",
-    timestamp: new Date(ports.now()).toISOString(),
-  })
+  const timestamp = new Date(ports.now()).toISOString()
+  let start: ReturnType<TaskRecordStore["transition"]>
+  try {
+    start = ports.store.transition(initial.record.task_id, {
+      type: "start",
+      expected_launch: launchRunOf(initial.record),
+      timestamp,
+    })
+  } catch (cause) {
+    // The runner has not been called. A sidecar commits the failure even while the Windows
+    // target refuses both replacement and deletion.
+    let failed: TaskRecord | null
+    const error = spawnFailureMessage(cause)
+    try {
+      failed = recordSpawnFailure(ports.store, initial.record, error)
+    } catch (failure) {
+      const current = ports.load(initial.record.task_id)
+      if (
+        current?.status !== "error" ||
+        !isSameRun(launchRunOf(initial.record), current) ||
+        current.error_message !== error
+      ) {
+        ports.refusalUnsettled?.(initial, failure, "spawn-failure-settlement-unavailable")
+        await discardUnstartedIsolation(initial, ports)
+        return { ok: false, error: settledSpawnMessage(initial.record, current) }
+      }
+      logSpawnFailure(current.task_id, spawnFailureMessage(failure))
+      failed = current
+    } finally {
+      ports.release(initial)
+    }
+    if (failed === null) {
+      ports.refusalUnsettled?.(initial, cause, "spawn-failure-settlement-unavailable")
+    } else if (isTerminalRecord(failed)) {
+      // Claim the unused checkout before dropping steering advances the terminal run epoch.
+      const cleanup = discardUnstartedIsolation(initial, ports)
+      try {
+        if (
+          failed.status === "error" &&
+          isSameRun(launchRunOf(initial.record), failed) &&
+          failed.error_message === error
+        ) {
+          if (failed.pending_steering?.length) {
+            try {
+              ports.dropPending(failed.task_id, "target_gone")
+            } catch (secondary) {
+              logSpawnFailure(failed.task_id, spawnFailureMessage(secondary))
+            }
+          }
+          ports.store.appendEvent(failed.task_id, { type: "task_start_failed", payload: { error_message: error } })
+        }
+      } catch (secondary) {
+        logSpawnFailure(failed.task_id, spawnFailureMessage(secondary))
+      } finally {
+        ports.settleWaiters(initial.record.task_id, ports.load(failed.task_id) ?? failed)
+        await cleanup
+      }
+    }
+    return { ok: false, error }
+  }
   if (!start.applied) {
     ports.release(initial)
-    if (start.record.status === "cancelled") ports.dropPending(initial.record.task_id)
+    if (start.record.status === "cancelled" && isSameRun(launchRunOf(initial.record), start.record))
+      ports.dropPending(initial.record.task_id)
     ports.settleWaiters(initial.record.task_id)
-    return { ok: false, error: "task was cancelled before launch" }
+    return { ok: false, error: settledSpawnMessage(initial.record, start.record) }
   }
   let context = initial
   let handle: ManagedChildHandle

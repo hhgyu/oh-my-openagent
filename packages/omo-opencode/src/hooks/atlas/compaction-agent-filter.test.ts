@@ -1,43 +1,23 @@
-declare const require: (name: string) => any
-const { afterEach, beforeEach, describe, expect, mock, test, afterAll } = require("bun:test")
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
+import { testOpenCodeStorage } from "../../../../../test-env"
 
 import { clearBoulderState, writeBoulderState } from "../../features/boulder-state"
 import { _resetForTesting, registerAgentName } from "../../features/claude-code-session-state"
 import type { BoulderState } from "../../features/boulder-state"
 
-const TEST_STORAGE_ROOT = join(tmpdir(), `atlas-compaction-storage-${randomUUID()}`)
-const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
-const TEST_PART_STORAGE = join(TEST_STORAGE_ROOT, "part")
-
-mock.module("../../features/hook-message-injector/constants", () => ({
-  OPENCODE_STORAGE: TEST_STORAGE_ROOT,
-  MESSAGE_STORAGE: TEST_MESSAGE_STORAGE,
-  PART_STORAGE: TEST_PART_STORAGE,
-}))
-
-mock.module("../../shared/opencode-message-dir", () => ({
-  getMessageDir: (sessionID: string) => {
-    const directory = join(TEST_MESSAGE_STORAGE, sessionID)
-    return existsSync(directory) ? directory : null
-  },
-}))
-
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => false,
-}))
-
-afterAll(() => {
-  mock.restore()
-})
-
-const { createAtlasHook } = await import("./index")
+import { resetSqliteBackendCache } from "../../shared/opencode-storage-detection"
+import { resetVersionCache, setVersionCache } from "../../shared/opencode-version"
+import { createAtlasHook } from "./index"
 
 describe("atlas hook compaction agent filtering", () => {
   let testDirectory: string
+  const parentID = "ses_atlas_parent"
+  const sessionID = `ses_${randomUUID()}`
+  const messageDir = join(testOpenCodeStorage, "message", sessionID)
 
   function createMockPluginInput() {
     const promptMock = mock(() => Promise.resolve())
@@ -45,6 +25,8 @@ describe("atlas hook compaction agent filtering", () => {
       directory: testDirectory,
       client: {
         session: {
+          get: async () => ({ data: { parentID } }),
+          messages: async () => ({ data: [] }),
           prompt: promptMock,
           promptAsync: promptMock,
         },
@@ -53,19 +35,9 @@ describe("atlas hook compaction agent filtering", () => {
     } as Parameters<typeof createAtlasHook>[0] & { _promptMock: ReturnType<typeof mock> }
   }
 
-  function writeMessage(sessionID: string, fileName: string, agent: string): void {
-    const messageDir = join(TEST_MESSAGE_STORAGE, sessionID)
-    mkdirSync(messageDir, { recursive: true })
-    writeFileSync(
-      join(messageDir, fileName),
-      JSON.stringify({
-        agent,
-        model: { providerID: "anthropic", modelID: "claude-opus-4-7" },
-      }),
-    )
-  }
-
   beforeEach(() => {
+    setVersionCache("1.0.0")
+    resetSqliteBackendCache()
     testDirectory = join(tmpdir(), `atlas-compaction-test-${randomUUID()}`)
     mkdirSync(testDirectory, { recursive: true })
     clearBoulderState(testDirectory)
@@ -75,6 +47,9 @@ describe("atlas hook compaction agent filtering", () => {
   })
 
   afterEach(() => {
+    resetVersionCache()
+    resetSqliteBackendCache()
+    rmSync(messageDir, { recursive: true, force: true })
     clearBoulderState(testDirectory)
     rmSync(testDirectory, { recursive: true, force: true })
     _resetForTesting()
@@ -82,20 +57,22 @@ describe("atlas hook compaction agent filtering", () => {
 
   test("should inject continuation when the latest message is compaction but the previous agent matches atlas", async () => {
     // given
-    const sessionID = "main-session-after-compaction"
     const planPath = join(testDirectory, "test-plan.md")
     writeFileSync(planPath, "# Plan\n- [ ] Task 1\n- [ ] Task 2")
 
     const state: BoulderState = {
       active_plan: planPath,
       started_at: "2026-01-02T10:00:00Z",
-      session_ids: [sessionID],
+      session_ids: [parentID, sessionID],
+      session_origins: { [parentID]: "direct", [sessionID]: "appended" },
       plan_name: "test-plan",
       agent: "atlas",
     }
     writeBoulderState(testDirectory, state)
-    writeMessage(sessionID, "msg_001.json", "atlas")
-    writeMessage(sessionID, "msg_002.json", "compaction")
+    mkdirSync(messageDir, { recursive: true })
+    const model = { providerID: "anthropic", modelID: "claude-opus-4-7" }
+    writeFileSync(join(messageDir, "msg_001.json"), JSON.stringify({ agent: "atlas", model }))
+    writeFileSync(join(messageDir, "msg_002.json"), JSON.stringify({ agent: "compaction", model }))
 
     const mockInput = createMockPluginInput()
     const hook = createAtlasHook(mockInput)

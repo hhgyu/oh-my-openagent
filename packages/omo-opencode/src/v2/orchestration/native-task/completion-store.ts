@@ -50,6 +50,7 @@ function forwardStore(backing: TaskRecordStore): TaskRecordStore {
     stateDir: backing.stateDir,
     save: (record) => backing.save(record),
     replace: (record) => backing.replace(record),
+    markSpawnFailed: (record, errorMessage) => backing.markSpawnFailed(record, errorMessage),
     mutate: (taskId, mutation) => backing.mutate(taskId, mutation),
     transition: (taskId, transition) => backing.transition(taskId, transition),
     load: (taskId) => backing.load(taskId),
@@ -160,6 +161,7 @@ export function createOwnedCompletionStore(options: OwnedCompletionStoreOptions)
   }
   const routed: TaskRecordStore = {
     ...birthStore,
+    markSpawnFailed: (record, errorMessage) => select(record.task_id).markSpawnFailed(record, errorMessage),
     mutate: (taskId, mutation) => select(taskId).mutate(taskId, mutation),
     transition: (taskId, transition) => select(taskId).transition(taskId, transition),
   }

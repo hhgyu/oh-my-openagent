@@ -158,7 +158,14 @@ export function transitionTaskRecord(record: TaskRecord, transition: TaskTransit
     }
   }
 
-  if (!isStatusTransitionAllowed(record.status, transition)) {
+  const run = transition.type === "start" || transition.type === "fail" ? transition.expected_launch : undefined
+  if (
+    !isStatusTransitionAllowed(record.status, transition) ||
+    (run &&
+      (record.host_pid !== run.owner ||
+        record.residency_claim !== run.claim ||
+        record.notification.run_epoch !== run.epoch))
+  ) {
     return {
       applied: false,
       record,

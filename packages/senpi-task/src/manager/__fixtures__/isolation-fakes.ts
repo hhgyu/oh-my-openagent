@@ -120,6 +120,7 @@ export function makeIsolationManager(options: {
   readonly isolation?: IsolationRuntime
   readonly cwd?: string
   readonly store?: TaskRecordStore
+  readonly captureStartAuthority?: Parameters<typeof createTaskManager>[0]["captureStartAuthority"]
 }) {
   const { fixture } = options
   const store = options.store ?? createTaskRecordStore({ project_dir: fixture.projectDir })
@@ -130,6 +131,7 @@ export function makeIsolationManager(options: {
     planner: options.planner ?? categoryPlanner(),
     config: options.config ?? isolationSettings(),
     cwd: options.cwd ?? fixture.repoRoot,
+    ...(options.captureStartAuthority ? { captureStartAuthority: options.captureStartAuthority } : {}),
     isolation,
   })
   return { manager, store, isolation }

@@ -53,7 +53,7 @@ describe("combined macOS CI execution contract (#9974)", () => {
     expect(combined.needs).toEqual(["ci-mode"])
     expect(combined["runs-on"]).toBe("macos-latest")
     expect(combined.if).toBe("needs.ci-mode.outputs.run_heavy == 'true' && needs.ci-mode.outputs.full_matrix == 'true'")
-    expect(combined["timeout-minutes"]).toBe(110)
+    expect(combined["timeout-minutes"]).toBe(120)
     const install = combined.steps.find((step) => step.id === "install")
     expect(install?.run).toBe("bun install --frozen-lockfile\nbun run script/remove-stale-self-package-tests.ts\n")
     expect(combined.steps.filter((step) => step.run?.includes("bun install"))).toHaveLength(1)
@@ -77,6 +77,7 @@ describe("combined macOS CI execution contract (#9974)", () => {
       .filter((step) => parts.some(([, id]) => id === step.id))
       .reduce((sum, step) => sum + (step["timeout-minutes"] ?? 0), 0)
     expect(partBudget).toBeLessThan(Number(combined["timeout-minutes"]))
+    expect(Number(combined["timeout-minutes"]) - partBudget).toBeGreaterThanOrEqual(15)
   })
 
   test("#given all former macOS suites #when the combined job runs #then it executes every suite and shared prerequisite", () => {

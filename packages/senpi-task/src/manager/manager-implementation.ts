@@ -1,6 +1,6 @@
 import { managedRunnerFor, managedRunners, ExecutionModeUnavailable } from "./runner-routing"
 import { ChildObservationUncertain } from "./observation-uncertain"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
@@ -53,7 +53,7 @@ import {
   type ManagedChildListener,
 } from "./child-handle"
 import { TaskConcurrency } from "./concurrency"
-import { failOwnedRun, launchRunOf, ownsRun } from "./launch-fence"
+import { failOwnedRun, isSameRun, launchRunOf, ownsRun } from "./launch-fence"
 import { runtimeFallbackCandidates } from "./credential-failure"
 import { chainWithoutRefusingProvider, startCredentialsRefusal } from "./start-credentials-refusal"
 import { createWorkpoolAdmission } from "./workpool-admission"
@@ -130,6 +130,7 @@ import type {
 } from "./types"
 import { describeStartFailure } from "./start-failure"
 import { settledWithin } from "./settled-within"
+import { logSpawnFailure, persistSpawnRefusal, settledSpawnMessage, spawnFailureMessage } from "./spawn-failure"
 import { failStrandedHandoff, type StrandedHandoffFailure } from "./fail-stranded-handoff"
 
 import type { TaskManagerImplOptions, TaskRecoveryRuntime, TaskRecoveryRuntimeFactory } from "./recovery-runtime"
@@ -670,6 +671,7 @@ class TaskManagerImpl implements TaskManager {
         task_id: taskId,
         name: requestedRegistration?.name ?? taskId,
         host_pid: this.#hostPid,
+        residency_claim: randomUUID(),
       }
       claimed = claimTaskRecord(this.#options.store, claimDraft, {
         nameFollowsId: requestedRegistration === undefined,
@@ -719,6 +721,7 @@ class TaskManagerImpl implements TaskManager {
         })
       }
       isolation = prepared
+      this.#isolation.bind(claimed.task_id, isolation.handle, isolation.baseline)
     }
     try {
       const renamedRecord: TaskRecord =
@@ -748,9 +751,8 @@ class TaskManagerImpl implements TaskManager {
         spawn_spec: isolation === undefined ? spawnSpec : { ...spawnSpec, isolation: isolation.spec },
       }
       this.#options.store.replace(finalRecord)
-      if (isolation !== undefined) this.#isolation.bind(finalRecord.task_id, isolation.handle, isolation.baseline)
       if (spec.run_in_background === true) this.#background.add(finalRecord.task_id)
-    } catch {
+    } catch (cause) {
       if (isolation !== undefined) await this.#isolation.discard(claimed.task_id)
       return this.#failSpawn({
         claimed,
@@ -758,7 +760,8 @@ class TaskManagerImpl implements TaskManager {
         spec,
         executionMode,
         lease,
-        error_message: "spawn bookkeeping failed",
+        error_message: spawnFailureMessage(cause),
+        cause,
       })
     }
     releaseResidency?.()
@@ -1463,9 +1466,10 @@ class TaskManagerImpl implements TaskManager {
       isShuttingDown: () => this.#shutdownStarted,
       release: (context) =>
         this.#releaseSlot(context.record.task_id, context.model, context.record.notification.run_epoch),
-      settleWaiters: (taskId) => this.#settleWaiters(taskId),
-      hostRefusalUnsettled: (context, error) => this.#refuseUnsettledHostLaunch(context, error),
-      dropPending: (taskId) => this.#steering.dropPending(taskId, "cancelled"),
+      settleWaiters: (taskId, terminal) => this.#settleLaunch(taskId, terminal),
+      refusalUnsettled: (context, error, reason) => this.#refuseUnsettledLaunch(context.record, error, reason),
+      discardIsolation: (taskId) => this.#isolation.discard(taskId),
+      dropPending: (taskId, reason) => this.#steering.dropPending(taskId, reason ?? "cancelled"),
       advance: (context, error) => this.#advanceStartFallback(context, error),
       failure: (record, error) => this.#recordStartFailure(record, error),
       load: (taskId) => this.#tryLoad(taskId),
@@ -1495,21 +1499,25 @@ class TaskManagerImpl implements TaskManager {
     })
   }
 
+  #settleLaunch(taskId: TaskRecord["task_id"], terminal?: TaskRecord): void {
+    if (terminal && isTerminalRecord(terminal)) {
+      this.#names.release(terminal.parent_session_id, terminal.name ?? taskId)
+      this.#background.delete(taskId)
+    }
+    this.#settleWaiters(taskId, terminal)
+  }
+
   /** A known pre-runner refusal with unavailable record bookkeeping is a LOCAL refusal,
    * never a fabricated persisted terminal or a claim that host input was invoked. */
-  #refuseUnsettledHostLaunch(context: LaunchContext, failure: unknown): void {
-    const { record } = context
+  #refuseUnsettledLaunch(record: TaskRecord, failure: unknown, reason: string): void {
     const fresh = this.#tryLoad(record.task_id)
-    log("senpi-task host refusal bookkeeping failed", {
-      taskId: record.task_id,
-      runEpoch: record.notification.run_epoch,
-      error: failure instanceof Error ? failure.message : String(failure),
-    })
+    logSpawnFailure(record.task_id, spawnFailureMessage(failure))
     if (fresh && isTerminalRecord(fresh)) {
-      this.#settleWaiters(record.task_id, fresh)
+      if (isSameRun(launchRunOf(record), fresh)) this.#settleLaunch(record.task_id, fresh)
+      else this.#settleWaiters(record.task_id, fresh)
       return
     }
-    const issue = new ChildObservationUncertain("host-start-refusal-settlement-unavailable")
+    const issue = new ChildObservationUncertain(reason)
     // Keep future same-run waits bounded without changing a newer owner's record.
     if (
       !fresh ||
@@ -1704,6 +1712,7 @@ class TaskManagerImpl implements TaskManager {
     readonly executionMode: ExecutionMode
     readonly lease: { release(): void } | undefined
     readonly error_message: string
+    readonly cause?: unknown
     readonly failure_kind?: Extract<StartResult, { kind: "start_failed" }>["failure_kind"]
   }): StartResult {
     const { claimed, registration, spec, executionMode, lease } = input
@@ -1711,13 +1720,24 @@ class TaskManagerImpl implements TaskManager {
     if (registration.name !== claimed.name) this.#names.release(spec.parent_session_id, registration.name)
     this.#background.delete(claimed.task_id)
     const timestamp = nowIso(this.#now)
-    const started = this.#options.store.transition(claimed.task_id, { type: "start", timestamp })
-    const failed = this.#options.store.transition(claimed.task_id, {
-      type: "fail",
-      timestamp,
-      error_message: input.error_message,
-    })
-    if (!started.applied || !failed.applied) throw new Error("spawn bookkeeping failure transitions were not applied")
+    let errorMessage: string
+    try {
+      const refusal = persistSpawnRefusal(this.#options.store, claimed, {
+        timestamp,
+        message: input.error_message,
+        ...(input.cause === undefined ? {} : { cause: input.cause }),
+      })
+      errorMessage = refusal.message
+      if (refusal.current === null) {
+        this.#refuseUnsettledLaunch(claimed, input.cause, "spawn-failure-settlement-unavailable")
+      } else if (isTerminalRecord(refusal.current) && isSameRun(launchRunOf(claimed), refusal.current)) {
+        this.#names.release(spec.parent_session_id, registration.name)
+        this.#settleWaiters(claimed.task_id, refusal.current)
+      }
+    } catch (failure) {
+      this.#refuseUnsettledLaunch(claimed, failure, "spawn-failure-settlement-unavailable")
+      errorMessage = settledSpawnMessage(claimed, this.#tryLoad(claimed.task_id))
+    }
     return {
       kind: "start_failed",
       task_id: claimed.task_id,
@@ -1728,7 +1748,7 @@ class TaskManagerImpl implements TaskManager {
       model: claimed.model,
       ...(claimed.resolved_model !== undefined ? { resolved_model: claimed.resolved_model } : {}),
       run_in_background: spec.run_in_background === true,
-      error_message: input.error_message,
+      error_message: errorMessage,
       ...(input.failure_kind === undefined ? {} : { failure_kind: input.failure_kind }),
     }
   }
@@ -1961,7 +1981,7 @@ class TaskManagerImpl implements TaskManager {
     // A stop, a lifecycle revival or another owner may have moved the task while the failed rung
     // closed: the obsolete next rung is refused here, before it takes a slot.
     const current = this.#tryLoad(input.taskId)
-    if (!ownsRun({ taskId: input.taskId, epoch: nextEpoch, owner: nextRecord.host_pid }, current)) {
+    if (!ownsRun(launchRunOf(nextRecord), current)) {
       this.#settleWaiters(input.taskId)
       return true
     }

@@ -13,6 +13,18 @@ import { seedSandbox } from "./drive.mjs"
 import { isolatedChildEnv, sandboxStateDir } from "./sandbox-child-env.mjs"
 import { killSenpiRunTree, senpiRunSpawnOptions, senpiTreeKill } from "./senpi-run-spawn.mjs"
 
+// Senpi exposes bash through eval. The cell must outlast the command's own 60 s wait.
+export const bash = (command) => ({
+  type: "tool_call",
+  name: "eval",
+  arguments: {
+    language: "js",
+    summary: "agent-side driver wait",
+    timeout: 120,
+    code: `const r = await tool.bash(${JSON.stringify({ command })}); print(r.text)`,
+  },
+})
+
 export function seedResumeProject(sandbox, omoConfig) {
   seedSandbox(sandbox)
   const omoDir = join(sandbox.cwd, ".omo")

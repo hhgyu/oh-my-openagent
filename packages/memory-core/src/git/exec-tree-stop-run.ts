@@ -9,11 +9,24 @@ import { GitStopFailedError, GitTreeStopError, type GitTreeStopper } from "./sto
 import { recordGitTimeout } from "./timeout-diagnostics"
 import { publishVolumeSnapshotEvidence } from "./volume-snapshot-diagnostics"
 
-// A successful exec replaces the shell and drops its EXIT trap. Git's own 126/127 are ordinary results.
+// Darwin's /bin/sh can omit EXIT on a failed exec. Other hosts use exec's own
+// lookup to distinguish a missing executable from a non-searchable PATH.
+const DARWIN_LOOKUP = `else
+  remaining=$PATH:
+  while [ -n "$remaining" ]; do
+    dir=\${remaining%%:*}
+    if [ -d "\${dir:-.}" ] && [ ! -x "\${dir:-.}" ]; then exit 126; fi
+    [ ! -e "\${dir:-.}/$0" ] || exit 126
+    remaining=\${remaining#*:}
+  done
+  exit 127`
 const SPAWN_FAILED = "omo:git:exec-failed"
 const OWNER_ONLY_EXEC = `umask 077 || exit 1
 trap 'echo ${SPAWN_FAILED} >&2' EXIT
-candidate=$(command -v "$0") && [ ! -x "$candidate" ] && exit 126
+if candidate=$(command -v "$0"); then
+  [ -x "$candidate" ] || exit 126
+${process.platform === "darwin" ? DARWIN_LOOKUP : ""}
+fi
 exec "$0" "$@"`
 
 interface GitChildHooks {

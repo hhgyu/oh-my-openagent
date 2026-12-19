@@ -495,7 +495,7 @@ jobs:
     # context; the job budget covers install plus the sum of the part budgets.
     # Shard 2 is two parts (heavy, light). Their budgets replaced the single
     # 20-minute step that run 43943966867 hit while tests were still passing.
-    timeout-minutes: 110
+    timeout-minutes: 120
     outputs:
       lsp: ${{ steps.lsp-daemon-tests.outcome }}
       shard1: ${{ steps.root-tests-posix-1.outcome }}
@@ -529,7 +529,8 @@ jobs:
       - name: Run root test shard 1
         id: root-tests-posix-1
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 20
+        # Run 50432605496 reached the 20-minute step limit while still starting new files.
+        timeout-minutes: 30
         env:
           CI_JUNIT_DIR: ${{ runner.temp }}/junit
         run: |

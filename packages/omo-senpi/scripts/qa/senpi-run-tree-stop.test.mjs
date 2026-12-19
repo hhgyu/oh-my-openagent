@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { ChildProcess, spawnSync } from "node:child_process"
 
 import { endTreeSync, SenpiRunTreeStopError, stopSenpiRunTree } from "./senpi-run-spawn.mjs"
@@ -27,6 +27,68 @@ const settle = (promise) =>
     (value) => ({ value }),
     (error) => ({ error }),
   )
+
+describe("checked senpi run tree stop on POSIX", () => {
+  test("#given a denied probe after SIGKILL #then only ESRCH proves the group is gone", async () => {
+    const denied = () => {
+      throw Object.assign(new Error("probe denied"), { code: "EPERM" })
+    }
+    using kill = spyOn(process, "kill")
+      .mockReturnValueOnce(true)
+      .mockImplementationOnce(denied)
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error("group gone"), { code: "ESRCH" })
+      })
+      .mockReturnValueOnce(true)
+      .mockImplementation(denied)
+
+    await stopSenpiRunTree(4242, { platform: "darwin" })
+    expect(kill.mock.calls).toEqual([
+      [-4242, "SIGKILL"],
+      [-4242, 0],
+      [-4242, 0],
+    ])
+    const expired = await settle(stopSenpiRunTree(4242, { platform: "darwin", deadlineMs: 0 }))
+    expect(expired.error).toBeInstanceOf(SenpiRunTreeStopError)
+    expect(expired.error.message).toContain("process group 4242 still present after 0ms")
+    const unsignalled = await settle(stopSenpiRunTree(4242, { platform: "darwin" }))
+    expect(unsignalled.error).toBeInstanceOf(SenpiRunTreeStopError)
+    expect(kill).toHaveBeenCalledTimes(6)
+  })
+
+  test("#given a group still present after SIGKILL #then success requires evidence the group disappeared", async () => {
+    const kill = spyOn(process, "kill")
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockImplementation(() => {
+        throw Object.assign(new Error("group gone"), { code: "ESRCH" })
+      })
+    try {
+      await stopSenpiRunTree(4242, { platform: "linux" })
+      expect(kill.mock.calls).toEqual([
+        [-4242, "SIGKILL"],
+        [-4242, 0],
+        [-4242, 0],
+      ])
+    } finally {
+      kill.mockRestore()
+    }
+  })
+
+  test("#given a group still present at the deadline #then the stop fails without signalling twice", async () => {
+    const kill = spyOn(process, "kill").mockReturnValue(true)
+    try {
+      const result = await settle(stopSenpiRunTree(4242, { platform: "linux", deadlineMs: 0 }))
+      expect(result.error).toBeInstanceOf(SenpiRunTreeStopError)
+      expect(kill.mock.calls).toEqual([
+        [-4242, "SIGKILL"],
+        [-4242, 0],
+      ])
+    } finally {
+      kill.mockRestore()
+    }
+  })
+})
 
 describe("checked senpi run tree stop on win32", () => {
   test("#given taskkill exits 0 #when the tree is stopped #then it resolves after targeting the run's whole tree", async () => {

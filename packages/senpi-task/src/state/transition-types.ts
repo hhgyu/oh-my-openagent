@@ -3,23 +3,31 @@ import type { TaskInterruptCause, TaskRecord } from "./record-types"
 import type { TaskRunStats } from "./run-stats-types"
 import type { HostSessionIdentity, ResidencyState, RunnerKind, TaskStatus } from "./types"
 
+type LaunchGuard = {
+  readonly expected_launch?: {
+    readonly epoch: number
+    readonly owner: number | undefined
+    readonly claim: string | undefined
+  }
+}
+
 export type TaskTransition =
   | { readonly type: "pause" | "unpause"; readonly timestamp: string }
-  | {
+  | (LaunchGuard & {
       readonly type: "start"
       readonly timestamp: string
       readonly pid?: number
       readonly child_session_id?: string
       readonly runner_kind?: RunnerKind
       readonly host_session?: HostSessionIdentity
-    }
+    })
   | {
       readonly type: "complete"
       readonly timestamp: string
       readonly final_response: string
       readonly run_stats?: TaskRunStats
     }
-  | TaskStartFailureTransition<TaskRunStats>
+  | (TaskStartFailureTransition<TaskRunStats> & LaunchGuard)
   | {
       readonly type: "cancel"
       readonly timestamp: string

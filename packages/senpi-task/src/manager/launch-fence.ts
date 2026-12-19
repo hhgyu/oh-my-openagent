@@ -6,14 +6,22 @@ export type LaunchRun = {
   readonly taskId: string
   readonly epoch: number
   readonly owner: number | undefined
+  readonly claim: string | undefined
 }
 
 export function launchRunOf(record: TaskRecord): LaunchRun {
-  return { taskId: record.task_id, epoch: record.notification.run_epoch, owner: record.host_pid }
+  return {
+    taskId: record.task_id,
+    epoch: record.notification.run_epoch,
+    owner: record.host_pid,
+    claim: record.residency_claim,
+  }
 }
 
-function isSameRun(run: LaunchRun, fresh: TaskRecord): boolean {
-  return fresh.notification.run_epoch === run.epoch && fresh.host_pid === run.owner
+export function isSameRun(run: LaunchRun, fresh: TaskRecord): boolean {
+  return (
+    fresh.notification.run_epoch === run.epoch && fresh.host_pid === run.owner && fresh.residency_claim === run.claim
+  )
 }
 
 export function ownsRun(run: LaunchRun, fresh: TaskRecord | null | undefined): fresh is TaskRecord {

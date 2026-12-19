@@ -19,7 +19,7 @@ import { FACTS_RECORD_TOOL_NAME } from "./facts-record-tool"
 import { catalogModel, conversation, createScriptedFactsPorts, filesContaining, until } from "./facts.test-support"
 import { registerMemoryComponent } from "./index"
 import { createManualTimers } from "./kibitzer/test-support"
-import { createMemoryFixture, type MemoryFixture } from "./test-support"
+import { createMemoryFixture, seedMemoryRepo, type MemoryFixture } from "./test-support"
 import { createFactsRunner } from "./facts-runner"
 
 const fixtures: MemoryFixture[] = []
@@ -253,6 +253,7 @@ describe("facts reload recovery", () => {
     async (edge) => {
       // given
       const f = fixture({ facts: { debounce_settles: 10 } })
+      if (edge === "idle") await seedMemoryRepo(f)
       f.addSession("root")
       const first = await register(f)
       await f.context("root")
@@ -494,6 +495,7 @@ describe("facts reload recovery", () => {
   test("#given a final context read that stalls #when close exhausts its budget #then it warns and the next bind recovers without a late enqueue", async () => {
     // given
     const f = fixture({ facts: { debounce_settles: 10 } })
+    await seedMemoryRepo(f)
     f.addSession("root")
     const warnings: string[] = []
     let readAborted: () => void = () => undefined

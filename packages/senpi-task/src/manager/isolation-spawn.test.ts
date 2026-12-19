@@ -4,6 +4,8 @@ import { basename, dirname, join } from "node:path"
 
 import { buildCompletionDetails, completionMessageLines } from "../completion"
 import type { DagNodeId, DagRunId } from "../dag/types"
+import { createTaskRecordStore } from "../store"
+import { taskEventLogPath } from "../store/event-log"
 import { recordDetails } from "../tools/task/result-details"
 import {
   WritingRunner,
@@ -25,6 +27,169 @@ async function startAndSettle(manager: ReturnType<typeof makeIsolationManager>["
 }
 
 describe("isolated child spawn", () => {
+  test.each(["replace", "start"])(
+    "#given a prepared clone #when %s fails #then the unused clone is removed",
+    async (stage) => {
+      const fixture = tempGitRepo()
+      const runner = new WritingRunner([])
+      const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+      let clone: string | undefined
+      const { manager } = makeIsolationManager({
+        fixture,
+        runner,
+        store: {
+          ...store,
+          replace(record) {
+            clone = record.isolation?.merged_dir
+            if (stage === "replace" && clone && existsSync(clone)) throw new Error("cannot persist prepared clone")
+            return store.replace(record)
+          },
+          transition(id, event) {
+            if (stage === "start" && event.type === "start") throw new Error("cannot persist start")
+            return store.transition(id, event)
+          },
+        },
+      })
+      const result = await manager.start(isolatedSpec())
+      expect(result.kind).toBe("start_failed")
+      if (!clone) throw new Error("isolation was never prepared")
+      expect(existsSync(clone)).toBe(false)
+      expect(runner.startedSpecs).toHaveLength(0)
+    },
+  )
+
+  test("#given a prepared clone #when host admission expires before launch #then the unused clone is removed", async () => {
+    const fixture = tempGitRepo()
+    const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+    const runner = new WritingRunner([])
+    const admission = new AbortController()
+    const lifetime = new AbortController()
+    let clone: string | undefined
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner,
+      captureStartAuthority: () => ({
+        admissionSignal: admission.signal,
+        lifetimeSignal: lifetime.signal,
+        assertAdmission: () => admission.signal.throwIfAborted(),
+        assertLifetime: () => lifetime.signal.throwIfAborted(),
+      }),
+      store: {
+        ...store,
+        replace(record) {
+          const result = store.replace(record)
+          if (record.isolation) {
+            clone = record.isolation.merged_dir
+            admission.abort(new Error("host admission expired"))
+          }
+          return result
+        },
+      },
+    })
+
+    const result = await manager.start(isolatedSpec())
+
+    expect(result.kind).toBe("start_failed")
+    if (!clone) throw new Error("start did not persist the clone")
+    expect(existsSync(clone)).toBe(false)
+    expect(runner.startedSpecs).toHaveLength(0)
+  })
+
+  test.each(["uncommitted", "committed", "queued", "drop-failed"])(
+    "#given a committed start #when failure persistence throws (%s) #then only a terminal task releases its clone",
+    async (stage) => {
+      const committed = stage !== "uncommitted"
+      const queued = stage === "queued" || stage === "drop-failed"
+      const fixture = tempGitRepo()
+      const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+      const runner = new WritingRunner([])
+      let clone: string | undefined
+      const { manager } = makeIsolationManager({
+        fixture,
+        runner,
+        store: {
+          ...store,
+          transition(id, event) {
+            const outcome = store.transition(id, event)
+            if (event.type === "start") {
+              clone = outcome.record.isolation?.merged_dir
+              if (queued) {
+                store.mutate(id, (fresh) => ({
+                  ...fresh,
+                  pending_steering: [{ id: "pending", message: "follow up", deliver_as: "steer" }],
+                }))
+              }
+              throw new Error("audit append failed")
+            }
+            return outcome
+          },
+          mutate(id, mutation) {
+            if (stage === "drop-failed" && store.load(id)?.status === "error") throw new Error("queue write failed")
+            return store.mutate(id, mutation)
+          },
+          markSpawnFailed(record, message) {
+            if (committed) store.markSpawnFailed(record, message)
+            throw new Error("failure lock unavailable")
+          },
+        },
+      })
+      const result = await manager.start(isolatedSpec({ name: "retryable" }))
+      if (result.kind !== "start_failed") throw new Error("expected failed launch")
+      expect(result.error_message).not.toContain("failure lock unavailable")
+      if (!clone) throw new Error("start did not persist the clone")
+      const persisted = store.list().records
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0]?.status).toBe(committed ? "error" : "running")
+      if (stage === "queued") {
+        expect(persisted[0]?.pending_steering ?? []).toHaveLength(0)
+        expect(persisted[0]?.error_message).toBe(
+          `${result.error_message}\n1 queued message was not delivered. Resend it to a new task.`,
+        )
+      } else if (committed) expect(persisted[0]?.error_message).toBe(result.error_message)
+      else expect(result.error_message).toContain("uncertain")
+      expect(persisted[0]?.isolation?.merged_dir).toBe(clone)
+      expect(existsSync(clone)).toBe(!committed)
+      expect(runner.startedSpecs).toHaveLength(0)
+      if (committed) {
+        const retry = await manager.start(isolatedSpec({ name: "retryable" }))
+        if (retry.kind !== "start_failed") throw new Error("expected repeated refusal")
+        expect(store.load(retry.task_id)?.name).toBe("retryable")
+        const audit = readFileSync(taskEventLogPath(store.stateDir, result.task_id), "utf8")
+        expect(audit.match(/"type":"task_start_failed"/g)).toHaveLength(1)
+      }
+    },
+  )
+
+  test("#given a waiter during preparation #when neither refusal write succeeds #then the waiter receives uncertainty", async () => {
+    const fixture = tempGitRepo()
+    const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+    let waiting: Promise<unknown> | undefined
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner: new WritingRunner([]),
+      store: {
+        ...store,
+        replace(record) {
+          waiting = manager
+            .waitFor(record.task_id, { signal: AbortSignal.timeout(2000) })
+            .catch((error: unknown) => error)
+          throw new Error("cannot persist prepared clone")
+        },
+        transition() {
+          throw new Error("start lock unavailable")
+        },
+        markSpawnFailed() {
+          throw new Error("failure lock unavailable")
+        },
+      },
+    })
+    const result = await manager.start(isolatedSpec())
+    if (result.kind !== "start_failed") throw new Error("expected failed preparation")
+    expect(result.error_message).toContain("uncertain")
+    expect(result.error_message).not.toContain("failure lock unavailable")
+    expect(await waiting).toMatchObject({ code: "child_observation_uncertain" })
+  })
+
   test("#given an isolated child that writes a file #when it completes #then the write lands in the parent checkout and the clone is gone", async () => {
     const fixture = tempGitRepo()
     const runner = new WritingRunner([{ path: "a.txt", content: "from the child\n" }])

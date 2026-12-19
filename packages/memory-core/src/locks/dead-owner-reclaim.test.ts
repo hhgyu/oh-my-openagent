@@ -156,7 +156,7 @@ describe("dead-owner lock reclaim", () => {
     expect(failure).toBeInstanceOf(LockContentionError)
   })
 
-  test("#given final primary unlink fails with EACCES #when recovery runs #then the error propagates and neither custody nor proof is fabricated", async () => {
+  test("#given final primary unlink fails with EACCES #when recovery runs #then it is a lost race on Windows and a visible error elsewhere, with no custody or proof fabricated", async () => {
     const { lockPath, deadOwner, contender, snapshot } = await disappearingPrimary()
     const expected = Object.assign(new Error("injected EACCES"), { code: "EACCES" })
     const originalUnlink = resilientFs.unlink
@@ -167,13 +167,17 @@ describe("dead-owner lock reclaim", () => {
     restoreFilesystem.push(() => intercepted.mockRestore())
 
     let failure: unknown
+    let recovered: boolean | undefined
     try {
-      await recoverStaleOwner(lockPath, snapshot, contender, Date.now(), 5_000)
+      recovered = await recoverStaleOwner(lockPath, snapshot, contender, Date.now(), 5_000)
     } catch (error) {
       failure = error
     }
 
-    expect(failure).toBe(expected)
+    if (process.platform === "win32") {
+      expect(recovered).toBe(false)
+      expect(failure).toBeUndefined()
+    } else expect(failure).toBe(expected)
     expect(JSON.parse(await readFile(lockPath, "utf8"))).toEqual(deadOwner)
     expect(existsSync(`${lockPath}.recovery`)).toBe(false)
     expect(provenDeadTakeoverFor(lockPath, contender.nonce)).toBeUndefined()

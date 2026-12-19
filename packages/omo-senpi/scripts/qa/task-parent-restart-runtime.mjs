@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, watch, writeFileSync } from "node:fs"
 import { delimiter, dirname, resolve } from "node:path"
+import { teardownSandbox } from "./task-host-e2e-shard-cost-process.mjs"
 
 export function parseArgs(argv) {
   const options = { evidenceDir: undefined, pluginPath: undefined, selfTest: false }
@@ -28,6 +29,42 @@ export function findCommand(command) {
     if (existsSync(candidate)) return candidate
   }
   throw new Error(`${command} was not found on PATH`)
+}
+
+export async function teardownRestart(sandbox, runs, provider) {
+  const errors = []
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => provider.close()),
+    ...runs.map(async (run) => {
+      run.kill()
+      await run.completion
+    }),
+  ])
+  for (const result of results) {
+    if (result.status === "rejected") errors.push(String(result.reason))
+  }
+  let receipt
+  try {
+    receipt = await teardownSandbox(sandbox, [], runs.map((run) => run.pid).filter(Number.isInteger))
+    errors.push(...receipt.errors)
+  } catch (error) {
+    errors.push(String(error))
+  }
+  const daemonStops = receipt?.endpoints ?? []
+  const pids = new Set([
+    ...runs.map((run) => run.pid),
+    ...daemonStops.flatMap((stop) => stop.pids),
+    ...(receipt?.killedSurvivors ?? []),
+  ])
+  return {
+    errors,
+    daemonStops,
+    leakedPids: [...pids].filter(processAlive),
+    killedSurvivors: receipt?.killedSurvivors,
+    sandboxRoot: sandbox.root,
+    removalSafe: receipt?.removalSafe ?? false,
+    sandboxRemoved: !existsSync(sandbox.root),
+  }
 }
 
 export function processAlive(pid) {

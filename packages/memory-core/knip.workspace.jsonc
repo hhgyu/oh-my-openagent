@@ -102,8 +102,6 @@
     "packages/memory-core/src/locks/acquire.ts": ["isCandidatePublishRace"],
     // pre-existing at origin dev 4686e425b5: unused export(s) identityMatches
     "packages/memory-core/src/locks/process-liveness.test-support.ts": ["identityMatches"],
-    // pre-existing at origin dev 4686e425b5: unused export(s) isCandidatePublishRace
-    "packages/memory-core/src/locks/publish.ts": ["isCandidatePublishRace"],
     // pre-existing at origin dev 4686e425b5: unused export(s) isYamlMapping
     "packages/memory-core/src/memfs/frontmatter-scalar.ts": ["isYamlMapping"],
     // pre-existing at origin dev 4686e425b5: unused export(s) describeHeaderViolation

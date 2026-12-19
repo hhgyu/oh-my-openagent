@@ -1,8 +1,4 @@
-import { afterAll, describe, expect, mock, test } from "bun:test"
-import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, test } from "bun:test"
 import {
   createFinalWaveAfterHandlerHarness,
   createFinalWaveMockPluginInput,
@@ -10,33 +6,7 @@ import {
   writeFinalWavePlanState,
 } from "./final-wave-approval-gate.test-support"
 
-const TEST_STORAGE_ROOT = join(tmpdir(), `atlas-final-wave-regression-storage-${randomUUID()}`)
-const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
-const TEST_PART_STORAGE = join(TEST_STORAGE_ROOT, "part")
-
-mock.module("../../features/hook-message-injector/constants", () => ({
-  OPENCODE_STORAGE: TEST_STORAGE_ROOT,
-  MESSAGE_STORAGE: TEST_MESSAGE_STORAGE,
-  PART_STORAGE: TEST_PART_STORAGE,
-}))
-
-mock.module("../../shared/opencode-message-dir", () => ({
-  getMessageDir: (sessionID: string) => {
-    const directoryPath = join(TEST_MESSAGE_STORAGE, sessionID)
-    return existsSync(directoryPath) ? directoryPath : null
-  },
-}))
-
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => false,
-}))
-
-afterAll(() => {
-  mock.restore()
-})
-
-const { createToolExecuteAfterHandler } = await import("./tool-execute-after")
-const { MESSAGE_STORAGE } = await import("../../features/hook-message-injector")
+import { createToolExecuteAfterHandler } from "./tool-execute-after"
 
 describe("Atlas final-wave approval gate regressions", () => {
   const env = registerFinalWaveTestEnvironment()
@@ -55,25 +25,9 @@ describe("Atlas final-wave approval gate regressions", () => {
     })
   }
 
-  function setupMessageStorage(sessionID: string): void {
-    const messageDirectory = join(MESSAGE_STORAGE, sessionID)
-    if (!existsSync(messageDirectory)) {
-      mkdirSync(messageDirectory, { recursive: true })
-    }
-
-    writeFileSync(
-      join(messageDirectory, "msg_test001.json"),
-      JSON.stringify({
-        agent: "atlas",
-        model: { providerID: "anthropic", modelID: "claude-opus-4-7" },
-      }),
-    )
-  }
-
   test("waits for approval when nested plan checkboxes remain but the only pending top-level task is final-wave", async () => {
     // given
     const sessionID = "atlas-nested-final-wave-session"
-    setupMessageStorage(sessionID)
     writeFinalWavePlanState({
       directory: env.directory,
       sessionID,
@@ -121,7 +75,6 @@ session_id: ses_nested_scope_review
   test("waits for approval after the final parallel reviewer approves before plan checkboxes are updated", async () => {
     // given
     const sessionID = "atlas-parallel-final-wave-session"
-    setupMessageStorage(sessionID)
     writeFinalWavePlanState({
       directory: env.directory,
       sessionID,

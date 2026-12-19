@@ -1,6 +1,5 @@
-declare const require: (name: string) => any
-const { afterEach, beforeEach, describe, expect, mock, test, afterAll } = require("bun:test")
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -10,36 +9,13 @@ import { _resetForTesting, registerAgentName, setSessionAgent } from "../../feat
 import type { BoulderState } from "../../features/boulder-state"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
 
-const TEST_STORAGE_ROOT = join(tmpdir(), `atlas-persisted-lineage-storage-${randomUUID()}`)
-const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
-const TEST_PART_STORAGE = join(TEST_STORAGE_ROOT, "part")
-
-mock.module("../../features/hook-message-injector/constants", () => ({
-  OPENCODE_STORAGE: TEST_STORAGE_ROOT,
-  MESSAGE_STORAGE: TEST_MESSAGE_STORAGE,
-  PART_STORAGE: TEST_PART_STORAGE,
-}))
-
-mock.module("../../shared/opencode-message-dir", () => ({
-  getMessageDir: (sessionID: string) => {
-    const directory = join(TEST_MESSAGE_STORAGE, sessionID)
-    return existsSync(directory) ? directory : null
-  },
-}))
-
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => true,
-}))
-
-afterAll(() => {
-  mock.restore()
-})
-
-const { createAtlasHook } = await import("./index")
+import { createAtlasHook } from "./index"
+import * as sessionLastAgent from "./session-last-agent"
 
 describe("atlas hook idle-event persisted lineage", () => {
   const MAIN_SESSION_ID = "ses_main_session"
   let testDirectory = ""
+  let restoreLastAgent: () => void
   let promptCalls: Array<unknown> = []
 
   function writeIncompleteBoulder(overrides: Partial<BoulderState> = {}): void {
@@ -88,6 +64,11 @@ describe("atlas hook idle-event persisted lineage", () => {
   }
 
   beforeEach(() => {
+    const readAgent = sessionLastAgent.getLastAgentFromSession
+    const lookup = spyOn(sessionLastAgent, "getLastAgentFromSession").mockImplementation((id, client) =>
+      readAgent(id, client, { isSqliteBackend: () => true }),
+    )
+    restoreLastAgent = () => lookup.mockRestore()
     testDirectory = join(tmpdir(), `atlas-persisted-lineage-${randomUUID()}`)
     mkdirSync(testDirectory, { recursive: true })
     promptCalls = []
@@ -98,6 +79,7 @@ describe("atlas hook idle-event persisted lineage", () => {
   })
 
   afterEach(() => {
+    restoreLastAgent()
     clearBoulderState(testDirectory)
     rmSync(testDirectory, { recursive: true, force: true })
     _resetForTesting()

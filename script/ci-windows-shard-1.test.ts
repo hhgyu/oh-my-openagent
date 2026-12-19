@@ -9,7 +9,7 @@ const runner = fileURLToPath(new URL("./ci-windows-shard-1.ts", import.meta.url)
 const targets = ["omo-opencode", "memory-core"]
 
 describe("Windows shard 1 CLI", () => {
-  for (const failing of [[], ["omo-opencode"], ["memory-core"], targets]) {
+  for (const failing of [[], ["omo-opencode"], ["memory-core"], targets, ["opencode-memory"]]) {
     test(`#given failing packages ${JSON.stringify(failing)} #when both run #then coverage overlaps and both outcomes are joined`, async () => {
       // given: real package trees, with two discovered files per target.
       const root = mkdtempSync(join(tmpdir(), "windows-shard-1-"))
@@ -52,6 +52,21 @@ test("coverage-${target}", () => {
 });`,
           )
         }
+        const withMemory = failing.includes("opencode-memory")
+        if (withMemory) {
+          const memory = join(root, "packages", "omo-opencode", "src", "v2", "memory")
+          mkdirSync(memory, { recursive: true })
+          writeFileSync(
+            join(memory, "fixture.test.ts"),
+            `import { test } from "bun:test"
+import { appendFileSync } from "node:fs"
+test("memory failure", () => {
+  appendFileSync("receipts", "opencode-memory\\n")
+  appendFileSync("test-pids", String(process.pid) + "\\n")
+  throw new Error("memory failure")
+})`,
+          )
+        }
         const memoryCore = join(root, "packages", "memory-core")
         for (const [path, source] of [
           ["helper.test-support.ts", 'appendFileSync("receipts", "memory-core:support\\n")'],
@@ -73,13 +88,21 @@ test("coverage-${target}", () => {
         ])
         // then: a failing sibling cannot short circuit package coverage.
         expect(code, stdout + stderr).toBe(failing.length === 0 ? 0 : 1)
-        expect(readFileSync(join(root, "receipts"), "utf8").trim().split("\n").sort()).toEqual(
-          targets.flatMap((name) => [`${name}:nested`, `${name}:rendezvous`]).sort(),
-        )
-        // then: omo-opencode is one process and the memory-core files are split across two more.
+        const receipts = readFileSync(join(root, "receipts"), "utf8").trim().split("\n")
+        if (withMemory) {
+          expect(receipts.shift()).toBe("opencode-memory")
+          expect(stdout).toContain("opencode-memory: exit 1")
+          const [memory, ...packages] = JSON.parse(readFileSync(join(root, "logs", "shard-1-packages.json"), "utf8"))
+          expect(memory.value.target).toBe("opencode-memory")
+          expect(packages).toHaveLength(3)
+          const closed = Date.parse(memory.value.startedUtc) + memory.value.elapsedMs
+          for (const { value } of packages) expect(Date.parse(value.startedUtc)).toBeGreaterThanOrEqual(closed)
+        }
+        expect(receipts.sort()).toEqual(targets.flatMap((name) => [`${name}:nested`, `${name}:rendezvous`]).sort())
+        // V2 memory has its own process before the three overlapping package processes.
         const preloads = readFileSync(join(root, "preloads"), "utf8").trim().split("\n").sort()
-        expect(preloads).toHaveLength(3)
-        expect(new Set(preloads).size).toBe(3)
+        expect(preloads).toHaveLength(withMemory ? 4 : 3)
+        expect(new Set(preloads).size).toBe(preloads.length)
         expect([...new Set(readFileSync(join(root, "test-pids"), "utf8").trim().split("\n"))].sort()).toEqual(preloads)
         const logs = {
           "omo-opencode": readFileSync(join(root, "logs", "omo-opencode.log"), "utf8"),

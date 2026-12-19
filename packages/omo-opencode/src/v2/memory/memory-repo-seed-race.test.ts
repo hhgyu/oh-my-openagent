@@ -2,7 +2,13 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
-import { createLockRecord, memoryWriterLockPath, withLock, type TranscriptEntry } from "@oh-my-opencode/memory-core"
+import {
+  createLockRecord,
+  memoryWriterLockPath,
+  resolveMemoryIdentity,
+  withLock,
+  type TranscriptEntry,
+} from "@oh-my-opencode/memory-core"
 import type { BoundMemorySession } from "./binding"
 import { createFactsRunner, type FactsChildLaunch } from "./facts-runner"
 import { createScriptedFactsPorts, until } from "./facts.test-support"
@@ -10,6 +16,7 @@ import { createManualTimers } from "./kibitzer/test-support"
 import { createReflectionChildHosting } from "./reflection-child"
 import { createReflectionRunner } from "./reflection-runner"
 import { createBoundIdentity } from "./reflection.test-support"
+import { createMemoryFixture, seedMemoryRepo } from "./test-support"
 
 setDefaultTimeout(process.platform === "win32" ? 60_000 : 20_000)
 
@@ -110,6 +117,18 @@ function rootCommits(bound: BoundMemorySession): string[] {
     .split("\n")
     .filter(Boolean)
 }
+
+test("#given a named agent #when seeding memory #then only its repository is initialized", async () => {
+  const f = createMemoryFixture({ agent: "named" })
+  cleanups.push(f.cleanup)
+  const named = resolveMemoryIdentity("named", f.project, f.env)
+  const automatic = resolveMemoryIdentity("auto", f.project, f.env)
+
+  await seedMemoryRepo(f)
+
+  expect(existsSync(join(named.paths.repo, ".git"))).toBe(true)
+  expect(existsSync(join(automatic.paths.repo, ".git"))).toBe(false)
+})
 
 describe("seeding a brand-new memory identity from concurrent facts and reflection runs", () => {
   test("#given a brand-new identity whose memory-write lock is held #when a facts run and a reflection start together #then neither seeds until the lock frees, one seed commit lands, and both launch their child", async () => {

@@ -5456,6 +5456,7 @@
       "config_generation": 0,
       "background_mode": "foreground",
       "run_start_epoch": 0,
+      "residency_claim": "<uuid:3>",
       "suspension_reason": "session_quit"
      }
     ]

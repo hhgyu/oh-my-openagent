@@ -52,7 +52,7 @@ export function createOwnStartIdentity(read: () => string | null, now: () => num
   }
 }
 
-const ownStartIdentity = createOwnStartIdentity(() => readProcessStartIdentity(process.pid), Date.now)
+export const ownStartIdentity = createOwnStartIdentity(() => readProcessStartIdentity(process.pid), Date.now)
 
 /** The body a holder writes: `pid`, acquisition time and token first, as every earlier build wrote them. */
 export function formatLockBody(token: string): string {

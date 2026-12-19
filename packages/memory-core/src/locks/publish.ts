@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { EINTR_RETRY_CAP, link, mkdir, open, unlink, writeHandleAll } from "../fs/resilient"
+import { EINTR_RETRY_CAP, link, mkdir, open, rename, unlink, writeHandleAll } from "../fs/resilient"
 import type { FileHandle } from "../fs/resilient"
 import path from "node:path"
 
@@ -106,9 +106,14 @@ async function publishFallback(lockPath: string, record: LockRecord): Promise<bo
   }
 }
 
-export async function publishExclusive(lockPath: string, record: LockRecord): Promise<boolean> {
+export async function publishExclusive(
+  lockPath: string,
+  record: LockRecord,
+  { privateRecoveryClaim = false } = {},
+): Promise<boolean> {
   await mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 })
   const { candidatePath, handle } = await openFreshCandidate(lockPath)
+  let moved = false
   try {
     try {
       await writeHandleAll(handle, `${JSON.stringify(record)}\n`, "utf8")
@@ -118,17 +123,28 @@ export async function publishExclusive(lockPath: string, record: LockRecord): Pr
     }
 
     try {
+      // The recovery nonce is private. Move the synced inode out of the age sweep
+      // before linking it to the public lock, without ever writing a partial claim.
+      if (privateRecoveryClaim) {
+        await rename(candidatePath, lockPath)
+        moved = true
+        return true
+      }
       await (candidateFs.link ?? link)(candidatePath, lockPath)
       return true
     } catch (error) {
       if (isCandidatePublishRace(error)) return false
+      if (privateRecoveryClaim) {
+        if (isUnlinkSharingError(error)) return false
+        throw error
+      }
       // Awaited so the finally below removes the candidate only after the fallback settles; a bare
       // return would leave a fallback rejection unhandled while the candidate unlink is pending.
-      if (LINK_FALLBACK_ERRORS.has(errorCode(error) ?? "")) return await publishFallback(lockPath, record)
+      if (isLinkUnsupported(error)) return await publishFallback(lockPath, record)
       throw error
     }
   } finally {
-    if (!(await unlinkCandidate(candidatePath))) rearmCandidateSweep(path.dirname(lockPath))
+    if (!moved && !(await unlinkCandidate(candidatePath))) rearmCandidateSweep(path.dirname(lockPath))
   }
 }
 
@@ -138,4 +154,8 @@ export async function publishExclusive(lockPath: string, record: LockRecord): Pr
 export function isCandidatePublishRace(error: unknown): boolean {
   const code = errorCode(error)
   return code === "EEXIST" || code === "ENOENT"
+}
+
+export function isLinkUnsupported(error: unknown): boolean {
+  return LINK_FALLBACK_ERRORS.has(errorCode(error) ?? "")
 }

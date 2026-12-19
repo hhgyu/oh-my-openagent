@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { createReadStream, closeSync, mkdirSync, openSync, writeFileSync } from "node:fs"
+import { createReadStream, closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import {
@@ -38,21 +38,26 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"] as const) {
   })
 }
 
-// One omo-opencode process plus balanced memory-core file sets; each keeps Bun's sequential
-// file loading and the root bunfig/preloads. Never use per-file --parallel or --isolate here.
+// Git-heavy memory-core workers can starve V2 child startup on hosted Windows runners.
+// Run that subtree first, then overlap the rest with the balanced memory-core sets.
+const memoryPath = "packages/omo-opencode/src/v2/memory"
+const hasMemory = existsSync(memoryPath)
 const memoryCoreSets = partitionByWeight(
   discoverTestFiles(join("packages", "memory-core")),
   memoryCoreWeight,
   MEMORY_CORE_PARTITIONS,
 )
 const targets = [
-  { target: "omo-opencode", paths: ["packages/omo-opencode"] },
+  {
+    target: "omo-opencode",
+    paths: [...(hasMemory ? [`--path-ignore-patterns=${memoryPath}/**`] : []), "packages/omo-opencode"],
+  },
   ...memoryCoreSets.map((files, index) => ({
     target: `memory-core-${index + 1}`,
     paths: files.map((file) => `./packages/memory-core/${file}`),
   })),
 ]
-const runs = targets.map(async ({ target, paths }) => {
+async function run({ target, paths }: (typeof targets)[number]) {
   const args = ["test", "--timeout", "30000", ...paths]
   const log = join(directory, `${target}.log`)
   const fd = openSync(log, "w")
@@ -86,12 +91,15 @@ const runs = targets.map(async ({ target, paths }) => {
   } finally {
     closeSync(fd)
   }
-})
+}
 
 const heartbeat = setInterval(() => console.log(`Windows shard 1: waiting for ${active.size} package processes`), 60000)
 try {
   // allSettled also joins a sibling when opening or spawning the other fails.
-  const results = await Promise.allSettled(runs)
+  const memory = hasMemory ? [run({ target: "opencode-memory", paths: [`./${memoryPath}/`] })] : []
+  const memoryResults = await Promise.allSettled(memory)
+  const packageResults = await Promise.allSettled(stopping ? [] : targets.map(run))
+  const results = [...memoryResults, ...packageResults]
   writeFileSync(join(directory, "shard-1-packages.json"), JSON.stringify(results, null, 2))
   const rootsPath = process.env.OMO_CI_PACKAGE_ROOTS_PATH
   const captureId = process.env.OMO_CI_PACKAGE_ROOTS_CAPTURE_ID
