@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { resolveAutoIdentity } from "@oh-my-opencode/memory-core"
+import { isAutoAgentValue, resolveAutoIdentity, resolveMemoryIdentity } from "@oh-my-opencode/memory-core"
 import { OmoMemorySettingsSchema, type OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { SessionContext } from "@opencode/plugin/promise/session"
@@ -53,6 +53,7 @@ export interface MemoryFixture {
   readonly root: string
   readonly home: string
   readonly project: string
+  loadSettings(): OmoMemorySettings
   readonly env: Record<string, string | undefined>
   readonly host: MemoryHost
   readonly sessions: Map<string, FakeSession>
@@ -105,6 +106,7 @@ export interface MemoryFixture {
 }
 
 export function createMemoryFixture(settings: Record<string, unknown> = {}): MemoryFixture {
+  const loadSettings = () => OmoMemorySettingsSchema.parse(settings)
   const root = mkdtempSync(join(tmpdir(), "omo-v2-memory-"))
   const home = join(root, "home")
   const project = join(root, "project")
@@ -264,6 +266,7 @@ export function createMemoryFixture(settings: Record<string, unknown> = {}): Mem
     root,
     home,
     project,
+    loadSettings,
     env,
     host,
     sessions,
@@ -285,7 +288,7 @@ export function createMemoryFixture(settings: Record<string, unknown> = {}): Mem
     options: (overrides: Partial<MemoryComponentOptions> = {}): MemoryComponentOptions => ({
       env,
       home,
-      loadSettings: () => memorySettings(settings),
+      loadSettings,
       lockRetryDelayMs: 5,
       logger: { warn: () => undefined },
       sync: recordingSync(sync),
@@ -384,14 +387,13 @@ export function recordingSync(record: SyncRecord): MemorySyncSeams {
   }
 }
 
-export async function seedMemoryRepo({ project, env }: MemoryFixture) {
-  const { id, paths } = resolveAutoIdentity(project, env, memorySettings().auto_identity)
+export async function seedMemoryRepo({ project, env, loadSettings }: MemoryFixture) {
+  const settings = loadSettings()
+  const { id, paths } = isAutoAgentValue(settings.agent)
+    ? resolveAutoIdentity(project, env, settings.auto_identity)
+    : resolveMemoryIdentity(settings.agent, project, env)
   const target = { identity: id, paths }
   await openMemoryRepo(target, memoryWriterLock(target, "memory-fixture"))
-}
-
-function memorySettings(overrides: Record<string, unknown> = {}): OmoMemorySettings {
-  return OmoMemorySettingsSchema.parse(overrides)
 }
 
 export function partsWith(system: SystemParts, marker: string): SystemParts {
