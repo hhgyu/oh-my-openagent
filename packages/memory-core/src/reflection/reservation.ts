@@ -165,13 +165,20 @@ export class ReflectionReservationStore {
 
   /** No worker took ownership. Leave the journal and pending request for a healthy launcher. */
   async releaseFailedLaunch(run: ReservedRun): Promise<void> {
-    await this.locked(run.runId, async () => {
-      const active = await readRun(this.activePath)
-      // A late rejection may refer to a prior generation of the same legacy run ID.
-      if (sameReservation(active, run)) {
-        await writeOptionalRun(this.activePath, undefined)
-      }
-    })
+    // The launcher is wedged until this cleanup lands, so wait out scheduler contention instead of
+    // timing out; a dead holder is still reclaimed by the lock layer.
+    await this.locked(
+      run.runId,
+      async () => {
+        const active = await readRun(this.activePath)
+        // A late rejection may refer to a prior generation of the same legacy run ID.
+        if (sameReservation(active, run)) {
+          await writeOptionalRun(this.activePath, undefined)
+        }
+      },
+      undefined,
+      { waitTimeoutMs: Number.POSITIVE_INFINITY },
+    )
   }
 
   async complete(

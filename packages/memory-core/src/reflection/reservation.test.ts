@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildIdentityPaths, type MemoryIdentity } from "../identity"
 import { TranscriptJournal, type ReflectionSnapshot } from "../journal"
+import { acquireLock, createLockRecord, reflectionSchedulerLockPath, releaseLock } from "../locks"
 import { ReflectionReservationStore, type ReservationResult } from "./reservation"
 import type { ReflectionRequest, ReservedRun } from "./machine"
 import { realpathSync } from "node:fs"
@@ -228,6 +229,35 @@ describe("persisted reflection reservation", () => {
 
     expect(runOf(result)).toMatchObject({ launcherPid: 4242, launcherHostname: "fixture-host" })
     expect(persisted).not.toHaveProperty("launcherMachineId")
+  })
+
+  it("#given scheduler contention #when a failed launch is released #then cleanup queues without expiry and clears the reservation", async () => {
+    const { identity, journal, store } = await fixture()
+    const run = runOf(await store.tryReserve(await captured(journal, "manual")))
+    const schedulerLock = reflectionSchedulerLockPath(identity.paths.locks)
+    const holder = await createLockRecord("reflection-scheduler", {})
+    await acquireLock(schedulerLock, holder)
+
+    const write = fs.writeFile
+    let ticket: unknown
+    const intercepted = spyOn(fs, "writeFile").mockImplementation(async (path, data, options) => {
+      await write(path, data, options)
+      if (String(path).startsWith(`${schedulerLock}.wait-`)) {
+        ticket = JSON.parse(await readFile(String(path), "utf8"))
+        await releaseLock(schedulerLock, holder)
+      }
+    })
+    try {
+      await store.releaseFailedLaunch(run)
+    } finally {
+      intercepted.mockRestore()
+      if (ticket === undefined) await releaseLock(schedulerLock, holder)
+    }
+
+    expect(ticket).toMatchObject({ expires_at_ms: null })
+    await expect(readFile(join(identity.paths.reflection, "active.lock"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    })
   })
 
   it("#given simultaneous trigger requests #when reserved #then one becomes active and all others collapse into one atomic pending record", async () => {
