@@ -1,6 +1,6 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 
 /**
  * The one place that answers "where does omo keep engine state".
@@ -50,7 +50,8 @@ export class RealAgentDirInTestError extends Error {
   constructor(agentDir) {
     super(
       `Refusing to use the real agent directory ${agentDir} from a test run. ` +
-        `Point OMO_CODING_AGENT_DIR at a temp dir, or set ${TEST_USE_REAL_AGENT_DIR_ENV}=1 to opt in.`,
+        `Point OMO_CODING_AGENT_DIR at a temp dir. To opt in, pass ${TEST_USE_REAL_AGENT_DIR_ENV}=1 ` +
+        `explicitly to the resolver or child process after the test preload.`,
     )
     this.name = "RealAgentDirInTestError"
     this.agentDir = agentDir
@@ -63,6 +64,23 @@ function guardForm(path) {
   return process.platform === "darwin" || process.platform === "win32" ? absolute.toLowerCase() : absolute
 }
 
+/** @param {string} path */
+function physicalGuardForm(path) {
+  const absolute = resolve(path)
+  let parent = absolute
+  while (!existsSync(parent)) {
+    const next = dirname(parent)
+    if (next === parent) return guardForm(absolute)
+    parent = next
+  }
+  return guardForm(join(realpathSync.native(parent), relative(parent, absolute)))
+}
+
+/** @param {string} root @param {string} target */
+function containsAgentDir(root, target) {
+  return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+
 /**
  * @param {string} agentDir
  * @param {Readonly<Record<string, string | undefined>>} env
@@ -72,10 +90,10 @@ function assertAgentDirAllowedInTests(agentDir, env) {
   if (!recorded || env[TEST_USE_REAL_AGENT_DIR_ENV] === "1") return agentDir
   const roots = JSON.parse(recorded)
   const target = guardForm(agentDir)
-  const refused = roots.some((root) => {
-    const form = guardForm(root)
-    return target === form || target.startsWith(form + sep)
-  })
+  const physicalTarget = physicalGuardForm(agentDir)
+  const refused = roots.some(
+    (root) => containsAgentDir(guardForm(root), target) || containsAgentDir(physicalGuardForm(root), physicalTarget),
+  )
   if (!refused) return agentDir
   const error = new RealAgentDirInTestError(agentDir)
   // One stderr line too: a caller that redacts or swallows the error (omo setup's fatal path) still shows the refusal.

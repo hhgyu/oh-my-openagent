@@ -9,10 +9,11 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, parse, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   canonicalAgentDir,
@@ -131,6 +132,32 @@ describe("real agent dir guard in test runs (#16911)", () => {
     expect(() => canonicalAgentDir(guard, account.accountHome)).toThrow(RealAgentDirInTestError)
   })
 
+  test("#given a directory alias #when resolving a guarded tree #then existing and future paths are refused", () => {
+    const account = fakeAccount()
+    const alias = join(account.scratchHome, "alias")
+    symlinkSync(account.realAgentDir, alias, process.platform === "win32" ? "junction" : "dir")
+    const guard = { [TEST_AGENT_DIR_GUARD_ENV]: account.guardRoots }
+    for (const dir of [alias, join(alias, "new", "child")]) {
+      expect(() => canonicalAgentDir({ ...guard, OMO_CODING_AGENT_DIR: dir })).toThrow(RealAgentDirInTestError)
+    }
+    expect(() =>
+      canonicalAgentDir({
+        [TEST_AGENT_DIR_GUARD_ENV]: JSON.stringify([alias]),
+        OMO_CODING_AGENT_DIR: account.realAgentDir,
+      }),
+    ).toThrow(RealAgentDirInTestError)
+  })
+
+  test("#given a guarded filesystem root #when resolving a descendant #then it is refused", () => {
+    const { realAgentDir } = fakeAccount()
+    expect(() =>
+      canonicalAgentDir({
+        [TEST_AGENT_DIR_GUARD_ENV]: JSON.stringify([parse(realAgentDir).root]),
+        OMO_CODING_AGENT_DIR: realAgentDir,
+      }),
+    ).toThrow(RealAgentDirInTestError)
+  })
+
   test("#given a scratch dir or the explicit opt-in #when resolved #then it is allowed", () => {
     const account = fakeAccount()
     const guard = { [TEST_AGENT_DIR_GUARD_ENV]: account.guardRoots }
@@ -138,6 +165,15 @@ describe("real agent dir guard in test runs (#16911)", () => {
 
     expect(canonicalAgentDir({ ...guard, OMO_CODING_AGENT_DIR: scratch })).toBe(scratch)
     expect(canonicalAgentDir(guard, account.scratchHome)).toBe(scratch)
+    if (process.platform === "win32") {
+      const otherDrive = parse(scratch).root.toUpperCase() === "Z:\\" ? "Y:\\" : "Z:\\"
+      const otherRoot = join(otherDrive, "old", "agent")
+      const otherGuard = { [TEST_AGENT_DIR_GUARD_ENV]: JSON.stringify([otherRoot]) }
+      expect(canonicalAgentDir({ ...otherGuard, OMO_CODING_AGENT_DIR: scratch })).toBe(scratch)
+      expect(() => canonicalAgentDir({ ...otherGuard, OMO_CODING_AGENT_DIR: otherRoot })).toThrow(
+        RealAgentDirInTestError,
+      )
+    }
     expect(
       canonicalAgentDir({ ...guard, [TEST_USE_REAL_AGENT_DIR_ENV]: "1", OMO_CODING_AGENT_DIR: account.realAgentDir }),
     ).toBe(account.realAgentDir)
