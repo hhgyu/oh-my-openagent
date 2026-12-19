@@ -1,43 +1,25 @@
-declare const require: (name: string) => any
-const { afterEach, describe, expect, mock, test, afterAll } = require("bun:test")
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
+import { testOpenCodeStorage } from "../../../../../test-env"
+import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
+import { resetSqliteBackendCache } from "../../shared/opencode-storage-detection"
+import { resetVersionCache, setVersionCache } from "../../shared/opencode-version"
+import { getContinuationState } from "./continuation-state"
 
 const testDirs: string[] = []
 
-const TEST_STORAGE_ROOT = join(tmpdir(), `omo-run-json-storage-${Date.now()}`)
-const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
-const sessionLastAgentBySessionID = new Map<string, string | null>()
+const TEST_MESSAGE_STORAGE = join(testOpenCodeStorage, "message")
 
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: () => false,
-}))
-
-mock.module("../../shared/opencode-message-dir", () => ({
-  getMessageDir: (sessionID: string) => {
-    const directPath = join(TEST_MESSAGE_STORAGE, sessionID)
-    return require("node:fs").existsSync(directPath) ? directPath : null
-  },
-}))
-
-mock.module("../../hooks/atlas/session-last-agent", () => ({
-  getLastAgentFromSession: async (sessionID: string) => {
-    return sessionLastAgentBySessionID.get(sessionID) ?? null
-  },
-}))
-mock.module("../../hooks/atlas/session-last-agent.ts", () => ({
-  getLastAgentFromSession: async (sessionID: string) => {
-    return sessionLastAgentBySessionID.get(sessionID) ?? null
-  },
-}))
-
-afterAll(() => {
-  mock.restore()
+beforeEach(() => {
+  setVersionCache("1.0.0")
+  resetSqliteBackendCache()
 })
 
 afterEach(() => {
-  sessionLastAgentBySessionID.clear()
+  resetVersionCache()
+  resetSqliteBackendCache()
   while (testDirs.length > 0) {
     const dir = testDirs.pop()
     if (dir) {
@@ -55,6 +37,7 @@ function createTempDir(): string {
 function writeJsonMessage(sessionID: string, fileName: string, agent: string): void {
   const messageDir = join(TEST_MESSAGE_STORAGE, sessionID)
   mkdirSync(messageDir, { recursive: true })
+  if (!testDirs.includes(messageDir)) testDirs.push(messageDir)
   writeFileSync(
     join(messageDir, fileName),
     JSON.stringify({
@@ -92,13 +75,11 @@ describe("getContinuationState JSON backend descendant coverage", () => {
     )
     writeJsonMessage("ses_child_session", "msg_001.json", "atlas")
     writeJsonMessage("ses_child_session", "msg_002.json", "compaction")
-    sessionLastAgentBySessionID.set("ses_child_session", "atlas")
-
-    const { getContinuationState } = await import("./continuation-state")
 
     // when
     const state = await getContinuationState(directory, "ses_child_session", {
       session: {
+        messages: async () => ({ data: [] }),
         get: async ({ path }: { path: { id: string } }) => ({
           data: {
             id: path.id,
@@ -132,8 +113,6 @@ describe("getContinuationState JSON backend descendant coverage", () => {
       "utf-8",
     )
 
-    const { getContinuationState } = await import("./continuation-state")
-
     // when
     const state = await getContinuationState(directory, "ses_root_session", {
       session: { get: async () => ({ data: {} }) },
@@ -145,7 +124,6 @@ describe("getContinuationState JSON backend descendant coverage", () => {
 
   test("prefers earliest JSON agent by time.created instead of filename order for first-message fallback helpers", async () => {
     // given
-    const directory = createTempDir()
     const sessionID = "ses_json_first_agent"
     writeJsonMessage(sessionID, "msg_ffff0000_000001.json", "later-agent")
     writeFileSync(
@@ -165,7 +143,6 @@ describe("getContinuationState JSON backend descendant coverage", () => {
 
     // then
     expect(result).toBe("earliest-agent")
-    rmSync(directory, { recursive: true, force: true })
   })
 
   test("prefers newest JSON agent by time.created even when filenames look reversed and timestamps tie-break by filename only", async () => {
@@ -181,7 +158,8 @@ describe("getContinuationState JSON backend descendant coverage", () => {
       JSON.stringify({
         active_plan: planPath,
         started_at: new Date().toISOString(),
-        session_ids: ["ses_root_random"],
+        session_ids: ["ses_root_random", "ses_child_random"],
+        session_origins: { ses_root_random: "direct", ses_child_random: "appended" },
         plan_name: "json-random-id-plan",
         agent: "atlas",
       }),
@@ -190,15 +168,18 @@ describe("getContinuationState JSON backend descendant coverage", () => {
     const sessionID = "ses_child_random"
     const messageDir = join(TEST_MESSAGE_STORAGE, sessionID)
     mkdirSync(messageDir, { recursive: true })
-    writeFileSync(
-      join(messageDir, "msg_a91f00ab_000001.json"),
-      JSON.stringify({
-        agent: "atlas",
-        model: { providerID: "openai", modelID: "gpt-5.4" },
-        time: { created: 100 },
-      }),
-      "utf-8",
-    )
+    testDirs.push(messageDir)
+    const writeAtlas = (created: number) =>
+      writeFileSync(
+        join(messageDir, "msg_a91f00ab_000001.json"),
+        JSON.stringify({
+          agent: "atlas",
+          model: { providerID: "openai", modelID: "gpt-5.4" },
+          time: { created },
+        }),
+        "utf-8",
+      )
+    writeAtlas(100)
     writeFileSync(
       join(messageDir, "msg_f0e1d2c3_000002.json"),
       JSON.stringify({
@@ -217,13 +198,11 @@ describe("getContinuationState JSON backend descendant coverage", () => {
       }),
       "utf-8",
     )
-    sessionLastAgentBySessionID.set(sessionID, "sisyphus-junior")
-
-    const { getContinuationState } = await import("./continuation-state")
 
     // when
-    const state = await getContinuationState(directory, sessionID, {
+    const client = {
       session: {
+        messages: async () => ({ data: [] }),
         get: async ({ path }: { path: { id: string } }) => ({
           data: {
             id: path.id,
@@ -231,9 +210,13 @@ describe("getContinuationState JSON backend descendant coverage", () => {
           },
         }),
       },
-    } as never)
+    }
+    const readState = () => getContinuationState(directory, sessionID, unsafeTestValue(client))
+    const state = await readState()
 
     // then
     expect(state.hasActiveBoulder).toBe(false)
+    writeAtlas(101)
+    expect((await readState()).hasActiveBoulder).toBe(true)
   })
 })

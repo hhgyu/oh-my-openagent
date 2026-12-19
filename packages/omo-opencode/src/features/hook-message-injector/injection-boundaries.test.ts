@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, mock } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -6,35 +6,32 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { testOpenCodeStorage } from "../../../../../test-env"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
-import { preserveModuleMocksForTestFile, restoreModuleMocksForTestFile } from "../../testing/module-mock-lifecycle"
+import * as storageDetection from "../../shared/opencode-storage-detection"
+import { getCompactionPartStorageDir } from "../../shared/compaction-marker"
+import { findFirstMessageWithAgent, injectHookMessage, resolveMessageContext } from "./injector"
 
-const TEST_STORAGE_ROOT = mkdtempSync(join(tmpdir(), "omo-injector-storage-"))
+const TEST_STORAGE_ROOT = testOpenCodeStorage
 const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
 const TEST_PART_STORAGE = join(TEST_STORAGE_ROOT, "part")
-const mockIsSqliteBackend = mock(() => false)
 const tempDirs: string[] = []
+let backup: string
 
-mock.module("../../shared/opencode-storage-detection", () => ({
-  isSqliteBackend: mockIsSqliteBackend,
-  resetSqliteBackendCache: () => {},
-}))
-
-mock.module("../../shared/opencode-storage-paths", () => ({
-  OPENCODE_STORAGE: TEST_STORAGE_ROOT,
-  MESSAGE_STORAGE: TEST_MESSAGE_STORAGE,
-  PART_STORAGE: TEST_PART_STORAGE,
-  SESSION_STORAGE: join(TEST_STORAGE_ROOT, "session"),
-}))
-preserveModuleMocksForTestFile(import.meta.url)
-
-const { findFirstMessageWithAgent, injectHookMessage, resolveMessageContext } = await import("./injector")
-const { getCompactionPartStorageDir } = await import("../../shared/compaction-marker")
+beforeAll(() => {
+  mkdirSync(TEST_STORAGE_ROOT, { recursive: true })
+  backup = mkdtempSync(join(TEST_STORAGE_ROOT, "injector-"))
+  for (const name of ["message", "part", "ses_escape"]) {
+    const path = join(TEST_STORAGE_ROOT, name)
+    if (existsSync(path)) renameSync(path, join(backup, name))
+  }
+})
 
 type MockSDKMessage = {
   readonly id?: string
@@ -73,8 +70,6 @@ function createMessageDir(): string {
 }
 
 afterEach(() => {
-  mockIsSqliteBackend.mockReset()
-  mockIsSqliteBackend.mockImplementation(() => false)
   rmSync(TEST_MESSAGE_STORAGE, { recursive: true, force: true })
   rmSync(TEST_PART_STORAGE, { recursive: true, force: true })
   while (tempDirs.length > 0) {
@@ -86,8 +81,11 @@ afterEach(() => {
 })
 
 afterAll(() => {
-  restoreModuleMocksForTestFile(import.meta.url)
-  rmSync(TEST_STORAGE_ROOT, { recursive: true, force: true })
+  rmSync(join(TEST_STORAGE_ROOT, "ses_escape"), { recursive: true, force: true })
+  for (const name of readdirSync(backup)) {
+    renameSync(join(backup, name), join(TEST_STORAGE_ROOT, name))
+  }
+  rmSync(backup, { recursive: true })
 })
 
 describe("hook message injection boundaries", () => {
@@ -315,7 +313,7 @@ describe("hook message context resolution boundaries", () => {
 
   it("uses SDK lookups for SQLite backend", async () => {
     // given
-    mockIsSqliteBackend.mockImplementation(() => true)
+    using backend = spyOn(storageDetection, "isSqliteBackend").mockReturnValue(true)
     const mockClient = createMockClient([
       {
         id: "msg_previous",
@@ -344,6 +342,7 @@ describe("hook message context resolution boundaries", () => {
 
   it("uses JSON lookups for stable backend", async () => {
     // given
+    using backend = spyOn(storageDetection, "isSqliteBackend").mockReturnValue(false)
     const messageDir = createMessageDir()
     writeFileSync(
       join(messageDir, "msg_early.json"),
@@ -352,25 +351,19 @@ describe("hook message context resolution boundaries", () => {
         time: { created: 10 },
       }),
     )
-    writeFileSync(
-      join(messageDir, "msg_late.json"),
-      JSON.stringify({
-        agent: "sisyphus",
-        model: { providerID: "openai", modelID: "gpt-5" },
-        time: { created: 100 },
-      }),
-    )
+    const latest = {
+      agent: "sisyphus",
+      model: { providerID: "openai", modelID: "gpt-5" },
+      time: { created: 100 },
+    }
+    writeFileSync(join(messageDir, "msg_late.json"), JSON.stringify(latest))
 
     // when
     const result = await resolveMessageContext("ses_json", unsafeTestValue(createMockClient([])), messageDir)
 
     // then
     expect(result).toEqual({
-      prevMessage: {
-        agent: "sisyphus",
-        model: { providerID: "openai", modelID: "gpt-5" },
-        time: { created: 100 },
-      },
+      prevMessage: latest,
       firstMessageAgent: "atlas",
     })
   })

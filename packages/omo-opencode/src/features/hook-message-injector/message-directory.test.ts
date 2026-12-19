@@ -1,37 +1,30 @@
-import { afterAll, describe, expect, it, mock } from "bun:test"
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { describe, expect, it } from "bun:test"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { preserveModuleMocksForTestFile, restoreModuleMocksForTestFile } from "../../testing/module-mock-lifecycle"
+import { testOpenCodeStorage } from "../../../../../test-env"
+import { getOrCreateMessageDir } from "./message-directory"
 
-const TEST_STORAGE_ROOT = mkdtempSync(join(tmpdir(), "omo-message-directory-storage-"))
-const TEST_MESSAGE_STORAGE = join(TEST_STORAGE_ROOT, "message")
-
-mock.module("../../shared/opencode-storage-paths", () => ({
-  OPENCODE_STORAGE: TEST_STORAGE_ROOT,
-  MESSAGE_STORAGE: TEST_MESSAGE_STORAGE,
-  PART_STORAGE: join(TEST_STORAGE_ROOT, "part"),
-  SESSION_STORAGE: join(TEST_STORAGE_ROOT, "session"),
-}))
-preserveModuleMocksForTestFile(import.meta.url)
-
-const { getOrCreateMessageDir } = await import("./message-directory")
-
-afterAll(() => {
-  restoreModuleMocksForTestFile(import.meta.url)
-  rmSync(TEST_STORAGE_ROOT, { recursive: true, force: true })
-})
+const TEST_MESSAGE_STORAGE = join(testOpenCodeStorage, "message")
 
 describe("message directory boundaries", () => {
   it("accepts nested storage directories whose names start with two dots", () => {
     // given
-    const nestedPath = join(TEST_MESSAGE_STORAGE, "..project", "ses_dotdot_prefix")
-    mkdirSync(nestedPath, { recursive: true })
+    const sessionID = `ses_dotdot_prefix_${randomUUID()}`
+    mkdirSync(TEST_MESSAGE_STORAGE, { recursive: true })
+    const projectDir = mkdtempSync(join(TEST_MESSAGE_STORAGE, "..project-"))
+    try {
+      const nestedPath = join(projectDir, sessionID)
+      mkdirSync(nestedPath)
 
-    // when
-    const result = getOrCreateMessageDir("ses_dotdot_prefix")
+      // when
+      const result = getOrCreateMessageDir(sessionID)
 
-    // then
-    expect(result).toBe(nestedPath)
+      // then
+      expect(result).toBe(nestedPath)
+    } finally {
+      rmSync(join(TEST_MESSAGE_STORAGE, sessionID), { recursive: true, force: true })
+      rmSync(projectDir, { recursive: true, force: true })
+    }
   })
 })
