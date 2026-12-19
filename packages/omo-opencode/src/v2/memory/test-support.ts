@@ -4,11 +4,13 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { resolveAutoIdentity } from "@oh-my-opencode/memory-core"
 import { OmoMemorySettingsSchema, type OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { Info, Result, ToolContext } from "@opencode/plugin/promise/tool"
 import type { MemoryComponentOptions, MemoryHost } from "./index"
+import { memoryWriterLock, openMemoryRepo } from "./memory-repo-open"
 import type { MemorySyncSeams, SyncHost } from "./sync/ports"
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -380,6 +382,12 @@ export function recordingSync(record: SyncRecord): MemorySyncSeams {
       return { createSyncHost: () => host }
     },
   }
+}
+
+export async function seedMemoryRepo({ project, env }: MemoryFixture) {
+  const { id, paths } = resolveAutoIdentity(project, env, memorySettings().auto_identity)
+  const target = { identity: id, paths }
+  await openMemoryRepo(target, memoryWriterLock(target, "memory-fixture"))
 }
 
 function memorySettings(overrides: Record<string, unknown> = {}): OmoMemorySettings {

@@ -2,17 +2,16 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
-import { buildIdentityPaths, resolveAutoIdentity } from "@oh-my-opencode/memory-core"
+import { buildIdentityPaths } from "@oh-my-opencode/memory-core"
 import { OmoConfigSchema, OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
 import { reflectionStore } from "./reflection-run-store"
-import { memoryWriterLock, openMemoryRepo } from "./memory-repo-open"
 import { catalogModel, conversation, createScriptedFactsPorts, until } from "./facts.test-support"
 import { MEMORY_BINDING_KEY, registerMemoryComponent } from "./index"
 import type { FactsPortRequest } from "./facts-child"
 import type { ReflectionPortRequest } from "./reflection-child"
 import type { MemoryReflectionSeams } from "./reflection-component"
-import { createMemoryFixture } from "./test-support"
+import { createMemoryFixture, seedMemoryRepo } from "./test-support"
 import { FACTS_RECORD_TOOL_NAME } from "./facts-record-tool"
 import { createCountingSlot, createManualTimers, createScriptedPort, type ScriptedPort } from "./kibitzer/test-support"
 import { REFLECTION_TOOL_NAMES } from "./reflection-tools"
@@ -37,10 +36,7 @@ function setup(seams: Partial<MemoryReflectionSeams> = {}) {
 
 async function setupSeededReflection(seams: Partial<MemoryReflectionSeams> = {}) {
   const fixture = setup(seams)
-  const { project, env } = fixture.f
-  const { id, paths } = resolveAutoIdentity(project, env, OmoMemorySettingsSchema.parse({}).auto_identity)
-  const target = { identity: id, paths }
-  await openMemoryRepo(target, memoryWriterLock(target, "reflection-wiring"))
+  await seedMemoryRepo(fixture.f)
   return fixture
 }
 
