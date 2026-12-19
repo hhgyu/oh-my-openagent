@@ -8,6 +8,7 @@ import {
   discardReflectionWorktree,
   GitMemoryRepo,
   isSettledUnderDeadLauncher,
+  launcherHostOwnership,
   LockContentionError,
   runFinalizationLockPath,
   RESERVATION_EVIDENCE_FILENAME,
@@ -58,16 +59,21 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
   }
   const ghost = await classifyGhostActive({ identity: context.identity, active })
   context.signal?.throwIfAborted()
+  const runDir = join(context.identity.paths.reflection, "runs", active.runId)
   if (ghost.ghost && ghost.reason === "missing-identity") {
-    if (active.launcherPid !== undefined && active.launcherHostname !== undefined) {
-      if (active.launcherHostname !== context.hostname()) return {}
+    if (
+      active.launcherMachineId !== undefined ||
+      active.launcherHostname !== undefined ||
+      active.launcherPid !== undefined
+    ) {
+      if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
       if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
     }
+    if (!(await recordedProcessesDead(context, runDir))) return {}
     return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
   }
   if (active.reservedAt === undefined || active.launcherPid === undefined || active.launcherHostname === undefined)
     return {}
-  const runDir = join(context.identity.paths.reflection, "runs", active.runId)
   let retiredGeneration = false
   if (existsSync(join(runDir, "ledger.json"))) {
     const ledger = await readLedger(runDir)
@@ -105,10 +111,7 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
     if (context.now() - createdAt <= LAUNCH_WINDOW_MS) return {}
     return quarantineUnderDeadLauncher(context, active, runDir, "prelaunch_missing_after_deadline")
   }
-  if (
-    context.now() - Date.parse(active.reservedAt) <= LAUNCH_WINDOW_MS ||
-    active.launcherHostname !== context.hostname()
-  ) {
+  if (context.now() - Date.parse(active.reservedAt) <= LAUNCH_WINDOW_MS || !(await launcherIsLocal(context, active))) {
     return retiredGeneration ? { retiredRunId: active.runId } : {}
   }
   if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) {
@@ -133,6 +136,13 @@ export async function reconcilePrelaunch(context: ReconcileContext): Promise<Pre
     return releaseReservationAsFailed(context, active.runId)
   })
   return interrupted === undefined ? {} : { result: interrupted }
+}
+
+/** The shared rule (memory-core reflection/launcher-host.ts): only a launcher on this machine may be released here. */
+export async function launcherIsLocal(context: ReconcileContext, active: ReservedRun): Promise<boolean> {
+  if (active.launcherHostname === undefined) return false
+  const record = { hostname: active.launcherHostname, machineId: active.launcherMachineId }
+  return (await launcherHostOwnership(record, context)) === "local"
 }
 
 async function withRunFinalizeLock<T>(locksDir: string, runId: string, task: () => Promise<T>): Promise<T | undefined> {
@@ -199,7 +209,7 @@ async function releaseFinishedUnderDeadLauncher(
   context: ReconcileContext,
   active: ReservedRun,
 ): Promise<PrelaunchReconcile> {
-  if (active.launcherPid === undefined || active.launcherHostname !== context.hostname()) return {}
+  if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
   if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
   return { result: await releaseReservationAsFailed(context, active.runId), retiredRunId: active.runId }
 }
@@ -239,7 +249,7 @@ async function quarantineUnderDeadLauncher(
   reason: QuarantineReason,
   ledger?: ReservationRunLedger,
 ): Promise<PrelaunchReconcile> {
-  if (active.launcherPid === undefined || active.launcherHostname !== context.hostname()) return {}
+  if (active.launcherPid === undefined || !(await launcherIsLocal(context, active))) return {}
   if (!(await isLauncherDead(active.launcherPid, active.launcherProcessStart, context))) return {}
   const result = await withRunFinalizeLock(context.identity.paths.locks, active.runId, () =>
     quarantineRun(context, runDir, active.runId, reason, ledger, active),

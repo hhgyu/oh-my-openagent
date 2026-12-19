@@ -4,6 +4,7 @@ import { hostname as readHostname } from "node:os"
 import { join } from "node:path"
 
 import {
+  currentLauncherMachineId,
   decideStrandedRun,
   quarantineStrandedRun,
   LockContentionError,
@@ -23,7 +24,8 @@ import {
 } from "./run-finalization"
 import { backfillRunReceipt } from "./run-receipt-backfill"
 import { classifyRunProcess, signalRecordedProcessGroup, waitUntil as waitForTime } from "./run-liveness"
-import { quarantineRun, reconcilePrelaunch } from "./run-reconciliation-prelaunch"
+import { launcherIsLocal, quarantineRun, reconcilePrelaunch } from "./run-reconciliation-prelaunch"
+import { setAsideStaleQueue } from "./run-reconciliation-stale-queue"
 import { RunTerminalClaimUnrecoverableError } from "./run-terminal-claim"
 import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { emitMemoryReceipt, type MemoryReceiptsPort, type ReceiptWarn } from "../receipts-port"
@@ -41,6 +43,7 @@ export interface ReflectionRunReconciliationOptions {
   readonly launch?: (run: ReservedRun) => void
   readonly now?: () => number
   readonly hostname?: () => string
+  readonly machineId?: () => Promise<string | null>
   readonly getPidLiveness?: (pid: number) => ProcessLiveness
   readonly getProcessStartIdentity?: (pid: number) => Promise<string | null>
   readonly waitForOutcome?: (path: string, deadlineAt: number, signal?: AbortSignal) => Promise<SentinelWaitResult>
@@ -59,7 +62,7 @@ export interface ReflectionRunReconciliationOptions {
   readonly warn?: ReceiptWarn
 }
 
-export type ReconcileContext = Required<Pick<ReflectionRunReconciliationOptions, "now" | "hostname">> &
+export type ReconcileContext = Required<Pick<ReflectionRunReconciliationOptions, "now" | "hostname" | "machineId">> &
   ReflectionRunReconciliationOptions
 
 export async function reconcileReflectionRuns(
@@ -69,11 +72,14 @@ export async function reconcileReflectionRuns(
     ...options,
     now: options.now ?? Date.now,
     hostname: options.hostname ?? readHostname,
+    machineId: options.machineId ?? currentLauncherMachineId,
   }
   try {
     context.signal?.throwIfAborted()
     const results: ReflectionRunReconcileResult[] = []
-    const prelaunch = await reconcilePrelaunch(context)
+    const queue = await setAsideStaleQueue(context)
+    context.signal?.throwIfAborted()
+    const prelaunch = queue === "defer" ? {} : await reconcilePrelaunch(context)
     context.signal?.throwIfAborted()
     if (prelaunch.result !== undefined) results.push(prelaunch.result)
     await sweepStrandedRunTemporaries(
@@ -112,6 +118,8 @@ export async function reconcileReflectionRuns(
         if (settled !== undefined) results.push(settled)
         continue
       }
+      const { active } = await reserved()
+      if (active?.runId === ledger.runId && !(await launcherIsLocal(context, active))) continue
       const result = await reconcileRunOrQuarantine(context, runDir, ledger)
       if (result !== undefined) results.push({ runId: result.runId, outcome: result.outcome })
     }

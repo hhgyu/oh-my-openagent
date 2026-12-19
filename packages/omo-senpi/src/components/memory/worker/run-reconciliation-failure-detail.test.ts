@@ -2,9 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { reconcileReflectionRuns } from "./run-reconciliation"
 import { writeRunJsonAtomic } from "./run-artifacts"
-import { cleanupReconciliationFixtures, reconciliationFixture as fixture } from "./run-reconciliation.test-support"
+import {
+  cleanupReconciliationFixtures,
+  reconcileFixtureRuns as reconcileReflectionRuns,
+  reconciliationFixture as fixture,
+} from "./run-reconciliation.test-support"
 
 afterEach(cleanupReconciliationFixtures)
 

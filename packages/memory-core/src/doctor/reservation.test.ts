@@ -35,6 +35,19 @@ const GHOST_ACTIVE = {
 }
 
 describe("checkGhostReservation", () => {
+  test.each([
+    ["another machine sharing this hostname (#11822)", hostname(), "machine-b", "machine-a", "ok"],
+    ["this machine under an earlier hostname (#11818)", "Mac-765", "machine-a", "machine-a", "warn"],
+    ["a machine id this platform cannot read", hostname(), "machine-a", null, "ok"],
+  ] as const)(
+    "#given an old reservation with a dead launcher owned by %s #then only this machine's ghost warns",
+    async (_name, launcherHostname, launcherMachineId, current, level) => {
+      const paths = await identityPathsWithActive({ ...GHOST_ACTIVE, launcherHostname, launcherMachineId })
+      const check = await checkGhostReservation(paths, { isProcessAlive: () => false, machineId: async () => current })
+      expect(check.level).toBe(level)
+    },
+  )
+
   test("#given no active.lock #then the check is ok", async () => {
     const paths = await identityPathsWithActive(undefined)
     expect(await checkGhostReservation(paths, {})).toMatchObject({ name: "reservation", level: "ok" })

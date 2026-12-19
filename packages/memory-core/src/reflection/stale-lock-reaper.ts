@@ -4,7 +4,6 @@
 // minimal writers here. Anything not proven gone is kept and reported. `omo doctor` runs a generated
 // bundle of this file, so every rule carries a `rule:` tag with a scenario the parity test replays.
 
-import { hostname as readHostname } from "node:os"
 import { basename, join } from "node:path"
 
 import { mkdir, readdir, readFile, stat, unlink } from "../fs/resilient"
@@ -15,12 +14,13 @@ import { reflectionSchedulerLockPath, runFinalizationLockPath } from "../locks/d
 import { createLockRecord } from "../locks/lock-record"
 import { appendMemoryReceiptOnce, type MemoryReceiptInput } from "../receipts/receipts"
 import { writeAbandoned, type AbandonedReason } from "./abandoned"
+import { launcherHostOwnership } from "./launcher-host"
 import type { ReservedRun } from "./machine"
 import { REFLECTION_ORPHAN_GRACE_MS } from "./orphan-sweep"
 import { RESERVATION_EVIDENCE_FILENAME, writeQuarantine, type QuarantineReason } from "./quarantine"
 import { claimRunTerminal, readRunTerminalPublication, runTerminalClaimMatches } from "./terminal-claim"
 import { releaseReservationWithoutPromotion } from "./release-without-promotion"
-import { isReservedRun, moveTornReservationAside } from "./reservation-files"
+import { isReservedRun, moveReservationFileAside } from "./reservation-files"
 import { recordReflectionRunIdMark, scanReflectionRunHighWater } from "./run-id-high-water"
 import { parseReservationRunLedger } from "./run-ledger"
 import { classifyRecordedProcess, classifyRecordedProcessLenient, type RecordedProcessClassifier } from "./run-process"
@@ -31,7 +31,8 @@ import {
   type ReflectionLockVerdict,
 } from "./stale-holder"
 
-export const REFLECTION_LAUNCH_WINDOW_MS = 60_000
+import { REFLECTION_LAUNCH_WINDOW_MS } from "./stale-pending"
+export { REFLECTION_LAUNCH_WINDOW_MS }
 export const STRANDED_RUN_GRACE_MS = REFLECTION_LAUNCH_WINDOW_MS + REFLECTION_ORPHAN_GRACE_MS
 
 export type StaleLockReapAction =
@@ -119,11 +120,19 @@ async function hasTerminalSentinel(runDir: string, probe: StaleLockProbe): Promi
 }
 
 // The outcome a `final.json` records: undefined when there is none, "unknown" when it cannot be read.
-async function readFinalOutcome(runDir: string, probe: StaleLockProbe): Promise<string | undefined> {
+async function readFinalOutcome(
+  runDir: string,
+  active: ReservedRun,
+  probe: StaleLockProbe,
+): Promise<string | undefined> {
   const read = await readText(join(runDir, "final.json"), probe)
   if (read.kind === "missing") return undefined
   const parsed = read.kind === "text" ? parseJson(read.text) : { ok: false as const }
-  const outcome = parsed.ok ? fieldsOf(parsed.value).outcome : undefined
+  const final = parsed.ok ? fieldsOf(parsed.value) : {}
+  const start = final.startedAt ?? final.generation ?? final.finishedAt
+  const reserved = Date.parse(active.reservedAt ?? "")
+  if (final.runId !== active.runId || typeof start !== "string" || !(Date.parse(start) >= reserved)) return "unknown"
+  const outcome = final.outcome
   return typeof outcome === "string" ? outcome : "unknown"
 }
 
@@ -229,6 +238,7 @@ export const TORN_LOCK_MIN_AGE_MS = 60 * 60_000
 
 const TORN_LAUNCHER_PID = /"launcherPid"\s*:\s*(\d+)/
 const TORN_LAUNCHER_HOST = /"launcherHostname"\s*:\s*"([^"]*)"/
+const TORN_LAUNCHER_MACHINE = /"launcherMachineId"\s*:\s*"([^"]*)"/
 const TORN_LAUNCHER_START = /"launcherProcessStart"\s*:\s*"([^"]*)"/
 
 // The fail-closed conditions under which a torn active.lock may be moved aside (DESIGN.r2 4.4, M4);
@@ -242,7 +252,13 @@ async function tornLockBlocker(
   const lockAt = await modifiedAt(join(reflectionDir, "active.lock"), probe)
   if (lockAt === undefined || now - lockAt <= TORN_LOCK_MIN_AGE_MS) return "it is recent" // rule:torn-recent
   const host = TORN_LAUNCHER_HOST.exec(bytes)?.[1]
-  if (host !== undefined && host !== (probe.hostname ?? readHostname)()) return `its launcher is on host ${host}` // rule:torn-other-host
+  // The reservation writes the machine id before the hostname, so a complete hostname means any machine id is complete too.
+  const owner =
+    host === undefined
+      ? undefined
+      : await launcherHostOwnership({ hostname: host, machineId: TORN_LAUNCHER_MACHINE.exec(bytes)?.[1] }, probe)
+  if (owner === "other-host") return `its launcher is on host ${host}` // rule:torn-other-host
+  if (owner === "machine-unknown") return "its launcher machine cannot be identified here" // rule:torn-machine-unknown
   const pid = TORN_LAUNCHER_PID.exec(bytes)?.[1]
   // The reservation writes the pid before the hostname, so a pid with no complete host may be another host's.
   if (pid !== undefined && host === undefined) return "its launcher host is unknown" // rule:torn-host-unknown
@@ -296,13 +312,18 @@ async function decideStuck(
       return tornLock(reflectionDir, lock.text, "active.lock is not a reservation", probe)
     return { kind: "stuck", runId: verdict.runId, reason: "its launcher identity is missing; a session reconciles it" } // rule:legacy-lock
   }
-  if (launcherHostname !== (probe.hostname ?? readHostname)()) return passThrough
+  if (
+    (await launcherHostOwnership({ hostname: launcherHostname, machineId: fields.launcherMachineId }, probe)) !==
+    "local"
+  )
+    return passThrough
   if ((await reflectionLauncherLiveness(launcherPid, fields.launcherProcessStart, probe)) !== "dead") return passThrough
   const runId = verdict.runId
   const runDir = join(reflectionDir, "runs", runId)
   if (await exists(join(runDir, "outcome.json"), probe)) return passThrough
   if (!isReservedRun(parsed.value)) return tornLock(reflectionDir, lock.text, "active.lock is not a reservation", probe)
-  const finalOutcome = await readFinalOutcome(runDir, probe)
+  const finalOutcome = await readFinalOutcome(runDir, parsed.value, probe)
+  if (finalOutcome === "unknown") return { kind: "stuck", runId, reason: "cannot verify the final record's generation" }
   if (finalOutcome === "merged" || finalOutcome === "no_changes") {
     return {
       kind: "stuck",
@@ -595,14 +616,14 @@ async function readActiveFields(reflectionDir: string): Promise<Record<string, u
 
 async function releaseReservation(
   context: ReaperContext,
-  runId: string,
+  expected: ReservedRun,
 ): Promise<{ readonly released: boolean; readonly pendingRunId?: string }> {
   try {
     return await releaseReservationWithoutPromotion({
       reflectionDir: context.reflectionDir,
       transcriptsDir: context.transcriptsDir,
       locksDir: context.locksDir,
-      runId,
+      expected,
       now: () => new Date(context.now()),
     })
   } catch (error) {
@@ -621,6 +642,8 @@ async function settleActiveMinimally(
 ): Promise<MinimalSettle> {
   const runId = decision.runId
   const runDir = join(context.reflectionDir, "runs", runId)
+  const active = await readActiveFields(context.reflectionDir)
+  if (!isReservedRun(active) || active.runId !== runId) return { settled: false, reason: "the reservation changed" }
   const written = await underLock(
     runFinalizationLockPath(context.locksDir, runId),
     "reflection-finalize",
@@ -628,7 +651,6 @@ async function settleActiveMinimally(
       const again = (await decideStaleReflectionLock(context.reflectionDir, context.probe)).decision
       if (again.kind !== "reap" || again.action !== decision.action || again.runId !== runId)
         return { settled: false, reason: "the decision changed" }
-      const active = (await readActiveFields(context.reflectionDir)) ?? {}
       const identity = identityFromReservation(active)
       const reservedAt = isoOr(active.reservedAt, new Date(context.now()).toISOString())
       if (decision.action === "launch-interrupted") {
@@ -638,7 +660,7 @@ async function settleActiveMinimally(
       // An earlier settle wrote the sentinel and stopped before releasing (REVIEW-2 N2): only release,
       // inside this finalize lock and after the re-decide above (DESIGN.r4 c.20).
       if (decision.action === "terminal-recorded" || decision.action === "release-settled") {
-        const released = await releaseReservation(context, runId)
+        const released = await releaseReservation(context, active)
         return released.released
           ? {
               settled: true,
@@ -680,7 +702,7 @@ async function settleActiveMinimally(
   if (written === "busy") return { settled: false, reason: "a session is finalizing it" }
   if (!written.settled) return written
   if (written.alreadyReleased === true) return written
-  const released = await releaseReservation(context, runId)
+  const released = await releaseReservation(context, active)
   if (!released.released) return { settled: false, reason: "the reservation changed before it could be released" }
   return { settled: true, ...(released.pendingRunId === undefined ? {} : { pendingRunId: released.pendingRunId }) }
 }
@@ -700,7 +722,7 @@ async function reapTornLock(
     const highWater = Math.max(scanned, ...named)
     if (highWater > 0) await recordReflectionRunIdMark(context.reflectionDir, highWater)
     const at = new Date(context.now())
-    const name = await moveTornReservationAside(context.reflectionDir, bytes, at)
+    const name = await moveReservationFileAside(context.reflectionDir, "active.lock", "torn", bytes, at)
     if (name === undefined) return false
     const tornRun = named.length === 0 ? "unknown" : `reflection-run-${Math.max(...named)}`
     await emitReceipt(context, {
