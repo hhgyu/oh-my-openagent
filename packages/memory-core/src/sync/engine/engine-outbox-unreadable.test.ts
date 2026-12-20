@@ -127,5 +127,4 @@ test.skipIf(!canDenyRead)(
     expect(server.entries).toHaveLength(1)
     expect(logged.filter((line) => line.includes("cannot clean the outbox"))).toHaveLength(1)
   },
-  GIT_TEST_TIMEOUT,
 )
