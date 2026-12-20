@@ -1,13 +1,10 @@
+import { isDeepStrictEqual } from "node:util"
 import type { ModelCapabilitiesSnapshot, ModelCapabilitiesSnapshotEntry } from "./model-capabilities"
 
 export type ModelCapabilitiesSnapshotChanges = {
   added: string[]
   changed: string[]
   keptWithoutUpstream: string[]
-}
-
-function sameEntry(a: ModelCapabilitiesSnapshotEntry, b: ModelCapabilitiesSnapshotEntry): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 /**
@@ -25,7 +22,7 @@ export function mergeModelCapabilitiesSnapshots(
   for (const [id, entry] of Object.entries(committed.models)) {
     const fresh = upstream.models[id]
     if (fresh === undefined) changes.keptWithoutUpstream.push(id)
-    else if (!sameEntry(entry, fresh)) changes.changed.push(id)
+    else if (!isDeepStrictEqual(entry, fresh)) changes.changed.push(id)
     models[id] = fresh ?? entry
   }
   const added = Object.entries(upstream.models)

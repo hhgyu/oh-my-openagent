@@ -48,4 +48,10 @@ describe("mergeModelCapabilitiesSnapshots", () => {
 
     expect(changes).toEqual({ added: [], changed: [], keptWithoutUpstream: [] })
   })
+
+  test("ignores object key order in equivalent token limits", () => {
+    const before = snapshot("before", { stable: { id: "stable", limit: { context: 10, output: 2, input: 8 } } })
+    const after = snapshot("after", { stable: { id: "stable", limit: { context: 10, input: 8, output: 2 } } })
+    expect(mergeModelCapabilitiesSnapshots(before, after).changes.changed).toEqual([])
+  })
 })

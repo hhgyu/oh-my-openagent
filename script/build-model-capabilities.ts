@@ -1,10 +1,7 @@
 import { readFileSync, writeFileSync } from "fs"
 import { resolve } from "path"
 import type { ModelCapabilitiesSnapshot } from "../packages/model-core/src/model-capabilities"
-import {
-  fetchModelCapabilitiesSnapshot,
-  MODELS_DEV_SOURCE_URL,
-} from "../packages/omo-opencode/src/shared/model-capabilities-cache"
+import { MODELS_DEV_SOURCE_URL } from "../packages/model-core/src/model-capabilities-snapshot"
 import { refreshModelCapabilitiesSnapshot } from "./model-capabilities-refresh"
 
 const OUTPUT_PATH = resolve(import.meta.dir, "../packages/omo-opencode/src/generated/model-capabilities.generated.json")
@@ -23,10 +20,7 @@ const listed = (ids: string[]) => {
 
 console.log(`Fetching model capabilities snapshot from ${MODELS_DEV_SOURCE_URL}...`)
 const committed = JSON.parse(readFileSync(OUTPUT_PATH, "utf8")) as ModelCapabilitiesSnapshot
-const { snapshot, changes, retired } = refreshModelCapabilitiesSnapshot(
-  committed,
-  await fetchModelCapabilitiesSnapshot(),
-)
+const { snapshot, changes, retired } = await refreshModelCapabilitiesSnapshot(committed)
 
 if (changes.added.length === 0 && changes.changed.length === 0) {
   console.log(`${OUTPUT_PATH} already matches models.dev; nothing written`)

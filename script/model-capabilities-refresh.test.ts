@@ -12,7 +12,23 @@ function snapshot(models: ModelCapabilitiesSnapshot["models"]): ModelCapabilitie
 }
 
 describe("refreshModelCapabilitiesSnapshot", () => {
-  test("#given models.dev still lists the retired GPT Mini model under several providers #when the snapshot is refreshed #then none of those entries enters the tracked catalog and the refresh names them (#10283)", () => {
+  test("a second provider cannot restore a retired normalized ID without a display name", async () => {
+    const {
+      snapshot: refreshed,
+      changes,
+      retired,
+    } = await refreshModelCapabilitiesSnapshot(snapshot({}), async () =>
+      Response.json({
+        first: { models: { alias: { id: "Vendor/Renamed", name: RETIRED_GPT_MINI_DISPLAY_NAME } } },
+        second: { models: { alias: { id: "vendor/renamed" } } },
+      }),
+    )
+    expect(retired).toEqual(["vendor/renamed"])
+    expect(changes.added).toEqual([])
+    expect(refreshed.models).toEqual({})
+  })
+
+  test("#given models.dev still lists the retired GPT Mini model under several providers #when the snapshot is refreshed #then none of those entries enters the tracked catalog and the refresh names them (#10283)", async () => {
     // given
     const committed = snapshot({ "gpt-5.4": { id: "gpt-5.4", reasoning: true } })
     const upstream = snapshot({
@@ -24,7 +40,11 @@ describe("refreshModelCapabilitiesSnapshot", () => {
     })
 
     // when
-    const { snapshot: refreshed, changes, retired } = refreshModelCapabilitiesSnapshot(committed, upstream)
+    const {
+      snapshot: refreshed,
+      changes,
+      retired,
+    } = await refreshModelCapabilitiesSnapshot(committed, async () => Response.json({ provider: upstream }))
 
     // then
     expect(JSON.stringify(refreshed).toLowerCase()).not.toContain(RETIRED_ID)
@@ -32,15 +52,20 @@ describe("refreshModelCapabilitiesSnapshot", () => {
     expect(retired).toEqual([`azure/${RETIRED_ID}`, RETIRED_ID, `openai/${RETIRED_ID}-fast`].sort())
   })
 
-  test("#given an upstream entry whose display name is the retired model's #when the snapshot is refreshed #then that entry is dropped too", () => {
-    // given
-    const upstream = snapshot({ "vendor/renamed": { id: "vendor/renamed", family: RETIRED_GPT_MINI_DISPLAY_NAME } })
+  test.each(["name", "family"])(
+    "drops a renamed upstream entry whose %s identifies the retired model",
+    async (field) => {
+      // given
+      const models = { "vendor/renamed": { id: "vendor/renamed", [field]: RETIRED_GPT_MINI_DISPLAY_NAME } }
 
-    // when
-    const { snapshot: refreshed, retired } = refreshModelCapabilitiesSnapshot(snapshot({}), upstream)
+      // when
+      const { snapshot: refreshed, retired } = await refreshModelCapabilitiesSnapshot(snapshot({}), async () =>
+        Response.json({ vendor: { models } }),
+      )
 
-    // then
-    expect(refreshed.models["vendor/renamed"]).toBeUndefined()
-    expect(retired).toEqual(["vendor/renamed"])
-  })
+      // then
+      expect(refreshed.models["vendor/renamed"]).toBeUndefined()
+      expect(retired).toEqual(["vendor/renamed"])
+    },
+  )
 })

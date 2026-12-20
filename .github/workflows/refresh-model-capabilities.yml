@@ -2,7 +2,7 @@ name: Refresh Model Capabilities
 
 on:
   schedule:
-    - cron: "17 4 * * *"
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -29,13 +29,9 @@ jobs:
       - name: Validate capability guardrails
         run: bun run test:model-capabilities
 
-      # A PR pushed with GITHUB_TOKEN triggers no CI, so it could never pass its required checks and
-      # auto-merge; GH_PAT makes the refresh land on its own once CI is green (#10665).
       - name: Create refresh pull request
-        id: refresh-pr
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ secrets.GH_PAT }}
           commit-message: "chore: refresh model capabilities snapshot"
           title: "chore: refresh model capabilities snapshot"
           body-path: ${{ runner.temp }}/model-capabilities-summary.md
@@ -43,13 +39,6 @@ jobs:
           delete-branch: true
           labels: |
             maintenance
-
-      - name: Enable auto-merge on the refresh pull request
-        if: steps.refresh-pr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-          PR_NUMBER: ${{ steps.refresh-pr.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --merge
 
       - name: Write job summary
         if: always()
@@ -60,6 +49,6 @@ jobs:
           JOB_SUMMARY_DETAILS: |
             - Merges models.dev into the bundled model capability snapshot.
             - Runs model capability guardrail tests.
-            - Opens or updates the automated refresh pull request and enables auto-merge.
+            - Opens or updates the automated refresh pull request.
           JOB_SUMMARY_NEXT: Check snapshot generation first, then guardrail failures or create-pull-request output.
         run: GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash .github/scripts/write-job-summary.sh
