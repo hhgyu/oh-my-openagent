@@ -21,7 +21,7 @@ type ReflectionCompletionEntry = ReflectionCompletionRecord & { readonly recap?:
 
 export const renderReflectionCompletionEntry: EntryRenderer<ReflectionCompletionEntry> = (entry, options, theme) => {
   const record = entry.data
-  if (record === undefined) return undefined
+  if (record === undefined || record === null) return undefined
   const droppedCount = record.droppedCount ?? 0
   const drop =
     droppedCount > 0

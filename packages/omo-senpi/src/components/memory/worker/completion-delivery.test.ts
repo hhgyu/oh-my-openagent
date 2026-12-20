@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { realpathSync } from "node:fs"
-import { mkdtemp, readFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -12,6 +12,7 @@ import {
   renderReflectionCompletionEntry,
 } from "./completion"
 import { recapFixture } from "./reflection-recap.test-support"
+import { readCompletionRecord } from "./completion-records"
 import { rmEfaultTolerant } from "../teardown.test-support"
 
 const roots: string[] = []
@@ -57,6 +58,18 @@ async function deliverLive(record: ReflectionCompletionRecord) {
   })
   return { delivered, entries, notifications }
 }
+
+describe("completion record parsing", () => {
+  test("rejects a record whose dropReason is not a string", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reflection-record-parse-"))
+    roots.push(root)
+    const path = join(root, "run.json")
+    await writeFile(path, JSON.stringify({ ...failedRecord({ droppedCount: 1 }), dropReason: 7 }))
+    expect(await readCompletionRecord(path)).toBeNull()
+    await writeFile(path, JSON.stringify(failedRecord({ droppedCount: 1, dropReason: "frontmatter" })))
+    expect(await readCompletionRecord(path)).toMatchObject({ dropReason: "frontmatter" })
+  })
+})
 
 describe("deliverReflectionCompletion", () => {
   test("renders one redacted notice for an offline drop beyond the drain limit and none for empty runs", async () => {
