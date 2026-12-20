@@ -16,7 +16,7 @@ type PermissionInput = Parameters<PermissionDomain["assert"]>[0]
 type LspHost = Parameters<ReturnType<typeof createLspComponent>["register"]>[0]
 type ToolAdder = (editor: { add: (tool: Info) => void }) => void
 const server: ResolvedServer = { id: "fixture", command: ["fixture"], extensions: [".ts"], priority: 0 }
-function fixture(unconfirmed?: string) {
+function fixture(unconfirmed?: string, timeoutOnB?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "v2-lsp-unit-")))
   const a = join(root, "a.ts"),
     b = join(root, "b.ts")
@@ -82,7 +82,9 @@ function fixture(unconfirmed?: string) {
     override async prepareRename() {
       return { start: { line: 0, character: 6 }, end: { line: 0, character: 14 } }
     }
-    override async diagnostics() {
+    override async diagnostics(file: string) {
+      if (file === b && timeoutOnB !== undefined)
+        return { items: [], transientError: { kind: "freshness_timeout" as const, message: timeoutOnB } }
       if (unconfirmed !== undefined)
         return { items: [], unconfirmed: { kind: "not_republished" as const, message: unconfirmed } }
       return {
@@ -153,6 +155,21 @@ function fixture(unconfirmed?: string) {
   }
 }
 describe("Native six-tool LSP OpenCode adapter", () => {
+  test("a freshness timeout preserves another file's unconfirmed report", async () => {
+    const warning = "Last report was not republished"
+    const timeout = "Timed out waiting for fresh diagnostics"
+    const f = fixture(warning, timeout)
+    try {
+      const directory = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+      expect(directory.metadata?.unconfirmedFiles).toEqual([{ file: f.a, kind: "not_republished", message: warning }])
+      expect(directory.metadata?.fileFailures).toEqual([{ file: f.b, error: timeout }])
+      expect(directory.content).toContain(warning)
+      expect(directory.content).toContain(timeout)
+      await expect(f.runtime.execute("lsp_diagnostics", { filePath: f.b }, f.caller)).rejects.toThrow(timeout)
+    } finally {
+      await f.cleanup()
+    }
+  })
   test("an unconfirmed empty report carries the warning through file and directory diagnostics", async () => {
     const warning = "Last diagnostics may not reflect the current edit."
     const f = fixture(warning)

@@ -544,6 +544,7 @@ export function createLspRuntime(options: LspRuntimeOptions) {
         const fileFailures: { file: string; error: string }[] = []
         const unconfirmedFiles: DirectoryDiagnosticsResult["unconfirmedFiles"][number][] = []
         const selected = files.slice(0, 50)
+        let startupFailures = 0
         for (const file of selected) {
           signal.throwIfAborted()
           let acquired = false
@@ -552,8 +553,8 @@ export function createLspRuntime(options: LspRuntimeOptions) {
               acquired = true
               return client.diagnostics(file, signal)
             })
-            if (output.transientError)
-              throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
+            signal.throwIfAborted()
+            if (output.transientError) fileFailures.push({ file, error: output.transientError.message })
             if (output.unconfirmed) unconfirmedFiles.push({ file, ...output.unconfirmed })
             diagnostics.push(
               ...filterDiagnosticsBySeverity(output.items, severity).map((diagnostic) => ({ file, diagnostic })),
@@ -561,7 +562,7 @@ export function createLspRuntime(options: LspRuntimeOptions) {
           } catch (error) {
             if (signal.aborted || acquired || !isServerStartupFailure(error)) throw error
             fileFailures.push({ file, error: error.message })
-            if (fileFailures.length === selected.length) throw error
+            if (++startupFailures === selected.length) throw error
           }
         }
         return result(
