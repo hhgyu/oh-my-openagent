@@ -3,6 +3,7 @@ import type { ModelCapabilitiesSnapshot, ModelCapabilitiesSnapshotEntry } from "
 export const MODELS_DEV_SOURCE_URL = "https://models.dev/api.json"
 
 type FetchImpl = (input: string) => Promise<Response>
+type IncludeModel = (id: string, model: Readonly<Record<string, unknown>>) => boolean
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -106,7 +107,10 @@ function mergeSnapshotEntries(
   }
 }
 
-export function buildModelCapabilitiesSnapshotFromModelsDev(raw: unknown): ModelCapabilitiesSnapshot {
+export function buildModelCapabilitiesSnapshotFromModelsDev(
+  raw: unknown,
+  includeModel?: IncludeModel,
+): ModelCapabilitiesSnapshot {
   const models: Record<string, ModelCapabilitiesSnapshotEntry> = {}
   const providers = isRecord(raw) ? raw : {}
 
@@ -121,6 +125,7 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(raw: unknown): Model
     }
 
     for (const [rawModelID, rawModel] of Object.entries(providerModels)) {
+      if (includeModel && isRecord(rawModel) && !includeModel(rawModelID, rawModel)) continue
       const normalizedEntry = normalizeSnapshotEntry(rawModelID, rawModel)
       if (!normalizedEntry) {
         continue
@@ -144,6 +149,7 @@ export async function fetchModelCapabilitiesSnapshot(
   args: {
     sourceUrl?: string
     fetchImpl?: FetchImpl
+    includeModel?: IncludeModel
   } = {},
 ): Promise<ModelCapabilitiesSnapshot> {
   const sourceUrl = args.sourceUrl ?? MODELS_DEV_SOURCE_URL
@@ -155,7 +161,7 @@ export async function fetchModelCapabilitiesSnapshot(
   }
 
   const raw = await response.json()
-  const snapshot = buildModelCapabilitiesSnapshotFromModelsDev(raw)
+  const snapshot = buildModelCapabilitiesSnapshotFromModelsDev(raw, args.includeModel)
   return {
     ...snapshot,
     sourceUrl,
