@@ -114,9 +114,9 @@ describe("run process liveness across start-identity schemes", () => {
   })
 
   // #15362: a start an older reader recorded as local wall time (`ps-lstart:`) is judged against today's UTC reading by
-  // the zone bound: no real offset (UTC-12..UTC+14, 15-minute steps) proves reuse, a real one does not.
+  // the zone bound: only a difference beyond possible Apple TZ offsets proves reuse.
   test.each([
-    ["no zone offset maps onto", "ps-lstart:Tue Sep 15 14:59:03 2026", "ps-lstart-utc:Wed Sep 16 14:59:03 2026", true],
+    ["no zone offset maps onto", "ps-lstart:Tue Sep 15 14:59:03 2026", "ps-lstart-utc:Wed Sep 23 14:59:03 2026", true],
     [
       "a real zone offset maps onto",
       "ps-lstart:Tue Sep 15 23:59:03 2026",

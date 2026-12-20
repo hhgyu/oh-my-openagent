@@ -83,9 +83,7 @@ describe("ps-lstart start identity", () => {
 })
 
 // The upgrade window (#15260 review L2): a lock an older reader recorded in its local time (`ps-lstart:`) is compared
-// with the live pid's UTC rendering (`ps-lstart-utc:`). The recorder's zone is unknown, but every zone offset lies in
-// [-12h, +14h] and is a whole number of 15 minutes, so a recorded wall time no such offset maps onto the live start
-// proves the pid was reused.
+// with the live pid's UTC rendering (`ps-lstart-utc:`). The recorder's POSIX TZ may include seconds and a daylight shift.
 describe("legacy ps-lstart record against a UTC reading", () => {
   const live = "ps-lstart-utc:Mon Nov 2 10:00:00 2026"
 
@@ -94,17 +92,28 @@ describe("legacy ps-lstart record against a UTC reading", () => {
     ["Kiritimati (UTC+14), the next day", "ps-lstart:Tue Nov 3 00:00:00 2026"],
     ["Baker Island (UTC-12), the day before", "ps-lstart:Sun Nov 1 22:00:00 2026"],
     ["Kathmandu (UTC+5:45)", "ps-lstart:Mon Nov 2 15:45:00 2026"],
+    ["a start 15 hours after the live one", "ps-lstart:Tue Nov 3 01:00:00 2026"],
+    ["a start 13 hours before it", "ps-lstart:Sun Nov 1 21:00:00 2026"],
+    ["the same minute with other seconds", "ps-lstart:Mon Nov 2 05:00:07 2026"],
+    ["an offset that is no whole number of 15 minutes", "ps-lstart:Mon Nov 2 05:10:00 2026"],
+    ["XST5:10", "ps-lstart:Mon Nov 2 04:50:00 2026"],
+    ["XST5:10:07", "ps-lstart:Mon Nov 2 04:49:53 2026"],
+    ["minimum POSIX offset", "ps-lstart:Sun Nov 1 09:00:01 2026"],
+    ["maximum POSIX offset with DST", "ps-lstart:Tue Nov 3 11:59:59 2026"],
+    ["Apple XST25", "ps-lstart:Sun Nov 1 09:00:00 2026"],
+    ["Apple XST-26", "ps-lstart:Tue Nov 3 12:00:00 2026"],
+    ["Apple XST72", "ps-lstart:Fri Oct 30 10:00:00 2026"],
+    ["Apple XST167:59:60", "ps-lstart:Mon Oct 26 10:00:00 2026"],
+    ["Apple XST-167:59:60 with default DST", "ps-lstart:Mon Nov 9 11:00:00 2026"],
     ["UTC itself", "ps-lstart:Mon Nov 2 10:00:00 2026"],
   ])("#given a record a %s reader wrote for the live start #when compared #then no conflict", (_zone, recorded) => {
     expect(startIdentitiesConflict(recorded, live)).toBe(false)
   })
 
   test.each([
-    ["a start three days earlier", "ps-lstart:Fri Oct 30 10:00:00 2026"],
-    ["a start 15 hours after the live one in any zone", "ps-lstart:Tue Nov 3 01:00:00 2026"],
-    ["a start 13 hours before it in any zone", "ps-lstart:Sun Nov 1 21:00:00 2026"],
-    ["the same minute with other seconds", "ps-lstart:Mon Nov 2 05:00:07 2026"],
-    ["an offset that is no whole number of 15 minutes", "ps-lstart:Mon Nov 2 05:10:00 2026"],
+    ["one second before the minimum offset", "ps-lstart:Mon Oct 26 09:59:59 2026"],
+    ["one second beyond the maximum offset", "ps-lstart:Mon Nov 9 11:00:01 2026"],
+    ["a start eight days earlier", "ps-lstart:Sun Oct 25 10:00:00 2026"],
   ])("#given a record of %s #when compared #then the pid was reused: conflict", (_case, recorded) => {
     expect(startIdentitiesConflict(recorded, live)).toBe(true)
   })
@@ -116,4 +125,11 @@ describe("legacy ps-lstart record against a UTC reading", () => {
   test("#given an unreadable UTC reading #when compared with a legacy record #then no conflict", () => {
     expect(startIdentitiesConflict("ps-lstart:Mon Nov 2 05:00:00 2026", "ps-lstart-utc:garbled")).toBe(false)
   })
+
+  test.each(["Mon Oct 30 10:00:00 2026", "Mon Feb 31 10:00:00 2026", "Mon Nov 2 99:00:00 2026"])(
+    "an impossible date or time cannot prove reuse: %s",
+    (stamp) => {
+      expect(startIdentitiesConflict(`ps-lstart:${stamp}`, live)).toBe(false)
+    },
+  )
 })

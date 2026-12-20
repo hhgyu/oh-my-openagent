@@ -162,13 +162,27 @@ function lstartWallClockMs(rendering: string): number | null {
   const [, month, day, hours, minutes, seconds, year] = match
   const monthIndex = LSTART_MONTHS.indexOf(month ?? "")
   if (monthIndex < 0) return null
-  return Date.UTC(Number(year), monthIndex, Number(day), Number(hours), Number(minutes), Number(seconds))
+  const date = new Date(
+    Date.UTC(Number(year), monthIndex, Number(day), Number(hours), Number(minutes), Number(seconds)),
+  )
+  // Date.UTC normalizes invalid fields, which must not turn a damaged lock into evidence of PID reuse.
+  if (
+    date.toUTCString().slice(0, 3) !== rendering.slice(0, 3) ||
+    date.getUTCFullYear() !== Number(year) ||
+    date.getUTCMonth() !== monthIndex ||
+    date.getUTCDate() !== Number(day) ||
+    date.getUTCHours() !== Number(hours) ||
+    date.getUTCMinutes() !== Number(minutes) ||
+    date.getUTCSeconds() !== Number(seconds)
+  )
+    return null
+  return date.getTime()
 }
 
-// Every timezone offset in use lies in [UTC-12, UTC+14] and is a whole number of 15 minutes.
-const MIN_ZONE_OFFSET_MS = -12 * 3_600_000
-const MAX_ZONE_OFFSET_MS = 14 * 3_600_000
-const ZONE_OFFSET_STEP_MS = 15 * 60_000
+// Apple's tzcode getoffset accepts 167:59:60 (168 hours). An implicit daylight
+// offset advances the clock one more hour. The legacy stamp did not record TZ.
+const MIN_ZONE_OFFSET_MS = -168 * 3_600_000
+const MAX_ZONE_OFFSET_MS = 169 * 3_600_000
 
 /**
  * The upgrade window (#12108 -> `ps-lstart-utc:`): a lock an older reader recorded as `ps-lstart:` holds the owner's start
@@ -180,7 +194,7 @@ function legacyPsLstartConflict(recorded: string, actual: string): boolean {
   const actualUtc = lstartWallClockMs(actual.slice("ps-lstart-utc:".length))
   if (recordedWall === null || actualUtc === null) return false
   const offset = recordedWall - actualUtc
-  return offset < MIN_ZONE_OFFSET_MS || offset > MAX_ZONE_OFFSET_MS || offset % ZONE_OFFSET_STEP_MS !== 0
+  return offset < MIN_ZONE_OFFSET_MS || offset > MAX_ZONE_OFFSET_MS
 }
 
 // `ps -o lstart=` once rendered local time (`ps-lstart:`), so the same pid yielded different bytes to two processes
