@@ -117,6 +117,7 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
     remaining: number
     readonly resolve: (command: FakeHostCommand) => void
   }> = []
+  const accepted = new Set<Socket>()
   const sockets = new Set<Socket>()
   const connectionWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = []
   const withheld = new Set<string>()
@@ -162,7 +163,10 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
 
   const listen = async (): Promise<void> => {
     transport = fakeHostTransport(socketPath)
-    server = createServer((socket) =>
+    server = createServer((socket) => {
+      // server.close() also waits for Windows pipes still completing their handshake.
+      accepted.add(socket)
+      socket.once("close", () => accepted.delete(socket))
       transport.authenticate(socket, () => {
         sockets.add(socket)
         settleConnectionWaiters()
@@ -184,8 +188,8 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
           table.detach(socket)
           settleConnectionWaiters()
         })
-      }),
-    )
+      })
+    })
     await new Promise<void>((resolve) => server.listen(transport.listenAddress, resolve))
   }
   await listen()
@@ -202,7 +206,7 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
   }
 
   const dropConnections = (): void => {
-    for (const socket of [...sockets]) socket.destroy()
+    for (const socket of accepted) socket.destroy()
   }
 
   /** A drain closes its connections gracefully, so the records it just wrote still arrive. */
