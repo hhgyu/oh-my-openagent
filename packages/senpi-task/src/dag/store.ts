@@ -323,6 +323,17 @@ export function createDagFileStore(config: DagStoreConfig, options: StoreOptions
             // Unlike re-entry, GC cannot take over even our own lease. Without a task manager
             // the store cannot prove a scheduled/running child on a legacy checkpoint has ended.
             if (holder !== undefined && (holder === process.pid || isProcessAlive(holder))) return false
+            // A revived child can be terminal in the task store before its result reaches the DAG.
+            if (
+              fresh.status === "failed" &&
+              fresh.nodes.some(
+                ({ state, foldOwnerPid }) =>
+                  state === "running" &&
+                  foldOwnerPid !== undefined &&
+                  (foldOwnerPid === process.pid || isProcessAlive(foldOwnerPid)),
+              )
+            )
+              return false
             if (
               options.hasLiveChildren?.(fresh) ??
               fresh.nodes?.some((node) => node.state === "running" || node.state === "scheduled")

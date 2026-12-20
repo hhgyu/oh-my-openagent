@@ -26,7 +26,7 @@ export function createSettlementMailbox(isAttached: (task: AttachedTask) => bool
       queue.length = 0
       wake?.()
     },
-    async next(signal?: Promise<void>): Promise<AttachedTaskSettlement | null> {
+    async next(signal?: Promise<void>): Promise<{ task: AttachedTask; settled: AttachedTaskSettlement } | null> {
       if (signal !== undefined && residency?.signal !== signal) {
         const watched = { signal, fired: false }
         residency = watched
@@ -38,7 +38,7 @@ export function createSettlementMailbox(isAttached: (task: AttachedTask) => bool
       while (!cancelled) {
         const entry = queue.shift()
         if (entry !== undefined) {
-          if (isAttached(entry.task)) return entry.settled
+          if (isAttached(entry.task)) return entry
           continue
         }
         if (changed || (signal !== undefined && residency?.signal === signal && residency.fired)) {

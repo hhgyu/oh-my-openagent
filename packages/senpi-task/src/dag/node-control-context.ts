@@ -5,6 +5,7 @@ import { skipDuplicateTerminalTransition, type DagRunRecordV1 } from "./manager"
 import { applyDagSchedulerEvent, type DagSchedulerOptions } from "./scheduler"
 import { resolveDagLease } from "./ports"
 import type { DagFileStore } from "./store"
+import type { PendingTerminalResult } from "./scheduler-context"
 import type { DagNodeError, DagNodeId, DagRunId } from "./types"
 
 export const DAG_NODE_CONTROL_ERROR_CODES = [
@@ -91,6 +92,7 @@ export function controlJournal(
   options: DagSchedulerOptions,
   record: DagRunRecordV1,
   pendingErrors: ReadonlyMap<DagNodeId, DagNodeError> = new Map(),
+  pendingTerminalResults: Map<DagNodeId, PendingTerminalResult> = new Map(),
 ): DagJournal<DagRunRecordV1> {
   const now = options.now ?? Date.now
   return createDagJournal<DagRunRecordV1>({
@@ -99,7 +101,7 @@ export function controlJournal(
     applyEvent: (checkpoint, event) =>
       applyDagSchedulerEvent(checkpoint, event, pendingErrors, {
         store: options.store,
-        pendingTerminalResults: new Map(),
+        pendingTerminalResults,
         now,
       }),
     ...(options.subscriberRing === undefined ? {} : { subscriberRing: options.subscriberRing }),

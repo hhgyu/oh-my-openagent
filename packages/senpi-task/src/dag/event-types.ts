@@ -28,6 +28,7 @@ export const DAG_NODE_TRANSITION_REASONS = [
 
 export type DagNodeTransitionReason =
   | (typeof DAG_NODE_TRANSITION_REASONS)[number]
+  | { readonly kind: "revived"; readonly foldOwnerPid: number }
   | { readonly kind: "task_queued"; readonly queuePosition: number }
   // #8396: journaled once when a scheduled node first parks behind the session's residency cap,
   // naming how many resident children hold it and how many belong to OTHER owners (a sibling

@@ -28,6 +28,8 @@ export type AttachedTaskSettlement =
 
 export type AttachedTask = {
   readonly nodeId: DagNodeId
+  readonly taskId: string
+  readonly attempt: number
   readonly folded: Promise<void>
   readonly resolveFolded: () => void
 }
