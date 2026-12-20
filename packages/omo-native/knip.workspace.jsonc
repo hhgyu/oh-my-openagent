@@ -20,6 +20,7 @@
         "test/account-linux-no-gdbus.fixture.ts",
         "test/bun-bin-shim.fixture.ts",
         "test/bun-bin-shim.test-support.ts",
+        "test/rpc-engine.fixture.ts",
         "test/daemon-test-support.ts",
         "test/keychain-helper.test-support.ts",
         "test/fixtures/compiled-setup/entry.ts",
