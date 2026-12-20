@@ -496,10 +496,9 @@ function recoveryJournal(
   pendingErrors: ReadonlyMap<DagNodeId, DagNodeError> = new Map(),
   pendingTerminalResults: Map<DagNodeId, RecoveryPendingTerminalResult> = new Map(),
 ): DagJournal<DagRunRecordV1> {
-  return createDagJournal({
+  return createDagJournal<DagRunRecordV1>({
     store: context.store,
     runId: record.runId,
-    initialCheckpoint: record,
     applyEvent: (checkpoint, event) =>
       applyRecoveryEvent(checkpoint, event, pendingErrors, {
         store: context.store,

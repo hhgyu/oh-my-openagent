@@ -117,7 +117,7 @@ describe("live-parent recovery review guards (#9799)", () => {
     const retries = stopRetryLedger(context)
     f.state.stopConfirmed = false
     try {
-      for (let index = 0; index < 4; index += 1) {
+      for (const end of ["external", "dispose"]) {
         const id = await f.start()
         f.park(id)
         const record = f.store.load(id)
@@ -125,6 +125,11 @@ describe("live-parent recovery review guards (#9799)", () => {
         await expireSuspendedChild(context, record, () => true)
         expect(f.store.load(id)?.killed).toBe(true)
         expect(retries.get(id)?.token).toBe(f.store.load(id)?.residency_claim)
+        if (end === "dispose") {
+          recovery.dispose()
+          expect(retries.size).toBe(0)
+          break
+        }
         f.store.transition(id, {
           type: "fail",
           timestamp: new Date(context.now()).toISOString(),

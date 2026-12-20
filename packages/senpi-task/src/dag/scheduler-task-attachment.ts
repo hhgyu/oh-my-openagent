@@ -9,7 +9,6 @@ import {
   transition,
   type SchedulerContext,
   type AttachedTask,
-  type AttachedTaskSettlement,
 } from "./scheduler-context"
 import type { DagNodeId, DagNodeErrorCode } from "./types"
 
@@ -70,15 +69,15 @@ export function attachTaskSettlement(context: SchedulerContext, nodeId: DagNodeI
   const folded = deferredSignal()
   const task: AttachedTask = {
     nodeId,
-    settled: context.taskManager.waitFor(taskId).then(
-      (record): AttachedTaskSettlement => ({ nodeId, kind: "record", record }),
-      (error: unknown): AttachedTaskSettlement => ({ nodeId, kind: "error", error }),
-    ),
     folded: folded.promise,
     resolveFolded: folded.resolve,
   }
   context.attachedTasks.set(nodeId, task)
-  context.resolveSettlementChanged()
+  const { settle } = context.settlements
+  void context.taskManager.waitFor(taskId).then(
+    (record) => settle(task, { nodeId, kind: "record", record }),
+    (error: unknown) => settle(task, { nodeId, kind: "error", error }),
+  )
   return task
 }
 
@@ -94,20 +93,9 @@ export async function watchRevivedInScheduler(
 
 export async function settleOne(context: SchedulerContext, residencyReleased?: Promise<void>): Promise<boolean> {
   if (context.infrastructureRetries.takeReady()) return true
-  // #7412: a foreign commit can land while no settle race is armed (repeatableSignal wake-ups are
-  // edge-triggered); consuming the flag first keeps that wake level-triggered.
-  if (context.foreignSettlement) {
-    context.foreignSettlement = false
-    return true
-  }
-  const settled = await Promise.race([
-    ...[...context.attachedTasks.values()].map((entry) => entry.settled),
-    ...(residencyReleased === undefined ? [] : [residencyReleased.then(() => null)]),
-    context.settlementChanged().then(() => null),
-    context.cancellationRequested.then(() => undefined),
-  ])
+  const settled = await context.settlements.next(residencyReleased)
+  if (context.suspended || context.cancellationStarted) return false
   if (settled === null) return true
-  if (settled === undefined || context.suspended || context.cancellationStarted) return false
   const task = context.attachedTasks.get(settled.nodeId)
   context.attachedTasks.delete(settled.nodeId)
   context.attachedTaskIds.delete(settled.nodeId)

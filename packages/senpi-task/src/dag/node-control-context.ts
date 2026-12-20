@@ -96,7 +96,6 @@ export function controlJournal(
   return createDagJournal<DagRunRecordV1>({
     store: options.store,
     runId: record.runId,
-    initialCheckpoint: record,
     applyEvent: (checkpoint, event) =>
       applyDagSchedulerEvent(checkpoint, event, pendingErrors, {
         store: options.store,

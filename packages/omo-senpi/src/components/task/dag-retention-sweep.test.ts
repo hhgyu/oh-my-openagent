@@ -8,7 +8,7 @@ import { createDagFileStore, createDagManager, type DagRunId } from "@oh-my-open
 
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
 import { createDagRuntime } from "./dag-runtime"
-import { scheduleDagRetentionSweep, type DagRetentionSweepOptions } from "./dag-retention-sweep"
+import { scheduleDagRetentionSweep, type DagRetentionSweepOptions } from "@oh-my-opencode/senpi-task/dag-operations"
 import { createDagStatusUi } from "./dag-status-ui"
 import { composeTaskEngine } from "./engine"
 import { remainingTestTime } from "../../../../../test-support/test-deadline"
@@ -111,7 +111,8 @@ describe("DAG retention sweep runs from the production runtime", () => {
     let tick: (() => void) | undefined
     const runtime = buildRuntime(cwd, {
       schedule: (sweep) => sweep(),
-      repeat: (sweep) => {
+      repeat: (sweep, periodMs) => {
+        expect(periodMs).toBe(DAY_MS)
         tick = sweep
         return () => {
           tick = undefined
@@ -185,7 +186,7 @@ describe("DAG retention sweep runs from the production runtime", () => {
       expect(warnings).toEqual(["DAG retention sweep failed: EBUSY"])
     } finally {
       widget.dispose()
-      stop?.()
+      stop()
     }
   })
 

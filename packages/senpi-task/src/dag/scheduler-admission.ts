@@ -139,7 +139,7 @@ function attachOrFail(
   if (result.kind === "held") {
     context.journal.append({ type: "dag.run.paused", reason: "user_stop", pauseSeq: result.pauseSeq })
     context.suspended = true
-    context.resolveCancellationRequested()
+    context.settlements.cancel()
     return
   }
   if (result.kind === "owner_conflict") {

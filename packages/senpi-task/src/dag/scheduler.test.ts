@@ -1729,6 +1729,45 @@ describe("DAG scheduler node controls", () => {
     await running
   })
 
+  test.each(["before", "after"])(
+    "#given a retry journal opened %s eviction #when retrying #then the run stays deleted",
+    (when) => {
+      const taskManager = new FakeTaskManager()
+      const { store, initialRecord } = settledFixture(definition([node("broken")]), taskManager, {
+        broken: { state: "failed", taskId: "task-broken", attempt: 1 },
+      })
+      const open = () => controlJournal({ store, taskManager, initialRecord }, initialRecord)
+      const stale = when === "before" ? open() : undefined
+      expect(store.pruneExpired(Date.parse("2030-01-01T00:00:00Z"))).toEqual([runId])
+      expect(() =>
+        (stale ?? open()).append({ type: "dag.node.retry-staged", nodeIds: ["broken" as DagNodeId] }),
+      ).toThrow("missing DAG checkpoint")
+      expect(store.readCheckpoint(runId)).toBeNull()
+      expect(fs.existsSync(store.paths.event(runId))).toBe(false)
+    },
+  )
+
+  test("#given a revived child in a running DAG #when cancelled #then its sender stops waiting", async () => {
+    const manager = new FakeTaskManager()
+    const { scheduler, durable } = settledFixture(
+      definition([node("broken"), node("sibling")]),
+      manager,
+      {
+        broken: { state: "failed", taskId: "task-broken", attempt: 1 },
+        sibling: { state: "running", taskId: "task-sibling" },
+      },
+      { status: "running" },
+    )
+    manager.seed("broken", "error", "task-broken")
+    manager.seed("sibling", "running", "task-sibling")
+    const sent = await scheduler.sendToNode(runId, "broken" as DagNodeId, "retry")
+    expect(sent.delivery).toBe("revive")
+    await scheduler.cancel(runId)
+    expect(durable().status).toBe("cancelled")
+    if (!sent.settled) throw new Error("missing revival waiter")
+    await within(sent.settled)
+  })
+
   test("#given a failed node whose child is still resident #when send revives it #then the node runs again and its new outcome settles exactly once", async () => {
     // given
     const manager = new FakeTaskManager()

@@ -124,7 +124,7 @@ test("list() drops a run whose checkpoint was pruned from the directory", async 
 })
 
 test("list() keeps expired checkpoints on disk and serves them from cache until reclaimed", async () => {
-  const base = createDagFileStore(ownedTaskState(tempProject()))
+  const base = createDagFileStore({ project_dir: tempProject() })
   const counting = countingStore(base)
   let now = Date.parse("2026-10-01T00:00:00.000Z")
   const dag = createDagManager({ store: counting.store, now: () => now })

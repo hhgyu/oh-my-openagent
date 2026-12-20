@@ -15,7 +15,9 @@ export type DagJournalListener = (event: DagRunEvent) => void | Promise<void>
 export type DagJournalOptions<TCheckpoint extends DagJournalCheckpoint> = {
   readonly store: DagFileStore
   readonly runId: DagRunId
-  readonly initialCheckpoint: TCheckpoint
+  /** Only for bootstrapping a new journal or explicitly rebuilding from WAL.
+   * An existing run must never fall back to a snapshot taken before eviction. */
+  readonly initialCheckpoint?: TCheckpoint
   readonly applyEvent: (checkpoint: TCheckpoint, event: DagRunEvent) => TCheckpoint
   readonly subscriberRing?: number
   readonly now?: () => number
@@ -170,6 +172,7 @@ function recoverCheckpoint<TCheckpoint extends DagJournalCheckpoint>(
   options: DagJournalOptions<TCheckpoint>,
 ): TCheckpoint {
   let checkpoint = options.store.readCheckpoint<TCheckpoint>(options.runId) ?? options.initialCheckpoint
+  if (checkpoint === undefined) throw new Error(`missing DAG checkpoint for "${options.runId}"`)
   let sinceSeq = checkpoint.checkpointSeq
   let replayed = false
   for (;;) {

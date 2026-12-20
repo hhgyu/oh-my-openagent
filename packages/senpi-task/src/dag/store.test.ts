@@ -1125,8 +1125,64 @@ describe("createDagFileStore locks and retention", () => {
     expect(store.pruneExpired()).toEqual([runId])
   })
 
+  test("#given a previous holder or a live child #when pruning #then reclamation waits for both to end", () => {
+    let holderAlive = true
+    let childAlive = false
+    const store = createDagFileStore(
+      { project_dir: tempProject() },
+      {
+        isProcessAlive: (pid) => pid === process.pid || (pid === process.pid + 1 && holderAlive),
+        hasLiveChildren: (record) => childAlive && record.nodes.some((node) => node.taskId === "child"),
+      },
+    )
+    store.writeCheckpoint(runId, {
+      ...checkpoint({ status: "completed", completedAt: "2000-01-01T00:00:00Z", taskId: "child" }),
+      previousLeaseHolderPid: process.pid + 1,
+    })
+    expect(store.pruneExpired()).toEqual([])
+    holderAlive = false
+    childAlive = true
+    expect(store.pruneExpired()).toEqual([])
+    childAlive = false
+    expect(store.pruneExpired()).toEqual([runId])
+  })
+
+  test("#given a busy checkpoint #when pruning fails #then the key and artifacts still belong to the listed run", () => {
+    const store = createDagFileStore({ project_dir: tempProject() })
+    store.writeCheckpoint(runId, checkpoint({ status: "completed", completedAt: "2000-01-01T00:00:00Z" }))
+    store.appendEvent(event(1))
+    store.writeResult(runId, "node-a", "terminal result")
+    store.writeKey({ schemaVersion: 1, parentSessionId: "parent-session", runKey: "key", runId })
+    const busy = Object.assign(new Error("sharing violation"), { code: "EBUSY" })
+    const rm = fs.rmSync
+    const rename = fs.renameSync
+    const unlink = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (path === store.paths.run(runId)) throw busy
+      rm(path, options)
+    })
+    const move = spyOn(fs, "renameSync").mockImplementation((path, dest) => {
+      if (path === store.paths.run(runId)) throw busy
+      rename(path, dest)
+    })
+    const failures: unknown[] = []
+    try {
+      expect(store.pruneExpired(undefined, (_, error) => failures.push(error))).toEqual([])
+    } finally {
+      move.mockRestore()
+      unlink.mockRestore()
+    }
+    expect(failures).toEqual([busy])
+    expect(store.readCheckpoint(runId)).not.toBeNull()
+    expect(store.readKey("parent-session", "key")?.runId).toBe(runId)
+    expect(fs.existsSync(store.paths.event(runId))).toBe(true)
+    expect(fs.existsSync(join(store.paths.results, runId))).toBe(true)
+    expect(store.pruneExpired()).toEqual([runId])
+  })
+
   test("#given an undeletable event file #when pruning #then other runs are reclaimed and the failed one retries", () => {
     const store = createDagFileStore({ project_dir: tempProject() })
+    const key = { schemaVersion: 1, parentSessionId: "parent-session", runKey: "retry" } as const
+    store.writeKey({ ...key, runId })
     for (const id of [runId, otherRunId]) {
       store.writeCheckpoint(id, checkpoint({ id, status: "completed", completedAt: "2000-01-01T00:00:00Z" }))
     }
@@ -1140,7 +1196,12 @@ describe("createDagFileStore locks and retention", () => {
     expect(store.pruneExpired(undefined, (id, error) => failures.push([id, error]))).toEqual([otherRunId])
     expect(failures).toEqual([[runId, busy]])
     deletion.mockRestore()
+    expect(store.readCheckpoint(runId)).toBeNull()
+    store.writeCheckpoint(otherRunId, checkpoint({ id: otherRunId, status: "running" }))
+    store.writeKey({ ...key, runId: otherRunId })
     expect(store.pruneExpired()).toEqual([runId])
+    expect(store.readKey("parent-session", "retry")?.runId).toBe(otherRunId)
+    expect(store.pruneExpired()).toEqual([])
   })
 
   test("#given expired terminal artifacts and equally old live artifacts #when retention runs #then only the terminal run is pruned", () => {

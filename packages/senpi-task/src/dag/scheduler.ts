@@ -1,3 +1,4 @@
+import { createSettlementMailbox } from "./scheduler-settlements"
 import type { DagLeasePort, DagTaskPort } from "./ports"
 import type { ResumeCredential } from "../pause/admission-barrier"
 import type { DagExecutionModeSources } from "./execution-mode"
@@ -9,13 +10,13 @@ import type { DagFileStore } from "./store"
 import type { DagNodeError, DagNodeId, DagRunId } from "./types"
 import {
   deferredSignal,
-  repeatableSignal,
+  type AttachedTask,
   TERMINAL_NODE_STATES,
   type PendingTerminalResult,
   type SchedulerContext,
 } from "./scheduler-context"
 import { applyDagSchedulerEvent } from "./scheduler-projection"
-import { cancelRun, whenAdmissionIdle } from "./scheduler-cancellation"
+import { cancelRun, retireAttachments, whenAdmissionIdle } from "./scheduler-cancellation"
 import { runFrontier } from "./scheduler-frontier"
 import { attachTaskSettlement, watchRevivedInScheduler, disposePromotionWatch } from "./scheduler-task-attachment"
 import { createInfrastructureRetries, type RetrySchedule } from "./infrastructure-retry"
@@ -104,13 +105,12 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
   const now = options.now ?? Date.now
   const pendingErrors = new Map<DagNodeId, DagNodeError>()
   const pendingTerminalResults = new Map<DagNodeId, PendingTerminalResult>()
-  const cancellationRequested = deferredSignal()
   const cancellationCompleted = deferredSignal()
-  const settlementChanged = repeatableSignal()
+  const attachedTasks = new Map<DagNodeId, AttachedTask>()
+  const settlements = createSettlementMailbox((task) => attachedTasks.get(task.nodeId) === task)
   const journal = createDagJournal<DagRunRecordV1>({
     store: options.store,
     runId: options.initialRecord.runId,
-    initialCheckpoint: options.initialRecord,
     applyEvent: (record, event) =>
       applyDagSchedulerEvent(record, event, pendingErrors, { store: options.store, pendingTerminalResults, now }),
     ...(options.subscriberRing === undefined ? {} : { subscriberRing: options.subscriberRing }),
@@ -118,7 +118,7 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     skipDuplicate: skipDuplicateTerminalTransition,
   })
   const context: SchedulerContext = {
-    infrastructureRetries: createInfrastructureRetries(options, journal, settlementChanged.resolve),
+    infrastructureRetries: createInfrastructureRetries(options, journal, settlements.changed),
     taskManager: options.taskManager,
     journal,
     definitionNodes: new Map(options.initialRecord.definition.nodes.map((node) => [node.id, node])),
@@ -130,16 +130,12 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     pendingErrors,
     pendingTerminalResults,
     attachedTaskIds: new Map(),
-    attachedTasks: new Map(),
-    settlementChanged: settlementChanged.wait,
-    resolveSettlementChanged: settlementChanged.resolve,
-    cancellationRequested: cancellationRequested.promise,
-    resolveCancellationRequested: cancellationRequested.resolve,
+    attachedTasks,
+    settlements,
     cancellationCompleted: cancellationCompleted.promise,
     resolveCancellationCompleted: cancellationCompleted.resolve,
     cancellationStarted: false,
     suspended: false,
-    foreignSettlement: false,
     admissionInProgress: false,
     admissionIdleWaiters: new Set(),
     pendingAdmission: [],
@@ -158,8 +154,7 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     if (event.seq > journal.snapshot().checkpointSeq) {
       journal.refresh()
       if (event.type === "dag.node.transitioned" && TERMINAL_NODE_STATES.has(event.to)) {
-        context.foreignSettlement = true
-        context.resolveSettlementChanged()
+        settlements.changed()
       }
     }
     const status = journal.snapshot().status
@@ -177,15 +172,13 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     suspend: async () => {
       context.suspended = true
       context.infrastructureRetries.cancelPendingTimers()
-      context.resolveCancellationRequested()
+      context.settlements.cancel()
       unsubscribeCommits()
       for (const nodeId of [...context.promotionWatches.keys()]) disposePromotionWatch(context, nodeId)
       await whenAdmissionIdle(context)
       if (context.cancellationOperation !== undefined) await context.cancellationOperation
       await journal.whenIdle()
-      for (const task of context.attachedTasks.values()) task.resolveFolded()
-      context.attachedTasks.clear()
-      context.attachedTaskIds.clear()
+      retireAttachments(context)
     },
     snapshot: journal.snapshot,
     subscribe: journal.subscribe,

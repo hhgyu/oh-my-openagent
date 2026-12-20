@@ -3,6 +3,7 @@
 import {
   awaitingInputDetails,
   createChildProgress,
+  isTerminalStatus,
   type ManagedChildEvent,
   type TaskManager,
   type TaskRecord,
@@ -117,14 +118,23 @@ type RecoveryScope = {
 
 export function createDagRuntime(deps: DagRuntimeDeps): DagRuntime {
   const dagSettings = deps.engine.settings.dag
-  const baseStore = createDagFileStore({
-    project_dir: deps.engine.runtime.cwd(),
-    task: {
-      ...(deps.engine.settings.state_dir === undefined ? {} : { state_dir: deps.engine.settings.state_dir }),
-      ...(dagSettings === undefined ? {} : { dag: dagSettings }),
+  const baseStore = createDagFileStore(
+    {
+      project_dir: deps.engine.runtime.cwd(),
+      task: {
+        ...(deps.engine.settings.state_dir === undefined ? {} : { state_dir: deps.engine.settings.state_dir }),
+        ...(dagSettings === undefined ? {} : { dag: dagSettings }),
+      },
     },
-  })
-  scheduleDagRetentionSweep(baseStore, deps)
+    {
+      hasLiveChildren: (record) =>
+        record.nodes.some(({ taskId }) => {
+          if (taskId === undefined) return false
+          const task = deps.engine.manager.get(taskId)
+          return task !== undefined && !isTerminalStatus(task.status)
+        }),
+    },
+  )
   const runListeners = new Map<DagRunId, Set<(event: DagRunEvent) => void>>()
   const deliveredSeq = new Map<DagRunId, number>()
   const schedulers = new Map<DagRunId, { readonly scheduler: DagScheduler; running?: Promise<DagRunRecordV1> }>()
@@ -716,6 +726,7 @@ export function createDagRuntime(deps: DagRuntimeDeps): DagRuntime {
       if (sessionId !== undefined) recovery.pauseRunsForShutdown(sessionId)
     },
     dispose() {
+      stopRetentionSweep()
       unregisterPauseSource?.()
       stopObservingSchedulers()
       cancelLeaseWatches()
@@ -728,6 +739,7 @@ export function createDagRuntime(deps: DagRuntimeDeps): DagRuntime {
       runListeners.clear()
     },
   }
+  const stopRetentionSweep = scheduleDagRetentionSweep(baseStore, deps)
   return runtime
 }
 
