@@ -331,7 +331,7 @@ describe("reflection finalization drop metadata", () => {
     const result = await finalizeRecordedOutcome(context(item), item.runDir, item.ledger)
     expect(result?.outcome).toBe("failed")
     expect(result?.completion).toMatchObject({ outcome: "failed", droppedCount: 1, dropReason: "secret_like_content" })
-  }, 30_000)
+  })
 
   test.each([false, true])(
     "#given an integrated tip without persisted drop metadata #when finalized after cleanup=%s #then trailers still report the drop",
@@ -362,7 +362,6 @@ describe("reflection finalization drop metadata", () => {
         dropReason: "secret_like_content",
       })
     },
-    30_000,
   )
 
   test("#given a persisted drop and a later failed decision #when it is checkpointed #then the ledger keeps the drop metadata", async () => {
@@ -383,5 +382,5 @@ describe("reflection finalization drop metadata", () => {
       droppedCount: 2,
       dropReason: "mixed",
     })
-  }, 30_000)
+  })
 })
