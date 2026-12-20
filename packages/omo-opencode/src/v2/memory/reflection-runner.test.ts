@@ -239,7 +239,8 @@ describe("reflection runner", () => {
     const running = run()
     const child = await ports.started(1)
     const pending = await reflectionStore(bound, { createRunId: () => "run-pending" }).tryReserve({
-      trigger: "step-count",
+      trigger: "dream",
+      origin: "idle",
       conversationIds: [],
       snapshots: [],
     })

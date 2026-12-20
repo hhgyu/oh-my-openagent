@@ -223,6 +223,25 @@ describe("reflection reservation park", () => {
     expect(await item.store.readPark()).toEqual(before)
   })
 
+  it.each([true, false])(
+    "#given a below-threshold streak and eligible automatic work #when no_changes has allEntriesDropped=%s #then only a clean completion promotes",
+    async (allEntriesDropped) => {
+      const item = await fixture()
+      await failAutomaticRuns(item, 1, deterministic)
+      const before = await item.store.readPark()
+      const active = await item.store.tryReserve({ trigger: "manual", conversationIds: [], snapshots: [] })
+      if (active.status !== "active") throw new Error("expected an active reservation")
+      const queued = await item.store.tryReserve(await automaticRequest(item.journal))
+      if (queued.status !== "pending") throw new Error("expected a pending reservation")
+
+      const completion = await item.store.complete(active.run.runId, "no_changes", { allEntriesDropped })
+
+      expect(completion.launch?.runId).toBe(allEntriesDropped ? undefined : queued.run.runId)
+      expect((await item.store.readState()).active?.runId).toBe(completion.launch?.runId)
+      if (allEntriesDropped) expect(await item.store.readPark()).toEqual(before)
+    },
+  )
+
   it("#given an automatic pending request queued behind the failure that parks #when completion promotes #then the pending automatic run is dropped instead of launched", async () => {
     // given
     const item = await fixture()
