@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { ReflectionRequest } from "@oh-my-opencode/memory-core"
 import { createScriptedFactsPorts } from "./facts.test-support"
@@ -223,6 +223,48 @@ describe("reflection runner", () => {
 
     // then
     expect(child.start.model).toMatchObject({ providerID: "acme", id: "quick-model" })
+  })
+
+  test("#given a parked identity and pending automatic work #when a run drops every entry #then the park stays and the pending run is not promoted", async () => {
+    // given
+    const { bound, ports, run, prelaunch } = setup()
+    const parkedAt = new Date().toISOString()
+    const seeded = {
+      version: 1,
+      streak: 3,
+      parkedAt,
+      firstFailureAt: parkedAt,
+      lastFailure: { runId: "run-old", at: parkedAt, fingerprint: "failed:x", retryable: false },
+    }
+    const running = run()
+    const child = await ports.started(1)
+    const pending = await reflectionStore(bound, { createRunId: () => "run-pending" }).tryReserve({
+      trigger: "step-count",
+      conversationIds: [],
+      snapshots: [],
+    })
+    expect(pending.status).toBe("pending")
+    mkdirSync(bound.paths.reflection, { recursive: true })
+    writeFileSync(join(bound.paths.reflection, "park.json"), JSON.stringify(seeded))
+    const { worktreeDir } = prelaunch()
+    mkdirSync(join(worktreeDir, "reference"), { recursive: true })
+    writeFileSync(
+      join(worktreeDir, "reference", "leak.md"),
+      "---\ndescription: Leak\n---\n\n-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----\n",
+    )
+    git(worktreeDir, "add", "reference/leak.md")
+    git(worktreeDir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "leak")
+
+    // when
+    child.finish()
+    const report = await running
+
+    // then
+    expect(report.status === "finished" ? report.runs : []).toHaveLength(1)
+    expect(report.status === "finished" ? report.runs[0] : undefined).toMatchObject({ outcome: "no_changes" })
+    expect(ports.children).toHaveLength(1)
+    const park = await reflectionStore(bound).readPark()
+    expect(park).toMatchObject({ streak: 3, parkedAt })
   })
 
   test("#given the reflection category has no usable model #when a run is requested #then no child launches and the run settles failed with category_unavailable like Native", async () => {

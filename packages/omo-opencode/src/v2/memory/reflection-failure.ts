@@ -16,6 +16,8 @@ export interface ReflectionDecision {
   readonly reason?: string
   readonly detail?: string
   readonly integrationSha?: string
+  /** A `no_changes` run whose every entry the completion gate dropped: it must not clear the park streak. */
+  readonly allEntriesDropped?: boolean
 }
 
 // Reasons that cannot heal on their own: the child's environment or output is wrong, not busy.
