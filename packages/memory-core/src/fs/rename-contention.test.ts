@@ -82,6 +82,38 @@ describe("rename under Windows contention", () => {
     expect(waits).toEqual([5])
   })
 
+  it("#given win32 and a publish probe that is itself held by contention #when the rename is refused #then the probe counts as unpublished and the rename retries", async () => {
+    const { calls, rename } = flakyRename(["EPERM", "EPERM"])
+    let probes = 0
+    await renameWithContentionRetry("peer.tmp", "peer", {
+      rename,
+      platform: "win32",
+      delaysMs: [1, 1],
+      sleep: async () => {},
+      published: async () => {
+        probes += 1
+        throw fsError(probes === 1 ? "EBUSY" : "EACCES")
+      },
+    })
+    expect(calls).toHaveLength(3)
+    expect(probes).toBe(2)
+  })
+
+  it("#given win32 and a publish probe failing for a non-contention reason #when the rename is refused #then that error surfaces", async () => {
+    const { calls, rename } = flakyRename(["EPERM"])
+    const settled = renameWithContentionRetry("peer.tmp", "peer", {
+      rename,
+      platform: "win32",
+      delaysMs: [1, 1],
+      sleep: async () => {},
+      published: async () => {
+        throw fsError("EIO")
+      },
+    })
+    await expect(settled).rejects.toMatchObject({ code: "EIO" })
+    expect(calls).toHaveLength(1)
+  })
+
   it("#given the memory fs boundary #when a candidate directory is published onto an existing peer #then it is refused and the winner is untouched", async () => {
     const dir = await mkdtemp(join(tmpdir(), "memory-publish-"))
     onTestFinished(() => rm(dir, { recursive: true, force: true }))

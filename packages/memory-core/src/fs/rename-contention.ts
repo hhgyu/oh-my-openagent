@@ -25,6 +25,18 @@ export type RenameContentionDeps = {
 
 const sleepFor = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+// The probe reads the same contended target, so a hold can fail it too. That is "not published yet";
+// any other probe failure is real and surfaces.
+async function probePublished(published: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await published()
+  } catch (error) {
+    const code = fsErrorCode(error)
+    if (code !== undefined && CONTENTION_CODES.has(code)) return false
+    throw error
+  }
+}
+
 export async function renameWithContentionRetry(
   from: PathLike,
   to: PathLike,
@@ -42,7 +54,7 @@ export async function renameWithContentionRetry(
       const delay = delays[attempt]
       const code = fsErrorCode(error)
       if (delay === undefined || code === undefined || !CONTENTION_CODES.has(code)) throw error
-      if (deps.published !== undefined && (await deps.published())) throw error
+      if (deps.published !== undefined && (await probePublished(deps.published))) throw error
       await sleep(delay)
     }
   }
