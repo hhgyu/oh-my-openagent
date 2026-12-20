@@ -78,6 +78,7 @@ export interface MemoryMaintenance<C extends MemoryMaintenanceContext = MemoryMa
 }
 
 const LEGACY_STAMP_KEY = "omo.maintenanceAt"
+const LEGACY_RETENTION_STAMP_KEY = "omo.retentionAt"
 const DEFAULT_DELAY_MS = 30_000
 const DEFAULT_INTERVAL_MS = 12 * 60 * 60 * 1000
 // git's own gc.auto default is 6,700; packing earlier keeps history walks fast on slower disks.
@@ -144,14 +145,20 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
    * Due when no completed pass is stamped within the interval, or an interrupted pass left work to resume;
    * a cap resume point whose pass could not even measure waits for the interval (#12538 review r5 L1).
    */
-  async function retentionDue(retention: MemoryMaintenanceRetention<C>, context: C): Promise<boolean> {
+  async function retentionDue(
+    retention: MemoryMaintenanceRetention<C>,
+    context: C,
+    repo: GitMemoryRepo,
+  ): Promise<boolean> {
     if (existsSync(retentionCursorPath(context.identityPaths.runtime))) {
       // A failed check counts as due, so the pass runs and logs that failure.
       const resumePending = await retention.resumePending(context.identityPaths.runtime).catch(() => true)
       if (resumePending) return true
     }
-    const { retentionAt: last } = await readMaintenanceStamps(context.identityPaths.runtime)
-    return !(last !== undefined && now() - last < intervalMs)
+    const { retentionAt: runtimeAt = Number.NaN } = await readMaintenanceStamps(context.identityPaths.runtime)
+    const legacyAt = Number((await repo.configGet(LEGACY_RETENTION_STAMP_KEY)) ?? Number.NaN)
+    const last = Math.max(...[runtimeAt, legacyAt].filter(Number.isFinite))
+    return !(Number.isFinite(last) && now() - last < intervalMs)
   }
 
   async function retain(retention: MemoryMaintenanceRetention<C>, context: C, signal: AbortSignal): Promise<void> {
@@ -216,7 +223,8 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
             }
           }
           const retention = options.retention
-          if (retention !== undefined && (await retentionDue(retention, context))) {
+          if (retention !== undefined && (await retentionDue(retention, context, repo))) {
+            await mkdir(context.identityPaths.runtime, { recursive: true, mode: 0o700 })
             await retain(retention, context, signal)
           }
           await sweepHost(context, signal).catch((error: unknown) => {

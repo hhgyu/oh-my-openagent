@@ -474,6 +474,9 @@ describe("maintenance beside an open dream worktree (#15914)", () => {
     expect(log.warn).toEqual([])
 
     expect(await repo.configGet("omo.retentionAt")).toBeNull()
+    expect(
+      typeof JSON.parse(await readFile(join(context.identityPaths.runtime, "maintenance.json"), "utf8")).retentionAt,
+    ).toBe("number")
     const result = await finalizeReflectionWorktree(worktree, {
       mode: "auto",
       summary: "dream",
