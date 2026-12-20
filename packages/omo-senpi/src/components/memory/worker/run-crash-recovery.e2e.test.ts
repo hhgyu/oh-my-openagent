@@ -14,7 +14,7 @@ import {
 import {
   getPidLiveness,
   getProcessStartIdentity,
-  startIdentitiesComparable,
+  startIdentitiesProveReuse,
 } from "@oh-my-opencode/memory-core/process-identity"
 
 import { holdProcess, terminateExactProcess } from "../../../../../utils/src/process-sweep/win32-process-handle"
@@ -103,8 +103,9 @@ async function classifyProcess(
     const recorded = windowsCreationTicks(processStart)
     const actual = windowsCreationTicks(current.start)
     if (recorded !== null && actual !== null) return { kind: recorded === actual ? "same" : "gone" }
-  } else if (startIdentitiesComparable(processStart, current.start)) {
-    return { kind: processStart === current.start ? "same" : "gone" }
+  } else {
+    if (processStart === current.start) return { kind: "same" }
+    if (startIdentitiesProveReuse(processStart, current.start)) return { kind: "gone" }
   }
   return { kind: "unknown", reason: "incomparable start identities" }
 }
