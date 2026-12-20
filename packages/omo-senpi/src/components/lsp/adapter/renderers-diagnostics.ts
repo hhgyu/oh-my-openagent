@@ -80,9 +80,14 @@ export function renderDiagnosticsResult(
   }
 
   const total = details.totalDiagnostics
-  if (details.unconfirmed || details.unconfirmedFiles?.length) {
+  if (details.fileFailures?.length || details.unconfirmed || details.unconfirmedFiles?.length) {
     // The daemon text includes per-file caveats, even when the previous publish was empty.
-    const summary = theme.fg("warning", `Unconfirmed diagnostics (${total}). Results may be out of date.`)
+    const summary = theme.fg(
+      "warning",
+      details.fileFailures?.length
+        ? `Incomplete diagnostics (${total}). Files with errors: ${details.fileFailures.length}.`
+        : `Unconfirmed diagnostics (${total}). Results may be out of date.`,
+    )
     const output = result.content[0]?.text
     return new Text(options.expanded && output ? `${summary}\n${output}` : summary, 0, 0)
   }

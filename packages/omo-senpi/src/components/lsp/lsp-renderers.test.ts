@@ -49,6 +49,28 @@ describe("omo-senpi lsp TUI renderers", () => {
   })
 })
 
+it("shows a partial directory scan as incomplete even when there are no diagnostics", () => {
+  const details = {
+    mode: "directory" as const,
+    filePath: ".",
+    severity: "all" as const,
+    diagnostics: [],
+    totalDiagnostics: 0,
+    truncated: false,
+    fileFailures: [{ file: "a.ts", error: "Timed out" }],
+  }
+  for (const expanded of [false, true]) {
+    const result = renderDiagnosticsResult(
+      { details, content: [{ type: "text", text: "a.ts: Timed out" }] },
+      { expanded },
+      { fg: (color, text) => `${color} ${text}` },
+    )
+    expect(result.text).toContain("warning")
+    expect(result.text).not.toContain("No diagnostics")
+    if (expanded) expect(result.text).toContain("a.ts: Timed out")
+  }
+})
+
 for (const mode of ["file", "directory"] as const) {
   it(`warns about an unconfirmed empty ${mode} result in both views`, () => {
     const message = "Earlier diagnostics for a.ts may not reflect this edit."

@@ -152,6 +152,7 @@ export async function aggregateDiagnosticsForDirectory(
     checkFile: async (client, file) => {
       try {
         const result = await client.diagnostics(file, options.signal)
+        if (result.transientError) fileErrors.push({ file, error: result.transientError.message })
         if (result.unconfirmed) unconfirmedFiles.push({ file, ...result.unconfirmed })
         const filtered = filterDiagnosticsBySeverity(result.items, severity)
         allDiagnostics.push(...filtered.map((diagnostic) => ({ filePath: file, diagnostic })))

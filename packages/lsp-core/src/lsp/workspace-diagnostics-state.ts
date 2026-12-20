@@ -101,11 +101,14 @@ export class WorkspaceDiagnosticsState {
     const document = this.findByUri(params.uri)
     if (!document) return
     document.publishGeneration += 1
-    document.lastPublish = {
-      diagnostics: [...params.diagnostics],
-      documentGenerationAtArrival: document.generation,
-      arrivedAt: this.options.timer.now(),
-      ...(params.version === undefined ? {} : { version: params.version }),
+    // Count activity for the never-published fallback, but never cache a report for an edit we have not sent.
+    if (params.version === undefined || params.version <= document.version) {
+      document.lastPublish = {
+        diagnostics: [...params.diagnostics],
+        documentGenerationAtArrival: document.generation,
+        arrivedAt: this.options.timer.now(),
+        ...(params.version === undefined ? {} : { version: params.version }),
+      }
     }
     this.notifyWaiters(document)
   }
@@ -122,6 +125,16 @@ export class WorkspaceDiagnosticsState {
     const readyAt = publish.arrivedAt + this.options.versionlessPublishQuiescenceMs
     const waitMs = Math.max(0, readyAt - this.options.timer.now())
     return waitMs === 0 ? { status: "ready", diagnostics: publish.diagnostics } : { status: "wait", waitMs }
+  }
+
+  previousPublish(snapshot: DiagnosticSnapshot): PublishedDiagnostics | undefined {
+    const publish = snapshot.document.lastPublish
+    if (!publish) return undefined
+    const earlier =
+      publish.version === undefined
+        ? publish.documentGenerationAtArrival < snapshot.documentGeneration
+        : publish.version < snapshot.version
+    return earlier ? publish : undefined
   }
 
   hasEarlierVersionlessCleanPublish(snapshot: DiagnosticSnapshot): boolean {

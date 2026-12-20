@@ -29,7 +29,10 @@ import {
 import { renderSymbolsCall, renderSymbolsResult } from "./renderers-symbols.js"
 import { defineTool, Type } from "./schema.js"
 
-export interface LspDiagnosticsDetails extends Pick<CoreDiagnosticsDetails, "unconfirmed" | "unconfirmedFiles"> {
+export interface LspDiagnosticsDetails extends Pick<
+  CoreDiagnosticsDetails,
+  "unconfirmed" | "unconfirmedFiles" | "fileFailures"
+> {
   readonly filePath: string
   readonly severity: SeverityFilter
   readonly mode: "file" | "directory"

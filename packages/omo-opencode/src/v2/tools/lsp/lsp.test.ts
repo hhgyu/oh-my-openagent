@@ -16,7 +16,7 @@ type PermissionInput = Parameters<PermissionDomain["assert"]>[0]
 type LspHost = Parameters<ReturnType<typeof createLspComponent>["register"]>[0]
 type ToolAdder = (editor: { add: (tool: Info) => void }) => void
 const server: ResolvedServer = { id: "fixture", command: ["fixture"], extensions: [".ts"], priority: 0 }
-function fixture() {
+function fixture(unconfirmed?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "v2-lsp-unit-")))
   const a = join(root, "a.ts"),
     b = join(root, "b.ts")
@@ -83,6 +83,8 @@ function fixture() {
       return { start: { line: 0, character: 6 }, end: { line: 0, character: 14 } }
     }
     override async diagnostics() {
+      if (unconfirmed !== undefined)
+        return { items: [], unconfirmed: { kind: "not_republished" as const, message: unconfirmed } }
       return {
         items: [
           {
@@ -151,6 +153,22 @@ function fixture() {
   }
 }
 describe("Native six-tool LSP OpenCode adapter", () => {
+  test("an unconfirmed empty report carries the warning through file and directory diagnostics", async () => {
+    const warning = "Last diagnostics may not reflect the current edit."
+    const f = fixture(warning)
+    try {
+      const file = await f.runtime.execute("lsp_diagnostics", { filePath: f.a }, f.caller)
+      expect(file.content).toContain(warning)
+      expect(file.metadata?.unconfirmed).toBe(warning)
+      const directory = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+      expect(directory.content).toContain(warning)
+      expect(directory.metadata?.unconfirmedFiles).toEqual(
+        expect.arrayContaining([f.a, f.b].map((file) => ({ file, kind: "not_republished", message: warning }))),
+      )
+    } finally {
+      await f.cleanup()
+    }
+  })
   test("a file diagnostic releases its exact client", async () => {
     const f = fixture()
     try {
