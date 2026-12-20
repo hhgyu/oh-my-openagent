@@ -21,7 +21,10 @@ function makeProjectFileSystem(
 
   return {
     existsSync: (path: string): boolean => existingPaths.has(path),
-    lstatSync: (path: string) => ({ isSymbolicLink: (): boolean => symlinkedPaths.has(path) }),
+    lstatSync: (path: string) => {
+      if (!existingPaths.has(path)) throw Object.assign(new Error("missing"), { code: "ENOENT" })
+      return { isSymbolicLink: (): boolean => symlinkedPaths.has(path) }
+    },
     readFileSync: (): string => "{}",
   }
 }

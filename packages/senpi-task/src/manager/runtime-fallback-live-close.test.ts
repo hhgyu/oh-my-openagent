@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { FAKE_HOST_KEY_ROOT } from "../runners/rpc-host/__fixtures__/fake-host"
 import { bounded } from "../lifecycle/__fixtures__/live-parent-clock"
 
 import { createManagerResidencyRegistry } from "../../../omo-senpi/src/components/task/residency-registry"
@@ -79,6 +80,7 @@ describe("runtime fallback over a live daemon session", () => {
         registry: createManagerResidencyRegistry(() => manager),
         idleReclaimerScheduler: { setInterval: () => ({}), clearInterval: () => undefined },
         hostCloseTimeoutMs: 50,
+        hostKeyRoot: FAKE_HOST_KEY_ROOT,
       })
       const task = await manager.start(baseSpec())
       if (task.kind !== "started") throw new Error("expected the task to start")

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { FAKE_HOST_KEY_ROOT } from "../runners/rpc-host/__fixtures__/fake-host"
 
 import { createManagerResidencyRegistry } from "../../../omo-senpi/src/components/task/residency-registry"
 import { createTaskLifecycle } from "../lifecycle/create"
@@ -102,6 +103,7 @@ test("#given the parent dies before the failed rung's session closes #when anoth
   } = hostLifecycleDeps({ store, hostPid: 22_002, isAlive: (pid) => pid === 22_002 }).deps
   const lifecycle = createTaskLifecycle({
     ...deps,
+    hostKeyRoot: FAKE_HOST_KEY_ROOT,
     registry: createManagerResidencyRegistry(() => sweeper),
     respawn: (record, sessionPath) => sweeper.respawn(record, sessionPath),
     reattach: (record, handle) => sweeper.reattach(record, handle),

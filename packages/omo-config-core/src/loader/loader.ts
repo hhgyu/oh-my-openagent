@@ -12,7 +12,7 @@ import {
 import { collectAllowedProviders, collectExcludedModels } from "./disabled-skills"
 import { invalidValueDiagnostics, validateConfigLayer, validationDiagnostic } from "./layer-validation"
 import { mergeOmoConfigRecords } from "./merge"
-import { resolveOmoConfigPaths } from "./paths"
+import { configPathExists, resolveOmoConfigPaths } from "./paths"
 import { pruneInvalidConfigPaths } from "./prune-invalid-leaves"
 import { resolveOmoConfigView, resolveOmoProfileName } from "./resolution"
 import {
@@ -75,8 +75,9 @@ function readConfigSource(
   readonly source: OmoConfigSource
   readonly value?: Record<string, unknown>
 } {
-  if (!fileSystem.existsSync(path)) {
-    return { diagnostics: [], source: { exists: false, loaded: false, path, scope } }
+  const diagnostics: OmoConfigDiagnostic[] = []
+  if (!configPathExists(path, fileSystem, diagnostics, scope === "project")) {
+    return { diagnostics, source: { exists: false, loaded: false, path, scope } }
   }
 
   let content: string
@@ -150,12 +151,15 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
   const layers: OmoConfigRawLayer[] = []
   const sources: OmoConfigSource[] = []
 
-  for (const candidate of resolveOmoConfigPaths({
-    cwd,
-    ...(options.env === undefined ? {} : { env: options.env }),
-    fileSystem,
-    ...(options.platform === undefined ? {} : { platform: options.platform }),
-  })) {
+  for (const candidate of resolveOmoConfigPaths(
+    {
+      cwd,
+      ...(options.env === undefined ? {} : { env: options.env }),
+      fileSystem,
+      ...(options.platform === undefined ? {} : { platform: options.platform }),
+    },
+    diagnostics,
+  )) {
     const loaded = readConfigSource(candidate.path, candidate.scope, fileSystem)
     sources.push(loaded.source)
     diagnostics.push(...loaded.diagnostics)

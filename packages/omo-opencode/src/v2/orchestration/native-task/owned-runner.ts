@@ -336,6 +336,7 @@ export function createOwnedManagedRunner(options: OwnedRunnerOptions) {
           : record.notification.run_epoch !== 0)
       )
         throw new Error("Owned recovered turn descriptor is unavailable or mismatched")
+      if (recoveringKey) await options.planner.assertRetainedProvider(record)
       const model = recoveringKey
         ? undefined
         : options.planner.binding({

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { FAKE_HOST_KEY_ROOT } from "./__fixtures__/fake-host"
 
 import { HostSessionClient } from "./session-client"
 import { childOpenInput, sessionClientHarness } from "./session-client.test-support"
@@ -70,6 +71,7 @@ describe("HostSessionClient connection lifetime", () => {
     const attaching = Promise.withResolvers<void>()
     const continueAttach = Promise.withResolvers<void>()
     const survivor = new HostSessionClient({
+      keyRoot: FAKE_HOST_KEY_ROOT,
       socketPath: host.socketPath,
       ports: {
         probeProtocolInfo: () => host.probeProtocolInfo(),

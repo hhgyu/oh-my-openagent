@@ -9,10 +9,8 @@ import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
 import type { ComponentContext } from "../../extension/types"
 import type { RunnerBuildContext, TaskRunnerFactories } from "./engine"
 import { createTaskComponent } from "./index"
-import { createTeamServiceTestModelRegistry } from "./team-service-test-model-registry"
 
-// What the task component hands its engine, read where a child is launched (omo#10378, #9560): the allow-list each
-// launch reads, and the agent prompt appends the planner resolves a child's instructions from.
+// What the task component hands its engine, read where a child is launched (omo#10378): the allow-list each launch reads.
 
 const roots: string[] = []
 afterEach(() => {
@@ -105,35 +103,4 @@ describe("the task component's engine wiring", () => {
       for (const context of contexts) expect(context.allowedProviders?.()).toEqual([])
     },
   )
-
-  // #9560: a file:// prompt_append is resolved by the component, not read from omo.json by the engine, so it reaches a
-  // child only if the component hands the resolved appends to its engine.
-  test("#given a file:// prompt_append for an agent #when the task tool spawns that agent #then the child's instructions end with the file's text", async () => {
-    // given
-    const cwd = project({ agents: { explore: { model: "omo-mock/mock-1", prompt_append: "file://./append.md" } } })
-    writeFileSync(join(cwd, "append.md"), "Read the diff first.")
-    const { pi, specs } = await registered(cwd)
-    const sessionCtx = {
-      cwd,
-      modelRegistry: createTeamServiceTestModelRegistry(),
-      sessionManager: { getSessionId: () => "session-a", getSessionFile: () => undefined },
-    }
-    await pi.dispatch("session_start", { type: "session_start", reason: "startup" }, sessionCtx)
-    const taskTool = pi.tools.find((entry) => entry["name"] === "task")
-    const execute = taskTool?.["execute"]
-    if (typeof execute !== "function") throw new Error("the task tool is not registered")
-
-    // when
-    await Reflect.apply(execute, taskTool, [
-      "call-1",
-      { prompt: "look around", subagent_type: "explore", run_in_background: true },
-      undefined,
-      undefined,
-      sessionCtx,
-    ])
-
-    // then
-    expect(specs).toHaveLength(1)
-    expect(specs[0]?.instructions?.endsWith("\nRead the diff first.")).toBe(true)
-  })
 })

@@ -10,10 +10,31 @@ const QUOTA_ERROR =
 const REFUSAL_ERROR =
   "400: This request was flagged as a possible cybersecurity risk and refused under the content policy."
 const AUTH_ERROR = "401: Unauthorized - invalid api key"
+// The route does not serve the model, carried on a 401 so a provider-wide credential reading would also match.
+const MODEL_NOT_FOUND_ERROR = '401 {"code":"model_not_found","message":"model primary is not served by this route"}'
+// The same answer carried on a 503, which a transient-retry reading would retry on the same model.
+const MODEL_NOT_FOUND_UNAVAILABLE_ERROR = '503 {"code":"model_not_found","message":"model primary not found"}'
 
-const ERRORS = { quota: QUOTA_ERROR, refusal: REFUSAL_ERROR, auth: AUTH_ERROR } as const
+// A gateway that still routes the model but has no account with capacity for it (#10832).
+const UNKNOWN_PROVIDER_ERROR =
+  '400 {"error":{"message":"unknown provider for model gpt-5.6-sol","type":"invalid_request_error"}}'
+
+const ERRORS = {
+  quota: QUOTA_ERROR,
+  refusal: REFUSAL_ERROR,
+  auth: AUTH_ERROR,
+  missing: MODEL_NOT_FOUND_ERROR,
+  missingUnavailable: MODEL_NOT_FOUND_UNAVAILABLE_ERROR,
+  unknownProvider: UNKNOWN_PROVIDER_ERROR,
+} as const
 
 export type Step = keyof typeof ERRORS | "complete" | { readonly tool: string } | { readonly partialTool: string }
+
+/** One provider request: the model it named and how many tool results its context carried. */
+export type ProviderCall = {
+  readonly model: string
+  readonly toolResults: number
+}
 
 // `claude-opus-5-5` and `claude-fable-5-2` are the ids senpi's shipped default chain names
 // (`claude-opus-5-5` -> `claude-fable-5-2:medium`, senpi 2026.11.15-2). The rung lives on another account, so a usage limit on the

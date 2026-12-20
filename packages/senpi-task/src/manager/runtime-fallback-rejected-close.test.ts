@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { createManagerResidencyRegistry } from "../../../omo-senpi/src/components/task/residency-registry"
 import { createTaskLifecycle } from "../lifecycle/create"
 import { hostRunnerHarness } from "../runners/rpc-host.test-support"
+import { FAKE_HOST_KEY_ROOT } from "../runners/rpc-host/__fixtures__/fake-host"
 import type { ResolvedModelRecord, TaskRecord } from "../state"
 import { createTaskRecordStore, type TaskRecordStore } from "../store"
 import { adaptRpcHandle } from "./child-handle"
@@ -79,6 +80,7 @@ describe("runtime fallback whose failed-rung close is never acknowledged", () =>
     })
     const lifecycle = createTaskLifecycle({
       hostEndpoint: NO_HOST_ENDPOINT,
+      hostKeyRoot: FAKE_HOST_KEY_ROOT,
       store,
       config,
       registry: createManagerResidencyRegistry(() => manager),

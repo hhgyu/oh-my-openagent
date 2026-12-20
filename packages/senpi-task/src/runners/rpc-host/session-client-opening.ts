@@ -15,6 +15,7 @@ import { toOpenFailure } from "./session-wire"
 
 interface SessionOpeningPorts {
   readonly socketPath: string
+  readonly keyRoot: string
   readonly createClient: HostRpcClientFactory
   readonly probeProtocolInfo: HostProtocolProbe
   readonly socketAccepts: (socketPath: string) => Promise<boolean>
@@ -33,12 +34,27 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     })
   }
   const identity = assertHostUsable(probed, input.retryFallback)
-  const client = await ports.createClient({ socketPath: ports.socketPath, onDisconnect: ports.onDisconnect })
+  // No capability names spawnedBy, so the host's engine version decides; an unproven host opens without it.
+  const spawnedByHonored = engineAcceptsSpawnedBy(identity.engineVersion)
+  // With task.allowedProviders set the child's provider gate keys on its ancestry (omo#10378): a host that would drop
+  // it never opens the child. The child may still run as its own process, whose launch makes the same demand.
+  if (input.requireSpawnedBy === true && (!spawnedByHonored || input.spawnedBy === undefined)) {
+    throw new HostUnavailableError("capability", {
+      fallbackAllowed: true,
+      detail:
+        input.spawnedBy === undefined
+          ? "task.allowedProviders is set and the child has no spawn ancestry to record"
+          : `task.allowedProviders is set and this host's engine (${identity.engineVersion ?? "unknown"}) cannot record the child's spawn ancestry`,
+    })
+  }
+  const client = await ports.createClient({
+    socketPath: ports.socketPath,
+    onDisconnect: ports.onDisconnect,
+    keyRoot: ports.keyRoot,
+  })
   client.onEvent(ports.onEvent)
   await client.start()
   ports.bindClient(client)
-  // No capability names spawnedBy, so the host's engine version decides; an unproven host opens without it.
-  const spawnedByHonored = engineAcceptsSpawnedBy(identity.engineVersion)
   if (!spawnedByHonored && input.spawnedBy !== undefined) {
     log("senpi-task host engine does not accept spawnedBy; opening the child without ancestry", {
       socket: ports.socketPath,

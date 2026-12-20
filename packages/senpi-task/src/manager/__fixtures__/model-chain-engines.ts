@@ -168,7 +168,7 @@ export type SocketHost = {
 /** A real multi-session senpi host process listening on a short socket, with no extensions or skills. */
 export async function startSocketHost(root: string, engineEnv: Readonly<Record<string, string>>): Promise<SocketHost> {
   // A socket host advertises `extension_events` (a capability omo requires of a task host) only for this client set.
-  const env = { ...engineEnv, SENPI_RPC_CLIENT_CAPABILITIES: "extension_events" }
+  const env = { ...engineEnv, TMPDIR: root, TEMP: root, TMP: root, SENPI_RPC_CLIENT_CAPABILITIES: "extension_events" }
   const { dir: socketDir, socket } = shortSocketDir("model-chain-host", "h.sock")
   const rpcEntry = fileURLToPath(import.meta.resolve("@code-yeongyu/senpi/rpc-entry"))
   const host = spawn(

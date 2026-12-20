@@ -126,7 +126,7 @@ describe("a child runs only on its designated models, never on the parent's mode
   test("#given a one-model chain whose model is not served by its route #when it answers model_not_found #then the task fails typed, listing the model with reason model not found, and no other model is called (#11355)", async () => {
     // given / when
     const { record, world } = await runCategoryChild({
-      category: "deep-high",
+      category: "deep",
       chain: [PRIMARY],
       scripts: { [PRIMARY]: ["missing"] },
     })
@@ -141,7 +141,7 @@ describe("a child runs only on its designated models, never on the parent's mode
   test("#given a two-model chain where both answer model_not_found #when the chain is exhausted #then exactly the designated models ran, never the parent's or a default model, and each is listed (#11355)", async () => {
     // given / when
     const { record, world } = await runCategoryChild({
-      category: "deep-high",
+      category: "deep",
       chain: [PRIMARY, SECOND],
       scripts: { [PRIMARY]: ["missing"], [SECOND]: ["missing"] },
     })

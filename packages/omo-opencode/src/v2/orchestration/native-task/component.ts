@@ -328,7 +328,7 @@ export async function registerNativeTaskComponent(
       callAuthority: kernel.callAuthority,
       metadataSource: owners.metadataSource,
       agents: prepared.agents,
-      config: () => prepared.config,
+      config: prepared.taskConfig,
       stateDirFor: (id) => nativeTaskStateDir(directory, id),
       policy: {
         tools: routable,

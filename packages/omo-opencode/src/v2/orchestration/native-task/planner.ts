@@ -1,7 +1,7 @@
 import { createTaskChildPlanner } from "@oh-my-opencode/senpi-task/task-planner"
 import type { ChildPlanner, ResolvedChildPlan } from "@oh-my-opencode/senpi-task/manager-kernel"
 import type { AgentDefinition } from "@oh-my-opencode/senpi-task"
-import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
+import { allowedProvidersRefusal, disallowedProvider, type OmoConfig } from "@oh-my-opencode/omo-config-core"
 import type { CatalogModel } from "../../host/model-catalog"
 
 /** Existing synchronous Native selector over an actual, atomically refreshed host catalog. */
@@ -53,9 +53,22 @@ export function createOwnedTaskPlanner(options: {
       throw new Error("Native reasoning variant is not declared by this host model")
     return { providerID: provider, id, ...(plan.variant === undefined ? {} : { variant: plan.variant }) }
   }
+  /** Re-reads the live config and refuses a retained child whose recorded provider is no longer in task.allowedProviders. */
+  async function assertRetainedProvider(record: {
+    readonly model: string
+    readonly resolved_model?: { readonly provider: string; readonly model_id: string }
+    readonly effective_model?: { readonly provider: string; readonly model_id: string }
+  }) {
+    const allowed = (await options.config()).task?.allowedProviders
+    const actual = record.effective_model ?? record.resolved_model
+    const model = actual ? `${actual.provider}/${actual.model_id}` : record.model
+    if (allowed !== undefined && disallowedProvider(model, allowed) !== undefined)
+      throw new Error(allowedProvidersRefusal(model, allowed))
+  }
   return {
     prepare,
     plan,
+    assertRetainedProvider,
     binding,
     config: () => {
       if (!config) throw new Error("Native task planner config has not been prepared")

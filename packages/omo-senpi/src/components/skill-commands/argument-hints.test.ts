@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 
 import { readBundledSkillNames } from "./bare-skill-command"
+
+const { parseFrontmatter } = await import("@code-yeongyu/senpi")
 
 // senpi's slash picker waits for arguments only on a command that declares an argument hint; for a
 // skill that is the `argument-hint` frontmatter field (#9168). A skill that reads the text typed
@@ -24,11 +26,6 @@ const ARGUMENT_READING_SKILLS = [
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..")
 const nativeSkillsRoot = join(packageRoot, "skills")
 const sharedSkillsRoot = join(packageRoot, "../shared-skills/skills")
-const senpiDistDir = dirname(fileURLToPath(import.meta.resolve("@code-yeongyu/senpi")))
-const { parseFrontmatter } = (await import(pathToFileURL(join(senpiDistDir, "utils", "frontmatter.js")).href)) as Pick<
-  typeof import("@code-yeongyu/senpi"),
-  "parseFrontmatter"
->
 
 // The SKILL.md the plugin ships per name: `plugin/scripts/sync-skills.mjs` lets a senpi-native
 // source shadow the shared-pool copy of the same name.

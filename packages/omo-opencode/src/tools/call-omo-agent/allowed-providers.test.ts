@@ -1,9 +1,10 @@
 /// <reference types="bun-types" />
 
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import type { PluginInput } from "@opencode-ai/plugin"
 import type { AgentOverrides } from "../../config/schema"
 import type { BackgroundManager } from "../../features/background-agent"
+import { MINIMUM_OPENCODE_VERSION, resetVersionCache, setVersionCache } from "../../shared/opencode-version"
 import { clearCallableAgentsCache } from "./agent-resolver"
 import { createCallOmoAgent } from "./tools"
 
@@ -31,7 +32,11 @@ async function call(agentOverrides: AgentOverrides, allowed: readonly string[] |
 }
 
 describe("call_omo_agent under task.allowedProviders", () => {
-  beforeEach(() => clearCallableAgentsCache())
+  beforeEach(() => {
+    clearCallableAgentsCache()
+    setVersionCache(MINIMUM_OPENCODE_VERSION)
+  })
+  afterEach(resetVersionCache)
 
   test("#given an agent model on an unlisted provider #when called #then it is refused and nothing launches", async () => {
     const { result, launches } = await call({ explore: { model: "opengateway/deepseek/deepseek-v4-pro" } }, [

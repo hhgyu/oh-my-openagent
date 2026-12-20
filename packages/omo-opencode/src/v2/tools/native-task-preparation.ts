@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path"
 import type { SkillDomain } from "@opencode/plugin/promise/skill"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
+import { OmoTaskSettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { resolveTaskAgents, buildSkillPrepend } from "@oh-my-opencode/senpi-task"
 import type { LoadedSkill, SkillLoader, TaskToolParamsStatic } from "@oh-my-opencode/senpi-task/task-operations"
 import { loadRuntimeConfig } from "../config/runtime"
@@ -110,7 +111,29 @@ export async function prepareNativeTaskRuntime(options: NativeTaskPreparationOpt
   if (!hasJoinedPermissionCancellation(permission)) throw Error("Original genuine joined permission owner required")
   if (!isAbsolute(options.cwd)) throw Error("Native task preparation requires an absolute location")
   const cwd = resolve(options.cwd)
-  const runtimeConfig = freeze(structuredClone(loadRuntimeConfig({ ...options.configOptions, cwd })))
+  const configOptions = { ...options.configOptions, cwd }
+  const runtimeConfig = freeze(structuredClone(loadRuntimeConfig(configOptions)))
+  let allowedProviders = runtimeConfig.config.task?.allowedProviders
+  function taskConfig() {
+    const { config } = runtimeConfig
+    const snapshot = loadRuntimeConfig(configOptions)
+    const next = snapshot.config.task?.allowedProviders
+    // A partial save can narrow the last policy, but only a complete load may widen it.
+    const incomplete = snapshot.diagnostics.some(
+      (issue) =>
+        issue.kind === "read" ||
+        issue.kind === "parse" ||
+        issue.kind === "validation" ||
+        (issue.kind === "invalid-value" && issue.issuePaths?.some((path) => path.split(".").includes("task"))),
+    )
+    if (incomplete) {
+      if (next !== undefined) allowedProviders = allowedProviders?.filter((name) => next.includes(name)) ?? next
+    } else {
+      allowedProviders = next
+    }
+    if (!config.task && allowedProviders === undefined) return config
+    return { ...config, task: { ...(config.task ?? OmoTaskSettingsSchema.parse({})), allowedProviders } }
+  }
   check()
   const originalWork: Promise<unknown>[] = []
   const copiedWork: Promise<unknown>[] = []
@@ -238,7 +261,14 @@ export async function prepareNativeTaskRuntime(options: NativeTaskPreparationOpt
       return { prepend: text, resolved: skills.map((skill) => skill.name), missing, skills, rejected }
     }
   }
-  return Object.freeze({ runtimeConfig, config: runtimeConfig.config, agents, models: modelSnapshot, authorizeSkills })
+  return Object.freeze({
+    runtimeConfig,
+    config: runtimeConfig.config,
+    taskConfig,
+    agents,
+    models: modelSnapshot,
+    authorizeSkills,
+  })
 }
 
 export type PreparedNativeTaskRuntime = Awaited<ReturnType<typeof prepareNativeTaskRuntime>>

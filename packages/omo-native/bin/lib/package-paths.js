@@ -108,7 +108,9 @@ export function resolveSenpi(options = {}) {
     )
   }
 
-  const distDir = dirname(indexPath)
+  const entryDir = dirname(indexPath)
+  const bundledEntry = basename(entryDir) === "bundle"
+  const distDir = bundledEntry ? dirname(entryDir) : entryDir
   // A senpi that ships `dist/bundle/cli.js` hands the launcher one pre-linked esbuild bundle in
   // place of the module graph `dist/cli.js` pulls in, so the engine boot skips every one of those
   // resolutions. It is the engine's artifact, not this launcher's: an installed engine without it
@@ -116,24 +118,22 @@ export function resolveSenpi(options = {}) {
   // launcher change.
   const bundlePath = join(distDir, "bundle", "cli.js")
   const unbundledPath = join(distDir, "cli.js")
-  const cliPath = existsSync(bundlePath) ? bundlePath : unbundledPath
+  const cliPath = bundledEntry || existsSync(bundlePath) ? bundlePath : unbundledPath
   if (!existsSync(cliPath)) {
     throw new Error(`senpi CLI is missing at ${cliPath}; reinstall with: ${updateTarget().command}`)
   }
-  // The engine imports this module on every boot, and it is the file interrupted upgrades lose in
-  // the wild (npm reify dies on a Windows-locked native module and leaves a partial tree), so
-  // checking it here turns the engine's raw ERR_MODULE_NOT_FOUND stack into one actionable line.
-  const brandPath = join(distDir, "core", "brand.js")
-  if (!existsSync(brandPath)) {
+  // Bundle-only engines inline brand.js and ship the runtime manifest beside the public entry.
+  const requiredPath = bundledEntry ? join(entryDir, "runtime-manifest.json") : join(distDir, "core", "brand.js")
+  if (!existsSync(requiredPath)) {
     const windowsHint =
       platform === "win32"
         ? " (close every running omo/senpi process first: Windows locks loaded native modules, so npm fails with EBUSY mid-upgrade and leaves exactly this partial state)"
         : ""
     throw new Error(
-      `senpi engine files are incomplete: ${brandPath} is missing, which usually means an interrupted or failed omo-ai upgrade; reinstall with: ${updateTarget().command}${windowsHint}`,
+      `senpi engine files are incomplete: ${requiredPath} is missing, which usually means an interrupted or failed omo-ai upgrade; reinstall with: ${updateTarget().command}${windowsHint}`,
     )
   }
-  return { cliPath, packageRoot: dirname(dirname(indexPath)) }
+  return { cliPath, packageRoot: dirname(distDir) }
 }
 
 export function nearestNodeBin(startPath) {

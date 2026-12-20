@@ -50,7 +50,7 @@ import { otherDevice, replyTargetFailure, replyTargetMismatch } from "./tools/re
 import { accountDevices } from "./remote/account"
 import { listAcross } from "./remote/lazy-ops"
 import { locateControl } from "./control/locate"
-import { createThread } from "./control/create"
+import { createThread } from "./control/lazy-create"
 import { awaitPromptStart, FIRST_PROMPT_START_RESERVE_MS, FIRST_PROMPT_START_WAIT_MS } from "./control/prompt-start"
 import {
   closeOptions,

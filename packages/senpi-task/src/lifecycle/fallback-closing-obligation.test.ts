@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { FAKE_HOST_KEY_ROOT } from "../runners/rpc-host/__fixtures__/fake-host"
 
 import { hostRunnerHarness } from "../runners/rpc-host.test-support"
 import type { TaskStatus } from "../state"
@@ -77,7 +78,7 @@ async function crashedHandoff(status: TaskStatus, options: { readonly terminalAt
       return { ok: false, disposition: "retryable", code: "respawn_failed", reason: "launch observed" }
     },
   }).deps
-  return { store, host, taskId, original, closing, launched, deps }
+  return { store, host, taskId, original, closing, launched, deps: { ...deps, hostKeyRoot: FAKE_HOST_KEY_ROOT } }
 }
 
 describe("the failed rung's child as an obligation of the record", () => {
