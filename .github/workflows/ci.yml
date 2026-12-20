@@ -1382,6 +1382,9 @@ jobs:
       - name: Compare the binary with the npm launcher
         if: needs.ci-mode.outputs.run_heavy == 'true' && matrix.compare-npm
         run: |
+          # Both isolated homes must resolve the same grep executable before either launch.
+          if ! command -v rg >/dev/null; then brew install ripgrep; fi
+          rg --version
           bun script/qa/omo-native-parity-smoke.mjs \
             --binary .omo/parity-binary/${{ matrix.binary }} \
             --npm-omo "bun $PWD/packages/omo-native/bin/omo.js" \
