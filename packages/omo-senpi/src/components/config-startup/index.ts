@@ -100,8 +100,10 @@ export function runSenpiStartupMigration(options: SenpiStartupMigrationOptions):
 
   const pathOperations = options.pathOperations ?? (options.platform === "win32" ? win32 : posix)
   const environment = options.environment ?? process.env
+  const recovered: MigrationRunResult[] = []
   try {
     const batch = runMigrations({
+      onRecovered: (result) => recovered.push(result),
       ...(options.clock === undefined ? {} : { clock: options.clock }),
       ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
@@ -122,14 +124,14 @@ export function runSenpiStartupMigration(options: SenpiStartupMigrationOptions):
       ...(batch.status === "locked" ? { error: "Configuration migration is already running" } : {}),
       journalResumed: batch.journalResumed,
       migratedFrom: migratedSources(batch.results),
-      results: batch.results,
+      results: [...recovered, ...batch.results],
     }
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : String(error),
-      journalResumed: false,
+      journalResumed: recovered.length > 0,
       migratedFrom: [],
-      results: [],
+      results: recovered,
     }
   }
 }
@@ -191,25 +193,25 @@ export function notificationMessages(
     })
   else if (migration.journalResumed)
     messages.push({ message: "OmO Native: recovered an interrupted configuration migration", type: "info" })
-  // A key both the user and the project legacy config carry is dropped by each transform; name it once.
-  const migrationDiagnostics = migration.results
-    .flatMap((result) => result.diagnostics)
-    .filter(
-      (diagnostic, index, all) => !diagnostic.startsWith(NOT_IMPORTED_PREFIX) || all.indexOf(diagnostic) === index,
-    )
-  if (migrationDiagnostics.length > 0) {
-    // The keys the transform dropped still live in the migrated sources' backups; name that place
-    // once so a dropped setting has an address to recover from (#10974).
-    const droppedKeys = migrationDiagnostics.some((diagnostic) => diagnostic.startsWith(NOT_IMPORTED_PREFIX))
-    const backups = droppedKeys
-      ? [
-          ...new Set(
-            migration.results.flatMap((result) =>
-              result.status === "migrated" ? (result.preview?.backupMoves.map((move) => move.to) ?? []) : [],
+  // Routing advice includes model values. Keep it separate from the key-only migration warning.
+  const groups = Object.groupBy(migration.results, (result) =>
+    result.diagnostics.some((line) => line.startsWith(NOT_IMPORTED_PREFIX)) ? "dropped" : "other",
+  )
+  for (const [kind, results] of Object.entries(groups)) {
+    const migrationDiagnostics = results
+      .flatMap((result) => result.diagnostics)
+      .filter((line, index, all) => !line.startsWith(NOT_IMPORTED_PREFIX) || all.indexOf(line) === index)
+    if (migrationDiagnostics.length === 0) continue
+    const backups =
+      kind === "dropped"
+        ? [
+            ...new Set(
+              results.flatMap((result) =>
+                result.status === "migrated" ? (result.preview?.backupMoves.map((move) => move.to) ?? []) : [],
+              ),
             ),
-          ),
-        ].sort()
-      : []
+          ].sort()
+        : []
     const backupSuffix = backups.length > 0 ? `; backup: ${backups.join(", ")}` : ""
     messages.push({
       message: `OmO Native: configuration migration: ${migrationDiagnostics.join("; ")}${backupSuffix}`,

@@ -216,6 +216,9 @@ describe("runOpenCodeStartupMigration", () => {
     expect(recovered.journalResumed).toBe(true)
     expect(recovered.reloadRequired).toBe(true)
     expect(recovered.migratedFrom).toEqual([])
+    expect(recovered.notImportedKeys).toEqual(["agents"])
+    expect(recovered.legacyBackupPaths).toHaveLength(1)
+    expect(fileSystem.existsSync(recovered.legacyBackupPaths[0])).toBe(true)
     expect(fileSystem.existsSync(rootSourcePath)).toBe(false)
     expect(fileSystem.existsSync(`${homeDir}/.omo/.migration-journal.json`)).toBe(false)
     expect(parseFile(fileSystem, targetPath)._migrations).toEqual([

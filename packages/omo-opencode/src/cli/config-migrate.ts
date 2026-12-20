@@ -20,26 +20,35 @@ type MigrationReport = {
 }
 
 function reports(result: ReturnType<typeof runOpenCodeStartupMigration>): readonly MigrationReport[] {
-  return result.results.map((entry) => ({
+  return result.results.map((entry, index) => ({
     diagnostics: entry.diagnostics,
     movePlan: entry.preview?.backupMoves ?? [],
     status: entry.status,
     ...(entry.targetBackupPath === undefined ? {} : { targetBackupPath: entry.targetBackupPath }),
     ...(entry.preview === undefined
       ? {}
-      : { targetPath: entry.preview.targetPath, transform: entry.preview.transform }),
+      : {
+          targetPath: entry.preview.targetPath,
+          ...(result.journalResumed && index === 0 ? {} : { transform: entry.preview.transform }),
+        }),
   }))
 }
 
 function printText(report: readonly MigrationReport[], output: (line: string) => void): void {
+  const reported = new Set<string>()
   for (const entry of report) {
     output(`status: ${entry.status}`)
     if (entry.targetPath !== undefined) output(`target: ${entry.targetPath}`)
     if (entry.targetBackupPath !== undefined) output(`backup: ${entry.targetBackupPath}`)
     if (entry.transform !== undefined) output(`transform: ${JSON.stringify(entry.transform, null, 2)}`)
     if (entry.movePlan.length > 0) output(`move-plan: ${JSON.stringify(entry.movePlan, null, 2)}`)
-    for (const diagnostic of entry.diagnostics)
-      output(diagnostic.startsWith("not imported: ") ? diagnostic : `conflict: ${diagnostic}`)
+    for (const diagnostic of entry.diagnostics) {
+      if (!diagnostic.startsWith("not imported: ")) output(`conflict: ${diagnostic}`)
+      else if (!reported.has(diagnostic)) {
+        reported.add(diagnostic)
+        output(diagnostic)
+      }
+    }
   }
 }
 
@@ -67,13 +76,11 @@ export function runConfigMigrate(options: ConfigMigrateOptions = {}): number {
 
   if (options.json) {
     output(JSON.stringify(response, null, 2))
-  } else if (result.error !== undefined) {
-    output(`Configuration migration failed: ${result.error}`)
   } else {
     if (result.journalResumed) output("Recovered pending migration journal.")
-    if (result.resumedTargetBackupPath !== undefined) output(`backup: ${result.resumedTargetBackupPath}`)
     printText(report, output)
-    if (report.every((entry) => entry.status === "skipped")) output("Nothing to migrate.")
+    if (result.error !== undefined) output(`Configuration migration failed: ${result.error}`)
+    else if (report.every((entry) => entry.status === "skipped")) output("Nothing to migrate.")
   }
   return result.error === undefined ? 0 : 1
 }

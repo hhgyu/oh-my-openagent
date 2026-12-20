@@ -103,6 +103,8 @@ export type RunMigrationsOptions = Omit<
   "id" | "mode" | "shouldRun" | "sources" | "targetPath" | "transform"
 > & {
   readonly afterMigrations?: (results: readonly MigrationRunResult[]) => void
+  /** Recovery is durable even if discovery or a subsequent plan fails. */
+  readonly onRecovered?: (result: MigrationRunResult) => void
   readonly discover: () => readonly MigrationPlan[]
   readonly dryRun?: boolean
 }

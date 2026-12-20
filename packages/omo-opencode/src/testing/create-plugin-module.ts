@@ -156,7 +156,7 @@ function startupToastBody(input: {
   if (input.error !== undefined) {
     return {
       title: "Configuration migration failed",
-      message: `${input.error}${backups}${diagnostics}`,
+      message: `${input.error}${notImported}${backups}${diagnostics}`,
       variant: "error",
     }
   }

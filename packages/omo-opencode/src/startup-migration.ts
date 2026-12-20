@@ -107,8 +107,10 @@ export function runOpenCodeStartupMigration(options: OpenCodeStartupMigrationOpt
     }
   }
 
+  const recovered: MigrationRunResult[] = []
   try {
     const batch = runMigrations({
+      onRecovered: (result) => recovered.push(result),
       ...(options.afterMigrations === undefined ? {} : { afterMigrations: options.afterMigrations }),
       ...(options.clock === undefined ? {} : { clock: options.clock }),
       ...(options.env === undefined ? {} : { env: options.env }),
@@ -129,18 +131,19 @@ export function runOpenCodeStartupMigration(options: OpenCodeStartupMigrationOpt
         }),
     })
     const migratedFrom = uniqueSources(batch.results)
+    const results = [...recovered, ...batch.results]
     const targetBackupPaths = [
       ...(batch.resumedTargetBackupPath === undefined ? [] : [batch.resumedTargetBackupPath]),
       ...batch.results.flatMap((result) => (result.targetBackupPath === undefined ? [] : [result.targetBackupPath])),
     ]
     return {
       journalResumed: batch.journalResumed,
-      legacyBackupPaths: legacyBackupPaths(batch.results),
+      legacyBackupPaths: legacyBackupPaths(results),
       migratedFrom,
-      notImportedKeys: notImportedKeys(batch.results),
+      notImportedKeys: notImportedKeys(results),
       reloadRequired: batch.journalResumed || migratedFrom.length > 0,
-      results: batch.results,
-      skippedConflictCount: skippedConflictCount(batch.results),
+      results,
+      skippedConflictCount: skippedConflictCount(results),
       targetBackupPaths,
       ...(batch.resumedTargetBackupPath === undefined
         ? {}
@@ -148,16 +151,18 @@ export function runOpenCodeStartupMigration(options: OpenCodeStartupMigrationOpt
       ...(batch.status === "locked" ? { error: "Configuration migration is already running" } : {}),
     }
   } catch (error) {
+    const resumedTargetBackupPath = recovered[0]?.targetBackupPath
     return {
       error: error instanceof Error ? error.message : String(error),
-      journalResumed: false,
-      legacyBackupPaths: [],
+      journalResumed: recovered.length > 0,
+      legacyBackupPaths: legacyBackupPaths(recovered),
       migratedFrom: [],
-      notImportedKeys: [],
-      reloadRequired: false,
-      results: [],
-      skippedConflictCount: 0,
-      targetBackupPaths: [],
+      notImportedKeys: notImportedKeys(recovered),
+      reloadRequired: recovered.length > 0,
+      results: recovered,
+      skippedConflictCount: skippedConflictCount(recovered),
+      targetBackupPaths: resumedTargetBackupPath === undefined ? [] : [resumedTargetBackupPath],
+      ...(resumedTargetBackupPath === undefined ? {} : { resumedTargetBackupPath }),
     }
   }
 }
