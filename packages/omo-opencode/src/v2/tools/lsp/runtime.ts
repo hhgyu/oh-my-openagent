@@ -5,6 +5,7 @@ import { join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { ToolContext, Result } from "@opencode/plugin/promise/tool"
 import type { PermissionDomain } from "@opencode/plugin/promise/permission"
+import type { DirectoryDiagnosticsResult } from "@oh-my-opencode/lsp-core/lsp/directory-diagnostics"
 import {
   LspClient,
   LspManager,
@@ -541,7 +542,9 @@ export function createLspRuntime(options: LspRuntimeOptions) {
         await grantRead(caller, files, signal)
         const diagnostics: { file: string; diagnostic: Diagnostic }[] = []
         const fileFailures: { file: string; error: string }[] = []
+        const unconfirmedFiles: DirectoryDiagnosticsResult["unconfirmedFiles"][number][] = []
         const selected = files.slice(0, 50)
+        let startupFailures = 0
         for (const file of selected) {
           signal.throwIfAborted()
           let acquired = false
@@ -550,15 +553,16 @@ export function createLspRuntime(options: LspRuntimeOptions) {
               acquired = true
               return client.diagnostics(file, signal)
             })
-            if (output.transientError)
-              throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
+            signal.throwIfAborted()
+            if (output.transientError) fileFailures.push({ file, error: output.transientError.message })
+            if (output.unconfirmed) unconfirmedFiles.push({ file, ...output.unconfirmed })
             diagnostics.push(
               ...filterDiagnosticsBySeverity(output.items, severity).map((diagnostic) => ({ file, diagnostic })),
             )
           } catch (error) {
             if (signal.aborted || acquired || !isServerStartupFailure(error)) throw error
             fileFailures.push({ file, error: error.message })
-            if (fileFailures.length === selected.length) throw error
+            if (++startupFailures === selected.length) throw error
           }
         }
         return result(
@@ -566,6 +570,7 @@ export function createLspRuntime(options: LspRuntimeOptions) {
             `Directory: ${path}`,
             `Files scanned: ${selected.length}${files.length > 50 ? " (capped at 50)" : ""}`,
             ...fileFailures.map(({ file, error }) => `${file}: ${error}`),
+            ...unconfirmedFiles.map(({ message }) => message),
             ...diagnostics.slice(0, 200).map((item) => `${item.file}: ${formatDiagnostic(item.diagnostic)}`),
           ].join("\n"),
           {
@@ -573,6 +578,7 @@ export function createLspRuntime(options: LspRuntimeOptions) {
             mode: "directory",
             diagnostics,
             fileFailures,
+            ...(unconfirmedFiles.length ? { unconfirmedFiles } : {}),
             totalDiagnostics: diagnostics.length,
             truncated: diagnostics.length > 200 || files.length > 50,
           },
@@ -582,18 +588,17 @@ export function createLspRuntime(options: LspRuntimeOptions) {
         const output = await client.diagnostics(path, signal)
         if (output.transientError) throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
         const diagnostics = filterDiagnosticsBySeverity(output.items, severity)
-        return result(
-          diagnostics.length
-            ? `${diagnostics.length > 200 ? `Found ${diagnostics.length} diagnostics (showing first 200):\n` : ""}${diagnostics.slice(0, 200).map(formatDiagnostic).join("\n")}`
-            : "No diagnostics found",
-          {
-            ...base,
-            mode: "file",
-            diagnostics: diagnostics.map((diagnostic) => ({ file: path, diagnostic })),
-            totalDiagnostics: diagnostics.length,
-            truncated: diagnostics.length > 200,
-          },
-        )
+        const found = diagnostics.length
+          ? `${diagnostics.length > 200 ? `Found ${diagnostics.length} diagnostics (showing first 200):\n` : ""}${diagnostics.slice(0, 200).map(formatDiagnostic).join("\n")}`
+          : "No diagnostics found"
+        return result(output.unconfirmed ? `${output.unconfirmed.message}\n${found}` : found, {
+          ...base,
+          mode: "file",
+          ...(output.unconfirmed ? { unconfirmed: output.unconfirmed.message } : {}),
+          diagnostics: diagnostics.map((diagnostic) => ({ file: path, diagnostic })),
+          totalDiagnostics: diagnostics.length,
+          truncated: diagnostics.length > 200,
+        })
       })
     }
     if (statSync(path).isDirectory())
