@@ -143,6 +143,33 @@ function fixture() {
   }
 }
 describe("Native six-tool LSP OpenCode adapter", () => {
+  test("a file diagnostic releases its exact client", async () => {
+    const f = fixture()
+    try {
+      await f.runtime.execute("lsp_diagnostics", { filePath: f.a }, f.caller)
+      expect(f.runtime.snapshot().map((entry) => entry.refCount)).toEqual([0])
+    } finally {
+      await f.cleanup()
+    }
+  })
+  test("directory diagnostics report an unserved file and still check its sibling", async () => {
+    const f = fixture()
+    try {
+      let lookups = 0
+      f.options.resolveServer = () => {
+        if (++lookups === 1) throw new LspServerLookupError("Missing TypeScript server")
+        return server
+      }
+      const response = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+      expect(response.metadata?.fileFailures).toEqual([
+        { file: expect.any(String), error: "Missing TypeScript server" },
+      ])
+      expect(response.content).toContain("Missing TypeScript server")
+      expect(f.counts().starts).toBe(1)
+    } finally {
+      await f.cleanup()
+    }
+  })
   test("exact six portable schemas preserve Native indexing/defaults and reject forged fields", () => {
     expect(LSP_TOOL_NAMES).toHaveLength(6)
     expect(lspSchemas.lsp_find_references.parse({ filePath: "a.ts", line: 1, character: 0 }).includeDeclaration).toBe(
