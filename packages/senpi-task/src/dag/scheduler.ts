@@ -1,4 +1,5 @@
 import { createSettlementMailbox } from "./scheduler-settlements"
+import { dagNodeTaskAttachedEvent } from "./events"
 import type { DagLeasePort, DagTaskPort } from "./ports"
 import type { ResumeCredential } from "../pause/admission-barrier"
 import type { DagExecutionModeSources } from "./execution-mode"
@@ -10,6 +11,7 @@ import type { DagFileStore } from "./store"
 import type { DagNodeError, DagNodeId, DagRunId } from "./types"
 import {
   deferredSignal,
+  nodeById,
   type AttachedTask,
   TERMINAL_NODE_STATES,
   type PendingTerminalResult,
@@ -168,6 +170,16 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     if (status === "completed" || status === "failed" || status === "cancelled") unsubscribeCommits()
   })
   for (const [nodeId, taskId] of options.preAttachedTasks ?? []) {
+    // A call can end after the owner starts the child but before admission journals its id.
+    const observed = nodeById(journal.snapshot(), nodeId)
+    if (observed.state === "scheduled" && observed.taskId === undefined) {
+      journal.append(dagNodeTaskAttachedEvent({ nodeId, taskId, attempt: observed.attempt + 1 }), (checkpoint) => {
+        const node = nodeById(checkpoint, nodeId)
+        return node.state === "scheduled" && node.taskId === undefined && node.attempt === observed.attempt
+      })
+    }
+    const current = nodeById(journal.snapshot(), nodeId)
+    if (TERMINAL_NODE_STATES.has(current.state) || current.taskId !== taskId) continue
     context.attachedTaskIds.set(nodeId, taskId)
     attachTaskSettlement(context, nodeId, taskId)
   }
