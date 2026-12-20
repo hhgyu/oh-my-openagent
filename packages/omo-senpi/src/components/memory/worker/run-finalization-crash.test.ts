@@ -377,6 +377,7 @@ describe("reflection finalization drop metadata", () => {
     await cleanupReflectionWorktree(item.worktree)
     const result = await finalizeRecordedOutcome(context(item), item.runDir, item.ledger)
     expect(result?.outcome).toBe("failed")
+    expect(result?.completion).toMatchObject({ outcome: "failed", droppedCount: 2, dropReason: "mixed" })
     expect(JSON.parse(await readFile(join(item.runDir, "ledger.json"), "utf8"))).toMatchObject({
       finalizeOutcome: "failed",
       droppedCount: 2,

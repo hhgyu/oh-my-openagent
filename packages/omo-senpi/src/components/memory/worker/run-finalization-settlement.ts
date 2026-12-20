@@ -29,7 +29,9 @@ export async function settleReservationRun(
   const ledgerPath = join(runDir, "ledger.json")
   const current = await readFinalizationLedger(runDir, inputLedger)
   const finalizedAt = current.finalizedAt ?? new Date(context.now()).toISOString()
-  const allEntriesDropped = decision.outcome === "no_changes" && (decision.droppedCount ?? 0) > 0
+  const droppedCount = decision.droppedCount ?? current.droppedCount
+  const dropReason = decision.dropReason ?? current.dropReason
+  const allEntriesDropped = decision.outcome === "no_changes" && (droppedCount ?? 0) > 0
   await updateRunLedger(ledgerPath, {
     finalizeOutcome: decision.outcome,
     ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
@@ -91,8 +93,8 @@ export async function settleReservationRun(
         ? { mergedCommitSha: decision.integrationSha }
         : {}),
       ...(current.validatedChangedPaths === undefined ? {} : { filesChanged: current.validatedChangedPaths.length }),
-      ...(decision.droppedCount === undefined ? {} : { droppedCount: decision.droppedCount }),
-      ...(decision.dropReason === undefined ? {} : { dropReason: decision.dropReason }),
+      ...(droppedCount === undefined ? {} : { droppedCount }),
+      ...(dropReason === undefined ? {} : { dropReason }),
       consecutiveFailures: allEntriesDropped
         ? (healthBefore?.streak ?? 0)
         : decision.outcome === "failed"
