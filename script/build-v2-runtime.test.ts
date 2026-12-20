@@ -1,8 +1,17 @@
 import { expect, test } from "bun:test"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { loadGoalEngine } from "../packages/omo-opencode/src/v2/goal/engine"
+import { packageDirectory } from "../packages/omo-opencode/src/v2/tools/codemode-loader"
 import { BUILD_NODES } from "./build-nodes"
+
+test("#given the published root dependencies #when V2 loads the goal extension #then it reports the open task", async () => {
+  const entry = fileURLToPath(import.meta.resolve("senpi-goal-engine"))
+  const root = packageDirectory(entry, "@code-yeongyu/senpi")
+  const engine = await loadGoalEngine(() => root)
+  expect(engine.openTodoCompletionError(["verify package contents"])).toContain("verify package contents")
+})
 
 function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("expected value to be present")
@@ -38,7 +47,7 @@ test("published roots preserve host SDK identity and load V1 without the optiona
       .map((name) => join(directory, name)),
   )
   const patchedBodies = patchedFiles.map((path) => readFileSync(path, "utf8"))
-  for (const body of patchedBodies) expect(body.includes("var __require = import.meta.require;")).toBe(false)
+  for (const body of patchedBodies) expect(body).not.toMatch(/^var __require\d* = import\.meta\.require;$/m)
   const repeat = await run(process.execPath, ["script/patch-node-require-shim.ts", output])
   expect(repeat.status, repeat.stderr).toBe(0)
   expect(patchedFiles.map((path) => readFileSync(path, "utf8"))).toEqual(patchedBodies)
