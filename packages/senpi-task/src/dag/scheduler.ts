@@ -1,3 +1,5 @@
+import { createSettlementMailbox } from "./scheduler-settlements"
+import { dagNodeTaskAttachedEvent } from "./events"
 import type { DagLeasePort, DagTaskPort } from "./ports"
 import type { ResumeCredential } from "../pause/admission-barrier"
 import type { DagExecutionModeSources } from "./execution-mode"
@@ -9,13 +11,14 @@ import type { DagFileStore } from "./store"
 import type { DagNodeError, DagNodeId, DagRunId } from "./types"
 import {
   deferredSignal,
-  repeatableSignal,
+  nodeById,
+  type AttachedTask,
   TERMINAL_NODE_STATES,
   type PendingTerminalResult,
   type SchedulerContext,
 } from "./scheduler-context"
 import { applyDagSchedulerEvent } from "./scheduler-projection"
-import { cancelRun, whenAdmissionIdle } from "./scheduler-cancellation"
+import { cancelRun, retireAttachments, whenAdmissionIdle } from "./scheduler-cancellation"
 import { runFrontier } from "./scheduler-frontier"
 import { attachTaskSettlement, watchRevivedInScheduler, disposePromotionWatch } from "./scheduler-task-attachment"
 import { createInfrastructureRetries, type RetrySchedule } from "./infrastructure-retry"
@@ -104,13 +107,12 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
   const now = options.now ?? Date.now
   const pendingErrors = new Map<DagNodeId, DagNodeError>()
   const pendingTerminalResults = new Map<DagNodeId, PendingTerminalResult>()
-  const cancellationRequested = deferredSignal()
   const cancellationCompleted = deferredSignal()
-  const settlementChanged = repeatableSignal()
+  const attachedTasks = new Map<DagNodeId, AttachedTask>()
+  const settlements = createSettlementMailbox((task) => attachedTasks.get(task.nodeId) === task)
   const journal = createDagJournal<DagRunRecordV1>({
     store: options.store,
     runId: options.initialRecord.runId,
-    initialCheckpoint: options.initialRecord,
     applyEvent: (record, event) =>
       applyDagSchedulerEvent(record, event, pendingErrors, { store: options.store, pendingTerminalResults, now }),
     ...(options.subscriberRing === undefined ? {} : { subscriberRing: options.subscriberRing }),
@@ -118,7 +120,7 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     skipDuplicate: skipDuplicateTerminalTransition,
   })
   const context: SchedulerContext = {
-    infrastructureRetries: createInfrastructureRetries(options, journal, settlementChanged.resolve),
+    infrastructureRetries: createInfrastructureRetries(options, journal, settlements.changed),
     taskManager: options.taskManager,
     journal,
     definitionNodes: new Map(options.initialRecord.definition.nodes.map((node) => [node.id, node])),
@@ -130,16 +132,12 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
     pendingErrors,
     pendingTerminalResults,
     attachedTaskIds: new Map(),
-    attachedTasks: new Map(),
-    settlementChanged: settlementChanged.wait,
-    resolveSettlementChanged: settlementChanged.resolve,
-    cancellationRequested: cancellationRequested.promise,
-    resolveCancellationRequested: cancellationRequested.resolve,
+    attachedTasks,
+    settlements,
     cancellationCompleted: cancellationCompleted.promise,
     resolveCancellationCompleted: cancellationCompleted.resolve,
     cancellationStarted: false,
     suspended: false,
-    foreignSettlement: false,
     admissionInProgress: false,
     admissionIdleWaiters: new Set(),
     pendingAdmission: [],
@@ -155,37 +153,56 @@ export function createDagScheduler(options: DagSchedulerOptions): DagScheduler {
   // the cache; terminal node transitions additionally wake the settle loop. The subscription
   // retires once the run record is terminal.
   const unsubscribeCommits = subscribeDagJournal(options.store, options.initialRecord.runId, (event) => {
-    if (event.seq > journal.snapshot().checkpointSeq) {
-      journal.refresh()
-      if (event.type === "dag.node.transitioned" && TERMINAL_NODE_STATES.has(event.to)) {
-        context.foreignSettlement = true
-        context.resolveSettlementChanged()
+    if (event.seq > journal.snapshot().checkpointSeq) journal.refresh()
+    // One refresh can cover several queued commits. Each terminal notification still needs to wake the frontier.
+    if (event.type === "dag.node.transitioned" && TERMINAL_NODE_STATES.has(event.to)) {
+      const node = journal.snapshot().nodes.find((candidate) => candidate.id === event.nodeId)
+      if (node && TERMINAL_NODE_STATES.has(node.state) && !context.cancellationStarted) {
+        const task = attachedTasks.get(node.id)
+        attachedTasks.delete(node.id)
+        context.attachedTaskIds.delete(node.id)
+        disposePromotionWatch(context, node.id)
+        task?.resolveFolded()
       }
+      settlements.changed()
     }
     const status = journal.snapshot().status
     if (status === "completed" || status === "failed" || status === "cancelled") unsubscribeCommits()
   })
   for (const [nodeId, taskId] of options.preAttachedTasks ?? []) {
+    // A call can end after the owner starts the child but before admission journals its id.
+    const observed = nodeById(journal.snapshot(), nodeId)
+    if (observed.state === "scheduled" && observed.taskId === undefined) {
+      journal.append(dagNodeTaskAttachedEvent({ nodeId, taskId, attempt: observed.attempt + 1 }), (checkpoint) => {
+        const node = nodeById(checkpoint, nodeId)
+        return node.state === "scheduled" && node.taskId === undefined && node.attempt === observed.attempt
+      })
+    }
+    const current = nodeById(journal.snapshot(), nodeId)
+    if (TERMINAL_NODE_STATES.has(current.state) || current.taskId !== taskId) continue
     context.attachedTaskIds.set(nodeId, taskId)
     attachTaskSettlement(context, nodeId, taskId)
   }
 
+  function closeFrontier(): void {
+    unsubscribeCommits()
+    context.infrastructureRetries.cancelPendingTimers()
+    context.settlements.cancel()
+    for (const nodeId of [...context.promotionWatches.keys()]) disposePromotionWatch(context, nodeId)
+    // Cancellation needs the child ids until cancelTask has run.
+    if (!context.cancellationStarted) retireAttachments(context)
+  }
+
   let running: Promise<DagRunRecordV1> | undefined
   const scheduler: DagScheduler = {
-    run: () => (running ??= runFrontier(context)),
+    run: () => (running ??= runFrontier(context).finally(closeFrontier)),
     cancel: (runId, reason) => cancelRun(context, runId, reason),
     suspend: async () => {
       context.suspended = true
-      context.infrastructureRetries.cancelPendingTimers()
-      context.resolveCancellationRequested()
-      unsubscribeCommits()
-      for (const nodeId of [...context.promotionWatches.keys()]) disposePromotionWatch(context, nodeId)
+      closeFrontier()
       await whenAdmissionIdle(context)
       if (context.cancellationOperation !== undefined) await context.cancellationOperation
       await journal.whenIdle()
-      for (const task of context.attachedTasks.values()) task.resolveFolded()
-      context.attachedTasks.clear()
-      context.attachedTaskIds.clear()
     },
     snapshot: journal.snapshot,
     subscribe: journal.subscribe,

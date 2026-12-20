@@ -74,6 +74,9 @@ export function applyDagSchedulerEvent(
             event.at,
             pendingErrors.get(event.nodeId),
           )
+          if (event.reason.kind === "revived" && "foldOwnerPid" in event.reason) {
+            return { ...transitioned, foldOwnerPid: event.reason.foldOwnerPid }
+          }
           if (persisted?.kind !== "persisted") return transitioned
           return {
             ...transitioned,
@@ -207,7 +210,8 @@ function transitionedNode(node: DagNode, state: DagNodeState, at: string, error?
   // Leaving a terminal state for a new execution (a revived child) drops the previous outcome:
   // error, completion time, and result metadata all describe the attempt that just ended, and the
   // durable artifact stays readable on disk until the new attempt overwrites it.
-  const base = state === "running" && TERMINAL_NODE_STATES.has(node.state) ? clearedTerminalOutcome(node) : node
+  const { foldOwnerPid: _foldOwnerPid, ...previous } = node
+  const base = state === "running" && TERMINAL_NODE_STATES.has(node.state) ? clearedTerminalOutcome(previous) : previous
   return {
     ...base,
     state,

@@ -239,11 +239,18 @@ describe("createDagJournal subscribers", () => {
 
     // when
     unsubscribe()
+    const replacement: number[] = []
+    const closeReplacement = subscribeDagJournal(store, runId, (event) => {
+      replacement.push(event.seq)
+    })
+    unsubscribe()
     reopened.append(dagRunStartedEvent({ generation: 1 }))
     await nextMicrotask()
+    closeReplacement()
 
     // then
     expect(delivered).toEqual([])
+    expect(replacement).toEqual([1])
     expect(first.snapshot().checkpointSeq).toBe(0)
   })
 

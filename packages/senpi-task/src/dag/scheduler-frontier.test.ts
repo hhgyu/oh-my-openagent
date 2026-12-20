@@ -11,7 +11,7 @@ import { join } from "node:path"
 
 import type { ManagerStartSpec, TaskManager } from "../manager/types"
 import type { TaskRecord, TaskStatus } from "../state"
-import { dagNodeTransitionedEvent } from "./events"
+import { dagNodeSteeredEvent, dagNodeTransitionedEvent } from "./events"
 import { compileDag, type DagDefinition } from "./graph"
 import type { DagRunRecordV1 } from "./manager"
 import { controlJournal } from "./node-control-context"
@@ -91,12 +91,14 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
 
 type FakeOptions = {
   readonly residencyLimit?: number
+  readonly holdNode?: string
 }
 
 class FrontierFakeManager implements TaskManager {
   readonly starts: string[] = []
   readonly attempts: string[] = []
   readonly denials: string[] = []
+  readonly waitSignals = new Map<string, AbortSignal>()
   readonly #options: FakeOptions
   readonly #tasks = new Map<
     string,
@@ -173,6 +175,9 @@ class FrontierFakeManager implements TaskManager {
   async startOwned(_spec: ManagerStartSpec, owner: DagTaskOwner): Promise<OwnedStartResult> {
     const nodeId = String(owner.nodeId)
     this.attempts.push(nodeId)
+    if (nodeId === this.#options.holdNode) {
+      return { kind: "held", pauseSeq: 1, root_session_id: rootSessionId, task_id: `held-${nodeId}` }
+    }
     const existing = this.recordOf(nodeId)
     if (existing !== undefined) {
       return {
@@ -235,9 +240,10 @@ class FrontierFakeManager implements TaskManager {
     return this.recordOf(String(owner.nodeId))
   }
 
-  waitFor(taskId: string): Promise<TaskRecord> {
+  waitFor(taskId: string, options?: { readonly signal?: AbortSignal }): Promise<TaskRecord> {
     const entry = this.#tasks.get(taskId)
     if (entry === undefined) throw new Error(`unknown fake task ${taskId}`)
+    if (options?.signal !== undefined) this.waitSignals.set(taskId, options.signal)
     return entry.completion
   }
 
@@ -510,6 +516,75 @@ describe("DAG scheduler dependency-frontier admission", () => {
 })
 
 describe("DAG scheduler foreign-commit wake (#7412)", () => {
+  test("#given a sibling already attached #when admission is held #then the wait retires without cancelling the child", async () => {
+    const manager = new FrontierFakeManager({ holdNode: "b" })
+    const { scheduler } = frontierFixture(definition([node("a"), node("b")]), manager)
+    const result = await scheduler.run()
+    expect(result.status).toBe("paused")
+    expect(manager.waitSignals.get("task-1")?.aborted).toBe(true)
+    expect(manager.recordOf("a")?.status).toBe("running")
+  })
+
+  test.each(["before", "after"])(
+    "#given a dequeued local failure #when notification arrives %s the fold starts #then the foreign completion wins",
+    async (notification) => {
+      const manager = new FrontierFakeManager()
+      const { scheduler, store, events } = frontierFixture(definition([node("a")]), manager)
+      const running = scheduler.run()
+      await whenNodeState(scheduler, "a", "running")
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const initialRecord = store.readCheckpoint<DagRunRecordV1>(runId)
+      if (!initialRecord) throw new Error("missing durable checkpoint")
+      const foreign = controlJournal(
+        { store, taskManager: manager, initialRecord } as DagSchedulerOptions,
+        initialRecord,
+      )
+      manager.complete("a", "error")
+      // The second yield lets the mailbox dequeue first, placing the notification behind settleOne.
+      await Promise.resolve()
+      if (notification === "after") await Promise.resolve()
+      foreign.append(
+        dagNodeTransitionedEvent({
+          nodeId: "a" as DagNodeId,
+          from: "running",
+          to: "completed",
+          reason: { kind: "succeeded" },
+        }),
+      )
+      expect((await running).status).toBe("completed")
+      expect(events().filter((event) => event.type === "dag.node.transitioned" && event.to === "failed")).toHaveLength(
+        0,
+      )
+    },
+  )
+
+  test("#given a foreign completion #when a sibling fails #then its dependent is skipped without waiting for the stale child", async () => {
+    const manager = new FrontierFakeManager()
+    const { scheduler, store } = frontierFixture(definition([node("a"), node("b"), node("c", ["b"])]), manager)
+    const running = scheduler.run()
+    await whenNodeState(scheduler, "a", "running")
+    await whenNodeState(scheduler, "b", "running")
+    const initialRecord = store.readCheckpoint<DagRunRecordV1>(runId)
+    if (!initialRecord) throw new Error("missing durable checkpoint")
+    const foreign = controlJournal({ store, taskManager: manager, initialRecord } as DagSchedulerOptions, initialRecord)
+    // Both commits land before the first notification refreshes the scheduler's checkpoint.
+    foreign.append(dagNodeSteeredEvent({ nodeId: "a" as DagNodeId, taskId: "task-1", delivery: "steer" }))
+    foreign.append(
+      dagNodeTransitionedEvent({
+        nodeId: "a" as DagNodeId,
+        from: "running",
+        to: "completed",
+        reason: { kind: "succeeded" },
+      }),
+    )
+    manager.complete("b", "error")
+    await whenNodeState(scheduler, "b", "failed")
+    expect(manager.waitSignals.get("task-1")?.aborted).toBe(true)
+    const result = await running
+    expect(result.status).toBe("failed")
+    expect(result.nodes.find((n) => n.id === "c")?.state).toBe("skipped")
+  })
+
   test("#given a dependent behind a foreign-journaled completion #when no attached settlement fires #then admission wakes and the dependent runs (dag_923ad20e)", async () => {
     // given - a's completion will land through a control-verb journal instance (the incident's
     // revive watcher), NEVER through the scheduler's own attached waitFor.
@@ -563,5 +638,157 @@ describe("DAG scheduler foreign-commit wake (#7412)", () => {
       (event) => event.type === "dag.node.transitioned" && String(event.nodeId) === "a" && event.to === "completed",
     )
     expect(aCompletions).toHaveLength(1)
+
+    // and - the normal exit releases a's still-pending waitFor, which no settlement will ever resolve.
+    expect(manager.waitSignals.get("task-1")?.aborted).toBe(true)
+  })
+})
+
+const ROUNDS = 40
+
+// Hands the scheduler a fresh copy of each settled record, held by nothing but the scheduler, so a weak
+// reference to it shows whether the scheduler still reaches the settlement after folding it.
+class TrackedSettlements extends FrontierFakeManager {
+  readonly settledCopies: WeakRef<TaskRecord>[] = []
+
+  constructor(options: FakeOptions = {}) {
+    super(options)
+  }
+
+  override waitFor(taskId: string): Promise<TaskRecord> {
+    return super.waitFor(taskId).then((record) => {
+      const copy = { ...record, final_response: "x".repeat(64 * 1024) }
+      this.settledCopies.push(new WeakRef(copy))
+      return copy
+    })
+  }
+
+  reachableSettlements(): number {
+    return this.settledCopies.filter((ref) => ref.deref() !== undefined).length
+  }
+}
+
+async function collect(): Promise<void> {
+  for (let pass = 0; pass < 8; pass += 1) {
+    Bun.gc(true)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+async function completeAll(manager: FrontierFakeManager, ids: readonly string[]): Promise<void> {
+  for (const id of ids) manager.complete(id)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+describe("DAG settle loops release what they waited on (#16582)", () => {
+  test("#given a run that stays alive #when its settle loop folds one child after another #then every folded settlement is collectable", async () => {
+    // given - a chain, so each fold happens in the frontier's settle loop while the run keeps going
+    const ids = Array.from({ length: ROUNDS + 1 }, (_, index) => `n${index}`)
+    const manager = new TrackedSettlements()
+    const { scheduler } = frontierFixture(
+      definition(ids.map((id, index) => node(id, index === 0 ? [] : [ids[index - 1] as string]))),
+      manager,
+    )
+    const done = scheduler.run()
+
+    // when - every node but the last completes and is folded
+    for (const id of ids.slice(0, -1)) {
+      await manager.whenStarted(id)
+      const folded = whenNodeState(scheduler, id, "completed")
+      manager.complete(id)
+      await folded
+    }
+    await manager.whenStarted(ids[ROUNDS] as string)
+    await collect()
+
+    // then - the run is still alive, and nothing it folded is still reachable through it
+    expect(manager.reachableSettlements()).toBe(0)
+    manager.complete(ids[ROUNDS] as string)
+    expect((await done).status).toBe("completed")
+  })
+
+  test("#given a sibling child that keeps running #when the settle loop folds the other children one by one #then the running sibling holds none of them", async () => {
+    // given
+    const ids = Array.from({ length: ROUNDS }, (_, index) => `n${index}`)
+    const manager = new TrackedSettlements()
+    const { scheduler } = frontierFixture(
+      definition([node("slow"), ...ids.map((id, index) => node(id, index === 0 ? [] : [ids[index - 1] as string]))]),
+      manager,
+    )
+    const done = scheduler.run()
+    await manager.whenStarted("slow")
+
+    // when
+    for (const id of ids) {
+      await manager.whenStarted(id)
+      const folded = whenNodeState(scheduler, id, "completed")
+      manager.complete(id)
+      await folded
+    }
+    await collect()
+
+    // then
+    expect(manager.reachableSettlements()).toBe(0)
+    manager.complete("slow")
+    expect((await done).status).toBe("completed")
+  })
+
+  test("#given a suspended scheduler and a sibling that keeps running #when its other children settle after the suspension #then none of their settlements is kept", async () => {
+    // given
+    const ids = Array.from({ length: ROUNDS }, (_, index) => `n${index}`)
+    const manager = new TrackedSettlements()
+    const { scheduler, events, store } = frontierFixture(
+      definition([node("slow"), ...ids.map((id) => node(id))]),
+      manager,
+    )
+    const done = scheduler.run()
+    for (const id of ["slow", ...ids]) await whenNodeState(scheduler, id, "running")
+
+    // when
+    await scheduler.suspend()
+    await done
+    const suspendedEvents = events()
+    await completeAll(manager, ids)
+    const peerManager = new FrontierFakeManager()
+    const peer = frontierFixture(definition([node("peer")]), peerManager, { runId: "run-peer" as DagRunId, store })
+    const peerDone = peer.scheduler.run()
+    await peerManager.whenStarted("peer")
+    peerManager.complete("peer")
+    expect((await peerDone).status).toBe("completed")
+
+    // then
+    expect(events()).toEqual(suspendedEvents)
+    expect(manager.settledCopies).toHaveLength(ROUNDS)
+    await collect()
+    expect(manager.reachableSettlements()).toBe(0)
+    expect(scheduler.snapshot().nodes.find((entry) => String(entry.id) === "slow")?.state).toBe("running")
+  })
+
+  test("#given a parked denial and a running child #when the child settles and its residency wake fires in the same tick #then the child is folded before the freed slot is re-probed", async () => {
+    // given - one resident slot: "a" holds it, "b" is denied and parked, "c" depends on "a"
+    const manager = new FrontierFakeManager({ residencyLimit: 1 })
+    const { scheduler, events } = frontierFixture(definition([node("a"), node("b"), node("c", ["a"])]), manager)
+    const done = scheduler.run()
+    await manager.whenStarted("a")
+    await manager.whenDenied("b")
+    const aCompleted = whenNodeTransition(scheduler, "a", (event) => event.to === "completed")
+    const bRunning = whenNodeState(scheduler, "b", "running")
+
+    // when - FrontierFakeManager.complete resolves the child and fires the session residency wake together
+    manager.complete("a")
+    await aCompleted
+    await bRunning
+
+    // then - "a" was folded before the residency wake re-probed the parked denial
+    const order = events().flatMap((event) =>
+      event.type === "dag.node.transitioned" && (event.to === "completed" || event.to === "running")
+        ? [`${String(event.nodeId)}:${event.to}`]
+        : [],
+    )
+    expect(order.slice(0, 3)).toEqual(["a:running", "a:completed", "b:running"])
+    manager.complete("b")
+    await manager.whenStarted("c")
+    manager.complete("c")
+    expect((await done).status).toBe("completed")
   })
 })

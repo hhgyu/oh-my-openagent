@@ -12,7 +12,7 @@ export async function cancelRun(context: SchedulerContext, runId: DagRunId, reas
 
   context.cancellationStarted = true
   context.infrastructureRetries.cancelPendingTimers()
-  context.resolveCancellationRequested()
+  context.settlements.cancel()
   context.cancellationOperation = performCancellation(context, reason)
   return context.cancellationOperation
 }
@@ -38,11 +38,17 @@ async function performCancellation(context: SchedulerContext, reason?: string): 
     context.journal.append(
       Object.assign(dagRunCancelledEvent({ reason, counts: countNodes(cancelled.nodes) }), { cancelledNodeIds }),
     )
-    context.attachedTaskIds.clear()
     if (cancellationFailure?.status === "rejected") throw cancellationFailure.reason
   } finally {
+    retireAttachments(context)
     context.resolveCancellationCompleted()
   }
+}
+
+export function retireAttachments(context: SchedulerContext): void {
+  for (const task of context.attachedTasks.values()) task.resolveFolded()
+  context.attachedTasks.clear()
+  context.attachedTaskIds.clear()
 }
 
 export async function cancelledSnapshot(context: SchedulerContext): Promise<DagRunRecordV1> {

@@ -12,7 +12,7 @@ import {
   DagNodeControlError,
   ownedRecord,
 } from "./node-control-context"
-import { persistDagNodeResult } from "./results"
+import type { PendingTerminalResult } from "./scheduler-context"
 import type { DagSchedulerOptions } from "./scheduler"
 import type { DagNode, DagNodeError, DagNodeErrorCode, DagNodeId, DagRunId } from "./types"
 
@@ -134,7 +134,14 @@ function foldSendOutcome(
     case "revived": {
       const journal = controlJournal(options, record)
       journal.append(dagNodeSteeredEvent({ nodeId, taskId, delivery: "revive" }))
-      journal.append(dagNodeTransitionedEvent({ nodeId, from: node.state, to: "running", reason: { kind: "revived" } }))
+      journal.append(
+        dagNodeTransitionedEvent({
+          nodeId,
+          from: node.state,
+          to: "running",
+          reason: { kind: "revived", foldOwnerPid: options.hostPid ?? process.pid },
+        }),
+      )
       return {
         nodeId,
         taskId,
@@ -213,12 +220,17 @@ async function watchRevivedTask(options: DagSchedulerOptions, nodeId: DagNodeId,
     failRevivedNode(options, nodeId, failure.code, failure.message, now)
     return
   }
-  // Persist before the transition: the reducer rebuilds artifact metadata and run stats from the
-  // durable copy, so a crash between the two still replays into an identical checkpoint.
-  const persisted = persistDagNodeResult({ store: options.store, runId, nodeId, record: task, now })
-  if (persisted.kind === "failed") throw new Error(persisted.diagnostic.message)
-  const journal = controlJournal(options, currentRecord(options, runId))
-  journal.append(dagNodeTransitionedEvent({ nodeId, from: "running", to: "completed", reason: { kind: "succeeded" } }))
+  const pending = new Map<DagNodeId, PendingTerminalResult>()
+  const journal = controlJournal(options, currentRecord(options, runId), undefined, pending)
+  journal.append(
+    dagNodeTransitionedEvent({ nodeId, from: "running", to: "completed", reason: { kind: "succeeded" } }),
+    (checkpoint) => {
+      if (!checkpoint.nodes.some((node) => node.id === nodeId && node.taskId === taskId && node.state === "running"))
+        return false
+      pending.set(nodeId, { record: task })
+      return true
+    },
+  )
 }
 
 function failRevivedNode(

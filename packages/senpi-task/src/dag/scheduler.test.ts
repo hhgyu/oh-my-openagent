@@ -1402,7 +1402,8 @@ function settledFixture(
   // Lease-ownership seams: injected so a lease test cannot pass by coincidence with the real pid.
   lease: { readonly hostPid?: number; readonly isProcessAlive?: (pid: number) => boolean } = {},
 ) {
-  const store = createDagFileStore({ project_dir: tempProject() })
+  const projectDir = tempProject()
+  const store = createDagFileStore({ project_dir: projectDir })
   const base = recordFor(input)
   const initialRecord: DagRunRecordV1 = {
     ...base,
@@ -1430,7 +1431,7 @@ function settledFixture(
     if (record === null) throw new Error("missing durable checkpoint")
     return record
   }
-  return { scheduler, store, events, durable, initialRecord, runId }
+  return { scheduler, store, events, durable, initialRecord, runId, projectDir }
 }
 
 describe("DAG scheduler node controls", () => {
@@ -1729,10 +1730,49 @@ describe("DAG scheduler node controls", () => {
     await running
   })
 
+  test.each(["before", "after"])(
+    "#given a retry journal opened %s eviction #when retrying #then the run stays deleted",
+    (when) => {
+      const taskManager = new FakeTaskManager()
+      const { store, initialRecord } = settledFixture(definition([node("broken")]), taskManager, {
+        broken: { state: "failed", taskId: "task-broken", attempt: 1 },
+      })
+      const open = () => controlJournal({ store, taskManager, initialRecord }, initialRecord)
+      const stale = when === "before" ? open() : undefined
+      expect(store.pruneExpired(Date.parse("2030-01-01T00:00:00Z"))).toEqual([runId])
+      expect(() =>
+        (stale ?? open()).append({ type: "dag.node.retry-staged", nodeIds: ["broken" as DagNodeId] }),
+      ).toThrow("missing DAG checkpoint")
+      expect(store.readCheckpoint(runId)).toBeNull()
+      expect(fs.existsSync(store.paths.event(runId))).toBe(false)
+    },
+  )
+
+  test("#given a revived child in a running DAG #when cancelled #then its sender stops waiting", async () => {
+    const manager = new FakeTaskManager()
+    const { scheduler, durable } = settledFixture(
+      definition([node("broken"), node("sibling")]),
+      manager,
+      {
+        broken: { state: "failed", taskId: "task-broken", attempt: 1 },
+        sibling: { state: "running", taskId: "task-sibling" },
+      },
+      { status: "running" },
+    )
+    manager.seed("broken", "error", "task-broken")
+    manager.seed("sibling", "running", "task-sibling")
+    const sent = await scheduler.sendToNode(runId, "broken" as DagNodeId, "retry")
+    expect(sent.delivery).toBe("revive")
+    await scheduler.cancel(runId)
+    expect(durable().status).toBe("cancelled")
+    if (!sent.settled) throw new Error("missing revival waiter")
+    await within(sent.settled)
+  })
+
   test("#given a failed node whose child is still resident #when send revives it #then the node runs again and its new outcome settles exactly once", async () => {
     // given
     const manager = new FakeTaskManager()
-    const { scheduler, events, store, durable } = settledFixture(definition([node("revivable")]), manager, {
+    const { scheduler, events, store, durable, projectDir } = settledFixture(definition([node("revivable")]), manager, {
       revivable: {
         state: "failed",
         taskId: "task-revivable",
@@ -1751,9 +1791,13 @@ describe("DAG scheduler node controls", () => {
     const sent = await scheduler.sendToNode(runId, "revivable" as DagNodeId, "try the other approach")
     const running = durable()
     manager.complete("revivable")
+    const retention = createDagFileStore({ project_dir: projectDir }, { hasLiveChildren: () => false })
+    const afterExpiry = Date.parse("2030-01-01T00:00:00Z")
+    const prunedBeforeFold = retention.pruneExpired(afterExpiry)
     await sent.settled
 
     // then
+    expect(prunedBeforeFold).toEqual([])
     expect(sent.delivery).toBe("revive")
     expect(running.nodes[0]?.state).toBe("running")
     expect(durable().nodes[0]).toMatchObject({ state: "completed" })
@@ -1763,6 +1807,62 @@ describe("DAG scheduler node controls", () => {
       1,
     )
     expect(fs.readFileSync(store.paths.result(runId, "revivable"), "utf8")).toBe("done revivable")
+    expect(retention.pruneExpired(afterExpiry)).toEqual([runId])
+  })
+
+  test("#given a crashed revive owner #when its child is terminal #then retention can reclaim the expired failed run", async () => {
+    const manager = new FakeTaskManager()
+    const { scheduler, projectDir } = settledFixture(
+      definition([node("revivable")]),
+      manager,
+      {
+        revivable: { state: "failed", taskId: "task-revivable", attempt: 1 },
+      },
+      {},
+      { hostPid: 123456 },
+    )
+    manager.seed("revivable", "error", "task-revivable")
+    await scheduler.sendToNode(runId, "revivable" as DagNodeId, "try again")
+    const retention = createDagFileStore(
+      { project_dir: projectDir },
+      {
+        hasLiveChildren: () => false,
+        isProcessAlive: (pid) => pid !== 123456,
+      },
+    )
+    expect(retention.pruneExpired(Date.parse("2030-01-01T00:00:00Z"))).toEqual([runId])
+  })
+
+  test("#given a revived child #when the result path is unwritable #then a diagnostic is durable and retention can proceed", async () => {
+    const manager = new FakeTaskManager()
+    const { scheduler, store, durable, projectDir } = settledFixture(definition([node("revivable")]), manager, {
+      revivable: { state: "failed", taskId: "task-revivable", attempt: 1 },
+    })
+    manager.seed("revivable", "error", "task-revivable")
+    const sent = await scheduler.sendToNode(runId, "revivable" as DagNodeId, "try again")
+    const resultPath = store.paths.result(runId, "revivable")
+    fs.mkdirSync(resultPath, { recursive: true })
+    manager.complete("revivable")
+    await sent.settled
+    expect(durable().diagnostics.at(-1)?.message).toContain("failed to persist dag node result")
+    expect(durable().nodes[0]?.foldOwnerPid).toBeUndefined()
+    fs.rmdirSync(resultPath)
+    const retention = createDagFileStore({ project_dir: projectDir }, { hasLiveChildren: () => false })
+    expect(retention.pruneExpired(Date.parse("2030-01-01T00:00:00Z"))).toEqual([runId])
+  })
+
+  test("#given a revived child whose checkpoint disappears #when it completes #then the fold leaves no orphan result", async () => {
+    const manager = new FakeTaskManager()
+    const { scheduler, store } = settledFixture(definition([node("revivable")]), manager, {
+      revivable: { state: "failed", taskId: "task-revivable", attempt: 1 },
+    })
+    manager.seed("revivable", "error", "task-revivable")
+    const sent = await scheduler.sendToNode(runId, "revivable" as DagNodeId, "try again")
+    fs.unlinkSync(store.paths.run(runId))
+    manager.complete("revivable")
+
+    await expect(sent.settled).rejects.toThrow("missing DAG checkpoint")
+    expect(fs.existsSync(store.paths.result(runId, "revivable"))).toBe(false)
   })
 
   test("#given the full send outcome vocabulary #when a node child is messaged #then each outcome maps to its exact result or refusal", async () => {

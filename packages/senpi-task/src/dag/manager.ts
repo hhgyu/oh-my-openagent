@@ -456,7 +456,6 @@ function startRun(params: DagStartParams, context: StartContext): DagStartResult
     const journal = createDagJournal<DagRunRecordV1>({
       store: context.store,
       runId,
-      initialCheckpoint: record,
       applyEvent: applyRunEvent,
       now: context.now,
       skipDuplicate: skipDuplicateTerminalTransition,
@@ -604,7 +603,6 @@ function amendRun(params: DagAmendParams, context: AmendContext): DagRunRecordV1
   const journal = createDagJournal<DagRunRecordV1>({
     store: context.store,
     runId: selectedRunId,
-    initialCheckpoint: oldRecord,
     applyEvent: applyDagRunMutation,
     now: context.now,
     skipDuplicate: skipDuplicateTerminalTransition,

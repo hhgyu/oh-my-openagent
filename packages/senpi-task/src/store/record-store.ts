@@ -1,5 +1,6 @@
 import { closeSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, type Stats } from "node:fs"
 import { join } from "node:path"
+import { log } from "@oh-my-opencode/utils/logger"
 
 import { parseTaskId, transitionTaskRecord } from "../state"
 import type { TaskId, TaskRecord } from "../state"
@@ -230,7 +231,12 @@ export function createTaskRecordStore(
       if (owner !== undefined && !holdsTombstone(taskPath(stateDir, parsedTaskId), tombstone, owner)) return false
       removeRecord(stateDir, parsedTaskId, cache, appendFds)
       rmSync(tombstone, { force: true })
-      removeExpungeOwner(tombstone)
+      // Deletion is committed. A leftover owner file cannot own a missing tombstone.
+      try {
+        removeExpungeOwner(tombstone)
+      } catch (error) {
+        log("senpi-task TTL could not remove the deleted record's owner file", { taskId, error: String(error) })
+      }
       return true
     },
     loadExpunging(taskId) {

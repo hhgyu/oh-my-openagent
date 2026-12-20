@@ -15,7 +15,9 @@ export type DagJournalListener = (event: DagRunEvent) => void | Promise<void>
 export type DagJournalOptions<TCheckpoint extends DagJournalCheckpoint> = {
   readonly store: DagFileStore
   readonly runId: DagRunId
-  readonly initialCheckpoint: TCheckpoint
+  /** Only for bootstrapping a new journal or explicitly rebuilding from WAL.
+   * An existing run must never fall back to a snapshot taken before eviction. */
+  readonly initialCheckpoint?: TCheckpoint
   readonly applyEvent: (checkpoint: TCheckpoint, event: DagRunEvent) => TCheckpoint
   readonly subscriberRing?: number
   readonly now?: () => number
@@ -26,7 +28,10 @@ export type DagJournalOptions<TCheckpoint extends DagJournalCheckpoint> = {
 }
 
 export type DagJournal<TCheckpoint extends DagJournalCheckpoint> = {
-  readonly append: (payload: DagRunEventPayload) => DagRunEvent | undefined
+  readonly append: (
+    payload: DagRunEventPayload,
+    accept?: (checkpoint: TCheckpoint) => boolean,
+  ) => DagRunEvent | undefined
   readonly snapshot: () => TCheckpoint
   /** Re-recovers the durable checkpoint under the run lock, replacing this instance's cache: the
    * read path for state another journal instance committed (#7412). */
@@ -65,6 +70,7 @@ export function subscribeDagJournal(store: DagFileStore, runId: DagRunId, listen
   storeSubscribers.set(runId, runSubscribers)
   commitSubscribers.set(store, storeSubscribers)
   return () => {
+    if (!subscriber.active) return
     subscriber.active = false
     runSubscribers.delete(subscriber)
     if (runSubscribers.size === 0) storeSubscribers.delete(runId)
@@ -83,12 +89,16 @@ export function createDagJournal<TCheckpoint extends DagJournalCheckpoint>(
   const subscribers = new Set<Subscriber>()
   let checkpoint = options.store.withRunLock(options.runId, () => recoverCheckpoint(options))
 
-  const appendPayload = (payload: DagRunEventPayload, directSubscriber?: Subscriber): DagRunEvent | undefined => {
+  const appendPayload = (
+    payload: DagRunEventPayload,
+    directSubscriber?: Subscriber,
+    accept?: (checkpoint: TCheckpoint) => boolean,
+  ): DagRunEvent | undefined => {
     let durableEvent: DagRunEvent | undefined
     let skipped = false
     checkpoint = options.store.withRunLock(options.runId, () => {
       const recovered = recoverCheckpoint(options)
-      if (options.skipDuplicate?.(recovered, payload) === true) {
+      if (options.skipDuplicate?.(recovered, payload) === true || accept?.(recovered) === false) {
         skipped = true
         return recovered
       }
@@ -128,7 +138,7 @@ export function createDagJournal<TCheckpoint extends DagJournalCheckpoint>(
   }
 
   return {
-    append: appendPayload,
+    append: (payload, accept) => appendPayload(payload, undefined, accept),
     snapshot: () => checkpoint,
     refresh: () => {
       checkpoint = options.store.withRunLock(options.runId, () => recoverCheckpoint(options))
@@ -170,6 +180,7 @@ function recoverCheckpoint<TCheckpoint extends DagJournalCheckpoint>(
   options: DagJournalOptions<TCheckpoint>,
 ): TCheckpoint {
   let checkpoint = options.store.readCheckpoint<TCheckpoint>(options.runId) ?? options.initialCheckpoint
+  if (checkpoint === undefined) throw new Error(`missing DAG checkpoint for "${options.runId}"`)
   let sinceSeq = checkpoint.checkpointSeq
   let replayed = false
   for (;;) {

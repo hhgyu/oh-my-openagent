@@ -2059,6 +2059,7 @@
     "packages/senpi-task/src/dag/scheduler-context.ts",
     "packages/senpi-task/src/dag/scheduler-frontier.ts",
     "packages/senpi-task/src/dag/scheduler-projection.ts",
+    "packages/senpi-task/src/dag/scheduler-settlements.ts",
     "packages/senpi-task/src/dag/scheduler-start.ts",
     "packages/senpi-task/src/dag/scheduler-task-attachment.ts",
     "packages/senpi-task/src/dag/scheduler.ts",

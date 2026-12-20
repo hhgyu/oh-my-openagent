@@ -1,15 +1,15 @@
-import type { TaskRecord, TaskStatus } from "../state"
+import type { TaskStatus } from "../state"
 import type { OwnedStartResult } from "./owner"
-import { dagNodeTaskAttachedEvent } from "./events"
+import { dagNodeTaskAttachedEvent, dagNodeTransitionedEvent } from "./events"
 import {
   deferredSignal,
   errorMessage,
-  failNode,
+  nodeError,
+  TERMINAL_NODE_STATES,
   nodeById,
   transition,
   type SchedulerContext,
   type AttachedTask,
-  type AttachedTaskSettlement,
 } from "./scheduler-context"
 import type { DagNodeId, DagNodeErrorCode } from "./types"
 
@@ -68,17 +68,23 @@ export function disposePromotionWatch(context: SchedulerContext, nodeId: DagNode
 
 export function attachTaskSettlement(context: SchedulerContext, nodeId: DagNodeId, taskId: string): AttachedTask {
   const folded = deferredSignal()
+  const waiting = new AbortController()
   const task: AttachedTask = {
     nodeId,
-    settled: context.taskManager.waitFor(taskId).then(
-      (record): AttachedTaskSettlement => ({ nodeId, kind: "record", record }),
-      (error: unknown): AttachedTaskSettlement => ({ nodeId, kind: "error", error }),
-    ),
+    taskId,
+    attempt: nodeById(context.journal.snapshot(), nodeId).attempt,
     folded: folded.promise,
-    resolveFolded: folded.resolve,
+    resolveFolded: () => {
+      waiting.abort()
+      folded.resolve()
+    },
   }
   context.attachedTasks.set(nodeId, task)
-  context.resolveSettlementChanged()
+  const { settle } = context.settlements
+  void context.taskManager.waitFor(taskId, { signal: waiting.signal }).then(
+    (record) => settle(task, { nodeId, kind: "record", record }),
+    (error: unknown) => settle(task, { nodeId, kind: "error", error }),
+  )
   return task
 }
 
@@ -94,48 +100,50 @@ export async function watchRevivedInScheduler(
 
 export async function settleOne(context: SchedulerContext, residencyReleased?: Promise<void>): Promise<boolean> {
   if (context.infrastructureRetries.takeReady()) return true
-  // #7412: a foreign commit can land while no settle race is armed (repeatableSignal wake-ups are
-  // edge-triggered); consuming the flag first keeps that wake level-triggered.
-  if (context.foreignSettlement) {
-    context.foreignSettlement = false
-    return true
-  }
-  const settled = await Promise.race([
-    ...[...context.attachedTasks.values()].map((entry) => entry.settled),
-    ...(residencyReleased === undefined ? [] : [residencyReleased.then(() => null)]),
-    context.settlementChanged().then(() => null),
-    context.cancellationRequested.then(() => undefined),
-  ])
-  if (settled === null) return true
-  if (settled === undefined || context.suspended || context.cancellationStarted) return false
-  const task = context.attachedTasks.get(settled.nodeId)
+  const entry = await context.settlements.next(residencyReleased)
+  if (context.suspended || context.cancellationStarted) return false
+  if (entry === null) return true
+  const { task, settled } = entry
+  if (context.attachedTasks.get(settled.nodeId) !== task) return true
   context.attachedTasks.delete(settled.nodeId)
   context.attachedTaskIds.delete(settled.nodeId)
   disposePromotionWatch(context, settled.nodeId)
   try {
-    if (settled.kind === "error") {
-      failNode(context, settled.nodeId, "task_error", errorMessage(settled.error))
-    } else {
-      foldTaskOutcome(context, settled.nodeId, settled.record)
+    const { nodeId } = task
+    const record = settled.kind === "record" ? settled.record : undefined
+    if (record?.status === "pending" || record?.status === "running" || record?.status === "paused") {
+      throw new Error(`TaskManager.waitFor returned nonterminal task ${record.task_id}`)
     }
+    const failure =
+      settled.kind === "error"
+        ? { code: "task_error" as const, message: errorMessage(settled.error) }
+        : record && record.status !== "completed"
+          ? taskFailure(record.status, record.error_message)
+          : undefined
+    const from = nodeById(context.journal.snapshot(), nodeId).state
+    const event = context.journal.append(
+      dagNodeTransitionedEvent({
+        nodeId,
+        from,
+        to: failure ? "failed" : "completed",
+        reason: failure ? { kind: "failed" } : { kind: "succeeded" },
+      }),
+      (checkpoint) => {
+        const node = nodeById(checkpoint, nodeId)
+        if (TERMINAL_NODE_STATES.has(node.state) || node.taskId !== task.taskId || node.attempt !== task.attempt)
+          return false
+        if (record) context.pendingTerminalResults.set(nodeId, { record })
+        if (failure) context.pendingErrors.set(nodeId, nodeError(nodeId, failure.code, failure.message, context.now))
+        return true
+      },
+    )
+    if (event && failure && record) context.infrastructureRetries.retry(nodeId, record)
   } finally {
-    task?.resolveFolded()
+    context.pendingErrors.delete(task.nodeId)
+    context.pendingTerminalResults.delete(task.nodeId)
+    task.resolveFolded()
   }
   return true
-}
-
-function foldTaskOutcome(context: SchedulerContext, nodeId: DagNodeId, task: TaskRecord): void {
-  if (task.status === "pending" || task.status === "running" || task.status === "paused") {
-    throw new Error(`TaskManager.waitFor returned nonterminal task ${task.task_id}`)
-  }
-  context.pendingTerminalResults.set(nodeId, { record: task })
-  if (task.status === "completed") {
-    transition(context, nodeId, "completed", { kind: "succeeded" })
-    return
-  }
-  const failure = taskFailure(task.status, task.error_message)
-  failNode(context, nodeId, failure.code, failure.message)
-  context.infrastructureRetries.retry(nodeId, task)
 }
 
 function taskFailure(

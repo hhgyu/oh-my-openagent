@@ -109,7 +109,7 @@ import { createStartAdmissions } from "./start-admission"
 import { HeldAdmissions, type HeldAdmissionResult } from "./held-admissions"
 import type { PauseParticipant } from "../pause/registry"
 import { launchTask, type LaunchContext, type LaunchOutcome } from "./launch-task"
-import { NameRegistry } from "./names"
+import { namesForStore, type NameRegistry } from "./names"
 import { newestSessionPath } from "../lifecycle/session-path"
 import { withDroppedSteeringNotice } from "../state/queued-steering"
 import { TaskSequence } from "./task-sequence"
@@ -228,7 +228,7 @@ class TaskManagerImpl implements TaskManager {
   readonly #hostPid: number
   readonly #concurrency: TaskConcurrency
   readonly #recoveryRuntime: TaskRecoveryRuntime
-  readonly #names = new NameRegistry()
+  readonly #names: NameRegistry
   readonly #taskSequence = new TaskSequence()
   readonly #live = new Map<string, LiveTask>()
   // Children whose teardown rejected and that have no pid or daemon session for the orphan path. They
@@ -272,6 +272,7 @@ class TaskManagerImpl implements TaskManager {
     if ((options.runners === undefined) === (options.runnerPort === undefined))
       throw new Error("Exactly one task runner map or port is required")
     this.#options = options
+    this.#names = namesForStore(options.store)
     this.#preparePlanning = preparation.preparePlanning
     this.#authorizePlannedStart = preparation.authorizePlannedStart
     this.#barrier = options.admissionBarrier
@@ -700,6 +701,7 @@ class TaskManagerImpl implements TaskManager {
 
     const registration =
       requestedRegistration ?? this.#names.register(spec.parent_session_id, undefined, claimed.task_id)
+    this.#names.bind(spec.parent_session_id, registration.name, claimed.task_id)
     spec.admission?.bind(claimed.task_id)
     const admission = admitSpill(plan, this.#concurrency, claimed.task_id, claimed.notification.run_epoch)
     const effectivePlan = admission.plan

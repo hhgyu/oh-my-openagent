@@ -1,3 +1,4 @@
+import type { SettlementMailbox } from "./scheduler-settlements"
 import type { DagTaskPort } from "./ports"
 import type { ResumeCredential } from "../pause/admission-barrier"
 import type { TaskRecord } from "../state"
@@ -27,7 +28,8 @@ export type AttachedTaskSettlement =
 
 export type AttachedTask = {
   readonly nodeId: DagNodeId
-  readonly settled: Promise<AttachedTaskSettlement>
+  readonly taskId: string
+  readonly attempt: number
   readonly folded: Promise<void>
   readonly resolveFolded: () => void
 }
@@ -56,17 +58,11 @@ export type SchedulerContext = {
   readonly pendingTerminalResults: Map<DagNodeId, PendingTerminalResult>
   readonly attachedTaskIds: Map<DagNodeId, string>
   readonly attachedTasks: Map<DagNodeId, AttachedTask>
-  readonly settlementChanged: () => Promise<void>
-  readonly resolveSettlementChanged: () => void
-  readonly cancellationRequested: Promise<void>
-  readonly resolveCancellationRequested: () => void
+  readonly settlements: SettlementMailbox
   readonly cancellationCompleted: Promise<void>
   readonly resolveCancellationCompleted: () => void
   cancellationStarted: boolean
   suspended: boolean
-  // #7412: set by the foreign-commit subscription so a wake that fired while no settle race was
-  // armed is not lost - settleOne consumes it level-triggered.
-  foreignSettlement: boolean
   cancellationOperation?: Promise<void>
   admissionInProgress: boolean
   readonly admissionIdleWaiters: Set<() => void>
@@ -122,16 +118,4 @@ export function deferredSignal(): { readonly promise: Promise<void>; readonly re
     resolve = done
   })
   return { promise, resolve }
-}
-
-export function repeatableSignal(): { readonly wait: () => Promise<void>; readonly resolve: () => void } {
-  let signal = deferredSignal()
-  return {
-    wait: () => signal.promise,
-    resolve: () => {
-      const current = signal
-      signal = deferredSignal()
-      current.resolve()
-    },
-  }
 }

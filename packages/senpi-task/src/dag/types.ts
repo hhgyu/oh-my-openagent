@@ -175,6 +175,7 @@ export type DagNode = {
   readonly route: DagRoute
   readonly dependsOn: readonly DagNodeId[]
   readonly state: DagNodeState
+  readonly foldOwnerPid?: number
   readonly taskId?: string
   readonly attempt: number
   readonly execAttempt?: number
