@@ -127,5 +127,5 @@ for (const [name, observer, writer] of [
     } finally {
       stopReplica()
     }
-  }, 15_000)
+  })
 }
