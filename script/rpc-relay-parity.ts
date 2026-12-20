@@ -24,7 +24,7 @@ export const TABLE_PATH = join(root, "docs/reference/rpc-relay-parity.md")
 const ROWS_PATH = join(root, "script/rpc-relay-parity.rows.json")
 
 export async function engineMethodClasses(): Promise<MethodClasses> {
-  return (await import("@code-yeongyu/senpi/rpc-protocol")).describeRpcMethodClasses() as MethodClasses
+  return (await import("@code-yeongyu/senpi/rpc-protocol")).describeRpcMethodClasses()
 }
 
 const ROW_KEYS: ReadonlySet<string> = new Set(["relay", "test"])
