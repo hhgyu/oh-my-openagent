@@ -259,6 +259,7 @@ export function runMigrations(options: RunMigrationsOptions): MigrationBatchRunR
   try {
     const resumed = resumeMigrationJournal({ clock, env, fileSystem, process, renewLock: lock.renew, writeTarget })
     const journalResumed = resumed.resumed
+    if (resumed.result !== undefined) options.onRecovered?.(resumed.result)
     lock.renew()
     const results = options.discover().map((plan) =>
       executePlan({

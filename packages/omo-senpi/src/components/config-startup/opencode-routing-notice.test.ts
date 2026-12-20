@@ -67,6 +67,10 @@ describe("OpenCode edition model settings at Native startup", () => {
     // then
     const reports = first.notices.filter((message) => message.includes("metis"))
     expect(reports).toHaveLength(1)
+    const dropped = first.notices.filter((message) => message.includes("not imported: agents"))
+    expect(dropped).toHaveLength(1)
+    expect(dropped[0]).toContain("migration-backup")
+    expect(dropped[0]).not.toContain("openai/gpt-5.5")
     for (const token of [
       "plan-consultant",
       "zai/glm-5.2",

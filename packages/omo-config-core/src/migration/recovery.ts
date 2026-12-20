@@ -8,6 +8,7 @@ import {
   type MigrationEnvironment,
   type MigrationFileSystem,
   type MigrationProcess,
+  type MigrationRunResult,
   type MigrationTargetWriter,
 } from "./types"
 
@@ -34,7 +35,7 @@ export function resumeMigrationJournal(input: {
   readonly process: MigrationProcess
   readonly renewLock: () => void
   readonly writeTarget: MigrationTargetWriter
-}): { readonly resumed: boolean; readonly targetBackupPath?: string } {
+}): { readonly resumed: boolean; readonly targetBackupPath?: string; readonly result?: MigrationRunResult } {
   const read = readMigrationJournal(input.fileSystem, input.env)
   if (read === null) return { resumed: false }
   let journal = read
@@ -96,5 +97,19 @@ export function resumeMigrationJournal(input: {
     (journal.targetBackupPath !== undefined && input.fileSystem.existsSync(journal.targetBackupPath)
       ? journal.targetBackupPath
       : undefined)
-  return targetBackupPath === undefined ? { resumed: true } : { resumed: true, targetBackupPath }
+  return {
+    resumed: true,
+    ...(targetBackupPath === undefined ? {} : { targetBackupPath }),
+    result: {
+      status: "migrated",
+      journalResumed: true,
+      diagnostics: journal.diagnostics,
+      preview: {
+        backupMoves: journal.backupMoves,
+        targetPath: journal.targetPath,
+        transform: journal.targetWrite.additions,
+      },
+      ...(targetBackupPath === undefined ? {} : { targetBackupPath }),
+    },
+  }
 }

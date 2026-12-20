@@ -34,6 +34,22 @@ afterEach(() => {
 })
 
 describe("runConfigMigrate", () => {
+  test("reports an omitted key once across user and project migrations", () => {
+    const fixture = createFixture()
+    const project = join(fixture.homeDir, "project")
+    mkdirSync(join(project, ".opencode"), { recursive: true })
+    writeFileSync(join(project, ".opencode", "oh-my-openagent.json"), readFileSync(fixture.sourcePath))
+    const lines: string[] = []
+    const code = runConfigMigrate({
+      cwd: project,
+      environment: { HOME: fixture.homeDir, XDG_CONFIG_HOME: join(fixture.homeDir, ".config") },
+      output: (line) => lines.push(line),
+    })
+    expect(code).toBe(0)
+    expect(lines.filter((line) => line.startsWith("move-plan:"))).toHaveLength(2)
+    expect(lines.filter((line) => line === "not imported: agents")).toHaveLength(1)
+    expect(lines.join("\n")).not.toContain("anthropic/legacy")
+  })
   test("#given legacy configuration #when dry run is requested #then it prints the transform and move plan without writing a target", () => {
     // given
     const fixture = createFixture()
@@ -143,6 +159,37 @@ describe("runConfigMigrate", () => {
     expect(existsSync(journalPath)).toBe(false)
     expect(existsSync(join(fixture.homeDir, ".omo", "backup.json"))).toBe(true)
     expect(lines.join("\n")).toContain("Recovered pending migration")
+  })
+  test("reports the completed recovery even when the next project migration fails", () => {
+    const fixture = createFixture()
+    const project = join(fixture.homeDir, "project")
+    const backup = join(fixture.homeDir, ".omo", "backup.json")
+    mkdirSync(join(project, ".opencode"), { recursive: true })
+    writeFileSync(join(project, ".opencode", "oh-my-openagent.json"), "{invalid")
+    mkdirSync(join(fixture.homeDir, ".omo"), { recursive: true })
+    writeFileSync(
+      join(fixture.homeDir, ".omo", ".migration-journal.json"),
+      JSON.stringify({
+        backupMoves: [{ from: fixture.sourcePath, to: backup }],
+        completedMoves: [],
+        diagnostics: ["not imported: agents"],
+        migrationId: "recovery",
+        targetPath: fixture.targetPath,
+        targetWrite: { additions: { task: { default_concurrency: 3 } } },
+        targetWritten: false,
+        version: 1,
+      }),
+    )
+    const lines: string[] = []
+    const code = runConfigMigrate({
+      cwd: project,
+      environment: { HOME: fixture.homeDir, XDG_CONFIG_HOME: join(fixture.homeDir, ".config") },
+      output: (line) => lines.push(line),
+    })
+    expect(code).toBe(1)
+    expect(lines).toContain("not imported: agents")
+    expect(lines.join("\n")).toContain(JSON.stringify(backup))
+    expect(existsSync(backup)).toBe(true)
   })
   test("#given a unified config with a user edit and a legacy file #when migrating #then the edit survives, every backup it wrote is named, and a rerun writes nothing (#8187)", () => {
     // given
