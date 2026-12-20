@@ -93,3 +93,39 @@ test.skipIf(!canDenyRead)(
     expect(logged.filter((line) => line.includes("cannot clean the outbox"))).toHaveLength(1)
   },
 )
+
+test.skipIf(!canDenyRead)(
+  "a frozen restart preserves the freeze when an unsent first capture is rewound and the outbox cannot be listed",
+  async () => {
+    const server = new FakeSyncServer()
+    const logged: string[] = []
+    const a = await makeDevice(
+      server,
+      "a",
+      (at) => {
+        if (at === "sealed") throw new Error("stop after sealing")
+      },
+      {
+        realStore: true,
+        log: (line) => logged.push(line),
+        freeze: { settle: async () => (server.frozen ? { kind: "frozen", reason: "unverified" } : { kind: "clear" }) },
+      },
+    )
+    devices.push(a)
+    const b = await makeDevice(server, "b", undefined, { realStore: true })
+    devices.push(b)
+    const note = "---\ndescription: shared\n---\nfirst\n"
+    await a.write("one.md", note)
+    await expect(a.engine.runCycle()).rejects.toThrow("stop after sealing")
+    await b.write("one.md", note)
+    expect(await b.engine.runCycle()).toMatchObject({ pushed: true })
+    chmodSync(pendingDir(a), 0o300)
+    server.frozen = true
+    await a.restart()
+    expect(await a.engine.runCycle()).toMatchObject({ pushed: false })
+    expect(await a.engine.status()).toMatchObject({ kind: "frozen", reason: "unverified" })
+    expect(server.entries).toHaveLength(1)
+    expect(logged.filter((line) => line.includes("cannot clean the outbox"))).toHaveLength(1)
+  },
+  GIT_TEST_TIMEOUT,
+)

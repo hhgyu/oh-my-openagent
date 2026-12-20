@@ -126,18 +126,19 @@ export function createItemRecovery(state: ItemStoreState) {
     }
     // Ops the doc already holds are held whoever wrote them, checked first (#12547 item 3): a legacy journal entry with
     // no recorded peer of this device would otherwise be refused as foreign and withhold every later edit to its key.
-    const doc = await docOf(key)
-    const version = doc.oplogVersion()
-    if ([...meta.partialEndVersionVector.toJSON()].every(([p, end]) => (version.get(p) ?? 0) >= end)) return "held"
+    const existing = docs.get(key)
+    const version = existing?.oplogVersion()
+    if ([...meta.partialEndVersionVector.toJSON()].every(([p, end]) => (version?.get(p) ?? 0) >= end)) return "held"
     // Every op it would import must be this device's: a foreign one is never its to import or send.
     const starts = meta.partialStartVersionVector.toJSON()
     const start = starts.get(peer)
     if (start === undefined || starts.size !== 1) return "refused"
     // Missing deps would queue the ops inside the doc and on every receiver.
-    if (!meta.startFrontiers.every(({ peer: p, counter }) => (version.get(p) ?? 0) > counter)) return "refused"
+    if (!meta.startFrontiers.every(({ peer: p, counter }) => (version?.get(p) ?? 0) > counter)) return "refused"
+    const doc = existing ?? (await docOf(key))
     const before = itemFrontier(doc)
     // A model-unchanged revive writes no receipt (`revive` above), so the dead doc's content is what it recorded.
-    const revivedText = !isLive(doc) && version.toJSON().size > 0 ? renderDocContent(doc) : undefined
+    const revivedText = version && !isLive(doc) && version.toJSON().size > 0 ? renderDocContent(doc) : undefined
     let refused = false
     try {
       refused = doc.import(ops).pending !== null
@@ -145,7 +146,11 @@ export function createItemRecovery(state: ItemStoreState) {
       refused = true
     }
     if (refused) {
-      resetTo(key, doc, before)
+      if (existing) resetTo(key, doc, before)
+      else {
+        docs.delete(key)
+        doc.free()
+      }
       return "refused"
     }
     dirty.add(key)

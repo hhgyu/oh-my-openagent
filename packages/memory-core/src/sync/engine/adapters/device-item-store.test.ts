@@ -138,4 +138,5 @@ test("a foreign op the doc does not hold is still refused", async () => {
 
   // then b never imports another device's op
   expect(outcome).toBe("refused")
+  expect(b.keys()).toEqual([])
 })

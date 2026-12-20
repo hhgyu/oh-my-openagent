@@ -268,8 +268,7 @@ async function rewindJoining(
   const now = await journal.pending()
   const unsentHoldsRewound = (now.outgoing?.items ?? []).some((item) => rewound.has(item.digest))
   const outgoing = unsentHoldsRewound ? null : now.outgoing
-  const next = { items: now.items.filter((item) => !rewound.has(item.digest)), outgoing }
-  await journal.setPending(next)
-  if (unsentHoldsRewound) await journal.outbox.sweep(next)
+  // The push cycle sweeps unreferenced files after it knows whether the service is frozen.
+  await journal.setPending({ items: now.items.filter((item) => !rewound.has(item.digest)), outgoing })
   return joining
 }
