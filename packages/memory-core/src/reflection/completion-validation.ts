@@ -147,6 +147,7 @@ async function screenEntries(
 ): Promise<CompletionValidation> {
   const dir = worktree.dir
   const dropped = new Map<string, string>()
+  for (const entry of await readTrailersAt(exec, dir, recordedBase, startTip)) dropped.set(entry.path, entry.reason)
   const droppedList = (): { dropped?: DroppedEntry[] } =>
     dropped.size === 0 ? {} : { dropped: [...dropped].map(([path, reason]) => ({ path, reason })) }
   let tipSha = startTip
@@ -180,9 +181,6 @@ async function screenEntries(
       return { status: "failed", detail: "Reflection commits contain no changed paths" }
     }
     if (secrets.length === 0 && frontmatter.size === 0) {
-      if (dropped.size === 0) {
-        for (const entry of await readTrailersAt(exec, dir, recordedBase, tipSha)) dropped.set(entry.path, entry.reason)
-      }
       return { status: "valid", tipSha, changedPaths, ...droppedList() }
     }
     if (round >= MAX_REPAIR_ROUNDS) {

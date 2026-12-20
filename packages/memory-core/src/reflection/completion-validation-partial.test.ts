@@ -242,6 +242,26 @@ describe("reflection completion keeps valid notes when one entry fails validatio
     expect(again.dropped?.map((entry) => entry.path)).toEqual(["reference/a | b.md"])
   })
 
+  it("#given interrupted mixed screening #when resumed #then the ledger and final result retain both drops", async () => {
+    const { worktree } = await fixture()
+    await commit(worktree.dir, { "reference/bare.md": "missing frontmatter\n" }, "bare note")
+    await commit(worktree.dir, { "reference/leak.md": `${GOOD}${PEM}` }, "leak")
+    const interrupted = await validateCompletion(worktree, worktree.baseSha, worktree.exec, async (entries) => {
+      if (entries.length === 2) throw new Error("interrupted before second rewrite")
+    })
+    expect(interrupted).toMatchObject({ status: "failed", detail: "interrupted before second rewrite" })
+
+    let recorded: string[] = []
+    const resumed = await validateCompletion(worktree, worktree.baseSha, worktree.exec, async (entries) => {
+      recorded = entries.map((entry) => entry.path)
+    })
+
+    const paths = ["reference/bare.md", "reference/leak.md"]
+    expect(recorded).toEqual(paths)
+    expect(resumed.status).toBe("no_changes")
+    if (resumed.status === "no_changes") expect(resumed.dropped?.map((entry) => entry.path)).toEqual(paths)
+  })
+
   it("#given every changed note is invalid #when validated #then nothing is committed and the run reports no changes", async () => {
     const { worktree } = await fixture()
     await commit(worktree.dir, { "reference/leak.md": `---\ndescription: Leak\n---\n\n${PEM}` }, "leak")
