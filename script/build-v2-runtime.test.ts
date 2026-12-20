@@ -6,6 +6,28 @@ import { loadGoalEngine } from "../packages/omo-opencode/src/v2/goal/engine"
 import { packageDirectory } from "../packages/omo-opencode/src/v2/tools/codemode-loader"
 import { BUILD_NODES } from "./build-nodes"
 
+const root = resolve(import.meta.dir, "..")
+async function run(command: string, args: string[]) {
+  const child = Bun.spawn([command, ...args], { cwd: root, stdout: "pipe", stderr: "pipe" })
+  const [status, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  return { status, stdout, stderr }
+}
+
+test("#given the installed V2 adapter #when loading the default goal engine #then it reports open work", async () => {
+  const result = await run(process.execPath, [
+    "-e",
+    `import { loadGoalEngine } from "./packages/omo-opencode/src/v2/goal/engine.ts"
+     const engine = await loadGoalEngine()
+     console.log(engine.openTodoCompletionError(["verify adapter resolution"]))`,
+  ])
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout).toContain("verify adapter resolution")
+})
+
 test("#given the published root dependencies #when V2 loads the goal extension #then it reports the open task", async () => {
   const entry = fileURLToPath(import.meta.resolve("senpi-goal-engine"))
   const root = packageDirectory(entry, "@code-yeongyu/senpi")
@@ -19,16 +41,6 @@ function present<T>(value: T | null | undefined): T {
 }
 
 test("published roots preserve host SDK identity and load V1 without the optional V2 runtime", async () => {
-  const root = resolve(import.meta.dir, "..")
-  async function run(command: string, args: string[]) {
-    const child = Bun.spawn([command, ...args], { cwd: root, stdout: "pipe", stderr: "pipe" })
-    const [status, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ])
-    return { status, stdout, stderr }
-  }
   const evidence = join(root, ".omo/evidence/20261107-v2-native-foundation")
   mkdirSync(evidence, { recursive: true })
   const output = mkdtempSync(join(evidence, "runtime-"))
