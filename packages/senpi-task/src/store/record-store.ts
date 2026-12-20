@@ -1,6 +1,6 @@
 import { closeSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, type Stats } from "node:fs"
 import { join } from "node:path"
-import { log } from "@oh-my-opencode/utils"
+import { log } from "@oh-my-opencode/utils/logger"
 
 import { parseTaskId, transitionTaskRecord } from "../state"
 import type { TaskId, TaskRecord } from "../state"
