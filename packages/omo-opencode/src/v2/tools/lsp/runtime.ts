@@ -20,6 +20,11 @@ import {
   formatApplyResult,
   inferExtensionFromDirectory,
   collectFilesWithExtension,
+  isLspDeadConnectionError,
+  JsonRpcResponseError,
+  LspClientRespawnBudgetExceededError,
+  LspProcessSpawnError,
+  LspRequestTimeoutError,
   LspServerLookupError,
   planWorkspaceEdit,
   commitWorkspaceEditPlan,
@@ -58,6 +63,17 @@ export class LspToolFailure extends Error {
   ) {
     super(message)
   }
+}
+
+function isServerStartupFailure(error: unknown): error is Error {
+  return (
+    error instanceof JsonRpcResponseError ||
+    error instanceof LspServerLookupError ||
+    error instanceof LspProcessSpawnError ||
+    error instanceof LspClientRespawnBudgetExceededError ||
+    error instanceof LspRequestTimeoutError ||
+    isLspDeadConnectionError(error)
+  )
 }
 
 function workspaceQuery(query: string | undefined): string {
@@ -264,7 +280,7 @@ export function createLspRuntime(options: LspRuntimeOptions) {
       try {
         return await fn(client as RequestOnlyLspClient, root, path)
       } finally {
-        owned.releaseClient(root, server.id)
+        owned.releaseClient(root, server, client)
       }
     }
     return withLspClient(path, (client, root, file) => fn(client as RequestOnlyLspClient, root, file), operation, {
@@ -524,24 +540,39 @@ export function createLspRuntime(options: LspRuntimeOptions) {
         const files = collectFilesWithExtension(path, extension, 51)
         await grantRead(caller, files, signal)
         const diagnostics: { file: string; diagnostic: Diagnostic }[] = []
-        for (const file of files.slice(0, 50)) {
+        const fileFailures: { file: string; error: string }[] = []
+        const selected = files.slice(0, 50)
+        for (const file of selected) {
           signal.throwIfAborted()
-          const output = await withClient(file, signal, "diagnostics", (client) => client.diagnostics(file, signal))
-          if (output.transientError) throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
-          diagnostics.push(
-            ...filterDiagnosticsBySeverity(output.items, severity).map((diagnostic) => ({ file, diagnostic })),
-          )
+          let acquired = false
+          try {
+            const output = await withClient(file, signal, "diagnostics", (client) => {
+              acquired = true
+              return client.diagnostics(file, signal)
+            })
+            if (output.transientError)
+              throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
+            diagnostics.push(
+              ...filterDiagnosticsBySeverity(output.items, severity).map((diagnostic) => ({ file, diagnostic })),
+            )
+          } catch (error) {
+            if (signal.aborted || acquired || !isServerStartupFailure(error)) throw error
+            fileFailures.push({ file, error: error.message })
+            if (fileFailures.length === selected.length) throw error
+          }
         }
         return result(
           [
             `Directory: ${path}`,
-            `Files scanned: ${Math.min(files.length, 50)}${files.length > 50 ? " (capped at 50)" : ""}`,
+            `Files scanned: ${selected.length}${files.length > 50 ? " (capped at 50)" : ""}`,
+            ...fileFailures.map(({ file, error }) => `${file}: ${error}`),
             ...diagnostics.slice(0, 200).map((item) => `${item.file}: ${formatDiagnostic(item.diagnostic)}`),
           ].join("\n"),
           {
             ...base,
             mode: "directory",
             diagnostics,
+            fileFailures,
             totalDiagnostics: diagnostics.length,
             truncated: diagnostics.length > 200 || files.length > 50,
           },

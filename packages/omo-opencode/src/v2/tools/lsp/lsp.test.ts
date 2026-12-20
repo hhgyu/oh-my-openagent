@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, symlinkSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { PassThrough } from "node:stream"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ToolContext, Info } from "@opencode/plugin/promise/tool"
@@ -8,7 +9,7 @@ import { createLspComponent } from "./index"
 import { createLspRuntime, RequestOnlyLspClient, normalizeWorkspaceEditUris, type LspMutation } from "./runtime"
 import type { PermissionDomain } from "@opencode/plugin/promise/permission"
 import { lspSchemas, LSP_TOOL_NAMES } from "./schemas"
-import { LspServerLookupError } from "@oh-my-opencode/lsp-core"
+import { JsonRpcConnection, LspProcessExitedError, LspServerLookupError } from "@oh-my-opencode/lsp-core"
 import type { WorkspaceEdit, ResolvedServer, TextEdit, FormattingOptions } from "@oh-my-opencode/lsp-core"
 
 type PermissionInput = Parameters<PermissionDomain["assert"]>[0]
@@ -82,7 +83,14 @@ function fixture() {
       return { start: { line: 0, character: 6 }, end: { line: 0, character: 14 } }
     }
     override async diagnostics() {
-      return { items: [] }
+      return {
+        items: [
+          {
+            message: "healthy diagnostic",
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+          },
+        ],
+      }
     }
   }
   const controller = new AbortController()
@@ -143,6 +151,120 @@ function fixture() {
   }
 }
 describe("Native six-tool LSP OpenCode adapter", () => {
+  test("a file diagnostic releases its exact client", async () => {
+    const f = fixture()
+    try {
+      await f.runtime.execute("lsp_diagnostics", { filePath: f.a }, f.caller)
+      expect(f.runtime.snapshot().map((entry) => entry.refCount)).toEqual([0])
+    } finally {
+      await f.cleanup()
+    }
+  })
+  test("directory diagnostics report an unserved file and still check its sibling", async () => {
+    const f = fixture()
+    try {
+      let lookups = 0
+      f.options.resolveServer = () => {
+        if (++lookups === 1) throw new LspServerLookupError("Missing TypeScript server")
+        return server
+      }
+      const response = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+      expect(response.metadata?.fileFailures).toEqual([
+        { file: expect.any(String), error: "Missing TypeScript server" },
+      ])
+      expect(response.content).toContain("Missing TypeScript server")
+      expect(f.counts().starts).toBe(1)
+    } finally {
+      await f.cleanup()
+    }
+  })
+  describe("directory diagnostics when a server fails initialization", () => {
+    function failingInitialization(f: ReturnType<typeof fixture>, failure: () => unknown, healthy: number) {
+      const broken: ResolvedServer = { ...server, id: "broken" }
+      let lookups = 0
+      f.options.resolveServer = () => (++lookups > healthy ? broken : server)
+      const create = f.options.clientFactory
+      f.options.clientFactory = (root, resolved) => {
+        const client = create(root, resolved)
+        if (resolved.id === "broken")
+          client.initialize = async () => {
+            throw failure()
+          }
+        return client
+      }
+    }
+    test("keeps healthy diagnostics and reports the failed file", async () => {
+      const f = fixture()
+      try {
+        failingInitialization(f, () => new LspProcessExitedError("broken", f.root, 1), 1)
+        const response = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+        expect(response.metadata?.fileFailures).toEqual([
+          { file: expect.any(String), error: expect.stringContaining("exited with code 1") },
+        ])
+        expect(response.metadata?.mode).toBe("directory")
+        expect(response.metadata?.totalDiagnostics).toBe(1)
+        expect(response.content).toContain("healthy diagnostic")
+        expect(f.counts().starts).toBe(2)
+      } finally {
+        await f.cleanup()
+      }
+    })
+    test("retains diagnostics when a live server rejects initialize over JSON-RPC", async () => {
+      const f = fixture()
+      const requests = new PassThrough()
+      const responses = new PassThrough()
+      const client = new JsonRpcConnection(responses, requests)
+      const peer = new JsonRpcConnection(requests, responses)
+      peer.onRequest("initialize", () => {
+        throw new Error("unsupported workspace")
+      })
+      client.listen()
+      peer.listen()
+      try {
+        const failure = await client.sendRequest("initialize", {}).catch((error: unknown) => error)
+        failingInitialization(f, () => failure, 1)
+        const response = await f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)
+        expect(response.metadata?.fileFailures).toEqual([{ file: expect.any(String), error: "unsupported workspace" }])
+        expect(response.content).toContain("healthy diagnostic")
+      } finally {
+        client.dispose()
+        peer.dispose()
+        requests.destroy()
+        responses.destroy()
+        await f.cleanup()
+      }
+    })
+    test("still fails when every file fails", async () => {
+      const f = fixture()
+      const failure = new LspProcessExitedError("broken", f.root, 1)
+      try {
+        failingInitialization(f, () => failure, 0)
+        await expect(f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)).rejects.toBe(failure)
+      } finally {
+        await f.cleanup()
+      }
+    })
+    test("does not mask programming errors", async () => {
+      const f = fixture()
+      const bug = new TypeError("bug")
+      try {
+        failingInitialization(f, () => bug, 1)
+        await expect(f.runtime.execute("lsp_diagnostics", { filePath: f.root }, f.caller)).rejects.toBe(bug)
+      } finally {
+        await f.cleanup()
+      }
+    })
+    test("a single file still rejects with its initialization failure", async () => {
+      const f = fixture()
+      const failure = new LspProcessExitedError("broken", f.root, 1)
+      try {
+        failingInitialization(f, () => failure, 0)
+        await expect(f.runtime.execute("lsp_diagnostics", { filePath: f.a }, f.caller)).rejects.toBe(failure)
+      } finally {
+        await f.cleanup()
+      }
+    })
+  })
   test("exact six portable schemas preserve Native indexing/defaults and reject forged fields", () => {
     expect(LSP_TOOL_NAMES).toHaveLength(6)
     expect(lspSchemas.lsp_find_references.parse({ filePath: "a.ts", line: 1, character: 0 }).includeDeclaration).toBe(
