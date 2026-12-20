@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
@@ -288,12 +288,19 @@ describe("v2 question-gates parity with the Senpi component", () => {
   test("#given senpi's shipped ask-user formatter #when its gated no-answer constant is read #then the V2 refusal is the same string", () => {
     // given
     const senpiDist = dirname(fileURLToPath(import.meta.resolve("@code-yeongyu/senpi")))
-    const source = readFileSync(join(senpiDist, "core", "extensions", "builtin", "ask-user", "format.js"), "utf8")
+    const chunks = join(senpiDist, "chunks")
+    const worker = readFileSync(join(chunks, "session-worker.js"), "utf8")
 
     // when
-    const shipped = /const GATED_NO_ANSWER = "([^"]+)";/.exec(source)?.[1]
+    const formatter = /ask-user\/format\.js"\(\)\{([^}]*)\}/.exec(worker)?.[1]
+    const refusals = (source: string) =>
+      Array.from(source.matchAll(/\bGATED_NO_ANSWER\s*=\s*"([^"]+)"/g), (match) => match[1])
+    const shared = readdirSync(chunks)
+      .filter((file) => file.startsWith("chunk-") && file.endsWith(".js"))
+      .flatMap((file) => refusals(readFileSync(join(chunks, file), "utf8")))
 
     // then
-    expect(shipped).toBe(GATED_NO_ANSWER)
+    expect(refusals(formatter ?? "")).toEqual([GATED_NO_ANSWER])
+    expect(shared).toEqual([GATED_NO_ANSWER])
   })
 })
