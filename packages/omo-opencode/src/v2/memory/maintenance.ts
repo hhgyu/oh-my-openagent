@@ -90,11 +90,10 @@ export function createV2MemoryMaintenance(
     logger: { info, warn },
     retention: {
       resumePending: (runtimeDir) => retentionResumePending(runtimeDir),
-      run: async (context, repo, signal) => {
+      run: async (context, signal) => {
         await runMaintenanceRetention({
           identity: context.identity,
           paths: context.identityPaths,
-          repo,
           signal,
           now,
           settings: context.settings,

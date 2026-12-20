@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import {
   GitMemoryRepo,
   cleanupReflectionWorktree,
   createNodeGitExec,
+  integrateValidatedReflection,
   parseMemoryFile,
   renderMemoryFile,
+  validateCompletion,
 } from "@oh-my-opencode/memory-core"
 
+import { readReflectionCompletion } from "./completion-records"
+import type { RunFinalizationContext } from "./run-finalization-types"
 import { finalizeRecordedOutcome } from "./run-finalization"
 import { writeRunJsonAtomic } from "./run-artifacts"
 import {
@@ -25,6 +29,17 @@ describe("reflection finalization crash recovery", () => {
   test("#given a secret-bearing tip with an oversized description #when finalized #then the note is dropped, nothing lands, and no exception escapes", async () => {
     const item = await fixture(false)
     const warnings: Readonly<Record<string, unknown>>[] = []
+    const at = "2026-08-11T09:59:00.000Z"
+    const park = {
+      version: 1,
+      streak: 1,
+      firstFailureAt: at,
+      parkedAt: at,
+      lastFailure: { runId: "prior", fingerprint: "child_exit:prior", at, retryable: false, definitive: true },
+    }
+    await writeRunJsonAtomic(join(item.identity.paths.reflection, "park.json"), park)
+    const priorPark = await item.store.readPark()
+    expect(priorPark.streak).toBe(1)
     await writeFile(
       join(item.worktree.dir, "system/learned.md"),
       renderMemoryFile({ description: `${"summary ".repeat(139)}ending` }, "token=synthetic-fixture-value\n"),
@@ -76,6 +91,44 @@ describe("reflection finalization crash recovery", () => {
     })
     expect(landed.code).toBe(1)
     // The refused run still advances the cursor, so this conversation is not replayed into the same refusal.
+    expect((await item.journal.getState()).reflected_completed_steps).toBe(1)
+    const completionsDir = join(item.identity.paths.reflection, "completions")
+    expect(await readReflectionCompletion(completionsDir, item.ledger.runId)).toMatchObject({
+      outcome: "no_changes",
+      droppedCount: 1,
+      dropReason: "frontmatter",
+    })
+    expect(await item.store.readPark()).toEqual(priorPark)
+
+    // Recreate the window after cleanup but before completion publication.
+    await unlink(join(completionsDir, `${item.ledger.runId}.json`))
+    await unlink(join(item.runDir, "final.json"))
+    const recovered = await finalizeRecordedOutcome(
+      { identity: item.identity, reservation: item.store, now: () => Date.parse("2026-08-11T10:01:00.000Z") },
+      item.runDir,
+      item.ledger,
+    )
+    expect(recovered?.completion?.droppedCount).toBe(1)
+  })
+
+  test("an empty worktree settles as an ordinary no-op and clears prior park state", async () => {
+    const item = await fixture(false)
+    const reset = await item.worktree.exec.run(["reset", "--hard", item.worktree.baseSha], {
+      cwd: item.worktree.dir,
+      timeoutMs: 30_000,
+    })
+    expect(reset.code).toBe(0)
+    await writeRunJsonAtomic(join(item.identity.paths.reflection, "park.json"), { version: 1, streak: 1 })
+
+    const result = await finalizeRecordedOutcome(
+      { identity: item.identity, reservation: item.store, now: () => Date.parse("2026-08-11T10:01:00.000Z") },
+      item.runDir,
+      item.ledger,
+    )
+
+    expect(result?.completion?.outcome).toBe("no_changes")
+    expect(result?.completion?.droppedCount ?? 0).toBe(0)
+    expect(await item.store.readPark()).toEqual({ version: 1, streak: 0 })
     expect((await item.journal.getState()).reflected_completed_steps).toBe(1)
   })
 
@@ -235,4 +288,100 @@ describe("reflection finalization crash recovery", () => {
     expect(await readFile(join(item.repo.dir, "system", "base.md"), "utf8")).toContain("user edit")
     expect(result?.completion?.detail).toBe("parent has user changes")
   }, 30_000)
+})
+
+describe("reflection finalization drop metadata", () => {
+  async function commitInvalidEntry(item: Awaited<ReturnType<typeof fixture>>): Promise<void> {
+    await writeFile(
+      join(item.worktree.dir, "system/bad.md"),
+      renderMemoryFile({ description: "Bad" }, "token=synthetic-fixture-value\n"),
+    )
+    const exec = createNodeGitExec()
+    for (const argv of [
+      ["add", "--", "system/bad.md"],
+      ["-c", "user.name=Reflection Agent", "-c", "user.email=fixture@omo.local", "commit", "-m", "bad entry"],
+    ]) {
+      const result = await exec.run(argv, { cwd: item.worktree.dir, timeoutMs: 30_000 })
+      if (result.code !== 0) throw new Error(result.stderr)
+    }
+  }
+  const context = (item: Awaited<ReturnType<typeof fixture>>): RunFinalizationContext => ({
+    identity: item.identity,
+    reservation: item.store,
+    now: () => Date.parse("2026-08-11T10:01:00.000Z"),
+    withWriterLock: async (operation) => operation(),
+  })
+
+  test("#given a drop followed by a failing validation #when finalized #then the failed completion keeps the drop metadata", async () => {
+    const item = await fixture(false)
+    await commitInvalidEntry(item)
+    // One commit holding both entries, so the secret is dropped directly instead of after a squash.
+    const exec = createNodeGitExec()
+    for (const argv of [
+      ["reset", "--soft", item.worktree.baseSha],
+      ["-c", "user.name=Reflection Agent", "-c", "user.email=fixture@omo.local", "commit", "-m", "both entries"],
+    ]) {
+      const squashed = await exec.run(argv, { cwd: item.worktree.dir, timeoutMs: 30_000 })
+      if (squashed.code !== 0) throw new Error(squashed.stderr)
+    }
+    // The drop is recorded before the branch rewrite; a held index lock then fails the rewrite, so validation fails after the drop.
+    const gitdir = item.ledger.gitFileSnapshot?.replace(/^gitdir:\s*/u, "").trim()
+    if (gitdir === undefined) throw new Error("fixture has no worktree gitdir")
+    await writeFile(join(gitdir, "index.lock"), "")
+    const result = await finalizeRecordedOutcome(context(item), item.runDir, item.ledger)
+    expect(result?.outcome).toBe("failed")
+    expect(result?.completion).toMatchObject({ outcome: "failed", droppedCount: 1, dropReason: "secret_like_content" })
+  })
+
+  test.each([false, true])(
+    "#given an integrated tip without persisted drop metadata #when finalized after cleanup=%s #then trailers still report the drop",
+    async (cleaned) => {
+      const item = await fixture(false)
+      await commitInvalidEntry(item)
+      const validation = await validateCompletion(item.worktree, item.worktree.baseSha, item.worktree.exec)
+      if (validation.status !== "valid") throw new Error(`expected valid after drop: ${validation.status}`)
+      const integrated = await integrateValidatedReflection(item.worktree, {
+        mode: "auto",
+        runId: item.ledger.runId,
+        summary: "step-count run-1",
+        validated: { tipSha: validation.tipSha, changedPaths: validation.changedPaths },
+        withWriterLock: async (operation) => operation(),
+      })
+      expect(integrated.outcome).toBe("merged")
+      if (cleaned) await cleanupReflectionWorktree(item.worktree)
+      await writeRunJsonAtomic(join(item.runDir, "ledger.json"), {
+        ...item.ledger,
+        finalizePhase: "validated",
+        validatedTipSha: validation.tipSha,
+        validatedChangedPaths: validation.changedPaths,
+      })
+      const result = await finalizeRecordedOutcome(context(item), item.runDir, item.ledger)
+      expect(result?.completion).toMatchObject({
+        outcome: "merged",
+        droppedCount: 1,
+        dropReason: "secret_like_content",
+      })
+    },
+  )
+
+  test("#given a persisted drop and a later failed decision #when it is checkpointed #then the ledger keeps the drop metadata", async () => {
+    const item = await fixture(false)
+    await writeRunJsonAtomic(join(item.runDir, "ledger.json"), {
+      ...item.ledger,
+      finalizePhase: "validated",
+      validatedTipSha: item.validation.tipSha,
+      validatedChangedPaths: item.validation.changedPaths,
+      droppedCount: 2,
+      dropReason: "mixed",
+    })
+    await cleanupReflectionWorktree(item.worktree)
+    const result = await finalizeRecordedOutcome(context(item), item.runDir, item.ledger)
+    expect(result?.outcome).toBe("failed")
+    expect(result?.completion).toMatchObject({ outcome: "failed", droppedCount: 2, dropReason: "mixed" })
+    expect(JSON.parse(await readFile(join(item.runDir, "ledger.json"), "utf8"))).toMatchObject({
+      finalizeOutcome: "failed",
+      droppedCount: 2,
+      dropReason: "mixed",
+    })
+  })
 })

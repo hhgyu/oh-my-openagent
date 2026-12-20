@@ -45,13 +45,12 @@ export function createMemoryMaintenance(options: MemoryMaintenanceOptions = {}):
   const now = options.now ?? Date.now
   const retention: MemoryMaintenanceRetention<MemoryIdentityContext> = {
     resumePending: async (runtimeDir) => (await loadMemoryCommandsRuntime()).retentionResumePending(runtimeDir),
-    run: async (context, repo, signal) => {
+    run: async (context, signal) => {
       const { runMaintenanceRetention } = await loadMemoryCommandsRuntime()
       signal.throwIfAborted()
       await runMaintenanceRetention({
         identity: context.identity,
         paths: context.identityPaths,
-        repo,
         signal,
         now,
         ...(resolveRetention === undefined ? {} : { policy: resolveRetention(context) }),

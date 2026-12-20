@@ -52,7 +52,10 @@ export async function decideReflection(input: {
         : undefined
       : undefined
   if (validation.status === "no_changes")
-    return { outcome: "no_changes", ...(droppedNote === undefined ? {} : { detail: droppedNote }) }
+    return {
+      outcome: "no_changes",
+      ...(droppedNote === undefined ? {} : { detail: droppedNote, allEntriesDropped: true }),
+    }
   if (validation.status !== "valid")
     return { outcome: validation.status, reason: "completion_validation", detail: validation.detail }
   const target = run.request.targetDoc

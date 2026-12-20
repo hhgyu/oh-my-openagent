@@ -169,7 +169,11 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
     const completion = await reflectionStore(bound, deps).complete(
       run.runId,
       decision.outcome,
-      failure === undefined ? undefined : { failure },
+      decision.allEntriesDropped === true
+        ? { allEntriesDropped: true }
+        : failure === undefined
+          ? undefined
+          : { failure },
     )
     const at = (deps.now?.() ?? new Date()).toISOString()
     await writeRunTerminal(bound, run, {

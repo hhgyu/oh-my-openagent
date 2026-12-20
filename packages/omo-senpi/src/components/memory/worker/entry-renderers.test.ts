@@ -142,6 +142,11 @@ describe("memory reflection entry rendering", () => {
       ),
     ).toBeUndefined()
   })
+  test("#given a persisted entry whose data is null #when rendered #then it stays hidden instead of throwing", () => {
+    expect(
+      renderReflectionCompletionEntry({ data: null } as never, { expanded: false }, PLAIN_THEME as never),
+    ).toBeUndefined()
+  })
   test("#given every registered memory notice renderer #when rendered #then each emits a custom-message background block", () => {
     const cases = [
       renderReflectionCompletionEntry({ data: completion() } as never, { expanded: false }, BACKGROUND_THEME as never),

@@ -2,16 +2,14 @@
 // so every host packs the repo the same way. The scheduler is generic over the host's identity context:
 // it reads only `identity` and the repo, locks, runtime and transcripts paths.
 
-import { join } from "node:path"
-
 import { GitMemoryRepo } from "../git/repo"
 import { sweepEmptyTranscriptJournals } from "../journal"
 import { LockContentionError, createLockRecord, memoryMaintenanceLockPath, withLock } from "../locks"
 import { existsSync, mkdir } from "../fs/resilient"
 import type { MemoryIdentityPaths } from "../identity/layout"
 import { readHostSweepState } from "../reflection/host-sweep"
-import { RETENTION_STAMP_CONFIG_KEY, retentionCursorPath } from "../retention"
-import { readMaintenanceJson, writeMaintenanceJsonAtomic } from "./stamp-file"
+import { retentionCursorPath } from "../retention"
+import { readMaintenanceStamps, writeMaintenanceStamp } from "./stamp-file"
 
 /** The identity slice the scheduler reads; a host passes its own richer context. */
 export interface MemoryMaintenanceContext {
@@ -53,8 +51,8 @@ export interface MemoryMaintenanceOptions<C extends MemoryMaintenanceContext = M
 export interface MemoryMaintenanceRetention<C extends MemoryMaintenanceContext = MemoryMaintenanceContext> {
   /** True when an interrupted pass left work to resume (memory-core retentionResumePending); a rejection counts as due. */
   readonly resumePending: (runtimeDir: string) => Promise<boolean>
-  /** One identity's retention pass; it writes the completion stamp (`omo.retentionAt`) after the work. */
-  readonly run: (context: C, repo: GitMemoryRepo, signal: AbortSignal) => Promise<void>
+  /** One identity's retention pass; it writes the completion stamp (`retentionAt`) after the work. */
+  readonly run: (context: C, signal: AbortSignal) => Promise<void>
 }
 
 export interface MemoryMaintenanceHostSweep {
@@ -80,33 +78,13 @@ export interface MemoryMaintenance<C extends MemoryMaintenanceContext = MemoryMa
 }
 
 const LEGACY_STAMP_KEY = "omo.maintenanceAt"
-const STAMP_FILENAME = "maintenance.json"
+const LEGACY_RETENTION_STAMP_KEY = "omo.retentionAt"
 const DEFAULT_DELAY_MS = 30_000
 const DEFAULT_INTERVAL_MS = 12 * 60 * 60 * 1000
 // git's own gc.auto default is 6,700; packing earlier keeps history walks fast on slower disks.
 const DEFAULT_MIN_LOOSE_OBJECTS = 2_000
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
 const HOST_SWEEP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
-
-async function readRuntimeAttemptedAt(path: string): Promise<number> {
-  let value: unknown
-  try {
-    value = await readMaintenanceJson(path)
-  } catch (error) {
-    if (
-      error instanceof SyntaxError ||
-      (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT")
-    ) {
-      return Number.NaN
-    }
-    throw error
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return Number.NaN
-  const stamp = value as { version?: unknown; attemptedAt?: unknown }
-  return stamp.version === 1 && typeof stamp.attemptedAt === "number" && Number.isFinite(stamp.attemptedAt)
-    ? stamp.attemptedAt
-    : Number.NaN
-}
 
 /**
  * Keeps the memory repo packed off the hot path (#9667). Commits set `gc.auto=0` so no commit waits on
@@ -177,18 +155,15 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
       const resumePending = await retention.resumePending(context.identityPaths.runtime).catch(() => true)
       if (resumePending) return true
     }
-    const last = Number((await repo.configGet(RETENTION_STAMP_CONFIG_KEY)) ?? Number.NaN)
+    const { retentionAt: runtimeAt = Number.NaN } = await readMaintenanceStamps(context.identityPaths.runtime)
+    const legacyAt = Number((await repo.configGet(LEGACY_RETENTION_STAMP_KEY)) ?? Number.NaN)
+    const last = Math.max(...[runtimeAt, legacyAt].filter(Number.isFinite))
     return !(Number.isFinite(last) && now() - last < intervalMs)
   }
 
-  async function retain(
-    retention: MemoryMaintenanceRetention<C>,
-    context: C,
-    repo: GitMemoryRepo,
-    signal: AbortSignal,
-  ): Promise<void> {
+  async function retain(retention: MemoryMaintenanceRetention<C>, context: C, signal: AbortSignal): Promise<void> {
     try {
-      await retention.run(context, repo, signal)
+      await retention.run(context, signal)
     } catch (error) {
       if (signal.aborted) throw error
       options.logger?.warn(`${prefix} runtime retention failed`, {
@@ -226,13 +201,12 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
         async () => {
           signal.throwIfAborted()
           const repo = createRepo(context)
-          const stampPath = join(context.identityPaths.runtime, STAMP_FILENAME)
-          const runtimeAt = await readRuntimeAttemptedAt(stampPath)
+          const { attemptedAt: runtimeAt = Number.NaN } = await readMaintenanceStamps(context.identityPaths.runtime)
           const legacyAt = Number((await repo.configGet(LEGACY_STAMP_KEY)) ?? Number.NaN)
           const last = Math.max(...[runtimeAt, legacyAt].filter(Number.isFinite))
           if (!(Number.isFinite(last) && now() - last < intervalMs)) {
             await mkdir(context.identityPaths.runtime, { recursive: true, mode: 0o700 })
-            await writeMaintenanceJsonAtomic(stampPath, { version: 1, attemptedAt: now() })
+            await writeMaintenanceStamp(context.identityPaths.runtime, "attemptedAt", now())
             const result = await repo.maintain({ minLooseObjects, timeoutMs, signal })
             if (result.status === "packed") {
               options.logger?.info(`${prefix} repo packed`, {
@@ -250,7 +224,8 @@ export function createMemoryMaintenance<C extends MemoryMaintenanceContext = Mem
           }
           const retention = options.retention
           if (retention !== undefined && (await retentionDue(retention, context, repo))) {
-            await retain(retention, context, repo, signal)
+            await mkdir(context.identityPaths.runtime, { recursive: true, mode: 0o700 })
+            await retain(retention, context, signal)
           }
           await sweepHost(context, signal).catch((error: unknown) => {
             if (signal.aborted) throw error

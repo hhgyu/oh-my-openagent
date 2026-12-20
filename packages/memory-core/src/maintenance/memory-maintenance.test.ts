@@ -258,6 +258,35 @@ console.log(JSON.stringify({ pid: process.pid, info, warn }))
     }, 30_000)
   }
 
+  const retentionCases = [
+    { name: "a recent legacy retention stamp", legacyRetention: String(now - 1), runs: false },
+    { name: "an expired legacy retention stamp", legacyRetention: String(now - interval - 1), runs: true },
+  ]
+  for (const item of retentionCases) {
+    test(`#given ${item.name} and a recent legacy attempt stamp #when maintenance runs #then retention ${item.runs ? "runs with the runtime directory created" : "is skipped"} and Git config stays unchanged`, async () => {
+      const { context, repo } = await identityWithHistory(0)
+      await repo.configSet("omo.maintenanceAt", String(now - 1))
+      await repo.configSet("omo.retentionAt", item.legacyRetention)
+      const configBefore = await readFile(join(repo.dir, ".git", "config"), "utf8")
+      const runtimeExistedAtRun: boolean[] = []
+      const maintenance = createMemoryMaintenance({
+        delayMs: 0,
+        now: () => now,
+        minLooseObjects: Number.MAX_SAFE_INTEGER,
+        retention: {
+          resumePending: async () => false,
+          run: async () => {
+            runtimeExistedAtRun.push(existsSync(context.identityPaths.runtime))
+          },
+        },
+      })
+      maintenance.schedule(context)
+      await maintenance.settled()
+      expect(runtimeExistedAtRun).toEqual(item.runs ? [true] : [])
+      expect(await readFile(join(repo.dir, ".git", "config"), "utf8")).toBe(configBefore)
+    })
+  }
+
   test("#given a runtime stamp read error #when maintenance runs #then it warns without packing or writing Git config", async () => {
     const { context, repo } = await identityWithHistory(0)
     await mkdir(join(context.identityPaths.runtime, "maintenance.json"), { recursive: true })

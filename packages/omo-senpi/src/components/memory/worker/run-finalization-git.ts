@@ -18,10 +18,20 @@ import {
 } from "@oh-my-opencode/memory-core"
 
 import { estimateSystemTokens } from "../commands/tokens"
+import { childFailureCause } from "./failure-detail"
 import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
+
+export async function validateRunTip(context: RunFinalizationContext, runDir: string, ledger: ReservationRunLedger) {
+  const worktree = worktreeFromLedger(context.identity, ledger)
+  await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
+  return validateCompletion(worktree, ledger.baseSha, worktree.exec, async (entries) => {
+    // A rejected final entry leaves no Git trailer after the branch returns to base.
+    await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+  })
+}
 
 export async function resolveFinalizationDecision(
   context: RunFinalizationContext,
@@ -55,8 +65,10 @@ export async function resolveFinalizationDecision(
   const worktree = worktreeFromLedger(context.identity, ledger)
   let validated = validatedFromLedger(ledger)
   if (validated === undefined && existsSync(worktree.dir)) {
-    await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
-    const validation = await validateCompletion(worktree, ledger.baseSha, worktree.exec)
+    const validation = await validateRunTip(context, runDir, ledger)
+    const dropped = "dropped" in validation ? (validation.dropped ?? []) : []
+    // A failing validation carries no dropped list, but its drops were already recorded in the ledger.
+    const drop = dropped.length > 0 ? dropMetadata(dropped) : ledgerDrop(await readFinalizationLedger(runDir, ledger))
     if (validation.status === "valid") {
       maybeKillAt("after-validate")
       if (ledger.targetDoc !== undefined && pathsOutsideTarget(validation, [ledger.targetDoc]).length > 0) {
@@ -64,6 +76,7 @@ export async function resolveFinalizationDecision(
           outcome: "failed" as const,
           reason: "invalid_target",
           detail: "Dream changed paths outside targetDoc",
+          ...drop,
         }
         await checkpointDecision(ledgerPath, decision)
         await cleanupAndRecord(context, ledger, runDir)
@@ -74,15 +87,17 @@ export async function resolveFinalizationDecision(
         finalizePhase: "validated",
         validatedTipSha: validated.tipSha,
         validatedChangedPaths: validated.changedPaths,
+        ...drop,
       })
     } else if (validation.status === "no_changes") {
       // Every entry the run wrote was refused: say so instead of reading as "nothing to do".
       const note = validation.dropped?.length ? describeDroppedEntries(validation.dropped) : undefined
-      const decision = { outcome: "no_changes" as const, ...(note === undefined ? {} : { detail: note }) }
+      const decision = { outcome: "no_changes" as const, ...drop, ...(note === undefined ? {} : { detail: note }) }
       await updateRunLedger(ledgerPath, {
         finalizePhase: "validated",
         validatedTipSha: validation.tipSha,
         validatedChangedPaths: [],
+        ...drop,
         finalizeOutcome: decision.outcome,
         ...(note === undefined ? {} : { finalizeDetail: note }),
       })
@@ -93,6 +108,7 @@ export async function resolveFinalizationDecision(
         outcome: validation.status as Extract<ReflectionOutcome, "dirty_uncommitted" | "failed">,
         reason: "completion_validation",
         detail: validation.detail,
+        ...drop,
       }
       await checkpointDecision(ledgerPath, decision)
       await cleanupAndRecord(context, ledger, runDir)
@@ -132,7 +148,18 @@ export async function resolveFinalizationDecision(
   })
   if (probe.status === "integrated") {
     const budget = await validateIntegratedDreamBudget(context, ledger)
-    const decision = { outcome: "merged" as const, integrationSha: probe.integrationSha, ...budget }
+    // The parent shares the validated commit even after the child worktree is removed.
+    const dropped =
+      ledger.droppedCount === undefined
+        ? await readDroppedTrailers(worktree.exec, worktree.parent.dir, ledger.baseSha, validated.tipSha)
+        : []
+    const decision = {
+      outcome: "merged" as const,
+      integrationSha: probe.integrationSha,
+      ...dropMetadata(dropped),
+      ...ledgerDrop(ledger),
+      ...budget,
+    }
     await checkpointIntegrated(ledgerPath, decision)
     await cleanupAndRecord(context, ledger, runDir)
     return decision
@@ -142,7 +169,7 @@ export async function resolveFinalizationDecision(
     await checkpointDecision(ledgerPath, decision)
     return decision
   }
-  // Read from the validated commit's trailers, so a run resumed after the validated checkpoint still reports them.
+  // Keep the existing diagnostic detail for a partial drop, including for older validated checkpoints.
   const dropped = await readDroppedTrailers(worktree.exec, worktree.dir, ledger.baseSha, validated.tipSha)
   const droppedNote = dropped.length > 0 ? describeDroppedEntries(dropped) : undefined
   const integrated = await integrateValidatedReflection(worktree, {
@@ -156,6 +183,8 @@ export async function resolveFinalizationDecision(
   const budget = integrated.outcome === "merged" ? await validateIntegratedDreamBudget(context, ledger) : {}
   const decision: DurableFinalizationDecision = {
     outcome: integrated.outcome,
+    ...dropMetadata(dropped),
+    ...ledgerDrop(ledger),
     ...(integrated.detail === undefined && droppedNote === undefined
       ? {}
       : { detail: [integrated.detail, droppedNote].filter(Boolean).join("; ") }),
@@ -168,6 +197,27 @@ export async function resolveFinalizationDecision(
   return decision
 }
 
+function dropMetadata(
+  entries: readonly { readonly reason: string }[],
+): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {
+  if (entries.length === 0) return {}
+  const causes = entries.map((entry) => childFailureCause(entry.reason))
+  const frontmatter = causes.some((cause) => cause?.startsWith("invalid frontmatter:"))
+  const secret = causes.some((cause) => cause?.startsWith("secret_like_content:"))
+  return {
+    droppedCount: entries.length,
+    dropReason:
+      frontmatter && secret ? "mixed" : frontmatter ? "frontmatter" : secret ? "secret_like_content" : "validation",
+  }
+}
+
+function ledgerDrop(ledger: ReservationRunLedger): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {
+  return {
+    ...(ledger.droppedCount === undefined ? {} : { droppedCount: ledger.droppedCount }),
+    ...(ledger.dropReason === undefined ? {} : { dropReason: ledger.dropReason }),
+  }
+}
+
 function validatedFromLedger(ledger: ReservationRunLedger): ValidatedReflectionTip | undefined {
   return ledger.validatedTipSha === undefined
     ? undefined
@@ -178,6 +228,7 @@ function decisionFromLedger(ledger: ReservationRunLedger): DurableFinalizationDe
   if (ledger.finalizeOutcome === undefined) return undefined
   return {
     outcome: ledger.finalizeOutcome,
+    ...ledgerDrop(ledger),
     ...(ledger.finalizeReason === undefined ? {} : { reason: ledger.finalizeReason }),
     ...(ledger.finalizeDetail === undefined ? {} : { detail: ledger.finalizeDetail }),
     ...(ledger.integrationSha === undefined ? {} : { integrationSha: ledger.integrationSha }),
@@ -187,6 +238,8 @@ function decisionFromLedger(ledger: ReservationRunLedger): DurableFinalizationDe
 async function checkpointDecision(path: string, decision: DurableFinalizationDecision): Promise<void> {
   await updateRunLedger(path, {
     finalizeOutcome: decision.outcome,
+    ...(decision.droppedCount === undefined ? {} : { droppedCount: decision.droppedCount }),
+    ...(decision.dropReason === undefined ? {} : { dropReason: decision.dropReason }),
     ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
     ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
   })
@@ -196,6 +249,8 @@ async function checkpointIntegrated(path: string, decision: DurableFinalizationD
   await updateRunLedger(path, {
     finalizePhase: "integrated",
     finalizeOutcome: decision.outcome,
+    ...(decision.droppedCount === undefined ? {} : { droppedCount: decision.droppedCount }),
+    ...(decision.dropReason === undefined ? {} : { dropReason: decision.dropReason }),
     ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
     ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
     integrationSha: decision.integrationSha,

@@ -64,6 +64,7 @@ export interface ReflectionCompletionOptions extends ReflectionReservationLockOp
   readonly beforeRelease?: () => Promise<void>
   readonly deadLauncher?: { readonly active: ReservedRun; readonly checkedAt: number }
   readonly failure?: ReflectionFailureSignal
+  readonly allEntriesDropped?: boolean
 }
 
 export interface CompletionResult {
@@ -252,9 +253,12 @@ export class ReflectionReservationStore {
             lastRunId: runId,
           })
         }
-        const park = await this.parkFile.transition(current.active, runId, outcome, options?.failure)
+        const park = await this.parkFile.transition(current.active, runId, outcome, options)
+        const suppressAutomatic = park.parked || (outcome === "no_changes" && options?.allEntriesDropped === true)
         const launch =
-          park.parked && transition.launch !== undefined && isAutomaticReflectionRequest(transition.launch.request)
+          suppressAutomatic &&
+          transition.launch !== undefined &&
+          isAutomaticReflectionRequest(transition.launch.request)
             ? undefined
             : transition.launch
         const promoted = launch === undefined ? undefined : await this.withLaunchOwner(launch)
