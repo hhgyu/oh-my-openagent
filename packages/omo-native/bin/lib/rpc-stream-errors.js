@@ -26,6 +26,8 @@ const requiredBindings = [
 
 /** Keep serializer failures on the RPC wire instead of escaping the event flush. */
 export function prepareRpcStreamErrors(senpiRoot) {
+  // Bundle-only engines ship the stream error guard in the RPC sink (senpi#7658).
+  if (existsSync(join(senpiRoot, "dist", "bundle", "runtime-manifest.json"))) return
   const path = join(senpiRoot, "dist", "modes", "rpc", "rpc-mode.js")
   if (!existsSync(path)) throw new Error("omo-ai: rpc_patch_target_missing: dist/modes/rpc/rpc-mode.js")
   const source = readFileSync(path, "utf8")

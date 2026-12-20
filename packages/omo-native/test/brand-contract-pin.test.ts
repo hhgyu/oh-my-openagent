@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { sameVersion } from "../bin/lib/same-version.js"
@@ -11,6 +11,7 @@ import omoNativeManifest from "../package.json"
  * anywhere - so the mismatch has to be caught here rather than by a user noticing the wrong name.
  */
 const BRAND_CONTRACT_MODULE = join("dist", "core", "brand.js")
+const BRAND_ENV_VARIABLE = "SENPI_BRAND"
 const PINNED_VERSION = omoNativeManifest.dependencies["@code-yeongyu/senpi"]
 
 /**
@@ -34,6 +35,20 @@ function installedSenpi(): { readonly root: string; readonly version: string } |
   return undefined
 }
 
+// Bundle-only engine builds ship no per-file dist/core/brand.js, so the contract is the bundled
+// code reading the brand profile from its environment.
+function shipsBrandResolver(root: string): boolean {
+  if (existsSync(join(root, BRAND_CONTRACT_MODULE))) return true
+  const bundle = join(root, "dist", "bundle")
+  if (!existsSync(bundle)) return false
+  return readdirSync(bundle, { recursive: true, withFileTypes: true }).some(
+    (entry) =>
+      entry.isFile() &&
+      entry.name.endsWith(".js") &&
+      readFileSync(join(entry.parentPath, entry.name), "utf8").includes(BRAND_ENV_VARIABLE),
+  )
+}
+
 describe("senpi brand contract pin", () => {
   describe("#given the engine build the launcher spawns", () => {
     describe("#when the pin is inspected", () => {
@@ -51,7 +66,7 @@ describe("senpi brand contract pin", () => {
           return
         }
 
-        expect(existsSync(join(installed.root, BRAND_CONTRACT_MODULE))).toBe(true)
+        expect(shipsBrandResolver(installed.root)).toBe(true)
       })
     })
   })
