@@ -879,9 +879,19 @@ class TaskManagerImpl implements TaskManager {
 
   get(taskId: string): TaskRecord | undefined {
     const record = this.#tryLoad(taskId)
-    if (record === null) return undefined
-    const liveness = this.#live.get(taskId)?.handle.liveness?.()
-    return liveness === undefined ? record : { ...record, host_liveness: liveness }
+    return record === null ? undefined : this.#projectLiveRecord(record)
+  }
+
+  #projectLiveRecord(record: TaskRecord): TaskRecord {
+    const handle = this.#live.get(record.task_id)?.handle
+    const liveness = handle?.liveness?.()
+    const lastSeen = handle?.lastSeen?.()
+    if (liveness === undefined && lastSeen === undefined) return record
+    return {
+      ...record,
+      ...(liveness === undefined ? {} : { host_liveness: liveness }),
+      ...(lastSeen === undefined ? {} : { last_seen_at: new Date(lastSeen).toISOString() }),
+    }
   }
 
   // senpi#3266: the one-step action out of "resumed, waiting for input" that keeps the work. The
@@ -1094,11 +1104,8 @@ class TaskManagerImpl implements TaskManager {
   list(scope: ListScope): readonly ListedTask[] {
     const records = this.#options.store.list().records
     const filtered = scope.scope === "all" ? records : records.filter((record) => inSession(record, scope.session_id))
-    return filtered.map((record) => {
-      const liveness = this.#live.get(record.task_id)?.handle.liveness?.()
-      if (liveness !== undefined) record = { ...record, host_liveness: liveness }
-      const lastSeen = this.#live.get(record.task_id)?.handle.lastSeen?.()
-      if (lastSeen !== undefined) record = { ...record, last_seen_at: new Date(lastSeen).toISOString() }
+    return filtered.map((stored) => {
+      const record = this.#projectLiveRecord(stored)
       const position =
         record.status === "pending" ? this.#concurrency.queuePosition(record.model, record.task_id) : undefined
       return position === undefined ? { record } : { record, queue_position: position }

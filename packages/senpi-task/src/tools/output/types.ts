@@ -13,7 +13,9 @@ import type {
 } from "../../state"
 import type { CallerSessionResolver } from "../control"
 
-export type OutputManager = Pick<TaskManager, "get" | "list" | "concurrency">
+export type OutputManager = Pick<TaskManager, "get" | "list" | "concurrency"> & {
+  readonly readSnapshot?: TaskManager["get"]
+}
 
 import type { TranscriptSource, TranscriptReader } from "@oh-my-opencode/orchestration-core/contracts/transcript"
 export type {
