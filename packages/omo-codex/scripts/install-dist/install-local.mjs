@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:69da639a48317c98d6dbe150b62fc0854735217da76ad51415a86d9cfc666822:8893233a388e00526e1dd00e6155865aaa51bdbc3bc3541eb0a11d7a4dc39995
+// omo-codex-install:81f74fa1aa42c5d50b30c822a18dc20a7ae0357209793587796d4b538f844bcf:c7af7d136e1a8a8e1c0129483baca6bc4f8a2427ec6cf6b776378095399899dd
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -20231,6 +20231,7 @@ var OmoTaskSettingsSchema = object({
   provider_concurrency: record(string2(), number2().int().nonnegative()).optional(),
   model_concurrency: record(string2(), number2().int().nonnegative()).optional(),
   max_depth: number2().int().nonnegative().default(1),
+  allowedProviders: array(string2().trim().min(1)).optional(),
   residency_max_children: ResidencyMaxChildrenInputSchema.default(DEFAULT_RESIDENCY_MAX_CHILDREN),
   resident_idle_timeout_ms: number2().int().positive().max(Number.MAX_SAFE_INTEGER).default(900000),
   ttl_ms: number2().int().positive().default(86400000),
@@ -20281,6 +20282,7 @@ var OmoTaskSettingsLayerSchema = object({
   provider_concurrency: record(string2(), number2().int().nonnegative()).optional(),
   model_concurrency: record(string2(), number2().int().nonnegative()).optional(),
   max_depth: number2().int().nonnegative().optional(),
+  allowedProviders: array(string2().trim().min(1)).optional(),
   residency_max_children: ResidencyMaxChildrenInputSchema.optional(),
   resident_idle_timeout_ms: number2().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   ttl_ms: number2().int().positive().optional(),
@@ -20648,6 +20650,27 @@ function scopesOf(config, harness) {
 }
 function collectExcludedModels(options) {
   return collectUnionedList("exclude_models", options);
+}
+function collectAllowedProviders(options) {
+  let allowed;
+  for (const layer of options.layers) {
+    const config = toRecord(layer.config);
+    if (config === undefined)
+      continue;
+    const profile = options.profile === undefined ? undefined : toRecord(toRecord(config["profiles"])?.[options.profile]);
+    for (const scope of [
+      ...scopesOf(config, options.harness),
+      ...profile === undefined ? [] : scopesOf(profile, options.harness)
+    ]) {
+      const task = toRecord(scope?.["task"]);
+      if (task === undefined || !("allowedProviders" in task))
+        continue;
+      const value = task["allowedProviders"];
+      const names = Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.trim() !== "") ? value.map((entry) => entry.trim()) : [];
+      allowed = allowed === undefined ? [...new Set(names)] : allowed.filter((name) => names.includes(name));
+    }
+  }
+  return allowed;
 }
 function collectUnionedList(key, options) {
   const names = new Set;
@@ -21776,16 +21799,28 @@ var validateLayerRecord = (record) => {
   return parsed.success ? { success: true } : { success: false, issues: parsed.error.issues };
 };
 function validateConfigLayer(path, data) {
-  const sanitized = sanitizeUnsafeKeys(data);
+  const unsafeSanitized = sanitizeUnsafeKeys(data);
+  const allowlists = denyMalformedAllowlists(unsafeSanitized.value);
+  const sanitized = { ...unsafeSanitized, value: allowlists.value };
   const record = toRecord2(sanitized.value);
   const unsafeIssuePaths = sanitized.issues.flatMap((issue) => issue.keys.map((key) => [...issue.path, key].join(".")));
-  const unsafeDiagnostics = unsafeIssuePaths.length === 0 ? [] : [
-    {
-      kind: "unknown-keys",
-      message: `Ignored unknown keys in ${path}: ${unsafeIssuePaths.join(", ")}`,
-      path,
-      issuePaths: unsafeIssuePaths
-    }
+  const unsafeDiagnostics = [
+    ...unsafeIssuePaths.length === 0 ? [] : [
+      {
+        kind: "unknown-keys",
+        message: `Ignored unknown keys in ${path}: ${unsafeIssuePaths.join(", ")}`,
+        path,
+        issuePaths: unsafeIssuePaths
+      }
+    ],
+    ...allowlists.issuePaths.length === 0 ? [] : [
+      {
+        kind: "validation",
+        message: `Invalid omo config at ${path}: ${allowlists.issuePaths.join(", ")} must be a list of provider ids; it allows no provider until fixed`,
+        path,
+        issuePaths: allowlists.issuePaths
+      }
+    ]
   ];
   const validation = OmoConfigLayerSchema.safeParse(sanitized.value);
   if (validation.success) {
@@ -21828,6 +21863,29 @@ function validateConfigLayer(path, data) {
     value: pruned.config
   };
 }
+function denyMalformedAllowlists(value) {
+  const issuePaths = [];
+  const visit = (node, at) => {
+    if (!isRecord9(node))
+      return node;
+    const next = { ...node };
+    const task = next["task"];
+    if (isRecord9(task) && Object.hasOwn(task, "allowedProviders") && !isProviderList(task["allowedProviders"])) {
+      next["task"] = { ...task, allowedProviders: [] };
+      issuePaths.push([...at, "task", "allowedProviders"].join("."));
+    }
+    for (const [key, child] of Object.entries(next)) {
+      if (key === "profiles" && isRecord9(child)) {
+        next[key] = Object.fromEntries(Object.entries(child).map(([name, profile]) => [name, visit(profile, [...at, key, name])]));
+      } else if (key.startsWith("[") && key.endsWith("]")) {
+        next[key] = visit(child, [...at, key]);
+      }
+    }
+    return next;
+  };
+  return { value: visit(value, []), issuePaths };
+}
+var isProviderList = (value) => Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.trim() !== "");
 
 // packages/omo-config-core/src/loader/paths.ts
 import { userInfo } from "node:os";
@@ -21848,37 +21906,39 @@ function resolveHomeDir(env = process.env) {
 function resolveUserOmoConfigDirectory(env = process.env) {
   return join19(resolveHomeDir(env), ".omo");
 }
-function detectUserOmoJsonPath(env, fileSystem) {
+function detectUserOmoJsonPath(env, fileSystem, diagnostics) {
   const configDir = resolveUserOmoConfigDirectory(env);
   const jsoncPath = join19(configDir, "omo.jsonc");
-  if (fileSystem.existsSync(jsoncPath))
+  if (configPathExists(jsoncPath, fileSystem, diagnostics))
     return jsoncPath;
   const jsonPath = join19(configDir, "omo.json");
-  return fileSystem.existsSync(jsonPath) ? jsonPath : jsoncPath;
+  return configPathExists(jsonPath, fileSystem, diagnostics) ? jsonPath : jsoncPath;
 }
-function isSymlinkedProjectPath(path, fileSystem) {
-  if (fileSystem.lstatSync === undefined || !fileSystem.existsSync(path))
-    return false;
+function configPathExists(path, fileSystem, diagnostics, rejectSymlink = false) {
+  if (!fileSystem.lstatSync)
+    return fileSystem.existsSync(path);
   try {
-    return fileSystem.lstatSync(path).isSymbolicLink();
+    const info = fileSystem.lstatSync(path);
+    return !rejectSymlink || !info.isSymbolicLink();
   } catch (error) {
-    if (error instanceof Error)
-      return true;
-    throw error;
+    if (!(error instanceof Error))
+      throw error;
+    if ("code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))
+      return false;
+    diagnostics?.push({ kind: "read", path, message: `Failed to inspect ${path}: ${error.message}` });
+    return false;
   }
 }
-function isLoadableProjectConfigFile(path, fileSystem) {
-  return fileSystem.existsSync(path) && !isSymlinkedProjectPath(path, fileSystem);
-}
-function detectOmoJsonPath(dir, fileSystem) {
+function detectOmoJsonPath(dir, fileSystem, diagnostics) {
   const omoDir = join19(dir, ".omo");
-  if (isSymlinkedProjectPath(omoDir, fileSystem))
+  if (fileSystem.lstatSync && !configPathExists(omoDir, fileSystem, diagnostics, true))
     return null;
-  const jsoncPath = join19(omoDir, "omo.jsonc");
-  if (isLoadableProjectConfigFile(jsoncPath, fileSystem))
-    return jsoncPath;
-  const jsonPath = join19(omoDir, "omo.json");
-  return isLoadableProjectConfigFile(jsonPath, fileSystem) ? jsonPath : null;
+  for (const name of ["omo.jsonc", "omo.json"]) {
+    const path = join19(omoDir, name);
+    if (configPathExists(path, fileSystem, diagnostics, true))
+      return path;
+  }
+  return null;
 }
 function realpathOrSelf(path, fileSystem) {
   if (fileSystem.realpathSync === undefined)
@@ -21889,7 +21949,7 @@ function realpathOrSelf(path, fileSystem) {
     return path;
   }
 }
-function findProjectConfigPathsFarthestFirst(cwd, homeDir, fileSystem, accountHomeDir = homeDir) {
+function findProjectConfigPathsFarthestFirst(cwd, homeDir, fileSystem, accountHomeDir = homeDir, diagnostics) {
   const startDir = resolve8(cwd);
   const boundaryDirs = [...new Set([resolve8(homeDir), resolve8(accountHomeDir)])];
   const realBoundaryDirs = new Set(boundaryDirs.map((path) => realpathOrSelf(path, fileSystem)));
@@ -21897,7 +21957,7 @@ function findProjectConfigPathsFarthestFirst(cwd, homeDir, fileSystem, accountHo
   let currentDir = startDir;
   for (let depth = 0;depth < MAX_PROJECT_CONFIG_DIRECTORY_DEPTH; depth += 1) {
     const isHomeDir = boundaryDirs.includes(currentDir) || realBoundaryDirs.has(realpathOrSelf(currentDir, fileSystem));
-    const configPath = isHomeDir ? null : detectOmoJsonPath(currentDir, fileSystem);
+    const configPath = isHomeDir ? null : detectOmoJsonPath(currentDir, fileSystem, diagnostics);
     if (configPath !== null)
       nearestFirst.push(configPath);
     if (isHomeDir)
@@ -21909,11 +21969,11 @@ function findProjectConfigPathsFarthestFirst(cwd, homeDir, fileSystem, accountHo
   }
   return nearestFirst.reverse();
 }
-function resolveOmoConfigPaths(options) {
+function resolveOmoConfigPaths(options, diagnostics) {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM;
   const env = options.env ?? process.env;
-  const userPath = detectUserOmoJsonPath(env, fileSystem);
-  const projectPaths = findProjectConfigPathsFarthestFirst(options.cwd, resolveHomeDir(env), fileSystem, ACCOUNT_HOME_DIR);
+  const userPath = detectUserOmoJsonPath(env, fileSystem, diagnostics);
+  const projectPaths = findProjectConfigPathsFarthestFirst(options.cwd, resolveHomeDir(env), fileSystem, ACCOUNT_HOME_DIR, diagnostics);
   return [
     { path: userPath, scope: "user" },
     ...projectPaths.map((path) => ({ path, scope: "project" }))
@@ -22018,8 +22078,9 @@ function stripResolutionControlKeys(config) {
   return resolved;
 }
 function readConfigSource(path, scope, fileSystem) {
-  if (!fileSystem.existsSync(path)) {
-    return { diagnostics: [], source: { exists: false, loaded: false, path, scope } };
+  const diagnostics = [];
+  if (!configPathExists(path, fileSystem, diagnostics, scope === "project")) {
+    return { diagnostics, source: { exists: false, loaded: false, path, scope } };
   }
   let content;
   try {
@@ -22077,7 +22138,7 @@ function loadOmoConfig(options = {}) {
     ...options.env === undefined ? {} : { env: options.env },
     fileSystem,
     ...options.platform === undefined ? {} : { platform: options.platform }
-  })) {
+  }, diagnostics)) {
     const loaded = readConfigSource(candidate.path, candidate.scope, fileSystem);
     sources.push(loaded.source);
     diagnostics.push(...loaded.diagnostics);
@@ -22110,7 +22171,18 @@ function loadOmoConfig(options = {}) {
     ...options.harness === undefined ? {} : { harness: options.harness },
     ...resolved.profile === undefined ? {} : { profile: resolved.profile }
   });
-  const withExcludedModels = (config) => excludeModels.length === 0 ? config : { ...config, exclude_models: [...excludeModels] };
+  const allowedProviders = collectAllowedProviders({
+    layers,
+    ...options.harness === undefined ? {} : { harness: options.harness },
+    ...resolved.profile === undefined ? {} : { profile: resolved.profile }
+  });
+  const withExcludedModels = (config) => {
+    const excluded = excludeModels.length === 0 ? config : { ...config, exclude_models: [...excludeModels] };
+    return allowedProviders === undefined ? excluded : {
+      ...excluded,
+      task: { ...excluded.task ?? resolveOmoTaskSettings({}), allowedProviders: [...allowedProviders] }
+    };
+  };
   if (finalConfig.success) {
     return {
       config: withExcludedModels(stripResolutionControlKeys(finalConfig.data)),
@@ -22138,7 +22210,7 @@ function loadOmoConfig(options = {}) {
     };
   }
   return {
-    config: stripResolutionControlKeys(OmoConfigSchema.parse(DEFAULT_RAW_CONFIG)),
+    config: withExcludedModels(stripResolutionControlKeys(OmoConfigSchema.parse(DEFAULT_RAW_CONFIG))),
     diagnostics: [
       ...diagnostics,
       ...resolved.diagnostics,
