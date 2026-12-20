@@ -250,7 +250,10 @@ export type ContinueResult =
 export type ForgetOptions =
   { readonly path: "park" | "evict" } | { readonly path: "end"; readonly reason?: "target_gone" }
 
-export type ListScope = { readonly scope: "parent-session"; readonly session_id: string } | { readonly scope: "all" }
+// `task_id` narrows a parent-session listing to one exact row read straight from the store.
+export type ListScope =
+  | { readonly scope: "parent-session"; readonly session_id: string; readonly task_id?: string }
+  | { readonly scope: "all" }
 
 export type ListedTask = {
   readonly record: TaskRecord

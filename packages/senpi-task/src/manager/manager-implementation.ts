@@ -1092,8 +1092,7 @@ class TaskManagerImpl implements TaskManager {
   }
 
   list(scope: ListScope): readonly ListedTask[] {
-    const records = this.#options.store.list().records
-    const filtered = scope.scope === "all" ? records : records.filter((record) => inSession(record, scope.session_id))
+    const filtered = this.#listedRecords(scope)
     return filtered.map((record) => {
       const liveness = this.#live.get(record.task_id)?.handle.liveness?.()
       if (liveness !== undefined) record = { ...record, host_liveness: liveness }
@@ -1103,6 +1102,15 @@ class TaskManagerImpl implements TaskManager {
         record.status === "pending" ? this.#concurrency.queuePosition(record.model, record.task_id) : undefined
       return position === undefined ? { record } : { record, queue_position: position }
     })
+  }
+
+  #listedRecords(scope: ListScope): readonly TaskRecord[] {
+    if (scope.scope === "all") return this.#options.store.list().records
+    if (scope.task_id !== undefined) {
+      const record = this.#tryLoad(scope.task_id)
+      return record?.task_id === scope.task_id && inSession(record, scope.session_id) ? [record] : []
+    }
+    return this.#options.store.list().records.filter((record) => inSession(record, scope.session_id))
   }
 
   forget(taskId: string, options: ForgetOptions): void {

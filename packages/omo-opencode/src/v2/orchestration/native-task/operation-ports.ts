@@ -127,8 +127,18 @@ export function createNativeOperationPorts(lifetime: NativeOperationLifetime, ac
     if (scope.scope !== "parent-session" || scope.session_id !== access.parentSessionID)
       throw Error("Operation list outside original parent")
     // An original late not-found formatter may read only its captured bounded scope.
-    if (!lifetime.diagnostics().live) return [...receipts.values()].map((proof) => ({ record: proof.read() }))
+    if (!lifetime.diagnostics().live) {
+      if (scope.task_id === undefined) return [...receipts.values()].map((proof) => ({ record: proof.read() }))
+      const proof = receipts.get(scope.task_id)
+      return proof ? [{ record: proof.read() }] : []
+    }
     current()
+    // Exact output reads must not acquire custody: capture scans the entire child tree.
+    if (scope.task_id !== undefined) {
+      const proof = receipts.get(scope.task_id)
+      if (proof) proof.read()
+      return manager.list(scope).filter(({ record }) => access.inScope(record.task_id))
+    }
     // Rows this call can capture are listed with a receipt. A sibling the previous generation parked,
     // a dead host stranded or a host upgrade fenced is a stored row this runtime does not own; capturing
     // it would fail every listing verb, so it is listed as a plain read-only snapshot without a receipt.

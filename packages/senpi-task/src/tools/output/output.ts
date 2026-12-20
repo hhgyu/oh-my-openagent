@@ -64,8 +64,10 @@ export function runTaskOutput(
   if (idOrName === undefined)
     return Promise.resolve(invalidArguments("Provide task_id or name to identify the child task."))
 
-  const candidates = scopedCandidates(deps.manager.list.bind(deps.manager), callerSessionId)
-  const record = resolveTarget(candidates, idOrName)
+  const list = deps.manager.list.bind(deps.manager)
+  const exact = params.task_id === undefined ? undefined : exactCandidate(list, callerSessionId, params.task_id)
+  const candidates = exact === undefined ? scopedCandidates(list, callerSessionId) : [exact]
+  const record = exact ?? resolveTarget(candidates, idOrName)
   if (record === undefined) return Promise.resolve(notFound(candidates, idOrName))
 
   const mode = params.mode ?? "status"
@@ -160,6 +162,17 @@ function scopedCandidates(
 ): readonly TaskRecord[] {
   if (callerSessionId === undefined) return []
   return list({ scope: "parent-session", session_id: callerSessionId }).map((entry) => entry.record)
+}
+
+function exactCandidate(
+  list: (scope: ListScope) => readonly ListedTask[],
+  callerSessionId: string | undefined,
+  taskId: string,
+): TaskRecord | undefined {
+  if (callerSessionId === undefined) return undefined
+  return list({ scope: "parent-session", session_id: callerSessionId, task_id: taskId }).find(
+    (entry) => entry.record.task_id === taskId,
+  )?.record
 }
 
 function resolveTarget(candidates: readonly TaskRecord[], idOrName: string): TaskRecord | undefined {

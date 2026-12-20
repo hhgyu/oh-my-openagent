@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import * as fs from "node:fs"
 import { OmoTaskSettingsSchema } from "@oh-my-opencode/omo-config-core"
 import { buildTaskExecute, runTaskSend, runTaskCancel, runTaskOutput } from "@oh-my-opencode/senpi-task/task-operations"
 import type { NativeOperationOwner } from "./operation-ports"
@@ -223,14 +224,40 @@ test("four canonical Native operation bodies use the same manager through curren
       origin,
     )
     expect(["steered", "queued"]).toContain(sent.details.kind)
+    const scope = { scope: "parent-session", session_id: origin.caller.sessionID, task_id: id } as const
+    expect(
+      defined(retained)
+        .output.list(scope)
+        .map(({ record }) => record.task_id),
+    ).toEqual([id])
+    let reader: NativeOperationOwner | undefined
     const output = await f.invoke(
       (api, caller) =>
-        api.operation(async (_manager, _ancestry, _signal, owner) =>
-          runTaskOutput({ manager: owner.output, stateDir: f.dir }, { task_id: id }, caller.sessionID),
-        ),
+        api.operation(async (_manager, _ancestry, _signal, owner) => {
+          reader = owner
+          using reads = spyOn(fs, "readdirSync")
+          const result = await runTaskOutput(
+            { manager: owner.output, stateDir: f.dir },
+            { task_id: id },
+            caller.sessionID,
+          )
+          const taskDir = join(f.dir, caller.sessionID, "tasks")
+          expect(reads).not.toHaveBeenCalledWith(taskDir)
+          return result
+        }),
       origin,
     )
     expect(output.details.snapshot.task_id).toBe(id)
+    expect(defined(reader).output.list(scope)).toEqual([])
+    await f.invoke(
+      (api, caller) =>
+        api.operation(async (_manager, _ancestry, _signal, owner) => {
+          using reads = spyOn(fs, "readdirSync")
+          owner.output.list({ scope: "parent-session", session_id: caller.sessionID })
+          expect(reads).toHaveBeenCalledWith(join(f.dir, caller.sessionID, "tasks"))
+        }),
+      origin,
+    )
     const cancelled = await f.invoke(
       (api) =>
         api.operation(async (_manager, _ancestry, _signal, owner) =>
