@@ -20,6 +20,11 @@ import {
   formatApplyResult,
   inferExtensionFromDirectory,
   collectFilesWithExtension,
+  isLspDeadConnectionError,
+  JsonRpcResponseError,
+  LspClientRespawnBudgetExceededError,
+  LspProcessSpawnError,
+  LspRequestTimeoutError,
   LspServerLookupError,
   planWorkspaceEdit,
   commitWorkspaceEditPlan,
@@ -58,6 +63,17 @@ export class LspToolFailure extends Error {
   ) {
     super(message)
   }
+}
+
+function isServerStartupFailure(error: unknown): error is Error {
+  return (
+    error instanceof JsonRpcResponseError ||
+    error instanceof LspServerLookupError ||
+    error instanceof LspProcessSpawnError ||
+    error instanceof LspClientRespawnBudgetExceededError ||
+    error instanceof LspRequestTimeoutError ||
+    isLspDeadConnectionError(error)
+  )
 }
 
 function workspaceQuery(query: string | undefined): string {
@@ -528,15 +544,19 @@ export function createLspRuntime(options: LspRuntimeOptions) {
         const selected = files.slice(0, 50)
         for (const file of selected) {
           signal.throwIfAborted()
+          let acquired = false
           try {
-            const output = await withClient(file, signal, "diagnostics", (client) => client.diagnostics(file, signal))
+            const output = await withClient(file, signal, "diagnostics", (client) => {
+              acquired = true
+              return client.diagnostics(file, signal)
+            })
             if (output.transientError)
               throw new LspToolFailure("diagnostics_unavailable", output.transientError.message)
             diagnostics.push(
               ...filterDiagnosticsBySeverity(output.items, severity).map((diagnostic) => ({ file, diagnostic })),
             )
           } catch (error) {
-            if (!(error instanceof LspServerLookupError)) throw error
+            if (signal.aborted || acquired || !isServerStartupFailure(error)) throw error
             fileFailures.push({ file, error: error.message })
             if (fileFailures.length === selected.length) throw error
           }

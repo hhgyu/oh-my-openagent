@@ -355,14 +355,20 @@ function getMessageId(message: Record<string, unknown>): JsonRpcId | undefined {
   return undefined
 }
 
+export class JsonRpcResponseError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(message)
+    this.name = `JsonRpcError(${code})`
+  }
+}
+
 function jsonRpcErrorToError(value: unknown): Error {
   if (!isJsonRpcObject(value)) return new Error("JSON-RPC request failed")
   const message = typeof value["message"] === "string" ? value["message"] : "JSON-RPC request failed"
-  const error = new Error(message)
-  if (typeof value["code"] === "number") {
-    error.name = `JsonRpcError(${value["code"]})`
-  }
-  return error
+  return typeof value["code"] === "number" ? new JsonRpcResponseError(message, value["code"]) : new Error(message)
 }
 
 function toError(error: unknown): Error {
