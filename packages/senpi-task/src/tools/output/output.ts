@@ -182,7 +182,7 @@ function exactRecord(
   callerSessionId: string | undefined,
 ): TaskRecord | undefined {
   if (taskId === undefined || callerSessionId === undefined) return undefined
-  const record = manager.get(taskId)
+  const record = manager.readSnapshot ? manager.readSnapshot(taskId) : manager.get(taskId)
   return record !== undefined && record.task_id === taskId && inSession(record, callerSessionId) ? record : undefined
 }
 

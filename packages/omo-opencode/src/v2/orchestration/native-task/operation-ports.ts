@@ -50,8 +50,8 @@ export interface NativeOperationAccess {
   heldElsewhere(id: string): boolean
   /** Whether `capture` would admit `id` for this call, read without capturing it (no receipt). */
   owned(id: string): boolean
-  /** Whether `id` is a row of the original parent's scope at all, owned or only stored. */
-  inScope(id: string): boolean
+  /** Whether the row belongs to the original parent's scope, owned or only stored. */
+  inScope(row: TaskRecord): boolean
   /** Whether a host upgrade fenced `id` before its parent was told how it ended (D-042). */
   upgradeNoticeDue(id: string): boolean
   resolve(input: string, options?: { readonly storedSendRefusal: true }): NativeOperationResolution
@@ -135,7 +135,7 @@ export function createNativeOperationPorts(lifetime: NativeOperationLifetime, ac
     // task_output only reads, so such a row stays readable by id and by name and is named in not-found hints.
     return manager
       .list(scope)
-      .filter((item) => access.owned(item.record.task_id) || access.inScope(item.record.task_id))
+      .filter((item) => access.inScope(item.record))
       .map((item) => {
         if (access.owned(item.record.task_id)) accept(item.record.task_id)
         return item
@@ -338,7 +338,18 @@ export function createNativeOperationPorts(lifetime: NativeOperationLifetime, ac
     },
     get,
   }
-  const output: OutputManager = { get, list, ...(concurrency ? { concurrency } : {}) }
+  const output: OutputManager = {
+    get,
+    list,
+    readSnapshot(id) {
+      lifetime.assertLifetime()
+      if (receipts.has(id)) return receipt(id).read()
+      current()
+      const row = manager.get(id)
+      return row && access.inScope(row) ? row : undefined
+    },
+    ...(concurrency ? { concurrency } : {}),
+  }
   /** Lifecycle single-writer destruction, only for a task in this operation's original scope. */
   const destruction: TeamServiceDeps["destruction"] = {
     destroyResidentTask(id, cause) {

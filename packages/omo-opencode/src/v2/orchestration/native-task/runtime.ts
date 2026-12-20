@@ -1884,22 +1884,20 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
         record.owned_session && { ...record.owned_session, journalRevision: undefined },
       ])
     }
-    /** Whether `captureOperationTask` would admit `id` for this call, read WITHOUT capturing it (no
-     * receipt, no re-admission): owned by this runtime, or released by its previous runtime and still
-     * exactly that released child. A row merely parked by a shutdown, or stranded by a dead host,
-     * answers false; such a row is restored only through restoreAfterReload. */
-    const operationTaskInScope = (binding: VerifiedParentBinding, id: string): boolean => {
+    const operationTaskInScope = (binding: VerifiedParentBinding, row: TaskRecord): boolean => {
       const parent = bindings.info(binding)
-      const row = manager.get(id)
       return (
-        row !== undefined &&
         row.root_session_id === parentID &&
         (row.parent_session_id === parent.lease.sessionID || row.root_session_id === parent.lease.sessionID)
       )
     }
+    /** Whether `captureOperationTask` would admit `id` for this call, read WITHOUT capturing it (no
+     * receipt, no re-admission): owned by this runtime, or released by its previous runtime and still
+     * exactly that released child. A row merely parked by a shutdown, or stranded by a dead host,
+     * answers false; such a row is restored only through restoreAfterReload. */
     function operationTaskOwned(binding: VerifiedParentBinding, id: string): boolean {
       const row = manager.get(id)
-      if (!row || !operationTaskInScope(binding, id)) return false
+      if (!row || !operationTaskInScope(binding, row)) return false
       if (owns(row)) return true
       const receipt =
         row.child_session_id && !controls.has(id) && !manager.getResidentHandle(id) ? releaseReceipt(id) : undefined
@@ -1915,7 +1913,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
      * and closes its session, so it never revives. A child another live runtime holds is refused. */
     async function admitStoredForCancel(binding: VerifiedParentBinding, id: string): Promise<void> {
       const row = manager.get(id)
-      if (!row || !operationTaskInScope(binding, id) || operationTaskOwned(binding, id)) return
+      if (!row || !operationTaskInScope(binding, row) || operationTaskOwned(binding, id)) return
       const ref = row.owned_session
       if (!ref || !row.child_session_id || controls.has(id) || manager.getResidentHandle(id)) return
       if (row.killed || !["running", "pending", "paused"].includes(row.status)) return
@@ -2253,7 +2251,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
             return row && row !== "ambiguous" ? admitStoredForCancel(binding, row.task_id) : Promise.resolve()
           },
           owned: (id) => operationTaskOwned(binding, id),
-          inScope: (id) => operationTaskInScope(binding, id),
+          inScope: (row) => operationTaskInScope(binding, row),
           upgradeNoticeDue: (id) => {
             const row = manager.get(id)
             return row !== undefined && upgradeNoticeDue(row, ctx.app.version) !== undefined
