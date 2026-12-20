@@ -169,7 +169,7 @@ export {
 } from "./category"
 export { childModelScope, type ChildScopedModel } from "./child-model-scope"
 export { withoutExcludedFallbacks, withoutExcludedSelectors } from "./manager/exclude-fallbacks"
-export { withinAllowedProviders, withoutExcludedModels } from "./model-exclusion"
+export { withoutExcludedModels } from "./model-exclusion"
 export {
   refuseChildWhenEngineCannotEnforce,
   refuseLaunchOutsideAllowedProviders,
