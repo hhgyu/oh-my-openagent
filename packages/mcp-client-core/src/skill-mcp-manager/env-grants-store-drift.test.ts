@@ -90,27 +90,27 @@ test("#given a config dir #when each store resolves the grants file #then the pa
   expect(vendored.resolveGrantsStorePath("/cfg")).toBe(senpi.resolveGrantsStorePath("/cfg"))
 })
 
-for (const [name, observer, writer] of [
-  ["vendored", vendored, senpi],
-  ["senpi", senpi, vendored],
+for (const [name, observe, addGrant, revoke, declarationDigest] of [
+  ["vendored", vendored.observe, senpi.addGrant, senpi.revoke, senpi.declarationDigest],
+  ["senpi", senpi.observe, vendored.addGrant, vendored.revoke, vendored.declarationDigest],
 ] as const) {
   test(`#given a ${name} observer #when its peer revokes then skips a generation #then it invalidates conservatively only on the gap`, async () => {
     const path = storePath()
-    const digest = writer.declarationDigest(identity)
-    await writer.addGrant(path, digest, label, ["TOKEN", "API_KEY"])
+    const digest = declarationDigest(identity)
+    await addGrant(path, digest, label, ["TOKEN", "API_KEY"])
     // Prepare generation four outside the watched directory so staging cannot trigger a read during replacement.
     const staged = storePath()
     copyFileSync(path, staged)
-    await writer.revoke(staged, digest, ["TOKEN"])
-    await writer.addGrant(staged, digest, label, ["EXTRA"])
-    await writer.revoke(staged, digest, ["API_KEY"])
+    await revoke(staged, digest, ["TOKEN"])
+    await addGrant(staged, digest, label, ["EXTRA"])
+    await revoke(staged, digest, ["API_KEY"])
     const revoked = Promise.withResolvers<boolean>()
-    const stop = await observer.observe(path, ({ snapshot, conservative }) => {
+    const stop = await observe(path, ({ snapshot, conservative }) => {
       const names = snapshot.grants[digest]?.names
       if (snapshot.generation === 2 && names?.length === 1 && names[0] === "API_KEY") revoked.resolve(conservative)
     })
     try {
-      await writer.revoke(path, digest, ["TOKEN"])
+      await revoke(path, digest, ["TOKEN"])
       expect(await revoked.promise).toBe(false)
     } finally {
       stop()
@@ -118,7 +118,7 @@ for (const [name, observer, writer] of [
     const replica = storePath()
     copyFileSync(path, replica)
     const skipped = Promise.withResolvers<boolean>()
-    const stopReplica = await observer.observe(replica, ({ snapshot, conservative }) => {
+    const stopReplica = await observe(replica, ({ snapshot, conservative }) => {
       if (snapshot.generation === 4 && snapshot.grants[digest]?.names.join() === "EXTRA") skipped.resolve(conservative)
     })
     try {
