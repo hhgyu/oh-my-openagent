@@ -233,6 +233,21 @@ describe("hashline edit operations", () => {
     expect(result).toEqual(["before", "new 1", "new 2", "after"])
   })
 
+  it("strips original range boundaries when an append targets the final anchor", () => {
+    // given
+    const lines = ["before", "old 1", "old 2", "after"]
+    const end = anchorFor(lines, 3)
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end, lines: ["before", "new 1", "new 2", "after"] },
+      { op: "append", pos: end, lines: "note" },
+    ])
+
+    // then
+    expect(result).toBe("before\nnew 1\nnew 2\nnote\nafter")
+  })
+
   it("preserves last replacement line when indentation differs from surrounding context", () => {
     //#given - re-indentation where closing brace indent deepens
     const lines = ["    before_context", "old_line_1", "old_line_2", "old_line_3", "    after_context"]

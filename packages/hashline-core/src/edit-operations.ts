@@ -45,7 +45,8 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
 
   let noopEdits = 0
 
-  let lines = content.length === 0 ? [] : content.split("\n")
+  const originalLines = content.length === 0 ? [] : content.split("\n")
+  let lines = originalLines
 
   const refs = collectLineRefs(sortedEdits)
   validateLineRefs(lines, refs)
@@ -57,7 +58,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
     switch (edit.op) {
       case "replace": {
         const next = edit.end
-          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true })
+          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true, originalLines })
           : applySetLine(lines, edit.pos, edit.lines, { skipValidation: true })
         if (arraysEqual(next, lines)) {
           noopEdits += 1
