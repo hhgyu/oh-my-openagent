@@ -54,7 +54,7 @@ function matchesCas(state, expected, clauses) {
     if (separator !== -1) {
       const key = clause.slice(0, separator)
       const value = clause.slice(separator + 1)
-      return state[key] === value
+      return state[key] === (Object.hasOwn(state, value) ? state[value] : value)
     }
     return Object.hasOwn(expected, clause) && state[clause] === expected[clause]
   })
@@ -215,14 +215,14 @@ for (const surface of surfaces) {
         "launch_id",
       ],
       invalidates_other_lane: true,
-      next: "fresh_review_round",
+      next: "check_round_limit",
     })
     assert.deepEqual(contract.resume_after_compaction, {
       pending: "dispatch_with_launch_cas",
       launching: "apply_launch_interrupted_transition",
       in_flight: "wait_for_matching_completion_only",
       "approved|changes_requested|inconclusive": "do_not_mutate",
-      "round_status=inconclusive": "start_fresh_review_round",
+      "round_status=inconclusive": "check_round_limit",
     })
     assert.deepEqual(contract.rejected_completions, ["duplicate", "late", "stale", "mismatched"])
   })
@@ -254,6 +254,22 @@ for (const surface of surfaces) {
     assert.equal(matchesCas(launchedCurrentRound, launchedCurrentRound, contract.transitions.receipt.cas), true)
     assert.equal(matchesCas(launchedCurrentRound, staleRound, contract.transitions.receipt.cas), false)
     assert.equal(matchesCas(launchedCurrentRound, staleRound, contract.transitions.launch_interrupted.cas), false)
+
+    const edited = {
+      ...launchedCurrentRound,
+      status: "in_flight",
+      session: "review-r2",
+      receipt_identity: "review-r2",
+      echoed_binding: "sha-r2",
+      live_plan_sha256: "edited",
+    }
+    const invalid = contract.transitions.artifact_invalid
+    assert.equal(matchesCas(edited, edited, contract.transitions.complete.cas), false)
+    assert.equal(matchesCas(edited, edited, invalid.cas), true)
+    assert.equal(matchesCas(edited, { ...edited, round_id: "round-r1" }, invalid.cas), false)
+    assert.equal(matchesCas({ ...edited, receipt_identity: "other" }, edited, invalid.cas), false)
+    assert.equal(invalid.to.round_status, "inconclusive")
+    assert.equal(invalid.next, "check_round_limit")
   })
 
   test(`#given ${surface.name} independent reviewers #when exact-path retrieval drifts #then intake fails closed without alternate artifact recovery`, async () => {

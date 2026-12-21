@@ -64,9 +64,21 @@ function isApproved(intake: Record<string, unknown>, evidence: CompletionEvidenc
 
 // Runs the contract's hash command exactly as the parent's shell tool would, from the workspace root.
 async function runProvidedHash(check: HashCheck, workspaceRoot: string, target: string): Promise<string> {
-  const command = check.commands.find((candidate) => Bun.which(candidate.split(" ")[0] ?? "") !== null)
+  const windows = process.platform === "win32"
+  const command = check.commands.find((candidate) =>
+    windows ? candidate.startsWith("Get-FileHash ") : Bun.which(candidate.split(" ")[0] ?? "") !== null,
+  )
   if (!command) throw new Error("no contract hash command is available on this host")
-  const proc = Bun.spawn(["sh", "-c", command.replaceAll("<literal-target>", `'${target}'`)], {
+  const args = windows
+    ? [
+        "pwsh",
+        "-NoProfile",
+        "-Command",
+        `(${command.replaceAll("<literal-target>", "$env:PLAN_TARGET")}).Hash.ToLowerInvariant()`,
+      ]
+    : ["sh", "-c", command.replaceAll("<literal-target>", '"$PLAN_TARGET"')]
+  const proc = Bun.spawn(args, {
+    env: { ...process.env, PLAN_TARGET: target },
     cwd: workspaceRoot,
     stdout: "pipe",
     stderr: "pipe",

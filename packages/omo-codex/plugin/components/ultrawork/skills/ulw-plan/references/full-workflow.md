@@ -67,11 +67,14 @@ As soon as `<slug>`, intent, and classification are known, run the scaffold with
 
 After approval and only after the plan is complete, replace the request state atomically with the initialized review round before launching either reviewer:
 
+Before initializing any review round, including after interruption, compaction, edits or final hash drift, apply the round limit. Persist the number of rounds started for this request and increment it atomically with initialization. Resuming the same round does not increment it. At five rounds without a valid final approval, stop before dispatch, report the ledger and ask the user to continue, accept or narrow. Only an explicit reply to continue authorizes another block of up to five rounds. Accept ends review without claiming approval; narrowing starts a revised request.
+
 <!-- ulw-plan-review-round-state-contract -->
 ```json
 {
   "transition": "replace",
   "phase": "review_round_initialized",
+  "rounds_started": "<previous-count-plus-one>",
   "applies_when": ["complete_plan_after_review_request", "explicit_review_modifier_with_complete_plan", "retry_after_plan_change"],
   "atomic": true,
   "review_required": true,
@@ -100,12 +103,19 @@ After approval and only after the plan is complete, replace the request state at
       "one_shot": true,
       "cas": ["round_status=active", "workspace_root", "runtime_home", "target", "launch_id", "round_id", "plan_sha256", "session", "receipt_identity=session", "live_plan_sha256=plan_sha256", "echoed_binding"]
     },
+    "artifact_invalid": {
+      "from": "in_flight",
+      "to": { "round_status": "inconclusive", "lane_status": "inconclusive" },
+      "cas": ["round_status=active", "status=in_flight", "workspace_root", "runtime_home", "target", "launch_id", "round_id", "plan_sha256", "session", "receipt_identity=session", "echoed_binding"],
+      "when": "parent_hash_check_failed",
+      "next": "check_round_limit"
+    },
     "launch_interrupted": {
       "from": { "round_status": "active", "lane_status": "launching" },
       "to": { "round_status": "inconclusive", "lane_status": "inconclusive", "result": "launch_interrupted_without_receipt" },
       "cas": ["round_status=active", "status=launching", "workspace_root", "runtime_home", "target", "round_id", "plan_sha256", "launch_id"],
       "invalidates_other_lane": true,
-      "next": "fresh_review_round"
+      "next": "check_round_limit"
     }
   },
   "resume_after_compaction": {
@@ -113,7 +123,7 @@ After approval and only after the plan is complete, replace the request state at
     "launching": "apply_launch_interrupted_transition",
     "in_flight": "wait_for_matching_completion_only",
     "approved|changes_requested|inconclusive": "do_not_mutate",
-    "round_status=inconclusive": "start_fresh_review_round"
+    "round_status=inconclusive": "check_round_limit"
   },
   "rejected_completions": ["duplicate", "late", "stale", "mismatched"]
 }
@@ -121,7 +131,9 @@ After approval and only after the plan is complete, replace the request state at
 
 `plan_path` must equal `.omo/plans/<validated-slug>.md`; reject absolute paths, `..`, and normalization drift. Bind the review to the artifact through a SHA-256 computed with a tool the harness provides: the parent runs `artifact_hash_check` from the intake contract with its own shell tool, confirming the target is a regular file and not a symlink, recording the digest as `plan_sha256` before dispatch, and hashing the same target again on completion. No provided read tool exposes a descriptor-relative no-follow open, so no lane is asked for one. A completion that fails the hash check is `INCONCLUSIVE`, and a content-only verdict is never a pass.
 
-Before publishing a round, have the reviewer launcher create the disposable workspace and isolated `CODEX_HOME`, materialize the plan copy and verify its SHA-256 with the parent's shell tool, and persist both literal roots. These OS-temp runtime resources are launcher-owned review infrastructure, not project/source edits; they do not relax the planner's write boundary, and inability to provision them under current policy is `INCONCLUSIVE`. Apply the lifecycle transition table exactly. Every launch, receipt, interruption, and completion CAS compares the persisted workspace, runtime, target, round, and digest binding; a delayed action from a replaced round cannot claim or terminalize the new round. On compaction, resume from persisted round and lane state: dispatch only `pending`, terminalize stranded `launching`, wait only for the matching `in_flight` completion, and never mutate terminal lanes. A matching launch interruption terminalizes the round as inconclusive, invalidates the other lane, and requires a fresh round. Any plan change also invalidates both lanes.
+Before publishing a round, have the reviewer launcher create the disposable workspace and isolated `CODEX_HOME`, materialize the plan copy and verify its SHA-256 with the parent's shell tool, and persist both literal roots. These OS-temp runtime resources are launcher-owned review infrastructure, not project/source edits; they do not relax the planner's write boundary, and inability to provision them under current policy is `INCONCLUSIVE`. On completion, match the persisted round, lane, launch and receipt first. Reject stale or unrelated completions. If the parent cannot verify the live hash or it differs, use the separate artifact_invalid transition instead of the verdict completion CAS. It invalidates the entire round without accepting a verdict. Only a matching live hash permits the normal completion transition.
+
+Apply the lifecycle transition table exactly. Every launch, receipt, interruption, and completion CAS compares the persisted workspace, runtime, target, round, and digest binding; a delayed action from a replaced round cannot claim or terminalize the new round. On compaction, resume from persisted round and lane state: dispatch only `pending`, terminalize stranded `launching`, wait only for the matching `in_flight` completion, and never mutate terminal lanes. A matching launch interruption terminalizes the round as inconclusive, invalidates the other lane, and returns to the round limit check. Any plan change also invalidates both lanes.
 
 ## Approval gate (DO NOT SKIP)
 This gate is the only thing between a finished brief and the plan file, and the one place a planner can loop. Handle it as a decision with durable state, not a passphrase hunt.
@@ -253,7 +265,7 @@ Review continues until unconditional approval, but a further round runs only whi
 }
 ```
 
-The draft must record the native Momus session/result, the independent Codex CLI review command/result, and the fix/retry summary, plus the convergence ledger (accepted blockers, non-blocking notes, round count). Immediately before handoff, repeat the same live canonical-path and SHA-256 validation and require it to match the approved round digest; drift invalidates both approvals and starts a fresh round. Do not say "high-accuracy review completed" unless both receipts exist, both final verdicts are unconditional approval, and the final live-plan validation passes.
+The draft must record the native Momus session/result, the independent Codex CLI review command/result, and the fix/retry summary, plus the convergence ledger (accepted blockers, non-blocking notes, round count). Immediately before handoff, repeat the same live canonical-path and SHA-256 validation and require it to match the approved round digest; drift invalidates both approvals and returns to the round limit check. Do not say "high-accuracy review completed" unless both receipts exist, both final verdicts are unconditional approval, and the final live-plan validation passes.
 
 ## Delegation discipline (Codex-native)
 Every spawn starts with `TASK:`, then DELIVERABLE / SCOPE / VERIFY inside `message`; state the role inside `message` (agent_type is a routing hint, not a guaranteed TOML selection); use `fork_context: false` unless full history is truly required:

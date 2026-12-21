@@ -28,7 +28,7 @@ coding-agent-sessions/
 | `types.py` | `Session`, `Options`, `Json`, `JsonMap` — imported by nearly every module and test |
 | `transcript.py` | parallel file reads, normalization, timestamps, session ids; `recent`, `MAX_PLATFORM_FILES` |
 | `cli.py` | command parsing, filtering, payload construction, JSON emission (283 LOC — behavioral hotspot) |
-| platform adapters | `file_scanners.py` (file-backed providers), `opencode.py` (CLI/SQLite/storage fallbacks), `sqlite_scanners.py`, `sqlite_optional_scanners.py`, `pi_family.py`, `aside_scanner.py`, `kiro_scanner.py` |
+| platform adapters | `file_scanners.py` (file-backed providers), `opencode.py` (CLI/SQLite/storage fallbacks), `sqlite_scanners.py`, `sqlite_optional_scanners.py`, `pi_family.py`, `aside_scanner.py`, `kiro_scanner.py`, `harness_scanner.py` |
 
 ## CLI CONTRACT
 

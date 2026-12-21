@@ -21,6 +21,7 @@ from .file_scanners import (
     scan_qwen,
     scan_roocode,
 )
+from .harness_scanner import scan_omo_harness
 from .kiro_scanner import scan_kiro
 from .opencode import scan_opencode
 from .pi_family import scan_gajae_code, scan_oh_my_pi, scan_senpi
@@ -57,6 +58,7 @@ PLATFORM_SCANNERS: dict[str, Scanner] = {
     "zed": scan_zed,
     "kiro": scan_kiro,
     "aside": scan_aside,
+    "omo-harness": scan_omo_harness,
 }
 DEFAULT_PLATFORMS = frozenset(PLATFORM_SCANNERS)
 PLATFORM_ALIASES = {
@@ -73,6 +75,8 @@ PLATFORM_ALIASES = {
     "gajae": "gajae-code",
     "gajaecode": "gajae-code",
     "aside-browser": "aside",
+    "harness": "omo-harness",
+    "fap-drivers": "omo-harness",
 }
 
 __all__ = ["DEFAULT_PLATFORMS", "PLATFORM_SCANNERS", "scan", "scan_claude", "scan_codex", "scan_gajae_code", "scan_oh_my_pi", "scan_opencode", "scan_senpi"]
