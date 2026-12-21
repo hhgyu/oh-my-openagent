@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { isDarwinAutomountTriggerPath } from "@oh-my-opencode/utils/path-containment"
-import { basename, extname, relative, resolve } from "node:path"
+import { basename, dirname, extname, join, relative, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { execFileSync } from "node:child_process"
 import { createSpawnCommand } from "../lsp/process"
@@ -117,14 +117,14 @@ export function createFormatterStep(
       const filePath = resolve(cwd, rawPath)
       // A file behind a macOS automount trigger is not formatted: probing it can park the host loop (#11545).
       if (isDarwinAutomountTriggerPath(filePath)) continue
-      if (!existsSync(filePath)) continue
-      if (ports?.isIgnored ? await ports.isIgnored(filePath, cwd) : isGitIgnored(filePath, cwd)) continue
-      if (readFileSync(filePath).byteLength > config.maxFileBytes) continue
       const markerNames = options.markers?.(cwd) ?? []
       const detected = detectFormatter(markerNames, filePath, options.readMarker?.(cwd, "pyproject.toml") ?? "")
       if (!detected) continue
       const language = languageForPath(filePath)
       if (resolveFormatMode(config, language) === "off") continue
+      if (!existsSync(filePath)) continue
+      if (ports?.isIgnored ? await ports.isIgnored(filePath, cwd) : isGitIgnored(filePath, cwd)) continue
+      if (statSync(filePath).size > config.maxFileBytes) continue
       const probedBun = detected.tool === "prettier" ? await resolveBunFormat(cwd) : undefined
       const marker = probedBun === undefined ? detected : { ...bunFormatter, command: probedBun }
       const result = await (ports?.singleFlight ?? runSingleFlight)(filePath, () =>
@@ -196,37 +196,49 @@ async function formatOne(
   if (!binary) return { status: "missing", added: 0, removed: 0 }
   if (ports?.runCli) return ports.runCli({ filePath, formatter, cwd, timeoutMs, binary })
   const before = readFileSync(filePath, "utf8")
-  // Windows cannot spawn the extensionless POSIX shim npm/bun writes into node_modules/.bin,
-  // and Node refuses a bare .cmd/.bat since CVE-2024-27980. createSpawnCommand resolves the
-  // real launcher and routes shims through ComSpec as separate argv entries, which keeps the
-  // file path from being reparsed as shell syntax, so reuse it instead of spawning raw.
-  const prepared = createSpawnCommand([binary, ...formatter.args, filePath])
-  let child: ReturnType<typeof spawn>
+  const beforeStat = statSync(filePath)
+  const workDir = mkdtempSync(join(dirname(filePath), ".omo-formatter-"))
+  const workPath = join(workDir, basename(filePath))
   try {
-    child = spawn(prepared.command, prepared.args, { cwd, stdio: "ignore", shell: prepared.shell, windowsHide: true })
-  } catch {
-    return { status: "missing", added: 0, removed: 0 }
-  }
-  const exit = await Promise.race([
-    childExit(child),
-    new Promise<"timeout">((resolve) =>
-      setTimeout(() => {
-        child.kill("SIGKILL")
-        resolve("timeout")
-      }, timeoutMs),
-    ),
-  ])
-  if (exit === "spawn-failed") return { status: "missing", added: 0, removed: 0 }
-  if (exit !== 0) {
-    writeFileSync(filePath, before)
-    return { status: "unchanged", added: 0, removed: 0 }
-  }
-  const after = readFileSync(filePath, "utf8")
-  if (after === before) return { status: "unchanged", added: 0, removed: 0 }
-  return {
-    status: "formatted",
-    added: Math.max(0, after.split("\n").length - before.split("\n").length),
-    removed: Math.max(0, before.split("\n").length - after.split("\n").length),
+    // Format a private copy. A formatter may partially corrupt its input before failing,
+    // but that corruption never reaches the user's file.
+    copyFileSync(filePath, workPath)
+    // Windows cannot spawn the extensionless POSIX shim npm/bun writes into node_modules/.bin,
+    // and Node refuses a bare .cmd/.bat since CVE-2024-27980. createSpawnCommand resolves the
+    // real launcher and routes shims through ComSpec as separate argv entries, which keeps the
+    // file path from being reparsed as shell syntax, so reuse it instead of spawning raw.
+    const prepared = createSpawnCommand([binary, ...formatter.args, workPath])
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(prepared.command, prepared.args, { cwd, stdio: "ignore", shell: prepared.shell, windowsHide: true })
+    } catch {
+      return { status: "missing", added: 0, removed: 0 }
+    }
+    const exit = await Promise.race([
+      childExit(child),
+      new Promise<"timeout">((resolve) =>
+        setTimeout(() => {
+          child.kill("SIGKILL")
+          resolve("timeout")
+        }, timeoutMs),
+      ),
+    ])
+    if (exit === "spawn-failed") return { status: "missing", added: 0, removed: 0 }
+    if (exit !== 0) return { status: "unchanged", added: 0, removed: 0 }
+    const after = readFileSync(workPath, "utf8")
+    const currentStat = statSync(filePath)
+    const current = readFileSync(filePath, "utf8")
+    if (currentStat.mtimeMs !== beforeStat.mtimeMs || currentStat.size !== beforeStat.size || current !== before)
+      return { status: "unchanged", added: 0, removed: 0 }
+    if (after === before) return { status: "unchanged", added: 0, removed: 0 }
+    writeFileSync(filePath, after)
+    return {
+      status: "formatted",
+      added: Math.max(0, after.split("\n").length - before.split("\n").length),
+      removed: Math.max(0, before.split("\n").length - after.split("\n").length),
+    }
+  } finally {
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }
 function childExit(child: ReturnType<typeof spawn>): Promise<ChildExit> {
