@@ -181,11 +181,23 @@ function fixture() {
       env: { HOME: home },
       platform: "linux",
       fileSystem: {
-        existsSync: (path) => Object.hasOwn(files, path),
+        existsSync: (path) => {
+          const file = files[path]
+          return Object.hasOwn(files, path) && !(file instanceof Error && file.name === "AccessError")
+        },
+        lstatSync: (path) => {
+          const file = files[path]
+          if (file instanceof Error && (file.name === "StatError" || file.name === "AccessError")) throw file
+          if (!Object.hasOwn(files, path) && path !== join(cwd, ".omo"))
+            throw Object.assign(new Error("missing"), { code: "ENOENT" })
+          return { isSymbolicLink: () => false }
+        },
         readFileSync: (path) => {
           reads.push(path)
           if (!Object.hasOwn(files, path)) throw Error("Virtual config only")
-          return JSON.stringify(files[path])
+          const file = files[path]
+          if (file instanceof Error) throw file
+          return typeof file === "string" ? file : JSON.stringify(file)
         },
       },
     },
@@ -219,6 +231,43 @@ function fixture() {
     },
   }
 }
+
+test("provider policy follows config edits without refreshing the prepared model and agent snapshots", async () => {
+  // given
+  const f = fixture()
+  const prepared = await prepareNativeTaskRuntime(f.options)
+  const user = join(f.home, ".omo", "omo.jsonc")
+  const project = join(f.cwd, ".omo", "omo.jsonc")
+
+  // when
+  f.files[user] = { task: { allowedProviders: ["qa", "other"] } }
+  f.files[project] = { task: { allowedProviders: ["other", "third"] } }
+
+  // then
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["other"])
+  expect(prepared.taskConfig().categories).toBe(prepared.config.categories)
+  f.files[project] = '{"task":'
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["other"])
+  f.files[project] = new Error("read interrupted")
+  f.files[user] = { task: { allowedProviders: ["qa"] } }
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual([])
+  delete f.files[user]
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual([])
+  f.files[project] = { task: { allowedProviders: ["qa"] } }
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["qa"])
+  f.files[project] = { task: null, agents: {} }
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["qa"])
+  f.files[project] = Object.assign(new Error("discovery interrupted"), { name: "StatError" })
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["qa"])
+  f.files[project] = Object.assign(new Error("permission denied"), { name: "AccessError", code: "EACCES" })
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["qa"])
+  f.files[project] = { task: { allowedProviders: ["qa"] } }
+  f.files[user] = { task: { allowedProviders: ["other"] } }
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual([])
+  delete f.files[user]
+  delete f.files[project]
+  expect(prepared.taskConfig().task?.allowedProviders).toBeUndefined()
+})
 
 test("prepares canonical config/agents, real catalog metadata and named SDK content before synchronous loading", async () => {
   const f = fixture(),

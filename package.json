@@ -201,14 +201,15 @@
   },
   "homepage": "https://github.com/code-yeongyu/oh-my-openagent#readme",
   "dependencies": {
-    "@code-yeongyu/senpi-codemode": "2026.11.19-5",
+    "@code-yeongyu/senpi-codemode": "2026.12.18-4",
+    "senpi-goal-engine": "npm:@code-yeongyu/senpi@2026.11.19-5",
     "@opentui/solid": "^0.5.11",
     "detect-libc": "^2.1.2",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "@clack/prompts": "^1.8.1",
-    "@code-yeongyu/senpi": "2026.11.19-5",
+    "@code-yeongyu/senpi": "2026.12.18-4",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@oh-my-opencode/agents-md-core": "workspace:*",
     "@oh-my-opencode/ast-grep-mcp": "workspace:*",

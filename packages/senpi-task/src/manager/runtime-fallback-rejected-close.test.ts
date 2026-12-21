@@ -79,6 +79,7 @@ describe("runtime fallback whose failed-rung close is never acknowledged", () =>
     })
     const lifecycle = createTaskLifecycle({
       hostEndpoint: NO_HOST_ENDPOINT,
+      hostKeyRoot: host.keyRoot,
       store,
       config,
       registry: createManagerResidencyRegistry(() => manager),

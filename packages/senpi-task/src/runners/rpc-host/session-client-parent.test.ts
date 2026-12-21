@@ -58,7 +58,12 @@ function linkedClient(
   parent: ChildParentLink,
   probe = () => host.probeProtocolInfo(),
 ): HostSessionClient {
-  const client = new HostSessionClient({ socketPath: host.socketPath, ports: { probeProtocolInfo: probe }, parent })
+  const client = new HostSessionClient({
+    keyRoot: host.keyRoot,
+    socketPath: host.socketPath,
+    ports: { probeProtocolInfo: probe },
+    parent,
+  })
   clients.push(client)
   return client
 }

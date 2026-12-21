@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { NO_HOST_KEY_ROOT } from "./__fixtures__/fake-host-key-root"
 import { adaptRpcHandle } from "../../manager/child-handle"
 import {
   baseSpec,
@@ -66,9 +67,11 @@ async function closureFixture(hostState: "answers" | "stalled" | "gone", acked: 
     getAvailableModels: unexpected,
     getEntries: unexpected,
     switchSession: unexpected,
+    setScopedModels: unexpected,
   }
   clock = fakeClock()
   const client = new HostSessionClient({
+    keyRoot: NO_HOST_KEY_ROOT,
     socketPath: "/tmp/confirmed-close/rpc.sock",
     ports: {
       probeProtocolInfo: async () => ({

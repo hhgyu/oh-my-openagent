@@ -86,7 +86,11 @@ for (const conflict of [false, true]) {
     const runner = hostHarness.runnerOver(host, {
       storeDir: h.store.stateDir,
       createClient: (socketPath) =>
-        new DeadlineClient({ socketPath, ports: { probeProtocolInfo: () => host.probeProtocolInfo() } }),
+        new DeadlineClient({
+          keyRoot: host.keyRoot,
+          socketPath,
+          ports: { probeProtocolInfo: () => host.probeProtocolInfo() },
+        }),
     })
     const handle = await runner.start(
       childSpec({

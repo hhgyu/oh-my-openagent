@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { createRequire } from "node:module"
+import { bundledEngineCode } from "./rpc-engine.fixture"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, sep } from "node:path"
@@ -191,9 +192,9 @@ describe("omo-ai packed install", () => {
     const installedPackageRoot = join(consumer, "node_modules", "omo-ai")
     const senpiRoot = installedSenpiRoot(installedPackageRoot)
     expect(senpiRoot).toBeDefined()
-    const sessionRegistryPump = readFileSync(
-      join(senpiRoot!, "dist/core/extensions/builtin/anthropic-subscription/session-registry-pump.js"),
-      "utf8",
+    const sessionRegistryPump = bundledEngineCode(
+      join(senpiRoot!, "dist", "bundle"),
+      /message\.type==="result"\?sdkResultFailure\([^)]+\)/,
     )
     expect(sessionRegistryPump).toContain("sdkResultFailure(message)")
 
@@ -218,7 +219,7 @@ describe("omo-ai packed install", () => {
     const installedPackageRoot = join(consumer, "node_modules", "omo-ai")
     const senpiRoot = installedSenpiRoot(installedPackageRoot)
     expect(senpiRoot).toBeDefined()
-    const rpcMode = join(senpiRoot!, "dist", "modes", "rpc", "rpc-mode.js")
+    const bundle = join(senpiRoot!, "dist", "bundle")
     const stamp = join(senpiRoot!, ".omo-engine-prepared")
     // The stamp is the precondition: a hardlinked Bun cache can already carry a rewritten rpc-mode.js.
     expect(existsSync(stamp)).toBe(false)
@@ -236,7 +237,9 @@ describe("omo-ai packed install", () => {
     })
     expect(launch.stderr).not.toContain("could not prepare the installed engine")
     expect(launch.exitCode).toBe(0)
-    expect(readFileSync(rpcMode, "utf8")).toContain("invalid_stream_event")
+    expect(bundledEngineCode(bundle, /function createRpcStdoutSink\(io\)\{[\s\S]*?\}(?=function )/)).toContain(
+      "invalid_stream_event",
+    )
     const omoVersion = JSON.parse(readFileSync(join(installedPackageRoot, "package.json"), "utf8")).version
     expect(readFileSync(stamp, "utf8").trim()).toBe(omoVersion)
   }, 240_000)

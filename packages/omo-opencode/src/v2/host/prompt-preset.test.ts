@@ -1,4 +1,7 @@
 import { expect, it } from "bun:test"
+import { readdirSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { createPromptPresetPort, type PromptOptions } from "./prompt-preset"
 
 function defined<T>(value: T): NonNullable<T> {
@@ -160,11 +163,32 @@ it("resolves the Fable 5.2 preset Native ships", async () => {
 })
 
 it("loads only the public preset graph, without warming engine/session/settings runtime", async () => {
+  const bundle = dirname(fileURLToPath(import.meta.resolve("@code-yeongyu/senpi")))
+  const chunks = join(bundle, "chunks")
+  // Identify the runtime owners independently of the preset graph and release-specific hashes.
+  const runtimeOwners = new Set<string>()
+  const forbidden = new Set(["/senpi/dist/bundle/index.js"])
+  for (const file of readdirSync(chunks).filter((name) => name.endsWith(".js"))) {
+    const source = readFileSync(join(chunks, file), "utf8")
+    for (const [, owner] of source.matchAll(/\b(AgentSession|SettingsManager)\s*=\s*class\b/g)) {
+      forbidden.add(`/chunks/${file}`)
+      if (file.startsWith("chunk-")) runtimeOwners.add(owner)
+    }
+  }
+  expect([...runtimeOwners].sort()).toEqual(["AgentSession", "SettingsManager"])
+  const forbiddenPaths = [...forbidden]
   const script = `const Module = await import('node:module');
+    const forbidden = ${JSON.stringify(forbiddenPaths)};
     let engineRootLoads = 0;
     Module.registerHooks({ resolve(specifier, context, nextResolve) {
-      if (specifier === '@code-yeongyu/senpi' || /(?:^|\\/)core\\/(?:agent-session|settings-manager)\\.js$/.test(specifier)) { engineRootLoads++; throw new Error('Forbidden engine load: ' + specifier) }
-      return nextResolve(specifier, context);
+      const resolved = nextResolve(specifier, context);
+      const path = new URL(resolved.url).pathname;
+      if (specifier === '@code-yeongyu/senpi' || /(?:^|\\/)core\\/(?:agent-session|settings-manager)\\.js$/.test(specifier)
+          || forbidden.some(suffix => path.endsWith(suffix))) {
+        engineRootLoads++;
+        throw new Error('Forbidden engine load: ' + specifier);
+      }
+      return resolved;
     }});
     await createPromptPresetPort(); console.log(JSON.stringify({ engineRootLoads }));`
   // Bun does not implement Node module hooks: use a tiny bundled entry with the
@@ -178,9 +202,10 @@ it("loads only the public preset graph, without warming engine/session/settings 
   // Inspect the complete Bun graph as a second guard; no execution of a private module.
   const graph = await Bun.build({ entrypoints: [import.meta.dir + "/prompt-preset.ts"], target: "bun", metafile: true })
   expect(graph.success).toBe(true)
-  const inputs = Object.keys(defined(graph.metafile).inputs).join("\n").replaceAll("\\", "/")
-  expect(inputs).toContain("prompt-preset/public.js")
-  expect(inputs).not.toMatch(/senpi\/dist\/index\.js|core\/agent-session\.js|core\/settings-manager\.js/)
+  const inputs = Object.keys(defined(graph.metafile).inputs).map((path) => path.replaceAll("\\", "/"))
+  expect(inputs.some((path) => path.endsWith("/senpi/dist/bundle/prompt-presets.js"))).toBe(true)
+  expect(inputs.join("\n")).not.toMatch(/senpi\/dist\/index\.js|core\/agent-session\.js|core\/settings-manager\.js/)
+  expect(inputs.filter((path) => forbiddenPaths.some((suffix) => path.endsWith(suffix)))).toEqual([])
   const process = Bun.spawn(
     ["node", "--input-type=module", "--eval", (await built.outputs[0].text()) + "\n" + script],
     { stdout: "pipe", stderr: "pipe" },

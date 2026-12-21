@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { legacyRpcMode } from "./rpc-engine.fixture"
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -73,6 +74,32 @@ afterEach(() => {
 })
 
 describe("compile-safe engine preparation", () => {
+  test("#given a worker with an empty runtime chunk #when prepared twice #then it registers providers without changing its cache link", async () => {
+    const root = createEngine()
+    const bundle = join(root, "dist", "bundle")
+    const worker = join(bundle, "session-worker.js")
+    const cached = join(root, "cached.js")
+    const source = `const { registerBunRuntimeModules } = await import("./chunks/runtime-modules-ABCD.js"); export const result = registerBunRuntimeModules()`
+    write(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "@code-yeongyu/senpi",
+        type: "module",
+        exports: { "./bun-runtime": "./dist/bundle/bun-runtime.js" },
+      }),
+    )
+    write(join(bundle, "chunks", "runtime-modules-ABCD.js"), "export {}")
+    write(join(bundle, "bun-runtime.js"), `export function registerBunRuntimeModules() { return "registered" }`)
+    write(cached, source)
+    linkSync(cached, worker)
+
+    prepareCompileSafeEngine(root)
+    prepareCompileSafeEngine(root)
+
+    expect((await import(pathToFileURL(worker).href)).result).toBe("registered")
+    expect(readFileSync(cached, "utf8")).toBe(source)
+  })
+
   describe("#given an engine whose css-tree resolves its data through createRequire", () => {
     describe("#when the engine is prepared for bun compile", () => {
       test("#then no css-tree module reaches for a file at runtime", () => {
@@ -146,10 +173,7 @@ describe("compile-safe engine preparation", () => {
     describe("#when the installed engine still resolves css-tree data dynamically", () => {
       test("#then the script prepares css-tree", () => {
         const root = createEngine()
-        write(
-          join(root, "dist", "modes", "rpc", "rpc-mode.js"),
-          readFileSync(new URL("./modes/rpc/rpc-mode.js", import.meta.resolve("@code-yeongyu/senpi")), "utf8"),
-        )
+        write(join(root, "dist", "modes", "rpc", "rpc-mode.js"), legacyRpcMode)
         const result = spawnSync("node", [PATCH_SCRIPT], {
           encoding: "utf8",
           env: { ...process.env, OMO_SENPI_PATCH_ROOT: root },

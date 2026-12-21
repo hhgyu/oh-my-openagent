@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
@@ -22,11 +23,30 @@ import { dirname, join } from "node:path"
  * deliberately left untouched.
  */
 export function prepareCompileSafeEngine(senpiRoot) {
+  prepareSessionWorker(senpiRoot)
   const cssTreeRoot = resolvePackageRoot(senpiRoot, "css-tree")
   if (cssTreeRoot === undefined) return
   inlineDataPatch(cssTreeRoot)
   inlineMdnData(cssTreeRoot)
   inlineVersion(cssTreeRoot)
+}
+
+// Senpi 2026.12.18-4 ships a header-only runtime chunk. The standalone worker
+// needs the same provider registration as the CLI, in its own JS runtime.
+function prepareSessionWorker(root) {
+  const worker = join(root, "dist", "bundle", "session-worker.js")
+  if (!existsSync(worker)) return
+  const source = readFileSync(worker, "utf8")
+  const runtime = source.match(/import\("(\.\/chunks\/runtime-modules-[\w-]+\.js)"\)/)?.[1]
+  if (!runtime || readFileSync(join(dirname(worker), runtime), "utf8").includes("registerBunRuntimeModules")) return
+  const temporary = `${worker}.${randomUUID()}.tmp`
+  try {
+    // Replace the directory entry rather than writing through a Bun cache hardlink.
+    writeFileSync(temporary, source.replace(runtime, "@code-yeongyu/senpi/bun-runtime"))
+    renameSync(temporary, worker)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
 }
 
 function resolvePackageRoot(fromRoot, packageName) {

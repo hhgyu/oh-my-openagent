@@ -41,6 +41,22 @@ function createEngineFixture(options: EngineFixtureOptions = {}): { indexPath: s
 }
 
 describe("senpi engine entry resolution", () => {
+  test("#given a bundle-only engine #when resolving its public entry #then require the manifest and return the package root", () => {
+    // given
+    const { senpiRoot } = createEngineFixture({ bundle: true, brandModule: false })
+    const bundle = join(senpiRoot, "dist", "bundle")
+    const indexPath = join(bundle, "index.js")
+    writeFile(indexPath, "export {}\n")
+    const resolveIndex = () => indexPath
+
+    // when
+    expect(() => resolveSenpi({ resolveIndex })).toThrow("runtime-manifest.json")
+    writeFile(join(bundle, "runtime-manifest.json"), "{}")
+
+    // then
+    expect(resolveSenpi({ resolveIndex })).toEqual({ cliPath: join(bundle, "cli.js"), packageRoot: senpiRoot })
+  })
+
   describe("#given an installed engine that ships the pre-linked bundle", () => {
     describe("#when the launcher resolves the engine", () => {
       test("#then the bundle is the CLI it spawns", () => {

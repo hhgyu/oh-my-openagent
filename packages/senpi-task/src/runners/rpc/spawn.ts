@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import type { RpcRunnerSpec } from "../types"
 import { rpcChildAncestry } from "../child-ancestry"
 import { engineAcceptsSpawnedBy } from "../engine-spawned-by"
+import { ancestryUnrecordedRefusal } from "../ancestry-refusal"
 import { asSenpiThinkingLevel } from "../../senpi/thinking-level"
 import {
   MEMBER_EXTENSION_BUNDLE_NAME,
@@ -21,6 +22,7 @@ import {
 } from "./senpi-launcher"
 
 export {
+  declaredSenpiCli,
   detectBunBinary,
   detectCompiledEngine,
   readEngineVersionFromResolvePaths,
@@ -83,7 +85,7 @@ export function resolveChildSessionDir(stateDir: string, taskId: string): string
  * the parent-only question tools, then ONLY the threaded `-e` extensions, then the
  * threaded `--model` so the separate process resolves the requested provider/modelId.
  */
-function isDagOwnedChild(spec: RpcRunnerSpec): boolean {
+export function isDagOwnedChild(spec: RpcRunnerSpec): boolean {
   if (basename(dirname(spec.state_dir)) !== "children" || basename(spec.state_dir) !== spec.task_id) return false
   const stateDir = dirname(dirname(spec.state_dir))
   const record = JSON.parse(readFileSync(join(stateDir, "tasks", `${spec.task_id}.json`), "utf8")) as unknown
@@ -121,15 +123,30 @@ export function buildModelCatalogArgs(spec: RpcRunnerSpec): readonly string[] {
   return args
 }
 
+// Node's require.resolve cannot resolve the import-only entry. A broken nearest installation
+// must fail rather than silently launching another engine.
 function resolveRpcEntrySpecifier(): string {
   for (const modulesDir of require.resolve.paths(RPC_ENTRY_SPECIFIER) ?? []) {
-    const candidate = join(modulesDir, "@code-yeongyu", "senpi", "dist", "rpc-entry.js")
-    if (existsSync(candidate)) return candidate
+    const packageRoot = join(modulesDir, "@code-yeongyu", "senpi")
+    if (existsSync(join(packageRoot, "package.json"))) return declaredRpcEntry(packageRoot)
   }
-  if (typeof Bun !== "undefined") {
-    return Bun.resolveSync(RPC_ENTRY_SPECIFIER, dirname(fileURLToPath(import.meta.url)))
-  }
-  return require.resolve(RPC_ENTRY_SPECIFIER)
+  if (typeof Bun === "undefined")
+    throw new Error("no installed @code-yeongyu/senpi package to launch the rpc entry from")
+  return Bun.resolveSync(RPC_ENTRY_SPECIFIER, dirname(fileURLToPath(import.meta.url)))
+}
+
+function declaredRpcEntry(packageRoot: string): string {
+  const manifest: unknown = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"))
+  const exported = isRecord(manifest) && isRecord(manifest.exports) ? manifest.exports["./rpc-entry"] : undefined
+  const relative = typeof exported === "string" ? exported : isRecord(exported) ? exported["import"] : undefined
+  if (typeof relative !== "string") throw new Error(`senpi package at ${packageRoot} declares no ./rpc-entry export`)
+  const entry = join(packageRoot, relative)
+  if (!existsSync(entry)) throw new Error(`senpi package at ${packageRoot} declares ${entry}, which is missing`)
+  return entry
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function defaultRuntime(): RpcSpawnRuntime {
@@ -205,8 +222,23 @@ export function buildRpcSpawn(spec: RpcSpawnSpec, runtime?: Partial<RpcSpawnRunt
   const spawnedBy = rpcChildAncestry(spec)
   // Only an engine that proves it accepts the flag receives it; an older one may refuse to boot on it.
   const { launcher, engineVersion } = resolveSenpiLaunchTarget(resolved)
-  const ancestryArgs =
-    engineAcceptsSpawnedBy(engineVersion) && spawnedBy !== undefined ? ["--spawned-by", JSON.stringify(spawnedBy)] : []
+  const accepts = engineAcceptsSpawnedBy(engineVersion)
+  const ancestryArgs = accepts && spawnedBy !== undefined ? ["--spawned-by", JSON.stringify(spawnedBy)] : []
+  // A Windows npm shim launches Node with the Senpi CLI as its first argument: name the CLI, whose version this is.
+  const target = () => (launcher !== null ? (launcher.prefixArgs[0] ?? launcher.command) : resolved.resolveRpcEntry())
+  if (spec.requireAncestry === true && ancestryArgs.length === 0) {
+    throw ancestryUnrecordedRefusal(
+      spawnedBy === undefined
+        ? "the child has no parent session to record"
+        : `${target()} (engine version ${engineVersion ?? "unknown"}) does not accept --spawned-by`,
+    )
+  }
+  // The host path logs its drop; this one names the launch target so a dropped ancestry is diagnosable (#11352).
+  if (!accepts && spawnedBy !== undefined) {
+    resolved.onWarning?.(
+      `senpi-task: launching ${target()} without --spawned-by: its engine version (${engineVersion ?? "unknown"}) does not accept it`,
+    )
+  }
   if (launcher !== null) {
     return {
       command: launcher.command,

@@ -6,6 +6,7 @@ import type {
   RpcTransportGoneError,
 } from "@code-yeongyu/senpi"
 
+import type { ChildScopedModel } from "../../child-model-scope"
 import { loadSenpiBarrel, senpiProbeHost, senpiRpcClient, type SenpiHostProtocolInfo } from "../../lazy/senpi-barrel"
 import type { SenpiThinkingLevel } from "../../senpi/thinking-level"
 import { designatedChainOf } from "../designated-fallback-profile"
@@ -59,12 +60,15 @@ export interface HostRpcClient extends HostRunHoldClient {
     patch: Readonly<Record<string, string | number | boolean | null>>,
     sessionId?: string,
   ): Promise<void>
+  setScopedModels(models: ChildScopedModel[]): Promise<void>
 }
 
 /** A session's own fallback policy, held in memory by the host (senpi `retry_fallback_profile`). */
 export interface HostRetryFallbackProfile {
   readonly modelFallback: boolean
   readonly fallbackChains: Readonly<Record<string, readonly string[]>>
+  /** senpi `retry.modelConfigFallback`: a `400 unknown provider` hops to the next designated model (#10832). */
+  readonly modelConfigFallback?: boolean
 }
 
 /** The wire shape of `open_session`, in the engine's names. */
@@ -86,6 +90,8 @@ export interface HostOpenSessionWire {
 /** The immutable launch profile of one child session, in omo's names. */
 export interface HostSessionOpenInput {
   readonly spawnedBy?: NewSessionOptions["spawnedBy"]
+  /** omo.json task.allowedProviders is set: a host that cannot record `spawnedBy` never opens the child. Not sent. */
+  readonly requireSpawnedBy?: true
   readonly sessionPath: string
   readonly cwd: string
   readonly provider?: string
@@ -104,6 +110,11 @@ export interface HostSessionOpenInput {
 export interface HostRpcClientOptions {
   readonly socketPath: string
   readonly onDisconnect: (error: RpcTransportGoneError) => void
+  /**
+   * The agent dir the task host was launched in, where it wrote its launch key record. The engine client proves the
+   * host there and only there (senpi#7568); omo always names it, never leaving the engine to its own default.
+   */
+  readonly keyRoot: string
 }
 
 export type HostRpcClientFactory = (options: HostRpcClientOptions) => Promise<HostRpcClient>
@@ -113,12 +124,17 @@ export type HostProtocolProbe = (socketPath: string) => Promise<SenpiHostProtoco
 export async function createSenpiRpcClient(options: HostRpcClientOptions): Promise<HostRpcClient> {
   await loadSenpiBarrel()
   const RpcClient = senpiRpcClient()
-  return new RpcClient({ socketPath: options.socketPath, onDisconnect: options.onDisconnect })
+  return new RpcClient({
+    socketPath: options.socketPath,
+    onDisconnect: options.onDisconnect,
+    keyRoot: options.keyRoot,
+  })
 }
 
-export async function probeWithEngine(socketPath: string): Promise<SenpiHostProtocolInfo | undefined> {
+/** The engine's probe of a task host, proving it under `keyRoot`, the agent dir the host was launched in. */
+export async function probeWithEngine(socketPath: string, keyRoot: string): Promise<SenpiHostProtocolInfo | undefined> {
   await loadSenpiBarrel()
-  return senpiProbeHost()({ socket: socketPath })
+  return senpiProbeHost()({ socket: socketPath, keyRoot })
 }
 
 export function toWireOpen(input: HostSessionOpenInput): HostOpenSessionWire {

@@ -122,7 +122,13 @@ export async function startHostWorld(options: FakeHostOptions = {}): Promise<Hos
     host,
     projectDir,
     connect: (sessionId, parentOptions = {}) => {
-      const parent = connectParent({ sessionId, projectDir, socketPath: host.socketPath, options: parentOptions })
+      const parent = connectParent({
+        sessionId,
+        projectDir,
+        socketPath: host.socketPath,
+        keyRoot: host.keyRoot,
+        options: parentOptions,
+      })
       parents.push(parent)
       return parent
     },
@@ -139,11 +145,12 @@ interface ConnectParentInput {
   readonly sessionId: string
   readonly projectDir: string
   readonly socketPath: string
+  readonly keyRoot: string
   readonly options: ParentOptions
 }
 
 function connectParent(input: ConnectParentInput): ParentSession {
-  const { sessionId, projectDir, socketPath } = input
+  const { sessionId, projectDir, socketPath, keyRoot } = input
   const backing = createTaskRecordStore({ project_dir: projectDir })
   const recovery = input.options.liveRecovery?.attach(backing, sessionId)
   const store = recovery?.store ?? backing
@@ -176,7 +183,11 @@ function connectParent(input: ConnectParentInput): ParentSession {
         upgradeable: true,
       }),
     createClient: (socket) =>
-      new HostSessionClient({ socketPath: socket, ports: { probeProtocolInfo: () => probeFakeHost(socket) } }),
+      new HostSessionClient({
+        keyRoot,
+        socketPath: socket,
+        ports: { probeProtocolInfo: () => probeFakeHost(socket) },
+      }),
     modelAdmission: () => Promise.resolve(),
     heartbeatIntervalMs: 60_000,
     closeGraceMs: 50,
@@ -224,13 +235,13 @@ function connectParent(input: ConnectParentInput): ParentSession {
     ...(input.options.hostPid === undefined ? {} : { hostPid: input.options.hostPid }),
     hostSessionProbe:
       input.options.productionProbe === true
-        ? defaultHostSessionProbe()
+        ? defaultHostSessionProbe(keyRoot)
         : createHostSessionProbe({
             daemonReachable: async (socket) => (await probeFakeHost(socket)) !== undefined,
             liveSessionPaths: (socket) => listFakeHostSessions(socket, { includeWorkers: true }),
           }),
     hostSessionClose: async (request) => {
-      await closeHostSession(request, { createChannel: fakeCloseChannel })
+      await closeHostSession(request, { createChannel: (socket) => fakeCloseChannel(socket, keyRoot) })
     },
     hostRetry: {
       maxDrainAttempts: input.options.maxDrainAttempts ?? 3,

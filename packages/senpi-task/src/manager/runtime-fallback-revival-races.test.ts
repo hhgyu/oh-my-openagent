@@ -183,13 +183,14 @@ describe("lifecycle revivals racing the runtime-fallback close", () => {
       } = hostLifecycleDeps({ store, hostPid: 22_002, isAlive: (pid) => pid === 22_002 }).deps
       const lifecycle = createTaskLifecycle({
         ...deps,
+        hostKeyRoot: host.keyRoot,
         registry: createManagerResidencyRegistry(() => manager),
         respawn: (record, sessionPath) => manager.respawn(record, sessionPath),
         reattach: (record, handle) => manager.reattach(record, handle),
         hostSessionClose: async (request) => {
           closeEntered.resolve()
           await releaseClose.promise
-          await defaultHostSessionCloser(request)
+          await defaultHostSessionCloser(host.keyRoot)(request)
         },
       })
       const promptsBefore = host.commands.filter((command) => command.type === "prompt").length

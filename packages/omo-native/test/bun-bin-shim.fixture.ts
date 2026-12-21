@@ -1,3 +1,4 @@
+import { legacyRpcMode } from "./rpc-engine.fixture"
 import {
   cpSync,
   existsSync,
@@ -165,10 +166,7 @@ export function stageInstalledPackage(fixture: Fixture): void {
   const senpiRoot = join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi")
   const rpcMode = join(senpiRoot, "dist", "modes", "rpc", "rpc-mode.js")
   mkdirSync(dirname(rpcMode), { recursive: true })
-  writeFileSync(
-    rpcMode,
-    readFileSync(new URL("./modes/rpc/rpc-mode.js", import.meta.resolve("@code-yeongyu/senpi")), "utf8"),
-  )
+  writeFileSync(rpcMode, legacyRpcMode)
 }
 
 /** A PATH that reaches bun and the system shell but no node, like a launchd job or a bun-only box. */

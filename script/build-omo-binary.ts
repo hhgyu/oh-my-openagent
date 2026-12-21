@@ -658,6 +658,13 @@ export async function buildReleaseBinary(
     // spelling. Basename is preserved, so embedded names stay
     // `${EMBEDDED_PAYLOAD_ROOT}/<relPath>`.
     const stageDir = realpathSync(stagedRoot)
+    // The platform publish job installs dependencies with --ignore-scripts.
+    const {
+      prepareCompileSafeEngine,
+    }: {
+      prepareCompileSafeEngine(root: string): void
+    } = require("../packages/omo-native/bin/lib/compile-safe-engine.js")
+    prepareCompileSafeEngine(senpiPackageDir)
     const stamp = omoBinaryEngineStamp(options.buildInfo, senpiPackageDir)
     stageSidecarPayload(target, stageDir, options.omoAiVersion, options.buildInfo)
 

@@ -8,13 +8,14 @@ import { packageDirectory, readInstalledVersion } from "../tools/codemode-loader
 import type { GoalContinuationEngine, GoalEngine } from "./engine-types"
 
 const SENPI_PACKAGE = "@code-yeongyu/senpi"
+// Newer task engines ship only declarations at the goal extension paths.
 const GOAL_ENGINE_VERSION = "2026.11.19-5"
 const GOAL_EXTENSION_DIR = join("dist", "core", "extensions", "builtin", "goal")
 
 export type * from "./engine-types"
 
 function resolveEngineRoot(): string {
-  return packageDirectory(fileURLToPath(import.meta.resolve(SENPI_PACKAGE)), SENPI_PACKAGE)
+  return packageDirectory(fileURLToPath(import.meta.resolve("senpi-goal-engine")), SENPI_PACKAGE)
 }
 
 function member<T>(module: Record<string, unknown>, name: string): T {

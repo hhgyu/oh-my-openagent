@@ -26,6 +26,7 @@ describe("in-process access_terminated_error fallback", () => {
         chainKey: "runtime-fallback-test/dead-primary",
         reason: "billing",
         limit: "account",
+        scope: "turn",
       })
     } finally {
       await harness.dispose()

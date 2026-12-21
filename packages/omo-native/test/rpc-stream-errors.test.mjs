@@ -5,17 +5,14 @@ import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-import { guardedSerialization, serialization } from "../bin/lib/rpc-stream-errors.js"
+import { toJsonEvent } from "@code-yeongyu/senpi/rpc-protocol"
 
-const engineEntry = import.meta.resolve("@code-yeongyu/senpi")
-// senpi ships no source maps (senpi#2362), and postinstall may already have prepared the installed JS.
-// The preparation is exactly one replacement, so reversing it recovers the upstream serializer.
-const installedRpc = readFileSync(new URL("./modes/rpc/rpc-mode.js", engineEntry), "utf8")
-const rpcSource = installedRpc.replace(guardedSerialization, serialization)
-if (!rpcSource.includes(serialization) || rpcSource.includes(guardedSerialization)) {
-  throw new Error("installed RPC mode does not carry the upstream stream serializer")
-}
-const { toJsonEvent } = await import(new URL("./modes/json-event.js", engineEntry).href)
+import { bundledEngineCode } from "./rpc-engine.fixture"
+
+const bundledSink = bundledEngineCode(
+  fileURLToPath(new URL("./", import.meta.resolve("@code-yeongyu/senpi/rpc-entry"))),
+  /function createRpcStdoutSink\(io\)\{[\s\S]*?\}(?=function )/,
+)
 const patchScript = fileURLToPath(new URL("../bin/senpi-patch.mjs", import.meta.url))
 const roots = []
 afterEach(() => {
@@ -64,6 +61,8 @@ function renameShutdown(source) {
   return renamed
 }
 
+const rpcSource = shapeSource("createRpcShutdown const")
+
 function engineFixture(source = rpcSource) {
   const root = mkdtempSync(join(tmpdir(), "rpc-serializer-test-"))
   roots.push(root)
@@ -82,7 +81,10 @@ function patch(root) {
 }
 
 function sinkFrom(source) {
-  const sinkSource = source.match(/const sink = \{[\s\S]*?\n\s*\};/)?.[0]
+  const sinkSource =
+    source === bundledSink
+      ? `${source}\nconst sink = createRpcStdoutSink({write: writeRawStdout, waitForBackpressure: waitForRawStdoutBackpressure, shutdown});`
+      : source.match(/const sink = \{[\s\S]*?\n\s*\};/)?.[0]
   if (!sinkSource) throw new Error("upstream RPC sink was not found")
   const output = []
   const shutdowns = []
@@ -117,9 +119,7 @@ describe("installed RPC stream serializer", () => {
     { type: "message_update", message: { role: "user", content: "bad" } },
   ]) {
     test(`#given malformed ${event.message.role} stream data #when stdio serializes it #then RPC rejects it and shuts down`, async () => {
-      const fixture = engineFixture()
-      patch(fixture.root)
-      const runtime = sinkFrom(readFileSync(fixture.rpcPath, "utf8"))
+      const runtime = sinkFrom(bundledSink)
       runtime.sink.writeRaw(`${JSON.stringify(event)}\n`)
       await runtime.closed
       expect(runtime.output[0]).toMatchObject({
@@ -186,9 +186,7 @@ describe("installed RPC stream serializer", () => {
   }
 
   test("#given a valid tool start #when stdio serializes it #then tool metadata is preserved", () => {
-    const fixture = engineFixture()
-    patch(fixture.root)
-    const runtime = sinkFrom(readFileSync(fixture.rpcPath, "utf8"))
+    const runtime = sinkFrom(bundledSink)
     const message = { ...assistant, content: [{ type: "toolCall", id: "call-7", name: "read", arguments: {} }] }
     runtime.sink.writeRaw(
       `${JSON.stringify({ type: "message_update", message, assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: message } })}\n`,

@@ -5,8 +5,7 @@ import {
   type CuratedReadonlyFormatter,
 } from "./curated-readonly-presentation"
 
-// Test-only actual pinned helper. Resolving the package does not evaluate its engine barrel/UI.
-const actual = await import(new URL("./core/tools/truncate.js", import.meta.resolve("@code-yeongyu/senpi")).href)
+const actual = await import("@code-yeongyu/senpi")
 const native: CuratedReadonlyFormatter = {
   maxBytes: actual.DEFAULT_MAX_BYTES,
   maxLines: actual.DEFAULT_MAX_LINES,

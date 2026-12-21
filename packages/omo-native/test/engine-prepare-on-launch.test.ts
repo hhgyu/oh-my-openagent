@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { ENGINE_PREPARED_STAMP, ensureEnginePrepared } from "../bin/lib/engine-prepare.js"
+import { legacyRpcMode } from "./rpc-engine.fixture"
 
 const RPC_MODE = "dist/modes/rpc/rpc-mode.js"
 const OMO_VERSION = "5.0.0-0.beta.86"
@@ -19,10 +20,7 @@ function createEngine(): string {
   )
   const rpcPath = join(root, RPC_MODE)
   mkdirSync(dirname(rpcPath), { recursive: true })
-  writeFileSync(
-    rpcPath,
-    readFileSync(new URL("./modes/rpc/rpc-mode.js", import.meta.resolve("@code-yeongyu/senpi")), "utf8"),
-  )
+  writeFileSync(rpcPath, legacyRpcMode)
   return root
 }
 

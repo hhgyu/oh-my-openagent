@@ -1201,6 +1201,7 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
       assertRecoverableOwnedRecord(record, record.parent_session_id)
       if (await settleUpgradedChild(record))
         throw new Error("Task was fenced to an earlier OpenCode version and ended as lost; it cannot be resumed")
+      await planner.assertRetainedProvider(record)
       if (!(await claimRevival(record))) throw heldElsewhere(record, "revived")
       const origin = captureNotificationRecovery(record)
       // Guarded: the CURRENT call's fresh approval precedes residency admission/claim/reattach.
@@ -2397,6 +2398,8 @@ export async function createNativeOwnedTaskRuntime(ctx: OwnedTaskHost, options: 
             (async () => {
               signal.throwIfAborted()
               active()
+              await planner.assertRetainedProvider(scoped(id))
+              signal.throwIfAborted()
               await reviveParkedBeforeSend(id)
               signal.throwIfAborted()
               active()

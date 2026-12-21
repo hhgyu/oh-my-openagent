@@ -1,3 +1,4 @@
+import { canonicalCategoryName } from "@oh-my-opencode/omo-config-core"
 import { buildTaskExecute } from "../../tools/task/execute"
 import { makeDeps } from "../../tools/task/__fixtures__/task-tool-fakes"
 import { createTaskRecordStore } from "../../store"
@@ -58,7 +59,7 @@ export async function runCategoryChildren(
 ): Promise<{ readonly records: readonly TaskRecord[]; readonly world: ModelChainWorld }> {
   const [first] = inputs
   if (first === undefined) throw new Error("no child to run")
-  const chains = new Map(inputs.map((input) => [input.category, input.chain]))
+  const chains = new Map(inputs.map((input) => [canonicalCategoryName(input.category), input.chain]))
   if (chains.size !== inputs.length) throw new Error("each child needs its own category")
   const world = await createModelChainWorld(first.scripts, {
     ...(first.userFallbackChains === undefined ? {} : { userFallbackChains: first.userFallbackChains }),

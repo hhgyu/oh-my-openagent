@@ -2283,7 +2283,7 @@
     "omo-testing/no-module-mock": 1
   },
   "script/fixtures/senpi-hooks-state-legacy-reader.ts": {
-    "omo-testing/no-module-mock": 2
+    "omo-testing/no-module-mock": 1
   },
   "script/gpt-mini-reference-audit.test.ts": {
     "omo-testing/no-flake-masking": 1

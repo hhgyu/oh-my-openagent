@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-export const serialization = 'return JSON.stringify(value.type === "message_update" ? toJsonEvent(value) : value);'
-export const guardedSerialization = `try {
+const serialization = 'return JSON.stringify(value.type === "message_update" ? toJsonEvent(value) : value);'
+const guardedSerialization = `try {
                     ${serialization}
                 } catch (error) {
                     if (!(error instanceof Error)) throw error;
@@ -26,6 +26,8 @@ const requiredBindings = [
 
 /** Keep serializer failures on the RPC wire instead of escaping the event flush. */
 export function prepareRpcStreamErrors(senpiRoot) {
+  // Bundle-only engines ship the stream error guard in the RPC sink (senpi#7658).
+  if (existsSync(join(senpiRoot, "dist", "bundle", "runtime-manifest.json"))) return
   const path = join(senpiRoot, "dist", "modes", "rpc", "rpc-mode.js")
   if (!existsSync(path)) throw new Error("omo-ai: rpc_patch_target_missing: dist/modes/rpc/rpc-mode.js")
   const source = readFileSync(path, "utf8")

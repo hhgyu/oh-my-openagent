@@ -1726,6 +1726,36 @@ test("mismatched recovered turn descriptor refuses before host mutation and expl
   })
 })
 
+test("retained child recovery and input obey the CURRENT task.allowedProviders before host mutation", async () => {
+  await fixture(async (initial, state) => {
+    let allowedProviders = ["qa"]
+    const runtime = await state.reopen({
+      config: () => ({
+        categories: { qa: { model: "qa/model" } },
+        task: OmoTaskSettingsSchema.parse({ max_depth: 2, allowedProviders }),
+      }),
+    })
+    expect(runtime).not.toBe(initial)
+    const start = await runtime.start({ category: "qa", prompt: "initial complete" })
+    if (start.kind !== "started") throw Error("start")
+    await runtime.wait(start.task_id)
+    allowedProviders = ["other"]
+    const beforeSend = [...state.calls]
+    await expect(runtime.send({ idOrName: start.task_id, message: "narrowed input" })).rejects.toThrow(
+      "task.allowedProviders",
+    )
+    expect(state.calls).toEqual(beforeSend)
+    await runtime.detach(start.task_id)
+    const beforeRecover = [...state.calls]
+    await expect(runtime.recover(start.task_id)).rejects.toThrow("task.allowedProviders")
+    expect(state.calls).toEqual(beforeRecover)
+    allowedProviders = ["qa"]
+    await runtime.recover(start.task_id)
+    expect((await runtime.send({ idOrName: start.task_id, message: "allowed input" })).kind).toBe("revived")
+    await runtime.end(start.task_id)
+  })
+})
+
 test("direct Native input queues behind the new-turn admission and never races its backend exclusive guard", async () => {
   await fixture(async (runtime, state) => {
     const start = await runtime.start({ category: "qa", prompt: "initial complete" })

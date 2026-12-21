@@ -55,6 +55,7 @@ describe("RpcHostRunner transport recovery", () => {
       ...NO_WAIT,
       createClient: (socketPath) => {
         const client = new HostSessionClient({
+          keyRoot: host.keyRoot,
           socketPath,
           ports: { probeProtocolInfo: () => host.probeProtocolInfo() },
         })
@@ -103,6 +104,7 @@ describe("RpcHostRunner transport recovery", () => {
       ...NO_WAIT,
       createClient: (socketPath) => {
         const client = new HostSessionClient({
+          keyRoot: host.keyRoot,
           socketPath,
           ports: { probeProtocolInfo: () => host.probeProtocolInfo() },
         })

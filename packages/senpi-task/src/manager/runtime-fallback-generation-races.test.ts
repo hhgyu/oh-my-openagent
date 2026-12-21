@@ -201,6 +201,7 @@ describe("generations of one task during a runtime-fallback close", () => {
     } = hostLifecycleDeps({ store, hostPid: 22_002, isAlive: (pid) => pid === 22_002 }).deps
     const lifecycle = createTaskLifecycle({
       ...deps,
+      hostKeyRoot: host.keyRoot,
       registry: createManagerResidencyRegistry(() => manager),
       respawn: (record, sessionPath) => manager.respawn(record, sessionPath),
       reattach: (record, handle) => manager.reattach(record, handle),
@@ -210,7 +211,7 @@ describe("generations of one task during a runtime-fallback close", () => {
           closeEntered.resolve()
           await finishClose.promise
         }
-        await defaultHostSessionCloser(request)
+        await defaultHostSessionCloser(host.keyRoot)(request)
       },
     })
 

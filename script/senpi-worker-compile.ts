@@ -1,14 +1,9 @@
 import { existsSync, realpathSync } from "node:fs"
-import { dirname, isAbsolute, relative, sep, join } from "node:path"
+import { dirname, isAbsolute, relative, sep } from "node:path"
 
 const SENPI_COMPILE_ENTRIES = [
-  // Older pinned engines do not have a shared-session worker.
-  {
-    define: "SENPI_RPC_SESSION_WORKER_ENTRY",
-    path: "node_modules/@code-yeongyu/senpi/dist/modes/rpc/session-worker.js",
-  },
-  // The kill guard's judge, imported by URL from codemode kernels (senpi#5358); absent before 2026.11.2-3.
-  { define: "SENPI_KILL_GUARD_ENTRY", path: "node_modules/@code-yeongyu/senpi/dist/core/kill-guard/index.js" },
+  { define: "SENPI_RPC_SESSION_WORKER_ENTRY", specifier: "@code-yeongyu/senpi/session-worker" },
+  { define: "SENPI_KILL_GUARD_ENTRY", specifier: "@code-yeongyu/senpi/kill-guard" },
 ] as const
 
 /**
@@ -22,8 +17,14 @@ export const BYTECODE_COMPILE_ARGS = ["--bytecode", "--format=esm", "--bytecode-
 
 /** Bun entry names are relative to --root, not to the relocated executable's cwd. */
 export function senpiWorkerCompileArgs(repoRoot: string): string[] {
-  const entries = SENPI_COMPILE_ENTRIES.flatMap(({ define, path }) => {
-    const candidate = join(repoRoot, path)
+  const entries = SENPI_COMPILE_ENTRIES.flatMap(({ define, specifier }) => {
+    let candidate: string
+    try {
+      candidate = Bun.resolveSync(specifier, repoRoot)
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND") return []
+      throw error
+    }
     return existsSync(candidate) ? [{ define, entry: realpathSync(candidate) }] : []
   })
   if (entries.length === 0) return []

@@ -70,6 +70,7 @@ describe("HostSessionClient connection lifetime", () => {
     const attaching = Promise.withResolvers<void>()
     const continueAttach = Promise.withResolvers<void>()
     const survivor = new HostSessionClient({
+      keyRoot: host.keyRoot,
       socketPath: host.socketPath,
       ports: {
         probeProtocolInfo: () => host.probeProtocolInfo(),
