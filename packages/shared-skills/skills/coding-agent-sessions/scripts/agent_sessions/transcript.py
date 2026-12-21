@@ -122,11 +122,15 @@ def merge_usage(target: JsonMap, value: JsonMap | None) -> None:
 
 
 def existing(paths: list[Path]) -> list[Path]:
+    # One entry per real folder: a symlink and its target count once.
     seen: set[Path] = set()
     result: list[Path] = []
     for path in paths:
-        if str(path) and path.exists() and path not in seen:
-            seen.add(path)
+        if not str(path) or not path.exists():
+            continue
+        real = path.resolve()
+        if real not in seen:
+            seen.add(real)
             result.append(path)
     return result
 

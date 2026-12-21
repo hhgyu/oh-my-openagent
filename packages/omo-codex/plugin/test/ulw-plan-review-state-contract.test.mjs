@@ -54,7 +54,7 @@ function matchesCas(state, expected, clauses) {
     if (separator !== -1) {
       const key = clause.slice(0, separator)
       const value = clause.slice(separator + 1)
-      return state[key] === value
+      return state[key] === (Object.hasOwn(state, value) ? state[value] : value)
     }
     return Object.hasOwn(expected, clause) && state[clause] === expected[clause]
   })
@@ -215,14 +215,14 @@ for (const surface of surfaces) {
         "launch_id",
       ],
       invalidates_other_lane: true,
-      next: "fresh_review_round",
+      next: "check_round_limit",
     })
     assert.deepEqual(contract.resume_after_compaction, {
       pending: "dispatch_with_launch_cas",
       launching: "apply_launch_interrupted_transition",
       in_flight: "wait_for_matching_completion_only",
       "approved|changes_requested|inconclusive": "do_not_mutate",
-      "round_status=inconclusive": "start_fresh_review_round",
+      "round_status=inconclusive": "check_round_limit",
     })
     assert.deepEqual(contract.rejected_completions, ["duplicate", "late", "stale", "mismatched"])
   })
@@ -254,6 +254,22 @@ for (const surface of surfaces) {
     assert.equal(matchesCas(launchedCurrentRound, launchedCurrentRound, contract.transitions.receipt.cas), true)
     assert.equal(matchesCas(launchedCurrentRound, staleRound, contract.transitions.receipt.cas), false)
     assert.equal(matchesCas(launchedCurrentRound, staleRound, contract.transitions.launch_interrupted.cas), false)
+
+    const edited = {
+      ...launchedCurrentRound,
+      status: "in_flight",
+      session: "review-r2",
+      receipt_identity: "review-r2",
+      echoed_binding: "sha-r2",
+      live_plan_sha256: "edited",
+    }
+    const invalid = contract.transitions.artifact_invalid
+    assert.equal(matchesCas(edited, edited, contract.transitions.complete.cas), false)
+    assert.equal(matchesCas(edited, edited, invalid.cas), true)
+    assert.equal(matchesCas(edited, { ...edited, round_id: "round-r1" }, invalid.cas), false)
+    assert.equal(matchesCas({ ...edited, receipt_identity: "other" }, edited, invalid.cas), false)
+    assert.equal(invalid.to.round_status, "inconclusive")
+    assert.equal(invalid.next, "check_round_limit")
   })
 
   test(`#given ${surface.name} independent reviewers #when exact-path retrieval drifts #then intake fails closed without alternate artifact recovery`, async () => {
@@ -267,7 +283,7 @@ for (const surface of surfaces) {
     assert.equal(contract.runtime_home, "<literal-runtime-home-or-null>")
     assert.equal(contract.target, "<literal-.omo/plans/validated-slug.md>")
     assert.equal(contract.first_action, "read_exact_plan_path")
-    assert.equal(contract.read_mechanism, "open_workspace_root_then_openat_no_follow_each_segment_fstat_read_hash")
+    assert.equal(contract.read_mechanism, "provided_read_tool_exact_target")
     assert.equal(contract.artifact_identity, "<literal-plan-sha256>")
     assert.equal(contract.round_identity, "<literal-review-round-id>")
     assert.equal(contract.launch_identity, "<literal-launch-id>")
@@ -280,15 +296,9 @@ for (const surface of surfaces) {
       "launch_identity",
     ])
     assert.deepEqual(contract.required_receipt, ["session_or_process_identity"])
-    assert.deepEqual(contract.pre_read_validation.sort(), [
-      "descriptor_relative_no_follow_each_segment",
-      "open_workspace_root_directory_descriptor",
-      "regular_file",
-      "workspace_relative_canonical_equality",
-    ])
+    assert.deepEqual(contract.pre_read_validation, ["workspace_relative_canonical_equality"])
     assert.equal(contract.drift_verdict, "INCONCLUSIVE")
     assert.deepEqual(contract.drift_conditions.sort(), [
-      "ancestor_descriptor_mismatch",
       "digest_mismatch",
       "incomplete_retrieval",
       "launch_identity_mismatch",

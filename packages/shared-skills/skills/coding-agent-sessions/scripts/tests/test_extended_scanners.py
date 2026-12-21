@@ -60,6 +60,7 @@ def test_default_platforms_are_canonical_transcript_sources() -> None:
         "zed",
         "kiro",
         "aside",
+        "omo-harness",
     }
     forbidden = {"copilot", "mux", "antigravity", "synthetic", "cursor"}
 
@@ -71,6 +72,8 @@ def test_default_platforms_are_canonical_transcript_sources() -> None:
 
 
 def test_extended_default_scanners_find_transcript_rich_stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FAP_DRIVERS_STATE", raising=False)
+    monkeypatch.delenv("OMO_HARNESS_STATE", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
 
@@ -109,6 +112,8 @@ def test_extended_default_scanners_find_transcript_rich_stores(tmp_path: Path, m
 
 
 def test_sqlite_and_repo_scanners_use_bounded_default_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FAP_DRIVERS_STATE", raising=False)
+    monkeypatch.delenv("OMO_HARNESS_STATE", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
 

@@ -22,7 +22,7 @@ If a code block below conflicts with this section, this section wins.
 
 ## Senpi Review Policy (authoritative)
 
-In omo-senpi the high-accuracy review is PLAN-REVIEWER-ONLY: one round is exactly ONE native `plan-reviewer` review of the complete plan file, and a plan-reviewer approval whose remaining items are notes counts as approval. High-accuracy plan-reviewer review is the default for every plan this skill produces (CLEAR and UNCLEAR alike); the only opt-out is the user explicitly declining. It runs until unconditional approval while each round raises a new blocker-eligible finding or closes a ledger blocker, and stops on a round that does neither and still does not approve (see Bounded convergence).
+In omo-senpi the high-accuracy review is PLAN-REVIEWER-ONLY: one round is exactly ONE native `plan-reviewer` review of the complete plan file, and a plan-reviewer approval whose remaining items are notes counts as approval. High-accuracy plan-reviewer review is the default for every plan this skill produces (CLEAR and UNCLEAR alike); the only opt-out is the user explicitly declining. It runs until unconditional approval while each round raises a new blocker-eligible finding or closes a ledger blocker, and stops on a round that does neither and still does not approve, or after 5 rounds without approval, when it hands the user the ledger and waits for their reply (see Bounded convergence).
 
 Only a plan file produced by this skill and recorded with `review_required` authorizes a `plan-reviewer` or `plan-consultant` review. A bare `ulw` run without that file never summons either, however large the work feels; its implementation review follows the ultrawork Verification gate (notepad self-review unless that gate triggers). Narrow `/ulw-execute` bootstrap exception: when `/ulw-execute` invoked this skill because there was no selectable plan, the plan-gate deliberately locks plan-consultant and plan-reviewer, so the bootstrap flow generates the plan WITHOUT plan-consultant gap analysis or plan-reviewer review. State this exception explicitly, recommending a follow-up ulw-plan review session if rigor is needed.
 
@@ -92,11 +92,14 @@ A draft written before the rename may carry the retired reviewer key; read it as
 
 After approval and only after the plan is complete, replace the request state atomically with the initialized review round before launching plan-reviewer:
 
+Before initializing any review round, including after interruption, compaction, edits or final hash drift, apply the round limit. Persist the number of rounds started for this request and increment it atomically with initialization. Resuming the same round does not increment it. At five rounds without a valid final approval, stop before dispatch, report the ledger and ask the user to continue, accept or narrow. Only an explicit reply to continue authorizes another block of up to five rounds. Accept ends review without claiming approval; narrowing starts a revised request.
+
 <!-- ulw-plan-review-round-state-contract -->
 ```json
 {
   "transition": "replace",
   "phase": "review_round_initialized",
+  "rounds_started": "<previous-count-plus-one>",
   "applies_when": ["complete_plan_after_review_request", "explicit_review_modifier_with_complete_plan", "retry_after_plan_change"],
   "atomic": true,
   "review_required": true,
@@ -125,11 +128,18 @@ After approval and only after the plan is complete, replace the request state at
       "one_shot": true,
       "cas": ["round_status=active", "workspace_root", "runtime_home", "target", "launch_id", "round_id", "plan_sha256", "session", "receipt_identity=session", "live_plan_sha256=plan_sha256"]
     },
+    "artifact_invalid": {
+      "from": "in_flight",
+      "to": { "round_status": "inconclusive", "lane_status": "inconclusive" },
+      "cas": ["round_status=active", "status=in_flight", "workspace_root", "runtime_home", "target", "launch_id", "round_id", "plan_sha256", "session", "receipt_identity=session"],
+      "when": "parent_hash_check_failed",
+      "next": "check_round_limit"
+    },
     "launch_interrupted": {
       "from": { "round_status": "active", "lane_status": "launching" },
       "to": { "round_status": "inconclusive", "lane_status": "inconclusive", "result": "launch_interrupted_without_receipt" },
       "cas": ["round_status=active", "status=launching", "workspace_root", "runtime_home", "target", "round_id", "plan_sha256", "launch_id"],
-      "next": "fresh_review_round"
+      "next": "check_round_limit"
     }
   },
   "resume_after_compaction": {
@@ -137,22 +147,24 @@ After approval and only after the plan is complete, replace the request state at
     "launching": "apply_launch_interrupted_transition",
     "in_flight": "wait_for_matching_completion_only",
     "approved|changes_requested|inconclusive": "do_not_mutate",
-    "round_status=inconclusive": "start_fresh_review_round"
+    "round_status=inconclusive": "check_round_limit"
   },
   "rejected_completions": ["duplicate", "late", "stale", "mismatched"]
 }
 ```
 
-`plan_path` must equal `.omo/plans/<validated-slug>.md`; reject absolute paths, `..`, and normalization drift. Bind the file operation to the workspace itself: open the canonical workspace root as a directory descriptor, then open `.omo`, `plans`, and the final file descriptor-relative with no-follow semantics on every segment, requiring directories for ancestors and a regular final file. Compute `plan_sha256` only from bytes read from that final descriptor. If the platform cannot provide that descriptor chain, return `INCONCLUSIVE`; do not substitute path-based validate-then-open checks.
+`plan_path` must equal `.omo/plans/<validated-slug>.md`; reject absolute paths, `..`, and normalization drift. Bind the review to the artifact through a SHA-256 computed with a tool the harness provides: the parent runs `artifact_hash_check` from the intake contract with its own shell tool, confirming the target is a regular file and not a symlink, recording the digest as `plan_sha256` before dispatch, and hashing the same target again on completion. No provided read tool exposes a descriptor-relative no-follow open, so no lane is asked for one. A completion that fails the hash check is `INCONCLUSIVE`, and a content-only verdict is never a pass.
 
-Apply the lifecycle transition table exactly. Every launch, receipt, interruption, and completion CAS compares the persisted workspace, runtime, target, round, and digest binding; a delayed action from a replaced round cannot claim or terminalize the new round. On compaction, resume from persisted round and lane state: dispatch only `pending`, terminalize stranded `launching`, wait only for the matching `in_flight` completion, and never mutate terminal lanes. A matching launch interruption terminalizes the round as inconclusive and requires a fresh round. Any plan change also invalidates the round. Never reconstruct state from chat history.
+On completion, match the persisted round, lane, launch and receipt first. Reject stale or unrelated completions. If the parent cannot verify the live hash or it differs, use the separate artifact_invalid transition instead of the verdict completion CAS. It invalidates the entire round without accepting a verdict. Only a matching live hash permits the normal completion transition.
+
+Apply the lifecycle transition table exactly. Every launch, receipt, interruption, and completion CAS compares the persisted workspace, runtime, target, round, and digest binding; a delayed action from a replaced round cannot claim or terminalize the new round. On compaction, resume from persisted round and lane state: dispatch only `pending`, terminalize stranded `launching`, wait only for the matching `in_flight` completion, and never mutate terminal lanes. A matching launch interruption terminalizes the round as inconclusive and returns to the round limit check. Any plan change also invalidates the round. Never reconstruct state from chat history.
 
 ## Approval gate (DO NOT SKIP)
 This gate is the only thing between a finished brief and the plan file, and the one place a planner can loop. Handle it as a decision with durable state, not a passphrase hunt.
 
 When exploration is exhausted and the unknowns are answered:
 1. Write the gate into `.omo/drafts/<slug>.md`: `status: awaiting-approval`, the approach, and the next workflow action from `pending_action_policy`. Approval authorizes only plan creation; high-accuracy review runs afterward because it is default-on or was explicitly requested. This durable record is the loop guard - after compaction, resume here instead of re-exploring.
-2. Present the brief once, leading with the affected user, the ideal-state rows, and the gap rows; then what you found (key facts with paths), each fork as resolved against the ideal state, each remaining owner-decision with your recommended option (CLEAR) or each adopted default (UNCLEAR), and the approach you intend to plan. You MUST explain the post-approval sequence: on your okay, I will write the plan, run plan-consultant gap analysis, then run plan-reviewer review rounds (fresh session each; rounds continue only while each one raises a new blocker-eligible finding or closes a ledger blocker, so there is no fixed round count). Then ask through the question tool with header `Approval` (`승인` in Korean) and `required: true` on the call, one question, recommended option first: **Approve**; **Approve, skip review** (offer this ONLY when the review is default-on - never when the user asked for high accuracy or on the bootstrap path); **Change approach**. Put any remaining owner-decision in the same call.
+2. Present the brief once, leading with the affected user, the ideal-state rows, and the gap rows; then what you found (key facts with paths), each fork as resolved against the ideal state, each remaining owner-decision with your recommended option (CLEAR) or each adopted default (UNCLEAR), and the approach you intend to plan. You MUST explain the post-approval sequence: on your okay, I will write the plan, run plan-consultant gap analysis, then run plan-reviewer review rounds (fresh session each; rounds continue only while each one raises a new blocker-eligible finding or closes a ledger blocker, with a user checkpoint after five rounds without approval). Then ask through the question tool with header `Approval` (`승인` in Korean) and `required: true` on the call, one question, recommended option first: **Approve**; **Approve, skip review** (offer this ONLY when the review is default-on - never when the user asked for high accuracy or on the bootstrap path); **Change approach**. Put any remaining owner-decision in the same call.
 
 Then read the user's next reply as a decision:
 - **Approval** - any reply after the brief that accepts the approach: "yes", "approve", "proceed", "write the plan", or answering the open ambiguities. The user's original request to "make/write a plan" starts planning; it is not this gate's approval. Approval authorizes exactly one thing: writing the plan file. It is **never authorization to implement** - you stay a planner.
@@ -210,7 +222,7 @@ Every "present the plan summary/brief" above delivers THIS structure, in the use
 ### High-accuracy review (plan-reviewer-only in omo-senpi)
 In omo-senpi the high-accuracy review is PLAN-REVIEWER-ONLY: one round is exactly ONE native `plan-reviewer` review of the complete plan file. Plan Reviewer runs at High and may take substantially longer than other agents. One round = exactly ONE `plan-reviewer` review, dispatched against the COMPLETE plan file (todos + TL;DR filled) at the draft's exact recorded `plan_path`. Keep Plan Reviewer in flight and wait for its terminal result: elapsed time alone never justifies cancelling, duplicating, replacing, or treating it as failed. After the verdict returns, fix every eligible blocker and resubmit fresh under the bounded convergence contract below; ineligible findings become non-blocking notes. Every round spawns a FRESH plan-reviewer session; the dispatch prompt is the plan path ONLY. The harness forces the canonical contract and discards everything else, so literal substitution no longer applies to plan-reviewer dispatch. `task_send` to plan-reviewer is forbidden and refused by the harness; the only retry is fix-the-plan then spawn a NEW plan-reviewer. Never cancel a plan-reviewer for slowness. On cap exhaustion without approval: STOP, report outstanding blockers, ask through the question tool - continue / accept / adjust.
 
-The parent records round_id, plan_sha256, and the spawned session id (receipt) in the DRAFT at launch; on completion the parent validates by re-hashing the live plan against the recorded plan_sha256 and matching the completion's session id to the recorded receipt; any mismatch or plan change terminalizes the round as inconclusive and requires a fresh plan-reviewer round.
+The parent records round_id, plan_sha256, and the spawned session id (receipt) in the DRAFT at launch; on completion the parent validates by re-hashing the live plan against the recorded plan_sha256 and matching the completion's session id to the recorded receipt; any mismatch or plan change terminalizes the round as inconclusive and returns to the round limit check.
 
 <!-- ulw-plan-review-intake-contract -->
 ```json
@@ -222,27 +234,42 @@ The parent records round_id, plan_sha256, and the spawned session id (receipt) i
   "runtime_home": "<literal-runtime-home-or-null>",
   "target": "<literal-.omo/plans/validated-slug.md>",
   "first_action": "read_exact_plan_path",
-  "read_mechanism": "open_workspace_root_then_openat_no_follow_each_segment_fstat_read_hash",
+  "read_mechanism": "provided_read_tool_exact_target",
   "artifact_identity": "<literal-plan-sha256>",
   "round_identity": "<literal-review-round-id>",
   "launch_identity": "<literal-launch-id>",
   "required_receipt": ["session_or_process_identity"],
-  "pre_read_validation": ["workspace_relative_canonical_equality", "open_workspace_root_directory_descriptor", "descriptor_relative_no_follow_each_segment", "regular_file"],
+  "pre_read_validation": ["workspace_relative_canonical_equality"],
   "drift_verdict": "INCONCLUSIVE",
-  "drift_conditions": ["read_failure", "path_mismatch", "unsafe_path", "ancestor_descriptor_mismatch", "digest_mismatch", "runtime_home_mismatch", "launch_identity_mismatch", "receipt_identity_mismatch", "stale_or_different_artifact", "incomplete_retrieval"],
+  "drift_conditions": ["read_failure", "path_mismatch", "unsafe_path", "digest_mismatch", "runtime_home_mismatch", "launch_identity_mismatch", "receipt_identity_mismatch", "stale_or_different_artifact", "incomplete_retrieval"],
+  "artifact_hash_check": {
+    "computed_by": "parent",
+    "tool": "provided_shell_tool",
+    "run_from": "workspace_root",
+    "precheck": "regular_file_not_symlink",
+    "commands": ["sha256sum -- <literal-target>", "shasum -a 256 -- <literal-target>", "Get-FileHash -Algorithm SHA256 -LiteralPath <literal-target>"],
+    "runs": ["before_dispatch", "on_completion"],
+    "pass_requires": "live_sha256_equals_artifact_identity",
+    "on_mismatch": "INCONCLUSIVE"
+  },
+  "reviewer_digest_echo": "binding_echo_not_verification",
+  "approval_requires": ["reviewer_okay", "receipt_identity_match", "artifact_hash_check_pass"],
+  "content_only_review": "rejected",
   "forbidden_fallbacks": ["search", "memory", "summaries", "alternate_files"]
 }
 ```
 
-The first action must open the literal workspace root as a directory descriptor, then traverse `.omo`, `plans`, and the final target with descriptor-relative no-follow opens, `fstat` each ancestor as a directory and the final descriptor as a regular file, and hash all bytes read from that same final descriptor. If the platform cannot guarantee this chain, or any path/runtime/launch/receipt/digest check drifts, return `INCONCLUSIVE` before reviewing. The parent separately matches the completion envelope to the persisted session/process receipt. Never search or use another artifact.
+The reviewer's first action is to read the literal target with the harness's dedicated read tool; it needs no shell, descriptor-relative open, or hashing capability. The parent runs `artifact_hash_check` with its own shell tool from the literal workspace root: before dispatch it confirms the target is a regular file and not a symlink and records the SHA-256 as `artifact_identity`; on completion it hashes the same target again and requires an identical digest. If any path/runtime/launch/receipt/digest check drifts, the lane is `INCONCLUSIVE`. A reviewer-echoed digest only confirms the binding it was given and is never a verified digest. A completion counts as OKAY only when every `approval_requires` item holds: a plain content review without the matching receipt and a passing parent hash check is rejected, whatever its verdict. The parent separately matches the completion envelope to the persisted session/process receipt. Never search or use another artifact.
 
 ### Bounded convergence (the review must terminate)
-Review continues until unconditional approval, but a further round runs only while the previous round made progress: it raised at least one NEW blocker-eligible finding (one not already in the ledger and not a restatement of a closed blocker), or it confirmed at least one ledger blocker closed. A round that does neither and still does not approve ends the review: stop, report the outstanding blockers, and ask the user. This is the non-convergence guard, so there is no fixed round count; it terminates because the ledger is frozen after round 1, so every closure shrinks it. An approval whose only remaining items are notes counts as approval. A finding may BLOCK only when it names at least one `blocker_eligibility` category below with its concrete evidence - an IS row no todo closes, no QA scenario proves, or the approach cannot reach for the named user is such a category; every other finding - speculative durability, replay/crash-recovery, schema, CLI-parsing, state-machine, or hardening concerns the accepted scope never required - is recorded as a non-blocking note and becomes implementation/test work, never plan expansion. After round 1 the blocker ledger FREEZES: later rounds verify accepted ledger blockers, regressions introduced by fixes, and new findings that pass eligibility - they never rediscover the plan from scratch. Fixes apply the smallest edit that resolves the cited blocker; neither reviews nor fixes grow the plan's scope. The harness forces the plan-reviewer dispatch prompt to the plan path only, so the parent applies this contract when folding the verdict: only eligible findings drive plan edits.
+Review continues until unconditional approval, but a further round runs only while the previous round made progress: it raised at least one NEW blocker-eligible finding (one not already in the ledger and not a restatement of a closed blocker), or it confirmed at least one ledger blocker closed. A round that does neither and still does not approve ends the review: stop, report the outstanding blockers, and ask the user. This is the non-convergence guard. It is not enough on its own: a new blocker-eligible finding may join the ledger after round 1, so an adversarial reviewer can keep a review alive indefinitely. The review therefore also has a hard ceiling: after `max_rounds` rounds without approval, stop, hand the user the ledger (open blockers, what each round closed or added, rounds and tokens spent so far), and ask whether to continue for another `max_rounds`, accept the plan with the open blockers recorded, or narrow the scope. Never continue past the ceiling unattended; only an explicit user reply starts another batch of rounds. An approval whose only remaining items are notes counts as approval. A finding may BLOCK only when it names at least one `blocker_eligibility` category below with its concrete evidence - an IS row no todo closes, no QA scenario proves, or the approach cannot reach for the named user is such a category; every other finding - speculative durability, replay/crash-recovery, schema, CLI-parsing, state-machine, or hardening concerns the accepted scope never required - is recorded as a non-blocking note and becomes implementation/test work, never plan expansion. After round 1 the blocker ledger FREEZES: later rounds verify accepted ledger blockers, regressions introduced by fixes, and new findings that pass eligibility - they never rediscover the plan from scratch. Fixes apply the smallest edit that resolves the cited blocker; neither reviews nor fixes grow the plan's scope. The harness forces the plan-reviewer dispatch prompt to the plan path only, so the parent applies this contract when folding the verdict: only eligible findings drive plan edits.
 
 <!-- ulw-plan-review-convergence-contract -->
 ```json
 {
-  "max_rounds": null,
+  "max_rounds": 5,
+  "on_max_rounds": "stop_report_ledger_ask_user_to_continue_accept_or_narrow",
+  "continue_past_max_rounds_requires": "explicit_user_reply",
   "continue_while": "previous_round_raised_new_blocker_eligible_finding_or_closed_ledger_blocker",
   "stop_on": "round_without_new_blocker_eligible_finding_or_ledger_blocker_closure",
   "on_stop_without_approval": "stop_report_outstanding_blockers_ask_user",
@@ -262,7 +289,7 @@ Review continues until unconditional approval, but a further round runs only whi
 }
 ```
 
-The draft must record the native plan-reviewer session/result, and the fix/retry summary, plus the convergence ledger (accepted blockers, non-blocking notes, round count). Immediately before handoff, repeat the same live canonical-path and SHA-256 validation and require it to match the approved round digest; drift invalidates the approval and starts a fresh round. Do not say "high-accuracy review completed" unless the receipt exists, the final verdict is unconditional approval, and the final live-plan validation passes.
+The draft must record the native plan-reviewer session/result, and the fix/retry summary, plus the convergence ledger (accepted blockers, non-blocking notes, round count). Immediately before handoff, repeat the same live canonical-path and SHA-256 validation and require it to match the approved round digest; drift invalidates the approval and returns to the round limit check. Do not say "high-accuracy review completed" unless the receipt exists, the final verdict is unconditional approval, and the final live-plan validation passes.
 
 ## Delegation discipline (OpenCode-native)
 Every delegated prompt starts with `TASK:`, then DELIVERABLE / SCOPE / VERIFY; state the role inside the prompt and include only the context the child needs:
