@@ -252,6 +252,7 @@ async function renderReflectionSandboxAgentDir(envShape: {
   readonly inheritedChildEnv?: NodeJS.ProcessEnv
 }): Promise<{
   readonly fakeHome: string
+  readonly paths: ReturnType<typeof buildIdentityPaths>
   readonly renderedArgs: readonly string[]
   readonly childEnv: NodeJS.ProcessEnv
 }> {
@@ -330,7 +331,7 @@ async function renderReflectionSandboxAgentDir(envShape: {
         commitMessage: join(paths.reflectionSessions, "commit-message.txt"),
       },
     })
-    return { fakeHome, renderedArgs: transformed.args, childEnv: transformed.env }
+    return { fakeHome, paths, renderedArgs: transformed.args, childEnv: transformed.env }
   } finally {
     for (const [key, value] of Object.entries(snapshot)) {
       if (value === undefined) delete process.env[key]
@@ -339,7 +340,7 @@ async function renderReflectionSandboxAgentDir(envShape: {
   }
 }
 
-function sandboxGrantsAgentDir(renderedArgs: readonly string[], agentDirReal: string): boolean {
+function sandboxGrantsWrite(renderedArgs: readonly string[], agentDirReal: string): boolean {
   if (process.platform === "darwin") {
     const profile = renderedArgs[1]
     return (
@@ -476,6 +477,24 @@ describe("memory identity runtime backfills runtime dirs of existing identities 
   )
 })
 
+describe("memory identity runtime parent repository containment (#17576)", () => {
+  test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+    "#given a rendered reflection sandbox #when its writable grants are read #then the run worktrees are writable and the parent memory repository is not",
+    async () => {
+      // given
+      const { paths, renderedArgs } = await renderReflectionSandboxAgentDir({})
+
+      // when
+      const worktrees = sandboxGrantsWrite(renderedArgs, realpathSync(paths.worktrees))
+      const parentRepo = sandboxGrantsWrite(renderedArgs, realpathSync(paths.repo))
+
+      // then
+      expect({ worktrees, parentRepo }).toEqual({ worktrees: true, parentRepo: false })
+    },
+    30_000,
+  )
+})
+
 describe("memory identity runtime agent-dir resolution", () => {
   test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     "#given a rendered reflection sandbox #when OMO_CODING_AGENT_DIR is set #then the agent-dir runtimeWrites grant equals the resolved agent dir",
@@ -487,7 +506,7 @@ describe("memory identity runtime agent-dir resolution", () => {
       const { renderedArgs } = await renderReflectionSandboxAgentDir({ omo: omoAgentDir })
       // then: assert the LITERAL injected dir. The stale expression ignores
       // OMO_CODING_AGENT_DIR, so it can never grant this dir on any host.
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(omoAgentDir))).toBe(true)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(omoAgentDir))).toBe(true)
     },
     30_000,
   )
@@ -502,7 +521,7 @@ describe("memory identity runtime agent-dir resolution", () => {
       // stale expression's process.env.SENPI_CODING_AGENT_DIR read cannot mimic it.
       const { renderedArgs } = await renderReflectionSandboxAgentDir({ senpi: senpiAgentDir })
       // then
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(senpiAgentDir))).toBe(true)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(senpiAgentDir))).toBe(true)
     },
     30_000,
   )
@@ -515,7 +534,7 @@ describe("memory identity runtime agent-dir resolution", () => {
       // then: assert the LITERAL join(fakeHome, ".omo"). The stale expression resolves
       // join(realHome, ".senpi", "agent"), which a fresh fakeHome can never equal on any host,
       // sentinel present or absent - so this discriminates on CI runners too, not just here.
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(join(fakeHome, ".omo")))).toBe(true)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(join(fakeHome, ".omo")))).toBe(true)
     },
     30_000,
   )
@@ -533,7 +552,7 @@ describe("memory identity runtime agent-dir resolution", () => {
       // then: the child cannot re-resolve its agent dir from the reflection worktree cwd, and the
       // pin names the SAME directory the sandbox granted - a pin outside the grant is the EPERM
       // the credential lock reported.
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(omoAgentDir))).toBe(true)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(omoAgentDir))).toBe(true)
       expect(childEnv.OMO_CODING_AGENT_DIR).toBe(omoAgentDir)
       expect(childEnv.SENPI_CODING_AGENT_DIR).toBe(omoAgentDir)
       expect(childEnv.PI_CODING_AGENT_DIR).toBe(omoAgentDir)
@@ -564,8 +583,8 @@ describe("memory identity runtime agent-dir resolution", () => {
       expect(childEnv.OMO_CODING_AGENT_DIR).toBe(grantedAgentDir)
       expect(childEnv.SENPI_CODING_AGENT_DIR).toBe(grantedAgentDir)
       expect(childEnv.PI_CODING_AGENT_DIR).toBe(grantedAgentDir)
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(grantedAgentDir))).toBe(true)
-      expect(sandboxGrantsAgentDir(renderedArgs, realpathSync(staleAgentDir))).toBe(false)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(grantedAgentDir))).toBe(true)
+      expect(sandboxGrantsWrite(renderedArgs, realpathSync(staleAgentDir))).toBe(false)
     },
     30_000,
   )

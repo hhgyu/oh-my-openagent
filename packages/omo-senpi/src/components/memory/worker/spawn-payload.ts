@@ -13,6 +13,7 @@ import { estimateSystemTokens } from "../commands/tokens"
 import type { PrepareReflectionSpawnInput, ReflectionSpawnArgs, ReflectionSpawnPaths } from "./spawn-types"
 import { withAdoptedEngineTrust } from "./child-engine-trust-env"
 import { CHILD_COMMIT_MESSAGE_FILENAME } from "./child-edits-commit"
+import { CHILD_WRITE_CONFINEMENT_FILENAME, writeChildWriteConfinement } from "./child-write-confinement"
 import { withoutRepositoryCredentials } from "./child-credential-env"
 import { resolveMemoryChildLaunch, withoutForeignPackageDirEnv } from "./senpi-command"
 import { OMO_SENPI_DISABLED_ENV } from "../../../extension/disable-env"
@@ -24,6 +25,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
   const persona = join(sessionDir, "reflection-persona.md")
   const prompt = join(sessionDir, "reflection-task.md")
   const commitMessage = join(sessionDir, CHILD_COMMIT_MESSAGE_FILENAME)
+  const writeConfinement = join(sessionDir, CHILD_WRITE_CONFINEMENT_FILENAME)
   const isDream = input.run.request.trigger === "dream"
   if (isDream && (input.systemTokenBudget === undefined || input.systemTokenTarget === undefined)) {
     throw new TypeError("dream spawn requires a system token budget and target")
@@ -38,7 +40,13 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
         audit: join(sessionDir, "audit.json"),
       }
     : undefined
-  const payloadPaths = [transcript, persona, prompt, ...(dreamPaths === undefined ? [] : Object.values(dreamPaths))]
+  const payloadPaths = [
+    transcript,
+    persona,
+    prompt,
+    writeConfinement,
+    ...(dreamPaths === undefined ? [] : Object.values(dreamPaths)),
+  ]
   // Payload files are chmod 0400 after writing, so a reused run directory (retry with the same
   // runId) must relax the mode before rewriting or the open() fails with EACCES.
   const chmodFile = input.chmodFile ?? chmod
@@ -61,6 +69,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
     ),
     writeFile(persona, isDream ? loadDreamPersona().markdown : loadReflectionPersona().markdown, "utf8"),
     writeFile(prompt, buildTaskPrompt(input.run, input.worktree.dir, transcript, commitMessage), "utf8"),
+    writeChildWriteConfinement(writeConfinement, { memoryDir: input.worktree.dir, commitMessage }),
     ...(dreamPaths === undefined
       ? []
       : [
@@ -146,6 +155,9 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
     "--tools",
     REFLECTION_CHILD_TOOLS,
     ...(input.loadExtensions === true ? [] : ["--no-extensions"]),
+    // Explicit, so it loads under --no-extensions too: writes stay inside MEMORY_DIR (#17576).
+    "--extension",
+    writeConfinement,
     "--no-skills",
     "--no-prompt-templates",
     "--no-context-files",
