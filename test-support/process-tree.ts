@@ -62,7 +62,7 @@ function windowsDescendants(root: number) {
 }
 
 /** Kills the child and its descendants: its process group on POSIX (spawn it `detached`), `taskkill /T` on Windows. */
-export async function killProcessTree(child: ChildProcess): Promise<void> {
+async function killProcessTree(child: ChildProcess): Promise<void> {
   if (child.pid === undefined) return
   if (process.platform === "win32") {
     const descendants = windowsDescendants(child.pid)
