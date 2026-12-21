@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
+import { readParentPids, readProcessStartTime } from "../packages/senpi-task/src/platform/native-process"
 
 // A test deadline that lands inside execFileSync kills only the direct child. With `shell: true` on Windows that
 // is cmd.exe, while the command's own process (npm's node) keeps running with the fixture as its cwd, and Windows
@@ -7,6 +8,7 @@ import { type ChildProcess, spawn } from "node:child_process"
 // inherited stdout/stderr has exited, so a cleanup that follows never races a survivor.
 
 const RELEASE_GRACE_MS = 5_000
+const KILL_TIMEOUT_MS = 2_000
 
 export type ProcessTreeResult = {
   readonly status: number | null
@@ -22,19 +24,57 @@ export function runToCompletion(command: string, args: readonly string[]): Promi
   return new Promise((resolve) => {
     try {
       const proc = spawn(command, args, { stdio: "ignore", windowsHide: true })
-      proc.once("error", () => resolve(false))
-      proc.once("close", (code) => resolve(code === 0))
+      const timer = setTimeout(() => {
+        proc.kill("SIGKILL")
+        resolve(false)
+      }, KILL_TIMEOUT_MS)
+      proc.once("error", () => {
+        clearTimeout(timer)
+        resolve(false)
+      })
+      proc.once("close", (code) => {
+        clearTimeout(timer)
+        resolve(code === 0)
+      })
     } catch {
       resolve(false)
     }
   })
 }
 
+// Snapshot before taskkill: a partial kill can orphan npm by removing cmd.exe first.
+function windowsDescendants(root: number) {
+  const parents = readParentPids()
+  const started = readProcessStartTime(root)
+  const descendants = new Map<number, bigint>()
+  if (!parents || started === null) return descendants
+  const pending = new Map([[root, started]])
+  for (const [pid, birth] of pending) {
+    for (const [child, parent] of parents) {
+      if (parent !== pid || pending.has(child)) continue
+      const childBirth = readProcessStartTime(child)
+      if (childBirth === null || childBirth < birth) continue
+      pending.set(child, childBirth)
+      descendants.set(child, childBirth)
+    }
+  }
+  return descendants
+}
+
 /** Kills the child and its descendants: its process group on POSIX (spawn it `detached`), `taskkill /T` on Windows. */
 export async function killProcessTree(child: ChildProcess): Promise<void> {
   if (child.pid === undefined) return
   if (process.platform === "win32") {
+    const descendants = windowsDescendants(child.pid)
     if (await runToCompletion("taskkill", ["/pid", String(child.pid), "/T", "/F"])) return
+    for (const [pid, birth] of [...descendants].reverse()) {
+      if (readProcessStartTime(pid) !== birth) continue
+      try {
+        process.kill(pid, "SIGKILL")
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
+      }
+    }
   } else {
     try {
       process.kill(-child.pid, "SIGKILL")
@@ -80,14 +120,18 @@ export function runProcessTree(
     }
     function onDeadline() {
       timedOut = true
-      void killProcessTree(child).then(() => {
-        if (settled) return
-        graceTimer = setTimeout(() => {
-          child.stdout?.destroy()
-          child.stderr?.destroy()
-          finish(child.exitCode, child.signalCode, false)
-        }, RELEASE_GRACE_MS)
-      })
+      void killProcessTree(child)
+        .finally(() => {
+          if (settled) return
+          graceTimer = setTimeout(() => {
+            child.stdout?.destroy()
+            child.stderr?.destroy()
+            finish(child.exitCode, child.signalCode, false)
+          }, RELEASE_GRACE_MS)
+        })
+        .catch((error) => {
+          if (settle()) reject(error)
+        })
     }
     child.stdout?.setEncoding("utf8")
     child.stderr?.setEncoding("utf8")

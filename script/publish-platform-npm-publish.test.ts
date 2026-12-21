@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
+import { caseTempEnv, workflowBash } from "./fixtures/workflow-shell"
 
 // Runs the publish job's own helper step exactly as shipped against a fake npm and checks what it does.
 
@@ -49,7 +50,8 @@ function setup(outcomes: readonly ("tlog" | "other" | "ok")[], registryHasVersio
   roots.push(root)
   const bin = join(root, "bin")
   const pkg = join(root, "pkg")
-  spawnSync("mkdir", ["-p", bin, pkg])
+  mkdirSync(bin)
+  mkdirSync(pkg)
   writeFileSync(
     join(pkg, "package.json"),
     JSON.stringify({ name: "oh-my-opencode-linux-x64-musl-baseline", version: "9.9.9" }),
@@ -71,16 +73,17 @@ esac
   )
   chmodSync(npm, 0o755)
   const runnerTemp = join(root, "runner-temp")
-  spawnSync("mkdir", ["-p", runnerTemp])
-  const write = spawnSync("bash", ["-eo", "pipefail", "-c", stepRun("Write npm publish helper")], {
-    env: { ...process.env, RUNNER_TEMP: runnerTemp },
+  mkdirSync(runnerTemp)
+  const env = { ...process.env, RUNNER_TEMP: runnerTemp, ...caseTempEnv(root) }
+  const write = spawnSync(workflowBash, ["-eo", "pipefail", "-c", stepRun("Write npm publish helper")], {
+    env,
     encoding: "utf8",
   })
   expect(write.status).toBe(0)
   const publish = (distTag: string) =>
-    spawnSync("bash", [join(runnerTemp, "npm-publish.sh"), distTag], {
+    spawnSync(workflowBash, [join(runnerTemp, "npm-publish.sh"), distTag], {
       cwd: pkg,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...env, PATH: `${bin}${delimiter}${process.env.PATH}` },
       encoding: "utf8",
     })
   const calls = () => readFileSync(join(root, "calls"), "utf8").trim().split("\n")

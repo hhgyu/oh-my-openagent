@@ -2,27 +2,20 @@ import { describe, expect, onTestFinished, test } from "bun:test"
 import { mkdtempSync, readFileSync, readlinkSync, realpathSync, watch } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { runProcessTree } from "./process-tree"
+import { runProcessTree, runToCompletion } from "./process-tree"
 import { removeTreeSync } from "./remove-tree"
 
 const GRANDCHILD_START_TIMEOUT_MS = 10_000
+
+test("#given a stalled kill command #when its budget expires #then the caller can fall back before the test deadline", async () => {
+  expect(await runToCompletion(process.execPath, ["-e", "setInterval(() => {}, 60000)"])).toBe(false)
+})
 
 // /proc shows which directory a process holds as its cwd: the handle Windows refuses to delete under (#16444).
 describe.skipIf(process.platform !== "linux")("runProcessTree", () => {
   test("#given a grandchild holding the fixture as its cwd #when the deadline fires #then the whole tree is released before the run settles", async () => {
     // given
     const fixture = realpathSync(mkdtempSync(join(tmpdir(), "omo-process-tree-")))
-    let grandchild = 0
-    onTestFinished(() => {
-      if (grandchild > 0) {
-        try {
-          process.kill(grandchild, "SIGKILL")
-        } catch {
-          // Already gone, as the fix intends.
-        }
-      }
-      removeTreeSync(fixture)
-    })
     const watcher = watch(fixture)
     const grandchildStarted = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
@@ -41,8 +34,17 @@ describe.skipIf(process.platform !== "linux")("runProcessTree", () => {
       ["-c", "sleep 300 & echo $! > grandchild.pid.tmp && mv grandchild.pid.tmp grandchild.pid; wait"],
       { cwd: fixture, deadline: deadline.signal },
     )
+    onTestFinished(async () => {
+      deadline.abort()
+      try {
+        await run
+      } finally {
+        watcher.close()
+        removeTreeSync(fixture)
+      }
+    })
     await grandchildStarted
-    grandchild = Number(readFileSync(join(fixture, "grandchild.pid"), "utf8").trim())
+    const grandchild = Number(readFileSync(join(fixture, "grandchild.pid"), "utf8").trim())
     expect(readlinkSync(`/proc/${grandchild}/cwd`)).toBe(fixture)
 
     // when

@@ -22,6 +22,8 @@ const RUN_ROOT_PREFIX = "omo-test-run-"
 const OWNER_PID_FILE = ".owner-pid"
 // A run root renamed aside for a detached remover; it keeps the prefix, so the abandoned-root sweep still finds it.
 const ASIDE_SUFFIX = ".removing"
+// Declared before the module-level sweep below: an abandoned root found at load already spawns a detached remover.
+const DETACHED_STDIO = { detached: true, stdio: "ignore" } as const
 
 function ownerIsAlive(pid: number): boolean {
   try {
@@ -70,8 +72,6 @@ export function removeAbandonedRunRoots(
 }
 
 const osTempDir = tmpdir()
-// The OS temp dir outlives every run root. Fixtures that start MSYS2/Git Bash hand it to the child as TMP: Cygwin
-// maps /tmp from TMP once per user session, so a TMP that a run or case later removes leaves /tmp missing (#16448).
 process.env.OMO_TEST_OS_TMPDIR ??= osTempDir
 // Pinned before TMPDIR moves into the run root below, so the cache outlives the run and is shared by its processes.
 pinBunRuntimeTranspilerCache(process.env, osTempDir)
@@ -79,7 +79,9 @@ const tempEnvironment = ["TMPDIR", "TEMP", "TMP"].map((name) => [name, process.e
 removeAbandonedRunRoots(osTempDir)
 const runRoot = mkdtempSync(join(osTempDir, RUN_ROOT_PREFIX))
 writeFileSync(join(runRoot, OWNER_PID_FILE), String(process.pid))
-for (const name of ["TMPDIR", "TEMP", "TMP"] as const) process.env[name] = runRoot
+process.env.TMPDIR = process.env.TEMP = runRoot
+// Any inherited Git Bash launch can seed the shared MSYS /tmp mount before a workflow fixture starts.
+process.env.TMP = process.platform === "win32" ? process.env.OMO_TEST_OS_TMPDIR : runRoot
 
 // Entries the code under test writes under the OS temp dir for the whole process rather than per test:
 // the plugin logger's file (LOG_FILENAME in shared/plugin-identity.ts) and the module compile cache that
@@ -157,8 +159,9 @@ function reportKnownLeaks(entries: readonly string[]): void {
  * so a remover that dies is swept by the next run like any abandoned root. Only this run's own root is
  * touched; nothing else in the OS temp dir is read or removed.
  *
- * A root that cannot be renamed (a held handle) goes to the remover where it stands, so the run never waits
- * for the handle to close: the remover retries for as long as that takes.
+ * A root that cannot be renamed (a held handle) keeps the synchronous best-effort removal on POSIX. On win32 it
+ * goes to the remover where it stands, so the run never waits for the handle to close: the remover retries
+ * transient failures for a bounded interval.
  */
 export function removeRunRootAside(
   root: string,
@@ -168,7 +171,8 @@ export function removeRunRootAside(
   const aside = `${root}${ASIDE_SUFFIX}`
   try {
     renameSync(root, aside)
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
     // Windows kept the synchronous best-effort removal here, and that walk is the hook failure above.
     if (process.platform !== "win32") {
       removeTestRootBestEffort(root)
@@ -179,39 +183,27 @@ export function removeRunRootAside(
   return spawnRemover(aside)
 }
 
-const DETACHED_STDIO = { detached: true, stdio: "ignore" } as const
-
 function spawnDetachedRemover(path: string): ChildProcess {
-  // Windows has no /bin/rm, and fs.rmSync's own maxRetries never retries under bun (oven-sh/bun#41480, see
-  // test-support/remove-tree.ts), so the remover retries the lock window itself in a bounded loop. `detached`
-  // keeps it out of this process's kill-on-close job so it outlives the run, the executable's own directory
-  // as its cwd means its working directory can never be the tree it is deleting, and windowsHide keeps a
-  // console from flashing for a background remover that has no window to show.
+  // Use the existing removal policy for sharing failures and partial deletes. The helper's cwd must not
+  // hold its target open. If the runner ends the detached process, the next run still sweeps the aside.
   const remover =
     process.platform === "win32"
-      ? spawn(process.execPath, ["-e", windowsRemoverSource(path)], {
-          ...DETACHED_STDIO,
-          windowsHide: true,
-          cwd: dirname(process.execPath),
-        })
+      ? spawn(
+          process.execPath,
+          [
+            "-e",
+            `import(${JSON.stringify(new URL("./test-support/remove-tree.ts", import.meta.url).href)}).then(({ removeTree }) => removeTree(process.argv[1], { maxRetries: 15, retryDelay: 250 }))`,
+            path,
+          ],
+          {
+            ...DETACHED_STDIO,
+            windowsHide: true,
+            cwd: dirname(process.execPath),
+          },
+        )
       : spawn("/bin/rm", ["-rf", path], DETACHED_STDIO)
   remover.unref()
   return remover
-}
-
-/** Deleting a tree a just-killed child or the runner's scanner still holds: 120 attempts, 250 ms apart. */
-function windowsRemoverSource(path: string): string {
-  return `const fs = require("node:fs")
-const target = ${JSON.stringify(path)}
-let attempt = 0
-;(function remove() {
-  try {
-    fs.rmSync(target, { recursive: true, force: true })
-  } catch (error) {
-    if (++attempt >= 120) throw error
-    setTimeout(remove, 250)
-  }
-})()`
 }
 
 // A recorded held child directory can also keep its containing run root locked.

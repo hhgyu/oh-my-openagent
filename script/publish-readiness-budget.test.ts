@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { caseTempEnv, workflowBash } from "./fixtures/workflow-shell"
 
 /**
  * Executes the "Wait for omo-ai registry readiness" step of publish.yml with `npm` and `sleep`
@@ -88,11 +89,12 @@ function runReadiness(
     ].join("\n")
     const script = join(root, "readiness.sh")
     writeFileSync(script, preamble + readinessRunBlock())
-    const result = spawnSync("bash", [script], {
+    const result = spawnSync(workflowBash, [script], {
       encoding: "utf8",
       timeout: READINESS_TEST_TIMEOUT_MS - 1_000,
       env: {
         ...process.env,
+        ...caseTempEnv(root),
         COUNTER: counter,
         CURL_COUNTER: curlCounter,
         SLEEPS: sleeps,
