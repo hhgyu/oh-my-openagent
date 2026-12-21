@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { caseTempEnv, workflowBash } from "./fixtures/workflow-shell"
 
 const workflowDirectory = ".github/workflows"
 const WINDOWS_INTEGRATION_TEST_TIMEOUT = process.platform === "win32" ? 20_000 : 5_000
@@ -124,11 +125,12 @@ describe("GitHub workflow job summaries", () => {
       const summaryPath = join(tempDir, "summary.md")
       writeFileSync(summaryPath, "")
 
-      const result = spawnSync("bash", [".github/scripts/write-job-summary.sh"], {
+      const result = spawnSync(workflowBash, [".github/scripts/write-job-summary.sh"], {
         cwd: new URL("..", import.meta.url),
         encoding: "utf8",
         env: {
           ...process.env,
+          ...caseTempEnv(tempDir),
           GITHUB_STEP_SUMMARY: summaryPath,
           JOB_SUMMARY_TITLE: "Root CI tests",
           JOB_SUMMARY_STATUS: "success",

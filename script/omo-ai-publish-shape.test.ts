@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { caseTempEnv, workflowBash } from "./fixtures/workflow-shell"
 import { resolveReleaseVersion } from "./release-version.mjs"
 
 const workflowPath = new URL("../.github/workflows/publish.yml", import.meta.url)
@@ -143,11 +144,11 @@ function runStep(
     "",
   ].join("\n")
   try {
-    const result = spawnSync("bash", ["-c", `${stub}${run}`], {
+    const result = spawnSync(workflowBash, ["-c", `${stub}${run}`], {
       cwd: repoRoot,
       encoding: "utf8",
       timeout: 20_000,
-      env: { ...process.env, CALLS: calls, RUNNER_TEMP: runnerTempDir, ...env },
+      env: { ...process.env, CALLS: calls, RUNNER_TEMP: runnerTempDir, ...env, ...caseTempEnv(dir) },
     })
     const recorded = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) : []
     const runnerTemp = readdirSync(runnerTempDir, { recursive: true, encoding: "utf8" })
