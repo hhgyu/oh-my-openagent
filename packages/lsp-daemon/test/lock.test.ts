@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,6 +21,32 @@ function tempLockPath(): string {
 }
 
 describe("daemon lock", () => {
+	it("#given a live owner #when it releases during another start #then no second release is needed", () => {
+		const path = tempLockPath();
+		const first = tryAcquireLock(path);
+		expect(first).not.toBeNull();
+		const next = tryAcquireLock(path, process.pid, { beforeWrite: () => first?.release() });
+		next?.release();
+		const last = tryAcquireLock(path);
+		expect(last).not.toBeNull();
+		last?.release();
+	});
+
+	it("#given a dead claim #when two contenders start #then only the surviving claim may publish", () => {
+		const path = tempLockPath();
+		mkdirSync(join(path, ".."), { recursive: true });
+		const dead = `${path}.mutation.${DEAD_PID}.a1234567-1234-4321-8123-123456789abc`;
+		writeFileSync(dead, "");
+		const owner = tryAcquireLock(path, process.pid, {
+			beforeWrite: () => {
+				expect(existsSync(dead)).toBe(false);
+				expect(tryAcquireLock(path)).toBeNull();
+			},
+		});
+		expect(owner).not.toBeNull();
+		owner?.release();
+	});
+
 	it("#given current process #when isProcessAlive #then true", () => {
 		expect(isProcessAlive(process.pid)).toBe(true);
 	});
@@ -89,7 +115,9 @@ describe("daemon lock", () => {
 		utimesSync(lockPath, staleTime, staleTime);
 		let contender: ReturnType<typeof tryAcquireLock> = null;
 		const owner = tryAcquireLock(lockPath, process.pid, {
-			afterReapRename: () => { contender = tryAcquireLock(lockPath); },
+			afterReapRename: () => {
+				contender = tryAcquireLock(lockPath);
+			},
 		});
 
 		expect(owner).not.toBeNull();
