@@ -283,7 +283,6 @@ export {
   terminateRpcChild,
 } from "./runners"
 export { resolveInheritedExtensionList, selectPackageExtensionPaths } from "./runners/rpc/parent-extensions"
-export { createHostGenerationView } from "./runners/rpc-host/generation-view"
 export type { InheritedExtensions } from "./runners/rpc/parent-extensions"
 export type {
   ChildEventListener,
@@ -463,6 +462,7 @@ export type {
 } from "./completion"
 export {
   AgentLimitReached,
+  composeHostTaskLifecycle,
   createTaskLifecycle,
   getLifecycleDetachedRevivalRollback,
   getLifecycleReattachPorts,
@@ -477,6 +477,8 @@ export type {
   DestroyCause,
   DetachedRevivalRollbackResult,
   HostEndpointPort,
+  HostTaskLifecycleComposition,
+  HostTaskLifecycleCompositionInput,
   LifecycleDeps,
   LifecycleReattachPorts,
   ProcessSignaller,
