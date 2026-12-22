@@ -121,7 +121,7 @@ jobs:
             echo
             echo "Open the failing step logs; the evidence artifacts hold the raw test output."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: isolation-linux-fs-evidence
