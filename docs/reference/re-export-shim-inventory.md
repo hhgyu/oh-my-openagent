@@ -10,7 +10,7 @@ Generated command:
 git ls-files packages/omo-opencode/src packages/omo-codex/src | grep '\.ts$' | sort | xargs awk 'FNR==1 && /^export (\*|\{).*from ["'"'"']@oh-my-opencode\// { print FILENAME }'
 ```
 
-Snapshot date: 2026-08-31. Total shim exports found: 226.
+Snapshot date: 2026-08-31. Total shim exports found: 227.
 
 ## Aggregate By Target Package
 
@@ -23,7 +23,7 @@ Snapshot date: 2026-08-31. Total shim exports found: 226.
 | `@oh-my-opencode/hashline-core` | 6 |
 | `@oh-my-opencode/mcp-client-core` | 21 |
 | `@oh-my-opencode/model-core` | 7 |
-| `@oh-my-opencode/omo-codex` | 41 |
+| `@oh-my-opencode/omo-codex` | 42 |
 | `@oh-my-opencode/openclaw-core` | 22 |
 | `@oh-my-opencode/rules-engine` | 4 |
 | `@oh-my-opencode/skills-loader-core` | 61 |
@@ -73,6 +73,7 @@ Snapshot date: 2026-08-31. Total shim exports found: 226.
 | `packages/omo-opencode/src/cli/install-codex/index.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/install-codex.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/lazycodex-version-stamp.ts` | `@oh-my-opencode/omo-codex` |
+| `packages/omo-opencode/src/cli/install-codex/legacy-claude-install.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/link-cached-plugin-agents.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/lsp-daemon-reaper.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/toml-section-editor.ts` | `@oh-my-opencode/omo-codex` |

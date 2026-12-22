@@ -30,6 +30,7 @@ import { writeInstalledCodexBinDir } from "./codex-installed-bin-dir"
 import { removeGitBashHooksOffWindows } from "./codex-git-bash-hooks"
 import { installAstGrepForCodex } from "./install-ast-grep-sg"
 import { trackCodexInstallTelemetry } from "./codex-install-telemetry"
+import { cleanLegacyClaudeInstall } from "./legacy-claude-install"
 import type { CodexInstallOptions, CodexInstallResult, CodexMarketplaceSource, InstalledPlugin } from "./types"
 
 const SISYPHUS_LEGACY_CACHE_MARKETPLACES = ["lazycodex", "code-yeongyu-codex-plugins"] as const
@@ -211,6 +212,8 @@ export async function runCodexInstaller(options: CodexInstallOptions = {}): Prom
     log(`Found project-local legacy artifact ${artifact.path}; left in place`)
   }
 
+  const legacyClaudeNotices = await cleanLegacyClaudeInstall(codexHome, env)
+
   await trackCodexInstallTelemetry()
 
   return {
@@ -220,6 +223,7 @@ export async function runCodexInstaller(options: CodexInstallOptions = {}): Prom
     codexHome,
     gitBashPath: gitBashResolution.path,
     projectCleanup,
+    legacyClaudeNotices,
   }
 }
 
