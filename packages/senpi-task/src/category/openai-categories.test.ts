@@ -42,7 +42,7 @@ const ASTRA_IDS = [
   "GPT-6-Astra",
 ] as const
 const GPT_5_IDS = ["openai/gpt-5.6-sol", "chatgpt-subscription/gpt-5.6-terra", "openai/gpt-5.5", "gpt-5-5"] as const
-const OTHER_IDS = ["anthropic/claude-opus-5-5", "kimi-coding/k3", "zai-coding-plan/glm-5.3", undefined] as const
+const OTHER_IDS = ["anthropic/claude-opus-5-6", "kimi-coding/k3", "zai-coding-plan/glm-5.3", undefined] as const
 
 describe("isGpt6Model", () => {
   it("#given GPT-6 ids with and without provider prefixes or the fast alias #then all match", () => {
@@ -131,8 +131,8 @@ describe("GPT builtin defaults and gates", () => {
     expect(definition("deep-low").config).toEqual({ model: "chatgpt-subscription/gpt-6.2-sol", variant: "medium" })
   })
 
-  it("#given unspecified-high #then its default is the Opus 5.5 rung its chain now leads with, not Astra", () => {
-    expect(definition("unspecified-high").config).toEqual({ model: "anthropic/claude-opus-5-5", variant: "medium" })
+  it("#given unspecified-high #then its default is the Opus 5.6 rung its chain now leads with, not Astra", () => {
+    expect(definition("unspecified-high").config).toEqual({ model: "anthropic/claude-opus-5-6", variant: "medium" })
   })
 
   it("#given the gates #then ultrabrain opens on any flagship, deep-low on a GPT-6.x or GPT-5.6 Sol tier, deep-high on Astra alone, unspecified-high is ungated", () => {
@@ -251,13 +251,13 @@ describe("resolveCategory on GPT registries", () => {
     expect(resolveCategory("unspecified-high", {}, codexAstraRegistry).kind).toBe("model_unavailable")
   })
 
-  it("#given claude-opus-5-5 #when unspecified-high resolves #then it runs Opus 5.5 at medium with the generic append", () => {
-    const result = resolveCategory("unspecified-high", {}, registry([{ provider: "anthropic", id: "claude-opus-5-5" }]))
+  it("#given claude-opus-5-6 #when unspecified-high resolves #then it runs Opus 5.6 at medium with the generic append", () => {
+    const result = resolveCategory("unspecified-high", {}, registry([{ provider: "anthropic", id: "claude-opus-5-6" }]))
     expect(result.kind).toBe("resolved")
     if (result.kind !== "resolved") throw new Error("Expected resolved")
     expect(result.spec).toMatchObject({
       provider: "anthropic",
-      modelId: "claude-opus-5-5",
+      modelId: "claude-opus-5-6",
       variant: "medium",
       prompt_append: definition("unspecified-high").promptAppend,
     })

@@ -62,8 +62,8 @@ Tools registered via [`createToolRegistry()`](../plugin/tool-registry.ts) in `sr
 | `artistry` | anthropic/claude-fable-5-2 (variant: max) | google-categories.ts | Creative / unconventional approaches |
 | `quick` | openai/gpt-6-luna-fast (variant: low) | openai-categories.ts | Trivial single-file changes |
 | `unspecified-low` | anthropic/claude-sonnet-5-5 (variant: medium) | openai-categories.ts | Moderate effort fallback |
-| `unspecified-high` | anthropic/claude-opus-5-5 (variant: medium) | openai-categories.ts | High effort fallback; keeps the GPT-6 Astra-specific prompt append for a user override onto a GPT-6 model |
-| `writing` | anthropic/claude-opus-5-5 (variant: low) | kimi-categories.ts | Documentation, prose |
+| `unspecified-high` | anthropic/claude-opus-5-6 (variant: medium) | openai-categories.ts | High effort fallback; keeps the GPT-6 Astra-specific prompt append for a user override onto a GPT-6 model |
+| `writing` | anthropic/claude-opus-5-6 (variant: low) | kimi-categories.ts | Documentation, prose |
 
 User-defined categories declared in `categories: { ... }` config override and extend this set.
 
