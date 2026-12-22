@@ -128,6 +128,7 @@ const SECRET_SCAN_LINES = HOOK_SECRET_PATTERNS.map(({ class: patternClass, ere, 
  *   Indented lines continue the preceding key. Block scalar indicators are not descriptions.
  * - The hand-commit secret check reads staged blobs by ID, with renames treated as adds.
  *   Git-quoted names are only diagnostic data. TypeScript handles evasion normalization.
+ * - A repository or index that cannot be read refuses the commit instead of skipping the checks (#17638).
  */
 export const PRE_COMMIT_HOOK_SCRIPT = `#!/bin/sh
 # Validate frontmatter in staged memory .md files.
@@ -135,6 +136,11 @@ export const PRE_COMMIT_HOOK_SCRIPT = `#!/bin/sh
 
 ALL_KNOWN_KEYS="${MEMORY_FRONTMATTER_KEYS.join(" ")}"
 TAB=$(printf '\\t')
+
+fail_scan() {
+  printf 'memory pre-commit: %s; refusing commit\\n' "$1" >&2
+  exit 1
+}
 
 fm_value() {
   # content, key
@@ -201,7 +207,10 @@ check_file() {
   # $1 = file, $2 = key policy ("contract" or "skill")
   file="$1"
   policy="\${2:-contract}"
-  staged=$(git show ":$file")
+  staged=$(git show ":$file" 2>/dev/null) || {
+    printf '  %s: staged file could not be read for frontmatter validation\\n' "$file"
+    return 0
+  }
 
   if [ "$(printf '%s\\n' "$staged" | head -1)" != "---" ]; then
     printf '  %s: missing frontmatter (must start with ---)\\n' "$file"
@@ -233,27 +242,32 @@ check_file() {
   fi
 }
 
-errors=$(
-  staged_names=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)
+git rev-parse --git-dir >/dev/null 2>&1 || fail_scan "cannot scan staged changes (not in a git repository)"
+staged_names=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR 2>/dev/null) ||
+  fail_scan "cannot list staged files"
 
-  printf '%s\\n' "$staged_names" |
-    grep -E '^(memory/)?skills/[^/]+\\.md$' |
-    while IFS= read -r skill_file; do
-      printf '  %s: invalid skill path (skills must be folders). Use skills/<name>/SKILL.md\\n' "$skill_file"
-    done
+errors=""
+if [ -n "$staged_names" ]; then
+  errors=$(
+    printf '%s\\n' "$staged_names" |
+      grep -E '^(memory/)?skills/[^/]+\\.md$' |
+      while IFS= read -r skill_file; do
+        printf '  %s: invalid skill path (skills must be folders). Use skills/<name>/SKILL.md\\n' "$skill_file"
+      done
 
-  printf '%s\\n' "$staged_names" |
-    grep -E '^(memory/)?(system|reference|people)/.*\\.md$' |
-    while IFS= read -r file; do
-      check_file "$file" contract
-    done
+    printf '%s\\n' "$staged_names" |
+      grep -E '^(memory/)?(system|reference|people)/.*\\.md$' |
+      while IFS= read -r file; do
+        check_file "$file" contract
+      done
 
-  printf '%s\\n' "$staged_names" |
-    grep -E '^(memory/)?skills/.+/SKILL\\.md$' |
-    while IFS= read -r file; do
-      check_file "$file" skill
-    done
-)
+    printf '%s\\n' "$staged_names" |
+      grep -E '^(memory/)?skills/.+/SKILL\\.md$' |
+      while IFS= read -r file; do
+        check_file "$file" skill
+      done
+  )
+fi
 
 if [ -n "$errors" ]; then
   echo "Frontmatter validation failed:"
@@ -261,21 +275,26 @@ if [ -n "$errors" ]; then
   exit 1
 fi
 
+staged_raw=$(git diff --cached --no-renames --diff-filter=AMT --raw --no-abbrev 2>/dev/null) ||
+  fail_scan "cannot read staged changes for secret screening"
 
-secret_failed=$(
-  git diff --cached --no-renames --diff-filter=AMT --raw --no-abbrev |
-    while IFS= read -r line; do
-      meta=\${line%%"$TAB"*}
-      p=\${line#*"$TAB"}
-      set -- $meta
-      [ "$2" = "160000" ] && continue
-      blob=$(git cat-file blob "$4" 2>/dev/null) || {
-        printf 'memory pre-commit: %s could not be read for secret screening\\n' "$p"
-        continue
-      }
+secret_failed=""
+if [ -n "$staged_raw" ]; then
+  secret_failed=$(
+    printf '%s\\n' "$staged_raw" |
+      while IFS= read -r line; do
+        meta=\${line%%"$TAB"*}
+        p=\${line#*"$TAB"}
+        set -- $meta
+        [ "$2" = "160000" ] && continue
+        blob=$(git cat-file blob "$4" 2>/dev/null) || {
+          printf 'memory pre-commit: %s could not be read for secret screening\\n' "$p"
+          continue
+        }
 ${SECRET_SCAN_LINES}
-    done
-)
+      done
+  )
+fi
 if [ -n "$secret_failed" ]; then
   printf '%s\\n' "$secret_failed"
   exit 1
