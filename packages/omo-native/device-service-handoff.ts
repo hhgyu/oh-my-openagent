@@ -9,18 +9,41 @@ import {
 } from "../device-service-core/src/index.ts"
 import { connectOrNotRunning } from "../device-service-core/src/hand-device-keys.ts"
 import { refuseIfLocalOnly } from "../device-service-core/src/local-only.ts"
+import { resolveMemoryRoot } from "../memory-core/src/identity/layout"
 import { syncRequestHeaders } from "../memory-core/src/sync/contract-version"
+import { syncPinDir } from "../memory-core/src/sync/pin-dir"
+import { escapeForDisplay } from "@oh-my-opencode/utils/escape-for-display"
+import { handOverSignIn } from "../omo-opencode/src/cli/service-auth/hand-over-sign-in"
+import {
+  createCredentialStore,
+  CredentialStoreError,
+  SESSION_READ_WAIT,
+} from "../omo-opencode/src/cli/service-auth/keystore"
+import { RecoveryPending } from "../omo-opencode/src/cli/service-auth/owned-refresh"
 import type { Credentials } from "../omo-opencode/src/cli/service-auth/protocol"
-import type { DeviceServiceHandoff } from "../omo-opencode/src/cli/service-auth/session"
+import {
+  createSession,
+  type DeviceServiceHandoff,
+  type Session,
+  SessionEnded,
+} from "../omo-opencode/src/cli/service-auth/session"
+import { retireSyncPinOnDiscard } from "../omo-opencode/src/cli/service-auth/sync-pin-retire"
 import packageJson from "./package.json" with { type: "json" }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
+
+// `omo account adopt` answers after the hand-off, so a stalled account read must not hold its reply back for long.
+const ACCOUNT_READ_LIMIT_MS = 10_000
 
 /** The account a sign-in belongs to, asked of the service with the token the sign-in holds in memory. */
 async function accountOf(api: string, credentials: Credentials, doFetch: typeof fetch): Promise<string> {
   if (credentials.accountId !== undefined) return credentials.accountId
   refuseIfLocalOnly("omo-native/device-service-handoff.ts accountOf")
-  const response = await doFetch(`${api}/v1/me`, { headers: syncRequestHeaders(credentials.accessToken) })
+  const response = await doFetch(`${api}/v1/me`, {
+    headers: syncRequestHeaders(credentials.accessToken),
+    signal: AbortSignal.timeout(ACCOUNT_READ_LIMIT_MS),
+  })
+  if (response.status === 401) throw new Error("sign-in required: the account service refused this sign-in (401)")
   if (!response.ok) throw new Error(`the account read failed (${response.status})`)
   const body: unknown = await response.json()
   const id = isRecord(body) && isRecord(body["account"]) ? body["account"]["id"] : undefined
@@ -50,10 +73,13 @@ export function cliDeviceServiceHandoff(options: {
     )
   }
   return {
-    adopt: async (credentials) => {
+    adopt: async (stored, renew) => {
       // No running service: nothing to hand over, so not even the account is asked for.
       if (!existsSync(deviceServiceEndpointPath(stateDir))) return
       try {
+        // Only a sign-in that names no account needs its token, so only that one is renewed.
+        const credentials = stored.accountId === undefined && renew !== undefined ? await renew() : stored
+        if (credentials === null) throw new Error("this device is no longer signed in")
         const account = await accountOf(options.api, credentials, doFetch)
         await handDeviceKeys({
           stateDir,
@@ -102,5 +128,46 @@ export function cliDeviceServiceHandoff(options: {
         report("forgetting this device")(error)
       }
     },
+  }
+}
+
+type LinkStore = Omit<NonNullable<Parameters<typeof createCredentialStore>[1]>, "wait">
+
+/** Refreshes the sign-in under the session read deadline; a refused one retires its sync pin. */
+const linkSession = (api: string, store: LinkStore): Session => {
+  const log = (line: string): void => void process.stderr.write(`${escapeForDisplay(line, { keepLineFeeds: true })}\n`)
+  return createSession({
+    api,
+    store: createCredentialStore(api, { ...store, wait: SESSION_READ_WAIT }),
+    ...(store.home === undefined ? {} : { home: store.home }),
+    beforeKeysDiscarded: retireSyncPinOnDiscard({
+      pinDir: () => syncPinDir(resolveMemoryRoot(process.env, process.cwd())),
+      log,
+    }),
+    log,
+  })
+}
+
+/**
+ * Links the device service with the stored sign-in; "signed_out" when there is none, or when it turned out to have
+ * ended. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
+ * read: it gives up at SESSION_READ_WAIT instead of waiting on an unanswered keychain approval (#11999).
+ */
+export async function linkStoredSignIn(
+  api: string,
+  deviceService: Pick<DeviceServiceHandoff, "adopt">,
+  store: LinkStore = {},
+): Promise<"linked" | "signed_out"> {
+  const stored = await createCredentialStore(api, { ...store, wait: SESSION_READ_WAIT }).read()
+  if (stored === null) return "signed_out"
+  try {
+    return (await handOverSignIn(deviceService, linkSession(api, store), stored)) === "signed_out"
+      ? "signed_out"
+      : "linked"
+  } catch (error) {
+    if (error instanceof SessionEnded) return "signed_out"
+    // The hand-off has reported it; like any other failed hand-off, it does not stop remote from being enabled.
+    if (error instanceof RecoveryPending || error instanceof CredentialStoreError) return "linked"
+    throw error
   }
 }
