@@ -187,7 +187,9 @@ export function createSkillInvocationTracker(pi: SenpiExtensionAPI): SkillInvoca
           input: call.args,
           isError: message["isError"],
         })
-        if (event !== undefined) observeToolResult(event, sessionId)
+        // Only a replay reads what an eval cell wrote: live, the cell's own tool calls are observed one by one.
+        if (event !== undefined)
+          observeToolResult({ ...event, writtenFiles: writtenFilesFromDetails(message["details"]) }, sessionId)
       }
     }
     restore(sessionId, kept)
@@ -244,9 +246,13 @@ type PersistedMessage = { readonly message: Record<string, unknown>; readonly in
 async function persistedMessages(eventCtx: unknown): Promise<readonly PersistedMessage[] | undefined> {
   if (!isRecord(eventCtx) || !isRecord(eventCtx["sessionManager"])) return undefined
   const manager = eventCtx["sessionManager"]
-  const read = typeof manager["getBranch"] === "function" ? manager["getBranch"] : manager["getEntries"]
+  // getBranch() answers from the latest compaction window once senpi trims its mirror (senpi#3519),
+  // which drops pre-compaction ulw-plan requests, ulw-execute reads, and plan touches; getFullBranch()
+  // reads the whole persisted active branch. Older hosts lack it and fall back to getBranch(). Never
+  // getEntries(): it returns every branch, including ones the session navigated away from.
+  const read = ["getFullBranch", "getBranch"].map((name) => manager[name]).find((fn) => typeof fn === "function")
   if (typeof read !== "function") return undefined
-  const entries: unknown = await read.call(manager)
+  const entries: unknown = await Reflect.apply(read, manager, [])
   if (!Array.isArray(entries)) return undefined
   return entries.flatMap((entry: unknown) =>
     isRecord(entry) && entry["type"] === "message" && isRecord(entry["message"])
@@ -280,10 +286,18 @@ function toolCalls(
 }
 
 type ToolResultEvent = {
+  readonly writtenFiles?: readonly string[]
   readonly toolName: string
   readonly path: string | undefined
   readonly patchText: string | undefined
   readonly isError: boolean
+}
+
+function writtenFilesFromDetails(details: unknown): readonly string[] {
+  if (!isRecord(details)) return []
+  const written = details["writtenFiles"]
+  if (!isRecord(written) || !Array.isArray(written["files"])) return []
+  return written["files"].filter((file): file is string => typeof file === "string")
 }
 
 function asToolResultEvent(payload: unknown): ToolResultEvent | undefined {
