@@ -124,9 +124,15 @@ function defaultDaemonPlatform(): DaemonPlatform {
 		homedir,
 		tmpdir,
 		getuid: () => (typeof process.getuid === "function" ? process.getuid() : undefined),
-		username: () => userInfo().username,
+		username: () => windowsAccountName(process.env, () => userInfo().username),
 		path,
 	};
+}
+
+// Bun and Node disagree on os.userInfo().username on Windows (Bun can say "unknown"), so the pipe
+// discriminator reads the account from the environment both runtimes inherit.
+export function windowsAccountName(env: NodeJS.ProcessEnv, reported: () => string): string {
+	return env["USERNAME"] || path.win32.basename(env["USERPROFILE"] ?? "") || reported();
 }
 
 function resolveSocketPath(dir: string, version: string, platform: DaemonPlatform): string {
@@ -139,7 +145,11 @@ function resolveSocketPath(dir: string, version: string, platform: DaemonPlatfor
 
 	const natural = platform.path.join(canonicalVersionDir, "daemon.sock");
 	if (natural.length < MAX_SOCKET_PATH_LENGTH) return natural;
-	return platform.path.join(platform.tmpdir(), `omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`, "daemon.sock");
+	return platform.path.join(
+		platform.tmpdir(),
+		`omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`,
+		"daemon.sock",
+	);
 }
 
 function shortDigest(value: string): string {
