@@ -69,9 +69,12 @@ async function engineFixture() {
   })
   const activeClosers = new Set<() => Promise<void>>()
   onTestFinished(async () => {
-    for (const close of [...activeClosers]) await close()
-    server.stop(true)
-    await cleanup()
+    try {
+      for (const close of [...activeClosers]) await close()
+    } finally {
+      server.stop(true)
+      await cleanup()
+    }
   })
   const modelRuntime = ModelRuntime.createSync({ modelsPath: null })
   const registry = new ModelRegistry(modelRuntime)
