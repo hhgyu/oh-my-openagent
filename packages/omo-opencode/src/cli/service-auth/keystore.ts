@@ -16,6 +16,7 @@ import { probeSecretServiceLock, type SecretServiceLockProbe } from "./secret-se
 import { heldCredentialLease, withCredentialLock } from "./credential-lock"
 import { type KeyringRelation, type OpenKeyringState, lockedLinuxSelection, routeLinuxStore } from "./linux-store-route"
 import { createStateFileStore } from "./state-file-store"
+import { removeUnnamedParts, splitWindowsSecrets } from "./windows-split-secrets"
 
 type SecretKey = { readonly service: string; readonly name: string }
 export type SecretApi = {
@@ -146,6 +147,15 @@ const relateCredentials = (keyring: Credentials, file: Credentials): KeyringRela
   return Date.parse(keyring.accessTokenExpiresAt) <= Date.parse(file.accessTokenExpiresAt) ? "older" : "newer"
 }
 
+/** The store's own code and number, never its text, which could repeat a secret. */
+const reasonOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return ""
+  const code = String((error as { code?: unknown }).code ?? "")
+  const status = /\(code: (-?\d+)\)/.exec(error.message) ?? /\((-\d+)\)/.exec(error.message)
+  const parts = [/^ERR_SECRETS_[A-Z_]+$/.test(code) ? code : "", status?.[1] ?? ""].filter((part) => part !== "")
+  return parts.length === 0 ? "" : ` (${parts.join(", ")})`
+}
+
 export function credentialId(api: string): string {
   return createHash("sha256").update(serviceOrigin(api)).digest("hex")
 }
@@ -242,6 +252,19 @@ export function createCredentialStore(
     ...(store.migrationPending === undefined ? {} : { migrationPending: store.migrationPending }),
     ...(store.storage === undefined ? {} : { storage: store.storage }),
   }
+}
+
+/** Once at omo's start, on Windows: tidies up entries of a split sign-in that an interrupted write or an older omo left. */
+export async function tidyWindowsSignIn(
+  api: string,
+  options: { readonly secrets?: SecretApi; readonly platform?: NodeJS.Platform; readonly home?: string } = {},
+): Promise<void> {
+  if ((options.platform ?? process.platform) !== "win32") return
+  const secrets = options.secrets ?? (typeof Bun === "undefined" ? undefined : Bun.secrets)
+  if (secrets === undefined) return
+  await removeUnnamedParts(secrets, { service: "omo-cli", name: credentialId(api) }, (action) =>
+    withCredentialLock(api, action, options.home),
+  )
 }
 
 export function createSealedStore<T>(
@@ -347,7 +370,7 @@ export function createSealedStore<T>(
     typeof Bun !== "undefined" &&
     secrets === Bun.secrets &&
     !(Symbol.for("omo.test.injectedSecrets") in secrets)
-  secrets = helper.secrets
+  secrets = platform === "win32" ? splitWindowsSecrets(helper.secrets) : helper.secrets
   const readsOf = (api: SecretApi): Map<string, Promise<string | null>> => {
     const known = processReads.get(api)
     if (known !== undefined) return known
@@ -415,7 +438,7 @@ export function createSealedStore<T>(
     isLocked(error)
       ? new KeychainLockedError(`${platformName} is locked. Unlock it, then try again.${neverInAFile}${lockedHint}`)
       : new CredentialStoreError(
-          `Cannot access ${platformName}. Unlock or enable the OS credential store and try again.${neverInAFile}`,
+          `Cannot access ${platformName}${reasonOf(error)}. Unlock or enable the OS credential store and try again.${neverInAFile}`,
         )
   // libsecret answers a locked collection by asking the keyring to show its unlock prompt, so on Linux the
   // Locked property is read over D-Bus BEFORE any secret call and a locked collection is never touched (it never falls
