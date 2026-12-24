@@ -15,6 +15,7 @@
 // hook of a bound session whose `memory.recall.enabled` is on; that switch is the only way to keep
 // it from existing.
 
+import { describe } from "./describe-error"
 import {
   GitMemoryRepo,
   PendingNudges,
@@ -348,8 +349,4 @@ function isToolCallPayload(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
