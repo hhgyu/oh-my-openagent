@@ -41,6 +41,8 @@ export type SteeringPort = {
   isLaunching?(taskId: string): boolean
   // The child's run admission is stopped: the send is held in the child (no turn). Undefined: send normally.
   sendWhileRunHeld?(record: TaskRecord, message: string): Promise<SendOutcome> | undefined
+  // True while an isolated child's changes are captured and merged: the task still counts as running then.
+  isSettlingIsolation?(taskId: string): boolean
   liveHandle(taskId: string): ManagedChildHandle | undefined
   dequeuePending(taskId: string): boolean
   reserveForRevive(taskId: string): ReviveReservation
