@@ -2,9 +2,10 @@ import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { createConnection, type Socket } from "node:net"
 import { win32 } from "node:path"
-import { StringDecoder } from "node:string_decoder"
+import { createJsonlLines } from "./jsonl-lines"
 import type { RpcObject, RpcRequest } from "./socket-auth"
 
+export { createJsonlLines } from "./jsonl-lines"
 export { authenticateRpcHost, authRequiredError, RpcIdentityError } from "./socket-auth"
 export type { RpcObject, RpcRequest } from "./socket-auth"
 
@@ -45,8 +46,9 @@ export async function withRpcSocket<T>(
   operation: (request: RpcRequest) => Promise<T>,
 ): Promise<T> {
   const socket = (options.connect ?? createConnection)(endpoint)
-  const decoder = new StringDecoder("utf8")
-  let buffer = ""
+  const lines = createJsonlLines()
+  /** Lines a throwing listener kept from being handled; the next chunk handles them first. */
+  let unhandled: string[] = []
   let pending: { id: unknown; resolve: (frame: RpcObject) => void; reject: (error: Error) => void } | undefined
   let failure: Error | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -80,27 +82,30 @@ export async function withRpcSocket<T>(
   socket.once("error", fail)
   socket.once("close", () => fail(new Error("thread RPC connection closed before the response arrived")))
   socket.on("data", (chunk: Buffer) => {
-    buffer += decoder.write(chunk)
-    for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
-      const line = buffer.slice(0, newline)
-      buffer = buffer.slice(newline + 1)
-      if (line.trim() === "") continue
-      let frame: unknown
-      // A line that is not JSON (stray host output) is never the reply; it is skipped like a broadcast.
-      try {
-        frame = JSON.parse(line)
-      } catch {
-        continue
+    const received = [...unhandled, ...lines(chunk)]
+    let handled = 0
+    try {
+      for (const line of received) {
+        handled += 1
+        let frame: unknown
+        // A line that is not JSON (stray host output) is never the reply; it is skipped like a broadcast.
+        try {
+          frame = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (typeof frame !== "object" || frame === null) continue
+        if (!("id" in frame) || frame.id !== pending?.id) {
+          options.listen?.frame(frame as RpcObject)
+          continue
+        }
+        const waiter = pending
+        pending = undefined
+        clear()
+        waiter?.resolve(frame as RpcObject)
       }
-      if (typeof frame !== "object" || frame === null) continue
-      if (!("id" in frame) || frame.id !== pending?.id) {
-        options.listen?.frame(frame as RpcObject)
-        continue
-      }
-      const waiter = pending
-      pending = undefined
-      clear()
-      waiter?.resolve(frame as RpcObject)
+    } finally {
+      unhandled = received.slice(handled)
     }
   })
   const request: RpcRequest = async (command, timeoutMs = options.timeoutMs) => {
