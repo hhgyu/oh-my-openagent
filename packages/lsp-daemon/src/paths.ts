@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -124,15 +124,15 @@ function defaultDaemonPlatform(): DaemonPlatform {
 		homedir,
 		tmpdir,
 		getuid: () => (typeof process.getuid === "function" ? process.getuid() : undefined),
-		username: () => windowsAccountName(process.env, () => userInfo().username),
+		username: () => windowsAccountName(process.env),
 		path,
 	};
 }
 
 // Bun and Node disagree on os.userInfo().username on Windows (Bun can say "unknown"), so the pipe
-// discriminator reads the account from the environment both runtimes inherit.
-export function windowsAccountName(env: NodeJS.ProcessEnv, reported: () => string): string {
-	return env["USERNAME"] || path.win32.basename(env["USERPROFILE"] ?? "") || reported();
+// discriminator reads the account only from the environment both runtimes inherit, like homedir().
+export function windowsAccountName(env: NodeJS.ProcessEnv): string {
+	return env["USERNAME"] || path.win32.basename(env["USERPROFILE"] ?? "") || "unknown";
 }
 
 function resolveSocketPath(dir: string, version: string, platform: DaemonPlatform): string {
