@@ -53,7 +53,13 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     keyRoot: ports.keyRoot,
   })
   client.onEvent(ports.onEvent)
-  await client.start()
+  await client.start().catch((error: unknown) => {
+    if (!missedHandshake(error)) throw error
+    throw new HostUnavailableError("host_busy", {
+      fallbackAllowed: false,
+      detail: `the daemon answered its probe but not the session connection's handshake: ${error.message}`,
+    })
+  })
   ports.bindClient(client)
   if (!spawnedByHonored && input.spawnedBy !== undefined) {
     log("senpi-task host engine does not accept spawnedBy; opening the child without ancestry", {
@@ -75,6 +81,16 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     throw toOpenFailure(error, input.sessionPath)
   })
   return { opened, identity }
+}
+
+/**
+ * The engine client's second handshake ran out: the supervisor's typed `host_overloaded`, or no answer within the
+ * engine's `SOCKET_HANDSHAKE_TIMEOUT_MS`. The host proved itself to the probe a moment ago, so it is busy, not gone.
+ */
+function missedHandshake(error: unknown): error is Error {
+  if (!(error instanceof Error)) return false
+  if ("code" in error) return error.code === "host_overloaded"
+  return error.message.startsWith("RPC authentication timed out on ")
 }
 
 function withoutSpawnedBy(input: HostSessionOpenInput): HostSessionOpenInput {
