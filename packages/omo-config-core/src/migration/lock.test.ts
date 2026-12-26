@@ -144,25 +144,24 @@ describe("acquireMigrationLock", () => {
     expect(fileSystem.existsSync(path)).toBe(false)
   })
 
-  for (const { now, lease, isRemoved } of [
-    { now: 10, lease: "current", isRemoved: true },
-    { now: 30_000, lease: "expiring", isRemoved: false },
+  for (const { holder, isRemoved } of [
+    { holder: "the owner", isRemoved: true },
+    { holder: "a successor", isRemoved: false },
   ]) {
-    test(`#given persistent mutation guard contention and a lease that is ${lease} #when release retries are exhausted #then the lock is ${isRemoved ? "removed" : "left to its successor"}`, () => {
+    test(`#given persistent mutation guard contention and a lock of ${holder} #when release retries are exhausted #then it is ${isRemoved ? "removed" : "kept"}`, () => {
       // given
       const fileSystem = new ReleaseContentionFileSystem(false)
       const path = migrationLockPath(migrationFixture.env)
-      let time = 10
       const lock = acquireMigrationLock({
-        clock: { now: () => time },
+        clock: { now: () => 10 },
         env: migrationFixture.env,
         fileSystem,
         process: { isAlive: (pid) => pid === 99, pid: 100 },
       })
       if (lock === null) throw new Error("Expected migration lock")
+      if (!isRemoved) fileSystem.files.set(path, `${JSON.stringify({ leaseExpiresAt: 90_000, pid: 99 })}\n`)
 
       // when
-      time = now
       fileSystem.blockGuardWrites = true
       lock.release()
 

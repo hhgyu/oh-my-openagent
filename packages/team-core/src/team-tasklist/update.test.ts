@@ -307,4 +307,4 @@ test("updateTaskStatus reports the deletion when a pending task is deleted befor
   } finally {
     await fixture.cleanup()
   }
-}, 30_000)
+})

@@ -79,6 +79,15 @@ function sleepSync(clock: MigrationClock, milliseconds: number): void {
   Atomics.wait(MUTATION_GUARD_SLEEP_VIEW, 0, 0, milliseconds)
 }
 
+function readIfPresent(fileSystem: MigrationFileSystem, path: string): string | null {
+  try {
+    return fileSystem.readFileSync(path, "utf-8")
+  } catch (error) {
+    if (!isFileMissingError(error)) throw error
+    return null
+  }
+}
+
 function unlinkIfPresent(fileSystem: MigrationFileSystem, path: string): void {
   try {
     fileSystem.unlinkSync(path)
@@ -159,6 +168,26 @@ export function acquireMigrationLock(input: {
     recursive: true,
   })
 
+  const directory = toPosixPath(dirname(path))
+  const displacedRecords = (): {
+    readonly file: string
+    readonly isLease: boolean
+    readonly record: LockRecord | null
+  }[] =>
+    input.fileSystem.readdirSync(directory).flatMap((name) => {
+      const match = /^\.migration\.lock(\.guard)?\.(?:removing|replacing)-[\da-f-]{36}$/.exec(name)
+      const file = toPosixPath(join(directory, name))
+      const content = match === null ? null : readIfPresent(input.fileSystem, file)
+      return match === null || content === null
+        ? []
+        : [{ file, isLease: match[1] === undefined, record: parseLockRecord(content) }]
+    })
+  /** A mutation that could not finish leaves this owner's lease in a displaced file, which would block successors. */
+  const removeDisplacedLeases = (nonce: string): void => {
+    for (const { file, record } of displacedRecords())
+      if (record?.nonce === nonce) unlinkIfPresent(input.fileSystem, file)
+  }
+
   const createLock = (nonce: string, currentContent: string): MigrationLock => {
     let ownedContent = currentContent
     const mutate = (mutation: (nextContent: string) => boolean): void => {
@@ -176,15 +205,15 @@ export function acquireMigrationLock(input: {
       release: (): void => {
         const guardContent = acquireMutationGuard(input)
         if (guardContent === null) {
-          // Nobody may take over a current lease, so it can be removed without the guard. One about to end is left
-          // alone: this removal could displace the successor's lock.
-          const leaseExpiresAt = parseLockRecord(ownedContent)?.leaseExpiresAt ?? 0
-          if (leaseExpiresAt > input.clock.now() + GUARD_LEASE_DURATION_MS)
+          // Without the guard, look before moving anything. A successor that arrives in between is put back.
+          if (readIfPresent(input.fileSystem, path) === ownedContent)
             input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
+          removeDisplacedLeases(nonce)
           return
         }
         try {
           input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
+          removeDisplacedLeases(nonce)
         } finally {
           releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
         }
@@ -209,18 +238,13 @@ export function acquireMigrationLock(input: {
       if (guardContent === null) return null
       if (!input.fileSystem.existsSync(path)) {
         // A stalled mutation can outlive its guard while the successor's lease is still displaced.
-        const directory = toPosixPath(dirname(path))
-        for (const name of input.fileSystem.readdirSync(directory)) {
-          if (!/^\.migration\.lock\.(removing|replacing)-[\da-f-]{36}$/.test(name)) continue
-          const displaced = toPosixPath(join(directory, name))
-          try {
-            const record = parseLockRecord(input.fileSystem.readFileSync(displaced, "utf-8"))
-            if (record && !isReclaimable(record, input.clock, input.process, leaseDurationMs)) return null
-          } catch (error) {
-            if (!isFileMissingError(error)) throw error
+        for (const { file, isLease, record } of displacedRecords()) {
+          if (record && !isReclaimable(record, input.clock, input.process, leaseDurationMs)) {
+            if (isLease) return null
+            continue
           }
           // Taking the expired lease away keeps the stalled mutation from putting it back after this takeover.
-          unlinkIfPresent(input.fileSystem, displaced)
+          unlinkIfPresent(input.fileSystem, file)
         }
         try {
           if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null

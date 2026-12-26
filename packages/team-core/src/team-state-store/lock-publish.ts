@@ -21,6 +21,7 @@ export type LockPublishDeps = LockOpenErrorDeps & {
   readonly unlink?: typeof unlink
   readonly open?: typeof open
   readonly readFile?: (path: string, encoding: "utf8") => Promise<string>
+  readonly stat?: (path: string, options: { readonly bigint: true }) => Promise<{ readonly ino: bigint }>
 }
 
 async function pathMayExist(path: string, deps: LockOpenErrorDeps = {}): Promise<boolean> {
@@ -84,7 +85,7 @@ export async function publishLockRecord(
   /** Whether `path` is still the file this call created, and not one another holder has put there since. */
   async function isCreatedFile(path: string, created: bigint | undefined): Promise<boolean> {
     try {
-      return (await stat(path, { bigint: true })).ino === created
+      return (await (deps.stat ?? stat)(path, { bigint: true })).ino === created
     } catch (error) {
       if (isPathAbsenceError(error)) return false
       throw error
@@ -126,8 +127,8 @@ export async function publishLockRecord(
         try {
           return (await readLockContent(lockPath, deps)) === record
         } catch {
-          // Unreadable is not lost: the record was written, so the file decides who holds the lock.
-          return await isCreatedFile(lockPath, created)
+          // Unreadable is not lost: the record was written, so only another file at the path proves a takeover.
+          return await isCreatedFile(lockPath, created).catch(() => true)
         }
       }
       if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false

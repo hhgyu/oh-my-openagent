@@ -345,6 +345,49 @@ describe("migration lock release race (#17502)", () => {
     expect(existsSync(lockPath)).toBe(false)
   })
 
+  test("#given a displaced successor whose path a revoked contender took for a moment #when the stale release restores it #then its lease still protects the lock", () => {
+    const { acquire, lockPath } = setup("restore-occupied")
+    const intruder = `${JSON.stringify({ leaseExpiresAt: 200_000, nonce: "revoked", pid: 4 })}\n`
+    const stale = required(
+      acquire(
+        1,
+        0,
+        createMigrationFileSystem({
+          beforeRestore: (path) => {
+            if (path === lockPath) writeFileSync(lockPath, intruder, { flag: "wx" })
+          },
+        }),
+      ),
+    )
+    const successor = required(acquire(2, 90_001))
+
+    stale.release()
+    rmSync(lockPath)
+
+    expect(acquire(3, 94_000)).toBeNull()
+    successor.release()
+    expect(acquire(3, 94_000)).not.toBeNull()
+  })
+
+  test("#given a renewal whose old lease file is busy #when the holder releases #then the next process gets the lock", () => {
+    const { acquire } = setup("renew-busy")
+    const holder = required(acquire(1, 0))
+    const unlink = DEFAULT_WRITE_FILE_SYSTEM.unlinkSync
+    const busy = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "unlinkSync").mockImplementation((path) => {
+      if (path.includes(".replacing-")) throw Object.assign(new Error("file busy"), { code: "EBUSY" })
+      unlink(path)
+    })
+
+    try {
+      holder.renew()
+    } finally {
+      busy.mockRestore()
+    }
+    holder.release()
+
+    expect(acquire(2, 1_000)).not.toBeNull()
+  })
+
   test("#given a renewal that stalls between its file operations #when its guard expires before its lease #then nobody else can acquire", () => {
     const { acquire } = setup("renew-gap")
     const holder = required(acquire(1, 0))

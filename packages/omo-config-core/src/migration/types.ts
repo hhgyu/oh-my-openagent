@@ -212,9 +212,17 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       return false
     }
   }
+  /** Removes the old lease of a renewal, unless a successor did. One that cannot be removed was not taken. */
+  function isTakenOver(tombstone: string): boolean {
+    try {
+      return !unlinkIfPresent(tombstone)
+    } catch {
+      return false
+    }
+  }
+  /** A lease that cannot go back stays where it is: acquirers respect it there until it ends or its owner releases it. */
   function restore(tombstone: string, path: string): void {
-    linkIfFree(tombstone, path)
-    unlinkIfPresent(tombstone)
+    if (linkIfFree(tombstone, path)) unlinkIfPresent(tombstone)
   }
 
   const fileSystem: MigrationFileSystem = {
@@ -256,9 +264,9 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
         hooks?.beforeRestore?.(path, "replace-publish")
         // The renewed lease is in place before the old one goes, so a contender always finds one of them.
         published = linkIfFree(renewed, path)
+        if (!published) unlinkIfPresent(tombstone)
         // Whoever removes the tombstone owns the lease: a successor that removed it first has taken over.
-        const isTakenOver = !unlinkIfPresent(tombstone)
-        if (published && isTakenOver) {
+        if (published && isTakenOver(tombstone)) {
           published = false
           fileSystem.removeIfContentsMatchSync(path, content)
         }

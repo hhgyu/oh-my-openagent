@@ -86,6 +86,19 @@ describe("publishLockRecord", () => {
     expect(await readFile(path, "utf8")).toBe(successor)
   })
 
+  test("#given no hard links #when neither the lock nor its file can be checked #then the holder gets the lock it wrote", async () => {
+    const path = await lockPath()
+    const probe = refuse("EBUSY")
+
+    expect(
+      await publishLockRecord(path, await buildLockRecord("me"), {
+        link: refuse("EPERM"),
+        readFile: probe,
+        stat: probe,
+      }),
+    ).toBe(true)
+  })
+
   test("#given a failed write whose file cannot be removed #when this process looks at the record #then it counts as released", async () => {
     const path = await lockPath()
     const record = await buildLockRecord("me")
