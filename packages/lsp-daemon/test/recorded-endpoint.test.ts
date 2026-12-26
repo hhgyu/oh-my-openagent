@@ -60,11 +60,19 @@ describe("daemonEndpoint", () => {
 		expect(daemonEndpoint(paths)).toBe(COMPUTED_PIPE);
 	});
 
-	it("#given a unix socket path #when resolving #then never consults the owner record", () => {
-		const paths = withSocket(tempPaths(), "/tmp/omo-lsp/daemon.sock");
-		recordOwnerPipe(paths, "/tmp/omo-lsp/other.sock");
+	it("#given a unix socket path #when resolving #then never reads the owner record", () => {
+		const base = withSocket(tempPaths(), "/tmp/omo-lsp/daemon.sock");
+		recordOwnerPipe(base, "/tmp/omo-lsp/other.sock");
+		let ownerReads = 0;
+		const paths = Object.defineProperty({ ...base }, "owner", {
+			get: () => {
+				ownerReads += 1;
+				return base.owner;
+			},
+		});
 
 		expect(daemonEndpoint(paths)).toBe("/tmp/omo-lsp/daemon.sock");
+		expect(ownerReads).toBe(0);
 	});
 
 	it("#given a live daemon on another account spelling's pipe #when a client probes and starts #then it reuses that daemon", async () => {
