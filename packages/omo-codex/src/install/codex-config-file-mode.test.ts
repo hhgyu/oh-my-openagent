@@ -245,6 +245,21 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
 })
 
 describe("config.toml replacement", () => {
+  test("#given a Codex home that cannot be listed #when the config is written #then the update succeeds", async () => {
+    const configPath = join(await codexHome(), "config.toml")
+    const listing = spyOn(fsPromises, "readdir").mockImplementation(async () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" })
+    })
+
+    try {
+      await update(configPath)
+    } finally {
+      listing.mockRestore()
+    }
+
+    expect(await readFile(configPath, "utf8")).toContain("omo@debug")
+  })
+
   test.if(process.platform !== "win32")(
     "#given a backup that disappears before its mode changes #when the config is written #then the update succeeds",
     async () => {

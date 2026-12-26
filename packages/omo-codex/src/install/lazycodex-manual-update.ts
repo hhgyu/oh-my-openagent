@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
 import { isBunGlobalEntrypointPath } from "./lazycodex-bun-global-paths"
@@ -147,8 +147,13 @@ function resolveCurrentVersion(env: NodeJS.ProcessEnv): string | undefined {
 
 function resolveLatestVersion(env: NodeJS.ProcessEnv, log: (line: string) => void): string | undefined {
   if (env.LAZYCODEX_LATEST_VERSION?.trim()) return env.LAZYCODEX_LATEST_VERSION.trim()
-  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"])
-  const result = spawnSync(npm.command, npm.args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] })
+  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env)
+  const result = spawnSync(npm.command, npm.args, {
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsVerbatimArguments: npm.windowsVerbatimArguments,
+  })
   if (result.status !== 0) {
     log(`npm view lazycodex-ai version failed: ${result.error?.message ?? `exit code ${result.status}`}`)
     return undefined
@@ -219,13 +224,44 @@ function isBunGlobalEntrypoint(invokedPath: string | undefined, env: NodeJS.Proc
   return isBunGlobalEntrypointPath(invokedPath, env)
 }
 
-/** On Windows npm and npx are `.cmd` files or native programs, and only cmd.exe finds both by their bare name. */
+type UpdateInvocation = {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly windowsVerbatimArguments?: boolean
+}
+
+/**
+ * On Windows npm and npx are native programs or `.cmd` files, and starting `npm` finds only the former. The first one
+ * on PATH is used by its full path: cmd.exe would look in the current folder first and could run a project's own file.
+ */
 function resolveUpdateInvocation(
   command: string,
   args: readonly string[],
-): { readonly command: string; readonly args: readonly string[] } {
+  env: NodeJS.ProcessEnv | undefined,
+): UpdateInvocation {
   if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command)) return { command, args }
-  return { command: "cmd.exe", args: ["/d", "/s", "/c", command, ...args] }
+  const file = findOnWindowsPath(command, env ?? process.env)
+  if (file === undefined) return { command, args }
+  if (file.endsWith(".exe")) return { command: file, args }
+  const line = [file, ...args].map(quoteForCmd).join(" ")
+  return { command: "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true }
+}
+
+function findOnWindowsPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? ""
+  for (const entry of path.split(delimiter)) {
+    const directory = entry.replaceAll('"', "")
+    if (!isAbsolute(directory)) continue
+    for (const extension of [".exe", ".cmd"]) {
+      const file = join(directory, `${command.toLowerCase()}${extension}`)
+      if (existsSync(file)) return file
+    }
+  }
+  return undefined
+}
+
+function quoteForCmd(value: string): string {
+  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`
 }
 
 function defaultRunCommandForManualUpdate(
@@ -234,12 +270,13 @@ function defaultRunCommandForManualUpdate(
   options: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv },
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const invocation = resolveUpdateInvocation(command, args)
+    const invocation = resolveUpdateInvocation(command, args, options.env)
     const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: "inherit",
       shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     })
     child.once("error", reject)
     child.once("close", (code) => {

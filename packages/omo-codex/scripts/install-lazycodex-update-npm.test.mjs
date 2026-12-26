@@ -87,40 +87,86 @@ test("#given a custom update command #when input is piped to the update #then th
   assert.equal(readFileSync(received, "utf8"), "sample-input")
 })
 
+const windowsOnly = { skip: windows ? false : "only Windows has .exe and .cmd forms and searches the current folder" }
+
+/** An update that sees only `dir` and the system folder on PATH, started in `cwd`. */
+function updateWith(home, dir, cwd, extra) {
+  return spawnSync(process.execPath, [installer, "update"], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      PATHEXT: process.env.PATHEXT,
+      TEMP: home,
+      TMP: home,
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: join(home, ".codex"),
+      PATH: [dir, join(process.env.SystemRoot ?? "", "System32")].join(delimiter),
+      LAZYCODEX_CURRENT_VERSION: "5.1.106",
+      ...extra,
+    },
+  })
+}
+
 test(
-  "#given npm and npx as native programs on Windows #when updating #then they are used",
-  { skip: windows ? false : "only Windows has .exe and .cmd forms" },
+  "#given native npm and npx on Windows #when updating #then they get their arguments unchanged",
+  windowsOnly,
   async () => {
     const home = await makeTempDir()
     homes.push(home)
-    const dir = join(home, "native-bin")
+    const dir = join(home, "native bin")
     mkdirSync(dir)
-    // A copy of Node stands in for both programs. The preloaded script lets the npm copy answer the lookup; the npx
-    // copy refuses the option `--yes` by its own name, which shows that it was started.
+    const received = join(home, "received.txt")
+    // A copy of Node stands in for the native programs; the preloaded script makes it act as them.
     for (const name of ["npm", "npx"]) copyFileSync(process.execPath, join(dir, `${name}.exe`))
     const preload = join(home, "act.cjs")
     writeFileSync(
       preload,
-      `if (require("node:path").basename(process.execPath) === "npm.exe") { console.log("5.1.193"); process.exit(0) }\n`,
+      `const path = require("node:path")
+const name = path.basename(process.execPath)
+if (name === "npm.exe") { console.log("5.1.193"); process.exit(0) }
+if (name === "npx.exe") { require("node:fs").writeFileSync(${JSON.stringify(received)}, path.basename(process.argv[1])); process.exit(0) }
+`,
     )
 
-    const result = spawnSync(process.execPath, [installer, "update"], {
-      encoding: "utf8",
-      env: {
-        SystemRoot: process.env.SystemRoot,
-        ComSpec: process.env.ComSpec,
-        PATHEXT: process.env.PATHEXT,
-        TEMP: home,
-        TMP: home,
-        HOME: home,
-        USERPROFILE: home,
-        CODEX_HOME: join(home, ".codex"),
-        PATH: [dir, join(process.env.SystemRoot ?? "", "System32")].join(delimiter),
-        NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"`,
-        LAZYCODEX_CURRENT_VERSION: "5.1.106",
-      },
+    const result = updateWith(home, dir, home, {
+      NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"`,
+      LAZYCODEX_AUTO_UPDATE_COMMAND: "npx",
+      LAZYCODEX_AUTO_UPDATE_ARGS_JSON: JSON.stringify(["%OMO_LITERAL%"]),
+      OMO_LITERAL: "expanded",
     })
 
-    assert.match(result.stdout + result.stderr, /npx: bad option: --yes/)
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.equal(readFileSync(received, "utf8"), "%OMO_LITERAL%")
+  },
+)
+
+test(
+  "#given a project with its own npm and npx files #when updating there #then only those on PATH run",
+  windowsOnly,
+  async () => {
+    const home = await makeTempDir()
+    homes.push(home)
+    const dir = join(home, "installed bin")
+    const project = join(home, "project")
+    const log = join(home, "log.txt")
+    for (const [folder, label] of [
+      [dir, "installed"],
+      [project, "project"],
+    ]) {
+      mkdirSync(folder)
+      writeFileSync(join(folder, "npm.cmd"), `@echo off\r\n>>"${log}" echo ${label} npm\r\necho 5.1.193\r\n`)
+      writeFileSync(join(folder, "npx.cmd"), `@echo off\r\n>>"${log}" echo ${label} npx %*\r\n`)
+    }
+
+    const result = updateWith(home, dir, project, {})
+
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.deepEqual(readFileSync(log, "utf8").trim().split(/\r?\n/), [
+      "installed npm",
+      "installed npx --yes lazycodex-ai@latest install --no-tui --codex-autonomous",
+    ])
   },
 )

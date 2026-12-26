@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:c84508acf6bdbd0b38bb6efde8a4d32e3ce11f0e18cceaa611fbaa039a4e1eba:fb3d2f66d693c09ce88e223252a9fdb781ac30fad9f7e377b7c05edd1e7dae44
+// omo-codex-install:6294a170d7fef22dd97ffdaf80f2f707dc275f9faf8bb6fd00b351b7276cae3a:4e79f3d94f68ac82350bd371d97beaa2a55ff29df3229e8027553d1d4fe0968a
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -12693,14 +12693,15 @@ async function writeCodexConfig(configPath, content) {
     await ensureOwnerOnly(target);
   }
   const directory = dirname6(configPath);
-  for (const name of await readdir7(directory)) {
+  const names = await readdir7(directory).catch(unless("ENOENT", "EPERM", "EACCES"));
+  for (const name of names ?? []) {
     if (!name.startsWith(basename3(configPath)) || !BACKUP_SUFFIX.test(name.slice(basename3(configPath).length)))
       continue;
     await ensureOwnerOnly(join15(directory, name));
   }
 }
 async function ensureOwnerOnly(path) {
-  const stats = await lstat7(path).catch(unless("ENOENT"));
+  const stats = await lstat7(path).catch(unless("ENOENT", "EPERM", "EACCES"));
   if (stats === undefined || !stats.isFile() || stats.uid === 0 && stats.nlink > 1)
     return;
   try {
@@ -24677,8 +24678,8 @@ function shellQuote(value) {
 
 // packages/omo-codex/src/install/lazycodex-manual-update.ts
 import { spawn as spawn3, spawnSync as spawnSync2 } from "node:child_process";
-import { readFileSync as readFileSync6 } from "node:fs";
-import { dirname as dirname14, join as join41 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync6 } from "node:fs";
+import { delimiter, dirname as dirname14, isAbsolute as isAbsolute9, join as join41 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
@@ -24803,8 +24804,13 @@ function resolveCurrentVersion(env) {
 function resolveLatestVersion(env, log) {
   if (env.LAZYCODEX_LATEST_VERSION?.trim())
     return env.LAZYCODEX_LATEST_VERSION.trim();
-  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"]);
-  const result = spawnSync2(npm.command, npm.args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] });
+  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env);
+  const result = spawnSync2(npm.command, npm.args, {
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsVerbatimArguments: npm.windowsVerbatimArguments
+  });
   if (result.status !== 0) {
     log(`npm view lazycodex-ai version failed: ${result.error?.message ?? `exit code ${result.status}`}`);
     return;
@@ -24863,19 +24869,43 @@ function isKnownLazyCodexBunTrustPackage(packageName) {
 function isBunGlobalEntrypoint(invokedPath, env) {
   return isBunGlobalEntrypointPath(invokedPath, env);
 }
-function resolveUpdateInvocation(command, args) {
+function resolveUpdateInvocation(command, args, env) {
   if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command))
     return { command, args };
-  return { command: "cmd.exe", args: ["/d", "/s", "/c", command, ...args] };
+  const file = findOnWindowsPath(command, env ?? process.env);
+  if (file === undefined)
+    return { command, args };
+  if (file.endsWith(".exe"))
+    return { command: file, args };
+  const line = [file, ...args].map(quoteForCmd).join(" ");
+  return { command: "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
+}
+function findOnWindowsPath(command, env) {
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
+  for (const entry of path.split(delimiter)) {
+    const directory = entry.replaceAll('"', "");
+    if (!isAbsolute9(directory))
+      continue;
+    for (const extension of [".exe", ".cmd"]) {
+      const file = join41(directory, `${command.toLowerCase()}${extension}`);
+      if (existsSync8(file))
+        return file;
+    }
+  }
+  return;
+}
+function quoteForCmd(value) {
+  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`;
 }
 function defaultRunCommandForManualUpdate(command, args, options) {
   return new Promise((resolve, reject) => {
-    const invocation = resolveUpdateInvocation(command, args);
+    const invocation = resolveUpdateInvocation(command, args, options.env);
     const child = spawn3(invocation.command, invocation.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: "inherit",
-      shell: false
+      shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments
     });
     child.once("error", reject);
     child.once("close", (code) => {

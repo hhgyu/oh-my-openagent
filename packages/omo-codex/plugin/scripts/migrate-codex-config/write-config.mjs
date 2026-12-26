@@ -57,7 +57,8 @@ async function resolveLink(path) {
 export async function ensureOwnerOnly(configPath) {
   await closeToOthers(await resolveLink(configPath))
   const directory = dirname(configPath)
-  for (const name of (await ignoreMissing(readdir(directory))) ?? []) {
+  // The config is written by now, so a folder or backup this user cannot read does not fail the migration.
+  for (const name of (await ignoreUnreadable(readdir(directory))) ?? []) {
     if (!name.startsWith(basename(configPath)) || !BACKUP_SUFFIX.test(name.slice(basename(configPath).length))) continue
     await closeToOthers(join(directory, name))
   }
@@ -66,7 +67,7 @@ export async function ensureOwnerOnly(configPath) {
 // Changes the mode, and the owner of what the superuser left, but leaves a link alone. A file of another user or on a
 // read-only disk keeps its mode: only its owner can change it, and that must not stop Codex from starting.
 async function closeToOthers(path) {
-  const stats = await ignoreMissing(lstat(path))
+  const stats = await ignoreUnreadable(lstat(path))
   if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
   try {
     if (stats.uid === 0 && process.getuid?.() === 0) await giveToPerson(path, stats, dirname(path))
@@ -95,6 +96,15 @@ async function ignoreMissing(pending) {
     return await pending
   } catch (error) {
     if (error?.code === "ENOENT") return undefined
+    throw error
+  }
+}
+
+async function ignoreUnreadable(pending) {
+  try {
+    return await pending
+  } catch (error) {
+    if (["ENOENT", "EPERM", "EACCES"].includes(error?.code)) return undefined
     throw error
   }
 }

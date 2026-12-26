@@ -41,7 +41,9 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
     await ensureOwnerOnly(target)
   }
   const directory = dirname(configPath)
-  for (const name of await readdir(directory)) {
+  // The config is written by now, so a folder or backup this user cannot read does not fail the update.
+  const names = await readdir(directory).catch(unless("ENOENT", "EPERM", "EACCES"))
+  for (const name of names ?? []) {
     if (!name.startsWith(basename(configPath)) || !BACKUP_SUFFIX.test(name.slice(basename(configPath).length))) continue
     await ensureOwnerOnly(join(directory, name))
   }
@@ -52,7 +54,7 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
  * read-only disk cannot change.
  */
 async function ensureOwnerOnly(path: string): Promise<void> {
-  const stats = await lstat(path).catch(unless("ENOENT"))
+  const stats = await lstat(path).catch(unless("ENOENT", "EPERM", "EACCES"))
   if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
   try {
     if (stats.uid === 0) await keepOwnerAsRoot(path, path)

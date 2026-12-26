@@ -1441,6 +1441,19 @@ test(
   },
 )
 
+test("#given a Codex home that cannot be listed #when migrating #then the config is still migrated", async (t) => {
+  const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
+  t.after(() => rm(home.root, { recursive: true, force: true }))
+  await writeFile(home.configPath, NEEDS_CHANGE)
+  mockFs(t, "readdir", async () => {
+    throw Object.assign(new Error("EPERM"), { code: "EPERM" })
+  })
+
+  await home.migrate()
+
+  assert.doesNotMatch(await readFile(home.configPath, "utf8"), /^enabled = true$/m)
+})
+
 test("#given a config that cannot be replaced #when migrating #then it is written in place", async (t) => {
   const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
   t.after(() => rm(home.root, { recursive: true, force: true }))
