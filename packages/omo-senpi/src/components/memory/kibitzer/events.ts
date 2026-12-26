@@ -10,6 +10,7 @@
 // Payload readers live in `events-payload`, the redaction / truncation / digest text in
 // `events-text`; this module is the stream, the rendered fragment and the public surface.
 
+import { describe } from "./describe-error"
 import type { ComponentLogger } from "../../../extension/types"
 import type { BranchPosition } from "../session-window"
 import { promptText, toolArgsText, toolCallOf, toolResultOf } from "./events-payload"
@@ -275,8 +276,4 @@ function renderEvent(event: KibitzerEvent): string {
   if (event.isError !== undefined) attributes.push(`error="${event.isError}"`)
   if (event.truncated) attributes.push('truncated="true"')
   return `<event ${attributes.join(" ")}>${escapeXml(event.body)}</event>`
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

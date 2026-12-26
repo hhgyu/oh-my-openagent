@@ -35,6 +35,8 @@ export type TaskTransition =
       readonly run_stats?: TaskRunStats
       // Cancel only the run a handle minted at this epoch names (fenceRun); never a successor run.
       readonly expected_run_epoch?: number
+      // A confirmed host stop belongs to one exact owner, even within that run.
+      readonly expected_stop_owner?: string
     }
   | {
       readonly type: "interrupt"
@@ -57,6 +59,7 @@ export type TaskTransition =
     }
 
 export type TaskTransitionAudit =
+  | { readonly type: "stop_owner_mismatch_ignored" }
   | {
       readonly type: "transition_applied"
       readonly status: TaskStatus

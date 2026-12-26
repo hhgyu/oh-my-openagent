@@ -6,4 +6,6 @@ export type {
   IdleInjectionDelivery,
   FlushScheduler,
   IdleInjectionCoordinatorOptions,
+  RefusedBatchKeeper,
+  WakeTicket,
 } from "@oh-my-opencode/senpi-task/task-operations"

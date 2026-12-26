@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { removeTree } from "../../../../test-support/remove-tree"
 import { linkCachedPluginBins, linkRootRuntimeBin } from "./codex-cache-bins"
 
 for (const config of ["quoted-node-path", "without-node-path", "missing-config"] as const) {
@@ -72,7 +73,7 @@ for (const config of ["quoted-node-path", "without-node-path", "missing-config"]
         expect(stdout.trim()).toBe(sentinel)
       }
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await removeTree(root)
     }
   }, 30_000)
 }

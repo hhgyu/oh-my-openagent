@@ -24,6 +24,7 @@ import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult
 import { RunnerError } from "../runners/in-process/runner-error"
 import { createTaskRecord, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
 import { TaskIdSpaceExhaustedError } from "../state/id"
+import { stopOwnerKey } from "../state/run-fence"
 import type {
   AwaitingInputReason,
   EffectiveModelRecord,
@@ -337,6 +338,7 @@ class TaskManagerImpl implements TaskManager {
       endSend: (taskId) => this.endSend(taskId),
       isEvicting: (taskId) => this.isEvicting(taskId),
       isLaunching: (taskId) => this.#launching.has(taskId),
+      isSettlingIsolation: (taskId) => this.#isolation.settling(taskId),
       sendWhileRunHeld: createHeldSend(options.admissionBarrier, {
         liveHandle: (taskId) => this.#live.get(taskId)?.handle,
         pauseTask: (taskId, owner) => this.#runPause.pauseTask(taskId, owner),
@@ -365,10 +367,13 @@ class TaskManagerImpl implements TaskManager {
       runStatsSnapshot: (taskId) => this.#runStats.get(taskId)?.snapshot(this.#now()),
       stopRequested: (taskId) => this.#stopsPending.request(taskId),
       releaseTaskLeases: (taskId) => this.#concurrency.releaseTask(taskId),
-      stopSettled: (taskId) => {
-        this.#concurrency.releaseTask(taskId)
-        this.#settleWaiters(taskId)
-        this.#stopsPending.settle(taskId)
+      stopSettled: (taskId, confirmedOwner) => {
+        const ended = confirmedOwner === undefined ? null : this.#tryLoad(taskId)
+        if (ended?.status === "cancelled" && stopOwnerKey(ended) === confirmedOwner) {
+          this.#concurrency.releaseTask(taskId)
+          this.#settleWaiters(taskId)
+        }
+        this.#stopsPending.settle(taskId, confirmedOwner)
       },
       now: this.#now,
     }
@@ -1826,7 +1831,16 @@ class TaskManagerImpl implements TaskManager {
       waitForTerminal: (taskId) => this.waitFor(taskId),
       reserveForRevive: (taskId) => this.#reserveForRevive(taskId),
       trackOutcome: (taskId, handle, model, epoch) => this.#outcome.trackOutcome(taskId, handle, model, epoch),
+      retire: (taskId) => this.#retireChild(taskId),
     }
+  }
+
+  async #retireChild(taskId: string): Promise<void> {
+    const destruction = this.#options.destruction
+    if (destruction !== undefined) return await destruction.destroyResidentTask(taskId, "cancel")
+    const handle = this.#live.get(taskId)?.handle
+    this.forget(taskId, { path: "end" })
+    if (handle !== undefined) await discardManagedHandle(handle)
   }
 
   #subscribeChildFacts(handle: ManagedChildHandle, taskId: string): () => void {
