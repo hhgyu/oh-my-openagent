@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { readFileSync, statSync } from "node:fs"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
 import { isBunGlobalEntrypointPath } from "./lazycodex-bun-global-paths"
@@ -53,7 +53,7 @@ export async function runLazyCodexManualUpdate(
   const log = input.log ?? console.log
   const commandRunner = input.runCommand ?? defaultRunCommandForManualUpdate
   const currentVersion = resolveCurrentVersion(env)
-  const latestVersion = resolveLatestVersion(env)
+  const latestVersion = resolveLatestVersion(env, log)
   const plan = resolveLazyCodexUpdatePlan({
     currentVersion,
     latestVersion,
@@ -145,13 +145,20 @@ function resolveCurrentVersion(env: NodeJS.ProcessEnv): string | undefined {
   )
 }
 
-function resolveLatestVersion(env: NodeJS.ProcessEnv): string | undefined {
+function resolveLatestVersion(env: NodeJS.ProcessEnv, log: (line: string) => void): string | undefined {
   if (env.LAZYCODEX_LATEST_VERSION?.trim()) return env.LAZYCODEX_LATEST_VERSION.trim()
-  const result = spawnSync("npm", ["view", "lazycodex-ai", "version", "--silent"], {
+  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env)
+  const result = spawnSync(npm.command, npm.args, {
     encoding: "utf8",
+    env: npm.env,
     stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+    windowsVerbatimArguments: npm.windowsVerbatimArguments,
   })
-  if (result.status !== 0) return undefined
+  if (result.status !== 0) {
+    log(`npm view lazycodex-ai version failed: ${result.error?.message ?? `exit code ${result.status}`}`)
+    return undefined
+  }
   const version = result.stdout.trim()
   return version.length > 0 ? version : undefined
 }
@@ -218,17 +225,82 @@ function isBunGlobalEntrypoint(invokedPath: string | undefined, env: NodeJS.Proc
   return isBunGlobalEntrypointPath(invokedPath, env)
 }
 
+type UpdateInvocation = {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env?: NodeJS.ProcessEnv
+  readonly windowsVerbatimArguments?: boolean
+}
+
+/**
+ * On Windows npm and npx are native programs or `.cmd` files, and starting `npm` finds only the former. The first one
+ * on PATH is used by its full path, and so is cmd.exe: a bare name is looked up in the current folder first and could
+ * run a project's own file.
+ */
+function resolveUpdateInvocation(
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): UpdateInvocation {
+  if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command)) return { command, args, env }
+  const file = findOnWindowsPath(command, env)
+  if (file === undefined) return { command, args, env }
+  if (file.endsWith(".exe")) return { command: file, args, env }
+  // cmd.exe expands %NAME% once, also inside quotes, so a value with a percent sign is passed through a variable.
+  const variables: Record<string, string> = {}
+  const line = [file, ...args].map((value, index) => {
+    if (!value.includes("%")) return quoteForCmd(value)
+    const name = `OMO_UPDATE_VALUE_${index}`
+    variables[name] = escapeQuoted(value)
+    return `"%${name}%"`
+  })
+  return {
+    command: join(readWindowsVariable(env, "SystemRoot") ?? "C:\\Windows", "System32", "cmd.exe"),
+    args: ["/d", "/s", "/c", `"${line.join(" ")}"`],
+    env: { ...env, ...variables },
+    windowsVerbatimArguments: true,
+  }
+}
+
+function findOnWindowsPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  for (const entry of (readWindowsVariable(env, "PATH") ?? "").split(delimiter)) {
+    const directory = entry.replaceAll('"', "")
+    if (!isAbsolute(directory)) continue
+    for (const extension of [".exe", ".cmd"]) {
+      const file = join(directory, `${command.toLowerCase()}${extension}`)
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file
+    }
+  }
+  return undefined
+}
+
+function readWindowsVariable(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1]
+}
+
+function quoteForCmd(value: string): string {
+  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${escapeQuoted(value)}"`
+}
+
+/** The program behind a `.cmd` file reads a backslash before a quote as an escape, so those are doubled. */
+function escapeQuoted(value: string): string {
+  return value.replace(/(\\*)"/g, '$1$1""').replace(/\\+$/, "$&$&")
+}
+
 function defaultRunCommandForManualUpdate(
   command: string,
   args: readonly string[],
   options: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv },
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const invocation = resolveUpdateInvocation(command, args, options.env)
+    const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
-      env: options.env,
+      env: invocation.env,
       stdio: "inherit",
       shell: false,
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     })
     child.once("error", reject)
     child.once("close", (code) => {

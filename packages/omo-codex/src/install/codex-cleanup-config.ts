@@ -1,5 +1,6 @@
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
+import { CODEX_CONFIG_MODE, keepOwnerAsRoot, writeCodexConfig } from "./codex-config-atomic-write"
 import { parseAgentHeaderName, parseHookStateHeaderKey, parsePluginHeaderKey } from "./codex-config-toml-sections"
 
 const MANAGED_MARKETPLACES = ["sisyphuslabs", "lazycodex", "code-yeongyu-codex-plugins"] as const
@@ -48,8 +49,12 @@ export async function cleanupCodexConfig(
 
   const backupPath = `${configPath}.backup-${formatBackupTimestamp(now?.() ?? new Date())}`
   await mkdir(dirname(configPath), { recursive: true })
-  await writeFile(backupPath, original)
-  await writeFile(configPath, `${next.trimEnd()}\n`)
+  await writeFile(backupPath, original, { mode: CODEX_CONFIG_MODE, flag: "wx" })
+  await keepOwnerAsRoot(backupPath, configPath)
+  const cleaned = `${next.trimEnd()}\n`
+  // On Windows a replaced file takes its folder's permissions; writing in place keeps the file's own.
+  if (process.platform === "win32") await writeFile(configPath, cleaned)
+  else await writeCodexConfig(configPath, cleaned)
   return { changed: true, backupPath }
 }
 

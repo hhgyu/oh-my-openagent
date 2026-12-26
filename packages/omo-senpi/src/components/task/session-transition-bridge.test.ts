@@ -8,6 +8,7 @@ import {
   type TaskRecord,
 } from "@oh-my-opencode/senpi-task"
 
+import { wireHarness } from "./event-bridge.test-harness"
 import { TaskRuntimeContext, type ParentTransition } from "./runtime-context"
 import { createSessionTransitionBridge, type FlushingNotifier } from "./session-transition-bridge"
 
@@ -198,6 +199,80 @@ describe("createSessionTransitionBridge buffered-completion round trip", () => {
     // then
     expect(notifier.enqueued).toHaveLength(1)
     expect(store.record().notification.notified_epoch).toBe(0)
+  })
+
+  // The engine ends a compaction that was stopped or threw with session_compact_failed, never with session_compact.
+  it("#given a completion buffered during compaction #when the compaction is stopped or fails #then the completion is delivered", async () => {
+    // given
+    const runtime = new TaskRuntimeContext("/project")
+    const store = fakeStore(completedRecord("session-a"))
+    const notifier = capturingNotifier()
+    const completion = createCompletionNotifier({ notifier, store })
+    const transitions = createSessionTransitionBridge({ runtime, notifier: completion })
+    const { pi } = wireHarness("session-a", { transitions })
+    await pi.dispatch("session_before_compact", { type: "session_before_compact" }, {})
+    completion.notifyTerminal({ record: store.record(), parentState: runtime.parentState(), runInBackground: true })
+    expect(notifier.enqueued).toHaveLength(0)
+
+    // when
+    await pi.dispatch("session_compact_failed", { type: "session_compact_failed", aborted: true }, {})
+
+    // then
+    expect(notifier.enqueued).toHaveLength(1)
+    expect(runtime.parentState().kind).toBe("idle")
+  })
+
+  it("#given a session shutting down #when its compaction then fails #then its completions stay held for the next session", () => {
+    // given
+    const runtime = new TaskRuntimeContext("/project")
+    const store = fakeStore(completedRecord("session-a"))
+    const notifier = capturingNotifier()
+    const completion = createCompletionNotifier({ notifier, store })
+    const bridge = createSessionTransitionBridge({ runtime, notifier: completion })
+    bridge.onBeforeCompact("session-a")
+    bridge.onShutdown("session-a")
+    completion.notifyTerminal({ record: store.record(), parentState: runtime.parentState(), runInBackground: true })
+
+    // when
+    bridge.onCompact("session-a")
+
+    // then
+    expect(notifier.enqueued).toHaveLength(0)
+    expect(completion.bufferedCount("session-a")).toBe(1)
+    expect(runtime.parentState().kind).toBe("session_shutdown")
+  })
+
+  it("#given a switch announced during a compaction and then refused #when the compaction ends #then the completion is delivered to the session that stayed", () => {
+    // given
+    const runtime = new TaskRuntimeContext("/project")
+    const store = fakeStore(completedRecord("session-a"))
+    const notifier = capturingNotifier()
+    const completion = createCompletionNotifier({ notifier, store })
+    const bridge = createSessionTransitionBridge({ runtime, notifier: completion })
+    bridge.onBeforeCompact("session-a")
+    bridge.onBeforeSwitch("session-a")
+    completion.notifyTerminal({ record: store.record(), parentState: runtime.parentState(), runInBackground: true })
+
+    // when
+    bridge.onCompact("session-a")
+
+    // then
+    expect(notifier.enqueued).toHaveLength(1)
+    expect(runtime.parentState().kind).toBe("idle")
+  })
+
+  it("#given a session that shut down #when its compaction reports a late failure #then no status repaint starts again", async () => {
+    // given
+    const { pi, order } = wireHarness("session-a")
+    await pi.dispatch("session_before_compact", { type: "session_before_compact" }, {})
+    await pi.dispatch("session_shutdown", { type: "session_shutdown", reason: "quit" }, {})
+    const closed = order.length
+
+    // when
+    await pi.dispatch("session_compact_failed", { type: "session_compact_failed", aborted: true }, {})
+
+    // then
+    expect(order.slice(closed)).toEqual([])
   })
 })
 

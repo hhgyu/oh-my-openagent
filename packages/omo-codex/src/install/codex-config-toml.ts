@@ -1,7 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { ensureAgentConfig, removeStaleManagedAgentBlocks } from "./codex-config-agents"
-import { writeFileAtomic } from "./codex-config-atomic-write"
+import { writeCodexConfig } from "./codex-config-atomic-write"
 import { ensureFeatureEnabled, removeFeature } from "./codex-config-features"
 import {
   ensureMarketplaceBlock,
@@ -82,7 +82,7 @@ export async function updateCodexConfig(input: {
     config = ensureAgentConfig(config, agentConfig)
   }
 
-  await writeFileAtomic(input.configPath, `${config.trimEnd()}\n`)
+  await writeCodexConfig(input.configPath, `${config.trimEnd()}\n`)
 }
 
 function isMissingFileError(error: unknown): boolean {
