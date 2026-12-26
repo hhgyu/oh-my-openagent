@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { readFile, rm, stat } from "node:fs/promises"
+import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createMemoryRunSupervisorIc8Harness, IC8_PLATFORMS, IC8_WAIT_MS } from "./memory-run-supervisor-ic8-harness"
 import { terminateProcessGroup } from "./memory-run-supervisor-ic8-process-groups"
+import { createTestClock, splitSupervisorClocks, waitForFilesystemState } from "./supervisor-test-signals"
 
 setDefaultTimeout(IC8_WAIT_MS)
 const harness = createMemoryRunSupervisorIc8Harness()
@@ -132,6 +133,26 @@ describe("memory run supervisor IC-8 containment", () => {
     expect((await stat(invocationPath)).mtimeMs).toBe(invocationMtimeBeforeGrace)
   }, 60_000)
 
+  test("#given injected Windows and a bootstrap whose clock stays behind #when the deadline arrives #then the supervisor alone ends the model after the grace period", async () => {
+    const { runDir, clockPath, childExited } = await makeRun("stubborn")
+    const behind = await createTestClock(join(runDir, "bootstrap"), 1_000)
+    const supervisor = launchSupervisor(runDir, clockPath, "win32", splitSupervisorClocks(behind))
+    const exit = waitForExit(supervisor)
+    await waitForPath(join(runDir, "child-started.json"))
+    const { childPid } = JSON.parse(await readFile(join(runDir, "ledger.json"), "utf8")) as {
+      readonly childPid: number
+    }
+
+    await advanceClock(clockPath, 2_000)
+    await waitForPath(join(runDir, `win32-graceful-${supervisor.pid}.json`))
+    // The supervisor only records the soft deadline on Windows; its own kill comes when the grace period ends.
+    await advanceClock(clockPath, 3_000)
+    await childExited
+    expect(await exit).toEqual({ code: 0, signal: null })
+    expect(JSON.parse(await readFile(join(runDir, "outcome.json"), "utf8"))).toMatchObject({ timedOut: true })
+    expect(existsSync(join(runDir, `win32-graceful-${childPid}.json`))).toBe(false)
+  }, 60_000)
+
   test("#given a model with a live grandchild #when the hard deadline arrives on injected Windows #then the model's whole tree is terminated", async () => {
     // Runtime regression for the parked reflection runs: child-exit recorded SIGTERM while the
     // agent's descendants kept working for another hour. Only the model CLI died before the fix.
@@ -167,9 +188,18 @@ describe("memory run supervisor IC-8 containment", () => {
       // when
       await advanceClock(clockPath, 2_000)
       if (supervisor.pid === undefined) throw new Error("supervisor pid is required")
-      await waitForPath(
-        join(runDir, `${platform === "win32" ? "win32-graceful" : "posix-SIGTERM"}-${supervisor.pid}.json`),
-      )
+      if (platform === "win32") {
+        // Supervisor and bootstrap both watch the deadline. The first one ends the model's tree, and the other may then
+        // finish before its own timer runs, so either record will do (#13079).
+        await waitForFilesystemState(
+          runDir,
+          async () => (await readdir(runDir)).some((name) => name.startsWith("win32-graceful-")) || undefined,
+          IC8_WAIT_MS,
+          "an enforcer's deadline record",
+        )
+      } else {
+        await waitForPath(join(runDir, `posix-SIGTERM-${supervisor.pid}.json`))
+      }
       if (nativeWindowsGraceWins) {
         await childExited
         await waitForPath(join(runDir, "outcome.json"))
