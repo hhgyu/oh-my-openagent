@@ -177,7 +177,7 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: windows-full-facts-*
           path: ${{ runner.temp }}/facts
