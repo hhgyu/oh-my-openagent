@@ -12,9 +12,9 @@ import { acquireLock, createLockRecord, memoryWriterLockPath, releaseLock } from
 import { exitedWithin, probeUntil } from "../locks/process-liveness.test-support"
 import { withStrandedGitLockRecovery } from "./repo-lock-sweep"
 
-// A holder scan answers within LSOF_ANSWER_BOUND_MS (60 s) on a loaded macOS host; the default 20 s
-// test budget would cut a correct but slow answer short.
-setDefaultTimeout(90_000)
+// The sweep runs two holder scans, each answering within LSOF_ANSWER_BOUND_MS (60 s) on a loaded macOS
+// host; the budget covers both.
+setDefaultTimeout(150_000)
 
 type IdentityPaths = ReturnType<typeof buildIdentityPaths>
 

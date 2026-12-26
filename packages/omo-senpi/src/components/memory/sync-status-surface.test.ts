@@ -276,7 +276,7 @@ test("#given two concurrent changes reading the same failing status #when both s
   expect(notices).toHaveLength(1)
 })
 
-test("#given the newer status read resolves first #when the older change finishes after it #then the newer failure stays announced and is not repeated", async () => {
+test("#given two changes whose reads resolve in reverse order #when both settle #then they are announced in order and the newer failure is not repeated", async () => {
   const firstRead = Promise.withResolvers<EngineStatus | null>()
   const secondRead = Promise.withResolvers<EngineStatus | null>()
   let reads = 0

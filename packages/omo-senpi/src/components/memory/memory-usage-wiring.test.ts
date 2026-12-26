@@ -151,6 +151,17 @@ describe("memory usage flush failures", () => {
   })
 })
 
+/** Resolves once a flush has asked for the ledger lock. */
+function lockRequested() {
+  const requested = Promise.withResolvers<void>()
+  const write = ledgerModule.incrementMemoryUsageBatch
+  const spy = spyOn(ledgerModule, "incrementMemoryUsageBatch").mockImplementation((...args) => {
+    requested.resolve()
+    return write(...args)
+  })
+  return { requested: requested.promise, restore: () => spy.mockRestore() }
+}
+
 describe("memory usage flush while another batch is in flight", () => {
   test("#given a batch flush waits on the ledger lock #when another read lands before shutdown #then the shutdown flush records both", async () => {
     // #given
@@ -190,6 +201,7 @@ describe("memory usage flush while another batch is in flight", () => {
     })
     const holder = await createLockRecord("memory-usage")
     await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const lock = lockRequested()
     try {
       const deadline = new AbortController()
       tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
@@ -197,9 +209,11 @@ describe("memory usage flush while another batch is in flight", () => {
       tracker.recordRead(join(repoDir, "notes", "facts.md"))
 
       // #when
+      await lock.requested
       deadline.abort()
       await releaseLock(paths.lockPath, holder)
       await aborted
+      expect(await readMemoryUsageLedger(paths.ledgerPath)).toEqual({})
       await tracker.flush()
 
       // #then
@@ -207,6 +221,7 @@ describe("memory usage flush while another batch is in flight", () => {
       expect(ledger["reference/project/foo.md"]?.count).toBe(1)
       expect(ledger["notes/facts.md"]?.count).toBe(1)
     } finally {
+      lock.restore()
       await releaseLock(paths.lockPath, holder)
     }
   })
@@ -217,14 +232,17 @@ describe("memory usage flush while another batch is in flight", () => {
     const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
     const holder = await createLockRecord("memory-usage")
     await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const lock = lockRequested()
     try {
       const deadline = new AbortController()
       tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
       const aborted = tracker.flush(deadline.signal)
 
       // #when
+      await lock.requested
       deadline.abort()
       await aborted
+      expect(await readMemoryUsageLedger(paths.ledgerPath)).toEqual({})
       await releaseLock(paths.lockPath, holder)
       await tracker.flush()
 
@@ -232,6 +250,7 @@ describe("memory usage flush while another batch is in flight", () => {
       const ledger = await readMemoryUsageLedger(paths.ledgerPath)
       expect(ledger["reference/project/foo.md"]?.count).toBe(1)
     } finally {
+      lock.restore()
       await releaseLock(paths.lockPath, holder)
     }
   })
@@ -244,10 +263,12 @@ describe("memory usage flush while another batch is in flight", () => {
     const holder = await createLockRecord("memory-usage")
     await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
     const debounces = () => timers.mock.calls.filter(([, delay]) => delay === 500).length
+    const lock = lockRequested()
     try {
       const deadline = new AbortController()
       tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
       const aborted = tracker.flush(deadline.signal)
+      await lock.requested
       const before = debounces()
 
       // #when
@@ -258,6 +279,7 @@ describe("memory usage flush while another batch is in flight", () => {
       // #then
       expect(debounces()).toBe(before)
     } finally {
+      lock.restore()
       timers.mockRestore()
       await releaseLock(paths.lockPath, holder)
       await tracker.flush()
