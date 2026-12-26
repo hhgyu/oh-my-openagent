@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { SessionManager } from "../../senpi-test-runtime"
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
@@ -58,11 +59,14 @@ describe("session window bounds", () => {
   test("#given a resumed 230-entry session #when the watcher reads it and the materialized branch is dropped #then the window holds only bounded fields and entries older than its mention window are collectable", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "omo-session-window-gc-")))
     onTestFinished(() => rm(root, { recursive: true, force: true }))
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "session-window-retention.fixture.ts"), root], {
-      env: process.env,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
+    const child = Bun.spawn(
+      [process.execPath, fileURLToPath(import.meta.resolve("./session-window-retention.fixture.ts")), root],
+      {
+        env: process.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    )
     onTestFinished(async () => {
       child.kill()
       await child.exited

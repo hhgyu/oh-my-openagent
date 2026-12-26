@@ -7,11 +7,10 @@
 // each other because a search reads all of them and a body is read for a returned note only.
 
 import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
 
-import { closeSync, fstatSync, open, openSync, readSync, rename, rm, stat } from "../fs/resilient"
+import { closeSync, constants, fstatSync, open, openSync, readSync, rename, rm, stat } from "../fs/resilient"
 import type { FileHandle } from "../fs/resilient"
 import type { StoredNoteText, StoredTextSource } from "./note"
 
