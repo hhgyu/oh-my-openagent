@@ -412,7 +412,7 @@ jobs:
       - name: Upload Windows post-test telemetry
         if: always() && runner.os == 'Windows' && needs.ci-mode.outputs.run_heavy == 'true' && (matrix.os == 'ubuntu-latest' || needs.ci-mode.outputs.full_matrix == 'true')
         continue-on-error: true
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: windows-root-test-telemetry-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard == '1/2' && 'shard-1' || 'shard-2' }}
           path: |
@@ -451,7 +451,7 @@ jobs:
       - name: Upload timed-out git evidence
         if: always() && runner.os == 'Windows' && matrix.shard == '1/2' && needs.ci-mode.outputs.run_heavy == 'true' && (matrix.os == 'ubuntu-latest' || needs.ci-mode.outputs.full_matrix == 'true')
         continue-on-error: true
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: windows-git-timeout-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/git-timeout-diagnostics
@@ -570,7 +570,7 @@ jobs:
       - name: Upload macOS JUnit reports
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: macos-junit-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/junit/*.xml
@@ -1025,7 +1025,7 @@ jobs:
       - name: Upload Windows Senpi telemetry
         if: always() && runner.os == 'Windows' && needs.ci-mode.outputs.run_heavy == 'true' && (matrix.os == 'ubuntu-latest' || needs.ci-mode.outputs.full_matrix == 'true')
         continue-on-error: true
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: windows-senpi-compatibility-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
