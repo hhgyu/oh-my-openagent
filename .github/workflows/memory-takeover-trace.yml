@@ -88,7 +88,7 @@ jobs:
 
       - name: Upload timelines
         if: always() && steps.runs.outputs.trace_dir != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: takeover-trace-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.runs.outputs.trace_dir }}

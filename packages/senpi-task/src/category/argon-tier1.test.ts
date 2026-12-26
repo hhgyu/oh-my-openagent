@@ -50,7 +50,7 @@ describe("Argon leads visual-engineering and writing (#10187)", () => {
       const models = registry([
         model("google", "gemini-4-argon"),
         model("anthropic", "claude-fable-5-1"),
-        model("anthropic", "claude-opus-5-5"),
+        model("anthropic", "claude-opus-5-6"),
       ])
 
       const resolved = expectResolved(resolveCategory(name, {}, models))
@@ -63,7 +63,7 @@ describe("Argon leads visual-engineering and writing (#10187)", () => {
   )
 
   test("#given a registry serving only the previous heads #when both resolve #then they land on the previous head rung", () => {
-    const models = registry([model("anthropic", "claude-fable-5-1"), model("anthropic", "claude-opus-5-5")])
+    const models = registry([model("anthropic", "claude-fable-5-1"), model("anthropic", "claude-opus-5-6")])
 
     const visual = expectResolved(resolveCategory("visual-engineering", {}, models))
     const writing = expectResolved(resolveCategory("writing", {}, models))
@@ -75,7 +75,7 @@ describe("Argon leads visual-engineering and writing (#10187)", () => {
     ])
     expect([writing.spec.provider, writing.spec.modelId, writing.spec.variant]).toEqual([
       "anthropic",
-      "claude-opus-5-5",
+      "claude-opus-5-6",
       "low",
     ])
   })
@@ -122,7 +122,7 @@ describe("Argon leads visual-engineering and writing (#10187)", () => {
         ])
         expect([writing.spec.provider, writing.spec.modelId, writing.spec.variant]).toEqual([
           "anthropic",
-          "claude-opus-5-5",
+          "claude-opus-5-6",
           "low",
         ])
       }

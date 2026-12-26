@@ -154,6 +154,13 @@ export function buildPathSandboxTransform<T extends SandboxableSpawnArgs>(
     // names that exact directory instead of dying or widening to an existing ancestor. Only here,
     // when bwrap will actually bind it: an off or unavailable sandbox must not create the path.
     for (const writableDir of writableDirs) createPlannedDirNoFollow(writableDir, input.surface)
+    const trustPaths = inheritedTrustPaths(spawnArgs.env.SENPI_ENGINE_TRUST)
+    // Engine trust falls back to a private folder under /tmp, which the sandbox replaces: show that folder read-only.
+    // A marker can outlive its folder; `-try` lets the child start then and import trust again.
+    const hiddenTrustDirs = trustPaths
+      .slice(0, 1)
+      .map(dirname)
+      .filter((dir) => dir.startsWith("/tmp/"))
     // The child's own TMPDIR is the sandbox's private tmpfs; the parent's would be read-only inside.
     // The engine trust stage inside the user namespace sees root as the overflow uid, so it trusts
     // only the root-owned ancestors attested here by inode (senpi#5334).
@@ -164,7 +171,7 @@ export function buildPathSandboxTransform<T extends SandboxableSpawnArgs>(
         TMPDIR: "/tmp",
         [USERNS_ROOTS_ENV]: attestUsernsRoots([
           join(spawnArgs.env.HOME ?? homedir(), ".omo", "engine-trust"),
-          ...inheritedTrustPaths(spawnArgs.env.SENPI_ENGINE_TRUST),
+          ...trustPaths,
         ]),
       },
       command: executable,
@@ -177,6 +184,7 @@ export function buildPathSandboxTransform<T extends SandboxableSpawnArgs>(
         "/dev",
         "--tmpfs",
         "/tmp",
+        ...hiddenTrustDirs.flatMap((dir) => ["--ro-bind-try", dir, dir]),
         ...writableDirs.flatMap((writableDir) => ["--bind", writableDir, writableDir]),
         "--chdir",
         spawnArgs.cwd,

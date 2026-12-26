@@ -63,21 +63,23 @@ export function useDagCamera(
     }, 340)
   }, [])
 
+  // Every timeline tick builds a new layout; only a new size may fit the graph again.
+  const { width: layoutWidth, height: layoutHeight } = layout
   const applyFit = useCallback(() => {
     const viewport = viewportRef.current
-    if (viewport === null || layout.width <= 0 || viewport.clientWidth <= 0) return
+    if (viewport === null || layoutWidth <= 0 || viewport.clientWidth <= 0) return
     const scale = Math.min(
       MAX_SCALE,
       Math.max(
         MIN_SCALE,
         Math.min(
-          (viewport.clientWidth - FIT_PADDING * 2) / layout.width,
-          (viewport.clientHeight - FIT_PADDING * 2) / layout.height,
+          (viewport.clientWidth - FIT_PADDING * 2) / layoutWidth,
+          (viewport.clientHeight - FIT_PADDING * 2) / layoutHeight,
         ),
       ),
     )
-    const scaledWidth = layout.width * scale
-    const scaledHeight = layout.height * scale
+    const scaledWidth = layoutWidth * scale
+    const scaledHeight = layoutHeight * scale
     setOverflowing(scaledWidth > viewport.clientWidth)
     setCamera({
       scale,
@@ -89,7 +91,7 @@ export function useDagCamera(
           : (viewport.clientHeight - scaledHeight) / 2,
     })
     armTween()
-  }, [viewportRef, layout, armTween])
+  }, [viewportRef, layoutWidth, layoutHeight, armTween])
 
   useEffect(() => {
     const autoFit = () => {

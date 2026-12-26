@@ -103,6 +103,8 @@ export type {
   IdleInjectionDelivery,
   FlushScheduler,
   IdleInjectionCoordinatorOptions,
+  RefusedBatchKeeper,
+  WakeTicket,
 } from "../../injection/coordinator"
 export { withSuperseded, admissionBatches, failItems, settleItemReceipts } from "../../injection/items"
 export type { AdmissionItem, ItemReceipt, QueuedInjection } from "../../injection/items"

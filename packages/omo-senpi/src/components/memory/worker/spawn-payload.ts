@@ -11,6 +11,7 @@ import {
 
 import { estimateSystemTokens } from "../commands/tokens"
 import type { PrepareReflectionSpawnInput, ReflectionSpawnArgs, ReflectionSpawnPaths } from "./spawn-types"
+import { withAdoptedEngineTrust } from "./child-engine-trust-env"
 import { resolveMemoryChildLaunch, withoutForeignPackageDirEnv } from "./senpi-command"
 import { OMO_SENPI_DISABLED_ENV } from "../../../extension/disable-env"
 
@@ -178,7 +179,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
     command: launch.command,
     args: [...launch.prefixArgs, ...args],
     cwd: input.worktree.dir,
-    env,
+    env: withAdoptedEngineTrust(env, launch.command),
     detached: true,
     paths,
   }
@@ -213,7 +214,7 @@ export async function prepareReflectionForkSpawn(input: PrepareReflectionSpawnIn
     ...base,
     fork: { parentSessionFile },
     args,
-    env,
+    env: withAdoptedEngineTrust(env, base.command),
     cwd: input.parentCwd ?? base.cwd,
   }
 }
