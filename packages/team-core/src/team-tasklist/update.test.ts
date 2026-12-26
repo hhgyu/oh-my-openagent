@@ -116,6 +116,57 @@ test("updateTaskStatus rejects a stale write after concurrent deletion wins", as
   }
 })
 
+test("a pending task can be claimed after a non-claiming lock holder releases it", async () => {
+  // given
+  const fixture = await createTasklistFixture()
+  try {
+    const task = await createTask(fixture.teamRunId, createTaskInput(), fixture.config)
+    const path = getTaskClaimLockPath(resolveBaseDir(fixture.config), fixture.teamRunId, task.id)
+    const waiting = Promise.withResolvers<void>()
+    const withLock = locks.withLock
+    let claim: Promise<typeof task> | undefined
+
+    // when
+    await withLock(path, async () => {
+      const spy = spyOn(locks, "withLock").mockImplementation((...args) => {
+        waiting.resolve()
+        return withLock(...args)
+      })
+      try {
+        claim = claimTask(fixture.teamRunId, task.id, "member-a", fixture.config)
+        await Promise.race([waiting.promise, claim])
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    // then
+    expect((await claim)?.owner).toBe("member-a")
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test("a multiline deletion owner leaves no claim lock", async () => {
+  // given
+  const fixture = await createTasklistFixture()
+  try {
+    const task = await createTask(fixture.teamRunId, createTaskInput(), fixture.config)
+    const path = getTaskClaimLockPath(resolveBaseDir(fixture.config), fixture.teamRunId, task.id)
+
+    // when
+    await updateTaskStatus(fixture.teamRunId, task.id, "deleted", "lead\r\nmember", fixture.config)
+
+    // then
+    expect(await Bun.file(path).exists()).toBe(false)
+    expect((await updateTaskStatus(fixture.teamRunId, task.id, "deleted", "lead", fixture.config)).status).toBe(
+      "deleted",
+    )
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test("updateTaskStatus rejects reverse transitions", async () => {
   // given
   const fixture = await createTasklistFixture()

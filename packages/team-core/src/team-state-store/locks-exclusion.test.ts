@@ -100,6 +100,30 @@ test("#given a torn lock #when detectStaleLock runs #then only a torn file older
   await rm(rootDirectory, { recursive: true, force: true })
 })
 
+test("aged torn timestamps are reclaimed without displacing a live legacy owner", async () => {
+  // given
+  const { reapStaleLock } = await import("./locks")
+  const root = await createTempDirectory("locks-torn-time-")
+  try {
+    const path = join(root, "lock")
+    const old = new Date(Date.now() - 600_000)
+    const record = `owner\n${process.pid}\n${old.getTime()}`
+    await writeFile(path, `${record}\n`)
+    await utimes(path, old, old)
+    expect(await reapStaleLock(path, 0)).toBe("changed")
+    expect(await readFile(path, "utf8")).toBe(`${record}\n`)
+
+    // when
+    await writeFile(path, `${record}\0\0\n`)
+    await utimes(path, old, old)
+
+    // then
+    expect(await reapStaleLock(path, 0)).toBe("removed")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("#given a newly created torn record #when staleAfterMs is zero #then the minimum grace window preserves it", async () => {
   const { detectStaleLock } = await import("./locks")
   const rootDirectory = await createTempDirectory("locks-torn-grace-")

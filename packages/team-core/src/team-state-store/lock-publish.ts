@@ -77,7 +77,6 @@ export async function publishLockRecord(
     return true
   } catch (error) {
     if (fileHandle !== undefined) await fileHandle.close().catch(() => undefined)
-    await unlinkFile(tempPath).catch(() => undefined)
     markLockRecordReleased(record)
     forgetLockRecord(record)
     await assertRetryableLockOpenError(lockPath, error, deps)
