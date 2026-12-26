@@ -102,6 +102,11 @@ function localGit(root: string, script: string) {
     chmodSync(launcher, 0o755)
   }
 }
+/** Child code that shows `path` only once its content is complete, so a waiter never reads it half written. */
+function publish(path: string, content: string): string {
+  return `require('fs').writeFileSync(${JSON.stringify(`${path}.tmp`)},${content});require('fs').renameSync(${JSON.stringify(`${path}.tmp`)},${JSON.stringify(path)})`
+}
+
 describe("formatter executor", () => {
   test("real subprocess formats bytes after genuine read/edit/shell grants", async () => {
     const f = fixture()
@@ -429,10 +434,7 @@ describe("formatter executor", () => {
       ...f.request,
       formatter: {
         ...f.request.formatter,
-        args: [
-          "-e",
-          `require('fs').writeFileSync(${JSON.stringify(started)},String(process.pid));setInterval(()=>{},1000)`,
-        ],
+        args: ["-e", `${publish(started, "String(process.pid)")};setInterval(()=>{},1000)`],
       },
     }
     const execution = executor.runCli(request, f.caller)
@@ -454,7 +456,7 @@ describe("formatter executor", () => {
       authorize: () => {},
       permission: { assert: async () => {} },
     })
-    const script = `const child=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});require('fs').writeFileSync(${JSON.stringify(started)},JSON.stringify([process.pid,child.pid]));setInterval(()=>{},1000)`
+    const script = `const child=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});${publish(started, "JSON.stringify([process.pid,child.pid])")};setInterval(()=>{},1000)`
     const request = { ...f.request, formatter: { ...f.request.formatter, args: ["-e", script] } }
     const execution = executor.runCli(request, f.caller)
     try {
@@ -658,10 +660,7 @@ describe("formatter executor", () => {
   test("inspection cancellation joins an actual command and preserves caller abort identity", async () => {
     const f = fixture()
     const marker = join(f.root, "inspection-pid")
-    localGit(
-      f.root,
-      `require('fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`,
-    )
+    localGit(f.root, `${publish(marker, "String(process.pid)")};setInterval(()=>{},1000)`)
     const executor = createFormatterExecutor({
       directory: f.root,
       authorize: () => {},
