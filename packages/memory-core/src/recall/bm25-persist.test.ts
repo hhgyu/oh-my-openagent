@@ -237,7 +237,7 @@ describe("persisted recall terms", () => {
       await rankInNewProcess(dir)
       const expected = rankAll((await loadRecallCorpus(repo)).documents)
       await writeFile(store, damage(new Uint8Array(await readFile(store))))
-      const damaged = await stat(store)
+      const damaged = await stat(store, { bigint: true })
 
       // when
       const documents = (await loadRecallCorpus(repo)).documents
@@ -247,7 +247,7 @@ describe("persisted recall terms", () => {
 
       // then
       expect(ranked).toEqual(expected)
-      expect((await stat(store)).ino).not.toBe(damaged.ino)
+      expect((await stat(store, { bigint: true })).ino).not.toBe(damaged.ino)
       expect(decodeRecallTermStore(new Uint8Array(await readFile(store)))?.documents.size).toBe(documents.length)
     },
     TIMEOUT,

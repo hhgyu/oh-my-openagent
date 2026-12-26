@@ -7,7 +7,7 @@ import { existsSync } from "../fs/resilient"
 import { cp, readdir, rm } from "../fs/resilient"
 import { join } from "node:path"
 
-import { withRecallTermSavesExcluded } from "../recall/bm25-persist"
+import { RECALL_TEXT_STORE_NAME, withRecallTermSavesExcluded } from "../recall/bm25-persist"
 
 import type { MemoryCommandDeps, MemoryCommandIdentity } from "./types"
 
@@ -32,7 +32,9 @@ export async function createRepoBackup(deps: MemoryCommandDeps, identity: Memory
     candidate = join(root, `${BACKUP_PREFIX}${stamp}-${suffix}`)
     suffix += 1
   }
-  await cp(identity.identityPaths.repo, candidate, { recursive: true })
+  // The recall text store is a cache as large as twice the notes, and sessions replace its files while this runs.
+  const recallTexts = join(identity.identityPaths.repo, ".git", RECALL_TEXT_STORE_NAME)
+  await cp(identity.identityPaths.repo, candidate, { recursive: true, filter: (source) => source !== recallTexts })
   return candidate
 }
 

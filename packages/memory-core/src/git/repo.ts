@@ -234,6 +234,9 @@ export class GitMemoryRepo {
   readBlobs(oids: readonly string[]): Promise<ReadonlyMap<string, string>> {
     return this.reads.readBlobs(oids)
   }
+  missingObjects(oids: readonly string[]): Promise<ReadonlySet<string>> {
+    return this.reads.missingObjects(oids)
+  }
   log(options: GitLogOptions = {}): Promise<readonly MemoryCommit[]> {
     return this.reads.log(options)
   }
