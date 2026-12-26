@@ -243,3 +243,60 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
     expect(await modeOf(result.backupPath ?? "")).toBe(0o600)
   })
 })
+
+describe("config.toml replacement", () => {
+  test("#given a config that cannot be replaced #when it is cleaned up #then it is written in place", async () => {
+    const root = await codexHome()
+    const configPath = join(root, "config.toml")
+    await update(configPath)
+    await writeFile(configPath, `${await readFile(configPath, "utf8")}\n[plugins."omo@sisyphuslabs"]\nenabled = true\n`)
+    const busy = spyOn(fsPromises, "rename").mockImplementation(async () => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" })
+    })
+
+    try {
+      await cleanupCodexConfig(configPath, undefined)
+    } finally {
+      busy.mockRestore()
+    }
+
+    expect(await readFile(configPath, "utf8")).not.toContain("omo@sisyphuslabs")
+    expect((await readdir(root)).filter((name) => name.includes(".tmp-"))).toEqual([])
+  })
+
+  test("#given a backup that disappears during an update #when the config is written #then the update succeeds", async () => {
+    const root = await codexHome()
+    const configPath = join(root, "config.toml")
+    await writeFile(configPath, 'model = "gpt-5"\n')
+    await writeFile(`${configPath}.backup-2026-12-01T10-11-12-345Z`, "")
+    const original = fsPromises.readdir
+    const listing = spyOn(fsPromises, "readdir").mockImplementation((async (path: string) => {
+      const names = await original(path)
+      for (const name of names) if (name.includes(".backup-")) await rm(join(path, name))
+      return names
+    }) as typeof fsPromises.readdir)
+
+    try {
+      await update(configPath)
+    } finally {
+      listing.mockRestore()
+    }
+
+    expect(await readFile(configPath, "utf8")).toContain("omo@debug")
+  })
+
+  // A replaced file takes the permissions of its folder on Windows, so the file must stay the same one.
+  test.if(process.platform === "win32")(
+    "#given a config on Windows #when it is cleaned up #then the same file keeps its permissions",
+    async () => {
+      const configPath = join(await codexHome(), "config.toml")
+      await writeFile(configPath, 'model = "gpt-5"\n\n[plugins."omo@sisyphuslabs"]\nenabled = true\n')
+      const before = await stat(configPath, { bigint: true })
+
+      await cleanupCodexConfig(configPath, undefined)
+
+      expect(await readFile(configPath, "utf8")).not.toContain("omo@sisyphuslabs")
+      expect((await stat(configPath, { bigint: true })).ino).toBe(before.ino)
+    },
+  )
+})

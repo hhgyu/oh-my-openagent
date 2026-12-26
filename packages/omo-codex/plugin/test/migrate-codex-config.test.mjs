@@ -1391,6 +1391,22 @@ for (const { nlink, mode, handedOver, backup: outcome } of [
   )
 }
 
+test(
+  "#given a config on Windows #when migrating #then the same file keeps its permissions",
+  { skip: process.platform === "win32" ? false : "only Windows gives a replaced file its folder's permissions" },
+  async (t) => {
+    const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
+    t.after(() => rm(home.root, { recursive: true, force: true }))
+    await writeFile(home.configPath, NEEDS_CHANGE)
+    const before = await stat(home.configPath, { bigint: true })
+
+    await home.migrate()
+
+    assert.doesNotMatch(await readFile(home.configPath, "utf8"), /^enabled = true$/m)
+    assert.equal((await stat(home.configPath, { bigint: true })).ino, before.ino)
+  },
+)
+
 test("#given a config that cannot be replaced #when migrating #then it is written in place", async (t) => {
   const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
   t.after(() => rm(home.root, { recursive: true, force: true }))

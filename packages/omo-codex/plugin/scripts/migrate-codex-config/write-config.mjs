@@ -11,6 +11,11 @@ const RENAME_RETRY_DELAYS_MS = [10, 25, 50]
 export async function writeConfig(configPath, content) {
   const target = await resolveLink(configPath)
   const existing = await ignoreMissing(stat(target))
+  if (existing !== undefined && process.platform === "win32") {
+    // On Windows a replaced file takes its folder's permissions; writing in place keeps the file's own.
+    await writeFile(target, content)
+    return
+  }
   const mode = existing?.mode ?? CODEX_CONFIG_MODE
   const temporaryPath = join(dirname(target), `.tmp-${basename(target)}-${process.pid}-${Date.now()}`)
   try {

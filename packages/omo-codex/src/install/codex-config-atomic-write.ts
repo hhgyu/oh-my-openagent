@@ -30,7 +30,13 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
   const mode = await stat(target).then((stats) => stats.mode, unless("ENOENT"))
   if (mode === undefined || (await readFile(target, "utf8")) !== content) {
     const ownedLike = mode === undefined ? dirname(target) : target
-    await writeFileAtomic(target, content, CODEX_CONFIG_MODE, ownedLike)
+    try {
+      await writeFileAtomic(target, content, CODEX_CONFIG_MODE, ownedLike)
+    } catch (error) {
+      // A file mounted by itself, as in a dev container, can be written but not replaced.
+      unless("EBUSY")(error)
+      await writeFile(target, content, { mode: CODEX_CONFIG_MODE })
+    }
   } else {
     await ensureOwnerOnly(target)
   }
@@ -46,8 +52,8 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
  * read-only disk cannot change.
  */
 async function ensureOwnerOnly(path: string): Promise<void> {
-  const stats = await lstat(path)
-  if (!stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
+  const stats = await lstat(path).catch(unless("ENOENT"))
+  if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
   try {
     if (stats.uid === 0) await keepOwnerAsRoot(path, path)
     if ((stats.mode & 0o077) !== 0) await chmod(path, CODEX_CONFIG_MODE)
