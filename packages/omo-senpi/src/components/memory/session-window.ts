@@ -190,11 +190,20 @@ async function leafEntry(reader: IncrementalReader, leafId: string | null): Prom
 
 function foldBranch(position: Position, entries: readonly unknown[]): Known {
   let settled = EMPTY_SETTLED
-  for (let index = 0; index < entries.length - 1; index += 1) settled = foldEntry(settled, entries[index], index)
-  return { position, settled, tail: entries.at(-1) }
+  const last = Math.max(0, entries.length - 1)
+  for (let index = 0; index < last; index += 1) settled = foldFacts(settled, entries[index], index)
+  // Cut once: a window grown entry by entry copies itself for every entry and keeps old ones alive for longer.
+  const mentionWindow = entries.slice(Math.max(0, last - RECALL_PATH_ENTRY_WINDOW), last)
+  return { position, settled: { ...settled, mentionWindow }, tail: entries.at(-1) }
 }
 
 function foldEntry(settled: Settled, entry: unknown, index: number): Settled {
+  const mentionWindow = [...settled.mentionWindow, entry].slice(-RECALL_PATH_ENTRY_WINDOW)
+  return { ...foldFacts(settled, entry, index), mentionWindow }
+}
+
+/** Everything but the mention window. */
+function foldFacts(settled: Settled, entry: unknown, index: number): Settled {
   const user = userText(entry)
   const turn = judgeTurn(entry)
   const assistant = assistantTurn(entry)
@@ -204,7 +213,7 @@ function foldEntry(settled: Settled, entry: unknown, index: number): Settled {
     userTexts: user === undefined ? settled.userTexts : [user, ...settled.userTexts].slice(0, RECALL_TEXT_WINDOW),
     judgeTranscript:
       turn === undefined ? settled.judgeTranscript : [...settled.judgeTranscript, turn].slice(-RECALL_TEXT_WINDOW),
-    mentionWindow: [...settled.mentionWindow, entry].slice(-RECALL_PATH_ENTRY_WINDOW),
+    mentionWindow: settled.mentionWindow,
   }
 }
 
