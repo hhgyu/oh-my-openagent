@@ -16,6 +16,7 @@ import {
 import { DaemonUnreachableError, ensureDaemonRunning, probeDaemon } from "./ensure-daemon.js";
 import { authEnvelope, isAuthErrorResponse, readAuthToken } from "./ipc-protocol.js";
 import { type DaemonPaths, daemonPaths } from "./paths.js";
+import { daemonEndpoint } from "./recorded-endpoint.js";
 import { CONTEXT_KEY } from "./request-routing.js";
 import { createLineDecoder, encodeJsonLine } from "./socket-jsonrpc.js";
 
@@ -153,7 +154,7 @@ function sendToolCall(
 	options: { readonly timeoutMs: number; readonly signal?: AbortSignal },
 ): Promise<ToolExecutionResult> {
 	return new Promise((resolve, reject) => {
-		const socket = connect(paths.socket);
+		const socket = connect(daemonEndpoint(paths));
 		const requestId = allocateProxyRequestId();
 		let settled = false;
 		let requestWritten = false;
