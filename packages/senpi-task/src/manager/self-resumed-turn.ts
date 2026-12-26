@@ -18,6 +18,8 @@ export type SelfResumedTurnPorts = {
     taskId: string,
   ) => { readonly ok: false } | { readonly ok: true; commit(): void; release(): void }
   readonly trackOutcome: (taskId: string, handle: ManagedChildHandle, model: string, epoch: number) => void
+  /** End the child for good: the task is over and the child must not run again. */
+  readonly retire: (taskId: string) => Promise<void>
 }
 
 function reopenable(
@@ -54,6 +56,8 @@ export async function reopenSelfResumedTurn(
   const settled = ports.tryLoad(taskId)
   const model = ports.liveModel(taskId)
   if (!reopenable(settled, handle, ports) || model === undefined) return
+  // An isolated checkout is closed when its run ends: what a later run writes there is lost (#17825).
+  if (settled.isolation !== undefined) return await refuseClosedCheckout(ports, taskId)
   const epoch = nextRunEpoch(settled)
   const reservation = ports.reserveForRevive(taskId)
   let reopened = false
@@ -87,4 +91,22 @@ export async function reopenSelfResumedTurn(
   if (reservation.ok) reservation.commit()
   else ports.trackOutcome(taskId, handle, model, epoch)
   log("senpi-task child resumed on its own after its turn settled", { taskId, runEpoch: epoch })
+}
+
+async function refuseClosedCheckout(ports: SelfResumedTurnPorts, taskId: string): Promise<void> {
+  log("senpi-task refused a run a settled isolated child started on its own", { taskId })
+  try {
+    ports.store.appendEvent(taskId, {
+      type: "task_self_resume_refused",
+      payload: { reason: "isolated_not_revivable" },
+    })
+  } catch (error) {
+    // The record of the refusal is lost, but the child must still be ended.
+    log("senpi-task could not record a refused self-started run", { taskId, error: String(error) })
+  }
+  try {
+    await ports.retire(taskId)
+  } catch (error) {
+    log("senpi-task could not end the child of a refused self-started run", { taskId, error: String(error) })
+  }
 }
