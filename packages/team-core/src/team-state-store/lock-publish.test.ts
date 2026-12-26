@@ -1,0 +1,54 @@
+/// <reference types="bun-types" />
+
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { publishLockRecord } from "./lock-publish"
+import { buildLockRecord } from "./lock-record"
+
+const roots: string[] = []
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+})
+
+async function lockPath(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "omo-lock-publish-"))
+  roots.push(root)
+  return join(root, "lock")
+}
+
+const refuse = (code: string) => async () => {
+  throw Object.assign(new Error("refused"), { code })
+}
+
+describe("publishLockRecord", () => {
+  for (const code of ["EPERM", "ENOTSUP", "EACCES"]) {
+    test(`#given a file system that refuses hard links with ${code} #when two holders publish #then only the first gets the lock`, async () => {
+      const path = await lockPath()
+      const first = await buildLockRecord("first")
+
+      expect(await publishLockRecord(path, first, { link: refuse(code) })).toBe(true)
+      expect(await publishLockRecord(path, await buildLockRecord("second"), { link: refuse(code) })).toBe(false)
+
+      expect(await readFile(path, "utf8")).toBe(first)
+      expect(await readdir(join(path, ".."))).toEqual(["lock"])
+    })
+  }
+
+  test("#given another holder #when writing the record fails #then the error is reported instead of contention", async () => {
+    const path = await lockPath()
+    await writeFile(path, "held")
+    const openFailing: typeof open = async (...args) => {
+      const handle = await open(...args)
+      handle.writeFile = refuse("EPERM")
+      return handle
+    }
+
+    await expect(publishLockRecord(path, await buildLockRecord("me"), { open: openFailing })).rejects.toThrow("refused")
+
+    expect(await readdir(join(path, ".."))).toEqual(["lock"])
+  })
+})

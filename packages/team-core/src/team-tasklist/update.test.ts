@@ -12,6 +12,17 @@ import { createTask } from "./store"
 import { createTaskInput, createTasklistFixture } from "./test-support"
 import { CrossOwnerUpdateError, InvalidTaskTransitionError, updateTaskStatus } from "./update"
 
+/** Resolves when the next task operation asks for its lock. The caller restores the spy. */
+function nextLockRequest() {
+  const requested = Promise.withResolvers<void>()
+  const withLock = locks.withLock
+  const spy = spyOn(locks, "withLock").mockImplementation((...args) => {
+    requested.resolve()
+    return withLock(...args)
+  })
+  return { promise: requested.promise, restore: () => spy.mockRestore() }
+}
+
 test("updateTaskStatus supports the one-way claim to complete flow", async () => {
   // given
   const fixture = await createTasklistFixture()
@@ -86,15 +97,19 @@ test("updateTaskStatus rejects a stale write after concurrent deletion wins", as
       await atomicWrite(filePath, content, deps)
     })
 
+    let staleReachedLock: ReturnType<typeof nextLockRequest> | undefined
     try {
       const deletion = updateTaskStatus(fixture.teamRunId, task.id, "deleted", "lead-member", fixture.config)
       await deletionWriteStarted.promise
+      staleReachedLock = nextLockRequest()
       const staleTransition = updateTaskStatus(fixture.teamRunId, task.id, "in_progress", "member-a", fixture.config)
       const staleResult = staleTransition.then(
         (updatedTask) => ({ kind: "fulfilled", updatedTask }) as const,
         (error: unknown) => ({ error, kind: "rejected" }) as const,
       )
-      if (!(await Bun.file(lockPath).exists())) await staleWriteStarted.promise
+      // The stale update has read the task once it either asks for the lock or, unserialized, starts its write.
+      await Promise.race([staleReachedLock.promise, staleWriteStarted.promise])
+      expect(await Bun.file(lockPath).exists()).toBe(true)
       releaseDeletionWrite.resolve()
       await deletion
       releaseStaleWrite.resolve()
@@ -110,6 +125,7 @@ test("updateTaskStatus rejects a stale write after concurrent deletion wins", as
       releaseDeletionWrite.resolve()
       releaseStaleWrite.resolve()
       atomicWriteSpy.mockRestore()
+      staleReachedLock?.restore()
     }
   } finally {
     await fixture.cleanup()
@@ -229,6 +245,39 @@ test("#given traversal task id #when updating a task #then it rejects before wri
 
     // then
     await expect(updatedTask).rejects.toThrow("team path escapes base directory")
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test("a member gets no success for a status another member reached while it waited", async () => {
+  // given
+  const fixture = await createTasklistFixture()
+  try {
+    const task = await createTask(
+      fixture.teamRunId,
+      createTaskInput({ status: "claimed", owner: "member-a", claimedAt: Date.now() }),
+      fixture.config,
+    )
+    const baseDirectory = resolveBaseDir(fixture.config)
+    const taskPath = getTaskFilePath(baseDirectory, fixture.teamRunId, task.id)
+    let update: Promise<unknown> | undefined
+
+    // when
+    await locks.withLock(getTaskClaimLockPath(baseDirectory, fixture.teamRunId, task.id), async () => {
+      const waiting = nextLockRequest()
+      try {
+        update = updateTaskStatus(fixture.teamRunId, task.id, "in_progress", "member-b", fixture.config)
+        update.catch(() => undefined)
+        await waiting.promise
+      } finally {
+        waiting.restore()
+      }
+      await locks.atomicWrite(taskPath, JSON.stringify({ ...task, status: "in_progress" }))
+    })
+
+    // then
+    await expect(update).rejects.toBeInstanceOf(CrossOwnerUpdateError)
   } finally {
     await fixture.cleanup()
   }

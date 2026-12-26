@@ -59,7 +59,13 @@ export async function updateTaskStatus(
     async () => {
       const refreshedTask = await getTask(teamRunId, taskId, config)
 
-      if (refreshedTask.status === newStatus) return refreshedTask
+      if (refreshedTask.status === newStatus) {
+        // Repeating a status is a no-op, but a status another member reached during the wait is not this member's.
+        if (task.status !== newStatus && newStatus !== "deleted" && refreshedTask.owner !== memberName) {
+          throw new CrossOwnerUpdateError()
+        }
+        return refreshedTask
+      }
 
       if (!isValidTransition(refreshedTask.status, newStatus)) {
         throw new InvalidTaskTransitionError(refreshedTask.status, newStatus)

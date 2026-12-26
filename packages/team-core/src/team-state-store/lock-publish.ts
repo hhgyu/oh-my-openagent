@@ -47,6 +47,8 @@ export async function assertRetryableLockOpenError(
   throw error
 }
 
+const NO_HARD_LINK_CODES: ReadonlySet<string | null> = new Set(["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+
 /**
  * Publishes a complete record atomically. The temp file is in the lock directory, so the hard
  * link either exposes the entire record or leaves no lock path for contenders to observe.
@@ -54,6 +56,9 @@ export async function assertRetryableLockOpenError(
  * No fsync: contenders read the record through the shared page cache, so durability adds
  * nothing to exclusion, and FlushFileBuffers under Windows disk load cost seconds per acquire
  * (#9030). A record torn by an OS crash is reclaimed by age (see isLockRecordStale).
+ *
+ * exFAT and some network mounts have no hard links. The lock is created exclusively there, and a
+ * contender that reads it before the record is complete treats it as torn and waits.
  */
 export async function publishLockRecord(
   lockPath: string,
@@ -65,23 +70,51 @@ export async function publishLockRecord(
   const openFile = deps.open ?? open
   const linkFile = deps.link ?? link
   const unlinkFile = deps.unlink ?? unlink
-  let fileHandle: Awaited<ReturnType<typeof open>> | undefined
 
+  async function writeNewFile(path: string): Promise<boolean> {
+    let fileHandle: Awaited<ReturnType<typeof open>>
+    try {
+      fileHandle = await openFile(path, "wx")
+    } catch (error) {
+      await assertRetryableLockOpenError(lockPath, error, deps)
+      return false
+    }
+    try {
+      await deps.beforeRecordWrite?.()
+      await fileHandle.writeFile(record)
+      await fileHandle.close()
+      return true
+    } catch (error) {
+      await fileHandle.close().catch(() => undefined)
+      await unlinkFile(path).catch(() => undefined)
+      throw error
+    }
+  }
+
+  async function publish(): Promise<boolean> {
+    if (!(await writeNewFile(tempPath))) return false
+    try {
+      await linkFile(tempPath, lockPath)
+      return true
+    } catch (error) {
+      if (NO_HARD_LINK_CODES.has(errorCode(error)) && !(await pathMayExist(lockPath, deps))) {
+        return await writeNewFile(lockPath)
+      }
+      if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false
+      throw error
+    } finally {
+      await unlinkFile(tempPath).catch(() => undefined)
+    }
+  }
+
+  let published = false
   try {
-    fileHandle = await openFile(tempPath, "wx")
-    await deps.beforeRecordWrite?.()
-    await fileHandle.writeFile(record)
-    await fileHandle.close()
-    fileHandle = undefined
-    await linkFile(tempPath, lockPath)
-    return true
-  } catch (error) {
-    if (fileHandle !== undefined) await fileHandle.close().catch(() => undefined)
-    markLockRecordReleased(record)
-    forgetLockRecord(record)
-    await assertRetryableLockOpenError(lockPath, error, deps)
-    return false
+    published = await publish()
+    return published
   } finally {
-    await unlinkFile(tempPath).catch(() => undefined)
+    if (!published) {
+      markLockRecordReleased(record)
+      forgetLockRecord(record)
+    }
   }
 }
