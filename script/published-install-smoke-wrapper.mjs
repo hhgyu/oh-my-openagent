@@ -5,12 +5,13 @@ import { isDeepStrictEqual } from "node:util"
 // Fork deviation from upstream 8767cd3b9c, which follows the oh-my-opencode pin of any package not named
 // oh-my-opencode. Here a package is the thin oh-my-openagent wrapper only when it is, file for file, what
 // oh-my-openagent 5.1.88, 5.1.91 and 5.1.92 published. Those three releases differ only in "version" and the
-// "dependencies.oh-my-opencode" pin, so those two values are the only ones allowed to vary. Anything else is checked
-// as a standalone package that must carry its own Codex installer.
+// "dependencies.oh-my-opencode" pin, so those two values are the only ones allowed to vary, plus "keywords": registry
+// search metadata that nothing on the install path reads, which dropped "librarian" by 5.1.180. Anything else is
+// checked as a standalone package that must carry its own Codex installer.
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/
 
-// The published wrapper manifest without "version" and "dependencies".
+// The published wrapper manifest without "version", "dependencies" and "keywords".
 const CANONICAL_MANIFEST = {
   name: "oh-my-openagent",
   description:
@@ -33,7 +34,6 @@ const CANONICAL_MANIFEST = {
     "./schema.json": "./oh-my-opencode.schema.json",
     "./package.json": "./package.json",
   },
-  keywords: ["opencode", "plugin", "oracle", "librarian", "agents", "ai", "llm"],
   author: "YeonGyu-Kim",
   license: "SUL-1.0",
   repository: { type: "git", url: "git+https://github.com/code-yeongyu/oh-my-openagent.git" },
@@ -92,7 +92,14 @@ export function hasThinWrapperShape(packageRoot, manifest) {
   const pin = manifest?.dependencies?.["oh-my-opencode"]
   if (typeof manifest?.version !== "string" || !EXACT_VERSION.test(manifest.version)) return false
   if (typeof pin !== "string" || !EXACT_VERSION.test(pin)) return false
-  const expected = { ...CANONICAL_MANIFEST, version: manifest.version, dependencies: { "oh-my-opencode": pin } }
+  const keywords = manifest.keywords
+  if (!Array.isArray(keywords) || !keywords.every((keyword) => typeof keyword === "string")) return false
+  const expected = {
+    ...CANONICAL_MANIFEST,
+    version: manifest.version,
+    dependencies: { "oh-my-opencode": pin },
+    keywords,
+  }
   if (!isDeepStrictEqual(manifest, expected)) return false
 
   const files = listRegularFiles(packageRoot)

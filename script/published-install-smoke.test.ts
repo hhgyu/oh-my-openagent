@@ -244,6 +244,23 @@ describe("published install smoke", () => {
     expect(isWrapper).toBe(true)
   })
 
+  test("#given the published wrapper manifest with the 5.1.193 keywords #when its shape is checked #then it is a thin wrapper", async () => {
+    // given
+    const packageRoot = await writeFixture({}, "published-wrapper")
+    const manifest = {
+      ...PUBLISHED_MANIFEST,
+      version: "5.1.193",
+      dependencies: { "oh-my-opencode": "5.1.193" },
+      keywords: ["opencode", "plugin", "oracle", "agents", "ai", "llm"],
+    }
+
+    // when
+    const isWrapper = hasThinWrapperShape(packageRoot, manifest)
+
+    // then
+    expect(isWrapper).toBe(true)
+  })
+
   test("#given the published wrapper checked out with CRLF line endings #when its shape is checked #then it is still a thin wrapper", async () => {
     // given
     const crlf = (relativePath: string) =>
@@ -290,6 +307,8 @@ describe("published install smoke", () => {
     ['"type": "commonjs"', {}, { ...PUBLISHED_MANIFEST, type: "commonjs" }],
     ['no "type"', {}, withoutKey(PUBLISHED_MANIFEST, "type")],
     ["an extra manifest key", {}, { ...PUBLISHED_MANIFEST, optionalDependencies: { "left-pad": "1.3.0" } }],
+    ["keywords that are not a list of strings", {}, { ...PUBLISHED_MANIFEST, keywords: "opencode" }],
+    ["no keywords", {}, withoutKey(PUBLISHED_MANIFEST, "keywords")],
     [
       "a second dependency",
       {},
