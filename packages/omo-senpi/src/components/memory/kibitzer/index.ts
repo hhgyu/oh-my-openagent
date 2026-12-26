@@ -34,6 +34,7 @@ import type { MemoryIdentityContext } from "../context"
 import type { ProjectMemoryScope } from "../project-memory-nudge"
 import { resolveMemoryModelRegistry } from "../model-registry-resolver"
 import { isWithin, stableRoots } from "../policy-guard"
+import { resolveMemorySessionModel } from "../session-model-resolver"
 import { toolArgTexts, ToolArgWindow } from "../recall-query-planner-tools"
 import { resolveAgentRecallSettings, type MemoryRecallWiring } from "../recall-wiring"
 import { loadSessionWindowRuntime } from "../session-window-runtime-loader"
@@ -113,6 +114,8 @@ interface CapturedSession {
   readBranch: SessionBranchReader
   /** The newest registry the hooks saw; the child starter reads it when a child starts. */
   registry: ChildModelRegistry | undefined
+  /** The model the session was on at the newest hook. */
+  model: ReturnType<typeof resolveMemorySessionModel>
   /** The session's newest project trust decision, handed to the child with the registry. */
   projectTrusted: boolean | undefined
   /** The parent session's own agent directory, where its settings and rules lie. */
@@ -196,6 +199,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     const captured: CapturedSession = {
       readBranch,
       registry: undefined,
+      model: undefined,
       projectTrusted: undefined,
       agentDir: undefined,
       sessionDir: undefined,
@@ -210,6 +214,8 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
       modelRegistry: () => captured.registry,
+      sessionModel: () => captured.model,
+      onSessionModel: (notice) => observe.onSessionModel(sessionId, notice),
       projectTrusted: () => captured.projectTrusted,
       ...(logger === undefined ? {} : { logger }),
       ...options.childStarter,
@@ -298,6 +304,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
 
   async function capture(kind: HookKind, payload: unknown, eventCtx: unknown): Promise<void> {
     const registry = resolveMemoryModelRegistry(eventCtx)
+    const model = resolveMemorySessionModel(eventCtx)
     const projectTrusted = readProjectTrust(eventCtx)
     const snapshot = await options.recall.snapshotSession(eventCtx)
     if (snapshot === undefined) return
@@ -306,6 +313,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     const record = sidecarFor(snapshot.id, readBranch)
     if (record === undefined) return
     if (registry !== undefined) record.captured.registry = registry
+    if (model !== undefined) record.captured.model = model
     if (record.captured.projectTrusted !== projectTrusted) {
       record.captured.projectTrusted = projectTrusted
       // A child keeps the trust it started with.

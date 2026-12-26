@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildIdentityPaths, RecallLedger } from "@oh-my-opencode/memory-core"
-import type { OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
+import type { OmoConfig, OmoMemorySettings } from "@oh-my-opencode/omo-config-core"
 import type { ChildSpec, SenpiModelPort } from "@oh-my-opencode/senpi-task"
 import { createMemoryBinding } from "../binding"
 import { createMemoryIdentityContext, type MemoryIdentityContext } from "../context"
@@ -52,6 +52,9 @@ interface Harness {
 export async function harness(
   overrides: Partial<OmoMemorySettings> = {},
   host: {
+    /** The user's categories; by default `quick` is pinned to the mock model. */
+    readonly categories?: OmoConfig["categories"]
+    readonly sessionModel?: SenpiModelPort
     readonly projectTrusted?: boolean
     readonly activeTools?: readonly string[]
     readonly permissionPreset?: string | undefined
@@ -97,7 +100,7 @@ export async function harness(
     permissionPreset: () => ("permissionPreset" in host ? host.permissionPreset : "full-access"),
     loadConfig: () => ({
       ...loadedMemoryConfig(memory),
-      config: { memory, categories: { quick: { model: "omo-mock/mock-1" } } },
+      config: { memory, categories: host.categories ?? { quick: { model: "omo-mock/mock-1" } } },
     }),
     resolveContext,
     recall: {
@@ -197,6 +200,9 @@ export async function harness(
       },
       get modelRegistry(): unknown {
         return guard(registry)
+      },
+      get model(): unknown {
+        return guard(host.sessionModel)
       },
       session: "session" in host ? host.session : { grants: undefined },
       ...(host.directories?.(root) ?? { cwd: root, agentDir: join(root, "agent") }),
