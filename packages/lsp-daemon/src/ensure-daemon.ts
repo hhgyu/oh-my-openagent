@@ -7,6 +7,7 @@ import { argv0, execPath } from "node:process";
 import { authEnvelope, readAuthToken } from "./ipc-protocol.js";
 import type { OwnerPing } from "./ownership.js";
 import { type DaemonPaths, packagedRuntimeDefaults } from "./paths.js";
+import { daemonEndpoint } from "./recorded-endpoint.js";
 import { type DaemonRuntimeDefaults, resolveDaemonRuntime } from "./runtime-contract.js";
 import { createLineDecoder, encodeJsonLine } from "./socket-jsonrpc.js";
 
@@ -129,7 +130,7 @@ export function pingDaemon(
 			return;
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });
-		socket.connect(paths.socket);
+		socket.connect(daemonEndpoint(paths));
 	});
 }
 
