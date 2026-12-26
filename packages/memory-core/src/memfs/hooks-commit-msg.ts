@@ -21,10 +21,12 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   printf 'memory commit-msg: cannot scan staged changes (not inside a git repository); refusing commit\n' >&2
   exit 1
 fi
-# Notes are read raw even when git attributes call them binary; other files keep git's own text or binary decision.
+# The whole change, then the notes once more as raw text: git attributes may call a note binary and hide its lines.
+# An outer git --literal-pathspecs reaches this hook and would turn the note pattern into a file name.
 staged_diff=$(
-  git diff --cached -U0 --no-color --no-ext-diff --no-textconv --text -- ':(icase)*.md' 2>/dev/null &&
-    git diff --cached -U0 --no-color --no-ext-diff --no-textconv -- ':(exclude,icase)*.md' 2>/dev/null
+  unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+  git diff --cached -U0 --no-color --no-ext-diff --no-textconv 2>/dev/null &&
+    git diff --cached -U0 --no-color --no-ext-diff --no-textconv --text -- ':(icase)*.md' 2>/dev/null
 ) || {
   printf 'memory commit-msg: cannot read staged changes for claim receipt validation; refusing commit\n' >&2
   exit 1

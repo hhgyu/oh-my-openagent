@@ -105,12 +105,18 @@ describe("memory hooks fail closed when git diff --cached cannot run (#17638)", 
     })
     await run(["git", "add", ".gitattributes", "note.md"], repo)
 
-    // when
-    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
+    for (const outer of [{}, { GIT_LITERAL_PATHSPECS: "1" }]) {
+      // when
+      const result = await run(
+        ["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")],
+        repo,
+        outer,
+      )
 
-    // then
-    expect(result.code).toBe(1)
-    expect(result.stdout).toContain("Claim receipt validation failed")
+      // then
+      expect(result.code).toBe(1)
+      expect(result.stdout).toContain("Claim receipt validation failed")
+    }
   })
 
   it("#given commit-msg runs inside a git repository whose index is unreadable #when invoked #then it refuses with an honest message instead of passing silently", async () => {
@@ -152,6 +158,21 @@ describe("memory hooks fail closed when git diff --cached cannot run (#17638)", 
     const repo = await createRepo()
     await writeFiles(repo, { "notes.tar": "\0\nprovenance: build log\n", COMMIT_EDITMSG: "manual edit\n" })
     await run(["git", "add", "notes.tar"], repo)
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
+
+    // then
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+  })
+
+  it("#given a stamped note renamed to another extension #when commit-msg runs #then its unchanged receipt is not taken for a new one", async () => {
+    // given
+    const repo = await createRepo()
+    await writeFiles(repo, { "note.md": "---\nprovenance: stamped\n---\nnote\n", COMMIT_EDITMSG: "manual edit\n" })
+    await run(["git", "add", "note.md"], repo)
+    await run(["git", "commit", "--no-verify", "-m", "seed"], repo)
+    await run(["git", "mv", "note.md", "note.txt"], repo)
 
     // when
     const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
