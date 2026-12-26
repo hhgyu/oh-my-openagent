@@ -79,6 +79,8 @@ export function skillNameFromPath(path: string | undefined): string | undefined 
 }
 
 export interface PlanArtifactToolResult {
+  /** Files an `eval` cell wrote, from its recorded result. */
+  readonly writtenFiles?: readonly string[]
   readonly toolName: string
   readonly path: string | undefined
   readonly patchText: string | undefined
@@ -87,6 +89,10 @@ export interface PlanArtifactToolResult {
 /** Harness adapters call only after a successful tool result. Roots stay distinct. */
 export function planArtifactPathsTouched(event: PlanArtifactToolResult): readonly string[] {
   const normalize = (path: string) => path.replace(/\\/g, "/")
+  if (event.toolName === "eval") {
+    const plans = (event.writtenFiles ?? []).filter((file) => PLAN_ARTIFACT_PATH_PATTERN.test(file))
+    return [...new Set(plans.map(normalize))]
+  }
   if (["read", "write", "edit"].includes(event.toolName)) {
     return event.path !== undefined && PLAN_ARTIFACT_PATH_PATTERN.test(event.path) ? [normalize(event.path)] : []
   }
