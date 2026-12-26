@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { access, link, open, unlink } from "node:fs/promises"
+import { access, link, open, readFile, unlink } from "node:fs/promises"
 import { dirname } from "node:path"
 
 import {
@@ -98,7 +98,8 @@ export async function publishLockRecord(
       return true
     } catch (error) {
       if (NO_HARD_LINK_CODES.has(errorCode(error)) && !(await pathMayExist(lockPath, deps))) {
-        return await writeNewFile(lockPath)
+        // A write that stalls past the torn-record grace can lose the path to a contender that reclaimed it.
+        return (await writeNewFile(lockPath)) && (await readFile(lockPath, "utf8").catch(() => undefined)) === record
       }
       if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false
       throw error

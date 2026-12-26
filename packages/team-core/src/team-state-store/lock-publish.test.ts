@@ -1,7 +1,7 @@
 /// <reference types="bun-types" />
 
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -37,6 +37,25 @@ describe("publishLockRecord", () => {
       expect(await readdir(join(path, ".."))).toEqual(["lock"])
     })
   }
+
+  test("#given no hard links and a stalled record write #when another holder replaced the torn lock #then the first does not get it", async () => {
+    const path = await lockPath()
+    const successor = await buildLockRecord("successor")
+    let writes = 0
+
+    const published = await publishLockRecord(path, await buildLockRecord("stalled"), {
+      link: refuse("EPERM"),
+      beforeRecordWrite: async () => {
+        writes += 1
+        if (writes < 2) return
+        await rename(path, `${path}.reclaimed`)
+        await writeFile(path, successor)
+      },
+    })
+
+    expect(published).toBe(false)
+    expect(await readFile(path, "utf8")).toBe(successor)
+  })
 
   test("#given another holder #when writing the record fails #then the error is reported instead of contention", async () => {
     const path = await lockPath()

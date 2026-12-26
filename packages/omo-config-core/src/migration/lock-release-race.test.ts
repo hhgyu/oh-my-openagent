@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import {
   existsSync,
@@ -13,6 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { DEFAULT_WRITE_FILE_SYSTEM } from "../writer"
 import { acquireMigrationLock, migrationLockPath } from "./lock"
 import {
   createMigrationFileSystem,
@@ -346,5 +347,24 @@ describe("migration lock release race (#17502)", () => {
     ).toThrow("cleanup denied")
 
     expect(existsSync(guardPath)).toBe(false)
+  })
+
+  test("#given a renewed lock whose staged copy cannot be removed #when the holder releases #then the lock is gone", () => {
+    const { acquire, lockPath } = setup("renew-cleanup")
+    const holder = required(acquire(1, 0))
+    const unlink = DEFAULT_WRITE_FILE_SYSTEM.unlinkSync
+    const denied = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "unlinkSync").mockImplementation((path) => {
+      if (path.includes(".renewing-")) throw Object.assign(new Error("cleanup denied"), { code: "EACCES" })
+      unlink(path)
+    })
+
+    try {
+      holder.renew()
+    } finally {
+      denied.mockRestore()
+    }
+    holder.release()
+
+    expect(existsSync(lockPath)).toBe(false)
   })
 })

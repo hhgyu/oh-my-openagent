@@ -241,13 +241,20 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       }
       const renewed = `${path}.renewing-${randomUUID()}`
       DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(renewed, content)
+      let published = false
       try {
         hooks?.beforeRestore?.(path, "replace-publish")
         // Whoever removes the tombstone owns the lease: a successor that removed it first has taken over.
-        return unlinkIfPresent(tombstone) && linkIfFree(renewed, path)
+        published = unlinkIfPresent(tombstone) && linkIfFree(renewed, path)
       } finally {
-        unlinkIfPresent(renewed)
+        try {
+          unlinkIfPresent(renewed)
+        } catch (error) {
+          // The caller must learn that its renewal is live, or it could not release it. The copy left behind is inert.
+          if (!published) throw error
+        }
       }
+      return published
     },
   }
 }
