@@ -19,13 +19,10 @@ async function providerFixture(chosen: string | undefined, explicit?: string) {
   // One callback, because bun runs them in the order they were registered: the memory shuts down while its folder is
   // still there, and the folder goes last, whatever a closer does (#17792).
   onTestFinished(async () => {
-    try {
-      const closed = await Promise.allSettled(closers.map((close) => close()))
-      const failed = closed.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
-      if (failed.length > 0) throw new AggregateError(failed, "the memory did not shut down")
-    } finally {
-      await cleanup()
-    }
+    const steps = await Promise.allSettled(closers.map((close) => close()))
+    steps.push(...(await Promise.allSettled([cleanup()])))
+    const failed = steps.flatMap((step) => (step.status === "rejected" ? [step.reason] : []))
+    if (failed.length > 0) throw new AggregateError(failed, "the memory fixture did not shut down")
   })
   const repo = new GitMemoryRepo({ dir: identity.paths.repo, agentId: identity.id })
   await repo.init({ seedFiles: buildDefaultSeedFiles() })
