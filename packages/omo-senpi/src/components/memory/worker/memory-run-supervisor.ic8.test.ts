@@ -151,7 +151,7 @@ describe("memory run supervisor IC-8 containment", () => {
     expect(await exit).toEqual({ code: 0, signal: null })
     expect(JSON.parse(await readFile(join(runDir, "outcome.json"), "utf8"))).toMatchObject({ timedOut: true })
     expect(existsSync(join(runDir, `win32-graceful-${childPid}.json`))).toBe(false)
-  }, 60_000)
+  })
 
   test("#given a model with a live grandchild #when the hard deadline arrives on injected Windows #then the model's whole tree is terminated", async () => {
     // Runtime regression for the parked reflection runs: child-exit recorded SIGTERM while the
