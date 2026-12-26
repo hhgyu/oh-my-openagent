@@ -179,7 +179,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
     command: launch.command,
     args: [...launch.prefixArgs, ...args],
     cwd: input.worktree.dir,
-    env: withAdoptedEngineTrust(env),
+    env: withAdoptedEngineTrust(env, launch.command),
     detached: true,
     paths,
   }
@@ -214,7 +214,7 @@ export async function prepareReflectionForkSpawn(input: PrepareReflectionSpawnIn
     ...base,
     fork: { parentSessionFile },
     args,
-    env: withAdoptedEngineTrust(env),
+    env: withAdoptedEngineTrust(env, base.command),
     cwd: input.parentCwd ?? base.cwd,
   }
 }

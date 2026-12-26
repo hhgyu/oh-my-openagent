@@ -21,7 +21,7 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   printf 'memory commit-msg: cannot scan staged changes (not inside a git repository); refusing commit\n' >&2
   exit 1
 fi
-staged_diff=$(git diff --cached -U0 --no-color --no-ext-diff 2>/dev/null) || {
+staged_diff=$(git diff --cached -U0 --no-color --no-ext-diff --no-textconv 2>/dev/null) || {
   printf 'memory commit-msg: cannot read staged changes for claim receipt validation; refusing commit\n' >&2
   exit 1
 }

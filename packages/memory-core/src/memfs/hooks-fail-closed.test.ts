@@ -75,4 +75,22 @@ describe("memory hooks fail closed when git diff --cached cannot run (#17638)", 
     // then
     assertHonestRefusal(result, "memory commit-msg:")
   })
+
+  it("#given a staged note whose text converter is missing #when commit-msg runs #then the readable change is not refused", async () => {
+    // given
+    const repo = await createRepo()
+    await run(["git", "config", "diff.broken.textconv", "omo-missing-converter"], repo)
+    await writeFiles(repo, {
+      ".gitattributes": "*.md diff=broken\n",
+      "note.md": "plain note\n",
+      COMMIT_EDITMSG: "manual edit\n",
+    })
+    await run(["git", "add", ".gitattributes", "note.md"], repo)
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
+
+    // then
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+  })
 })

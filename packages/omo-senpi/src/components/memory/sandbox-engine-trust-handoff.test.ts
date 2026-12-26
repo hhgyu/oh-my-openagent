@@ -154,12 +154,13 @@ function launchEnvironment(env: NodeJS.ProcessEnv, marker: EngineTrustMarker | u
     : buildTrustLaunchEnvironment(env, { marker, hop: false, platform: process.platform })
 }
 
-async function runParentToReflectionChild(parentAdopts: boolean) {
+async function runParentToReflectionChild(parentAdopts: boolean, trustOutsideHome = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omo-17681-trust-")))
   roots.push(root)
   const scratchHome = join(root, "home")
   const omoHome = join(scratchHome, ".omo")
-  const trustDir = join(omoHome, "engine-trust")
+  // Trust falls back to a private folder under the temp directory when the home folder is unusable.
+  const trustDir = trustOutsideHome ? join(root, "omo-engine-trust-fallback") : join(omoHome, "engine-trust")
   const agentDir = join(omoHome, "agent")
   for (const dir of [root, scratchHome, omoHome, trustDir, agentDir]) {
     mkdirSync(dir, { recursive: true })
@@ -248,6 +249,23 @@ test.skipIf(!sandboxRuns)(
       },
     })
     expect(readdirSync(trustDir).filter((name) => name.endsWith(".pem"))).toEqual([`${parentMarker.sha256}.pem`])
+  },
+)
+
+test.skipIf(!sandboxRuns)(
+  "#given a parent whose trust fell back to the temp directory #when a reflection child runs in the real OS sandbox #then it can still read and adopt that generation",
+  async () => {
+    // given / when
+    const { parentMarker, outcome } = await runParentToReflectionChild(true, true)
+
+    // then
+    expect(outcome.childOutcome).toEqual({
+      ok: true,
+      action: "adopt",
+      adoptedSha256: parentMarker.sha256,
+      execCalled: false,
+      writeProbeCode: process.platform === "darwin" ? "EPERM" : "EROFS",
+    })
   },
 )
 
