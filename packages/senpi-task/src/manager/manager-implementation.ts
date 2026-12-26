@@ -1831,7 +1831,16 @@ class TaskManagerImpl implements TaskManager {
       waitForTerminal: (taskId) => this.waitFor(taskId),
       reserveForRevive: (taskId) => this.#reserveForRevive(taskId),
       trackOutcome: (taskId, handle, model, epoch) => this.#outcome.trackOutcome(taskId, handle, model, epoch),
+      retire: (taskId) => this.#retireChild(taskId),
     }
+  }
+
+  async #retireChild(taskId: string): Promise<void> {
+    const destruction = this.#options.destruction
+    if (destruction !== undefined) return await destruction.destroyResidentTask(taskId, "cancel")
+    const handle = this.#live.get(taskId)?.handle
+    this.forget(taskId, { path: "end" })
+    if (handle !== undefined) await discardManagedHandle(handle)
   }
 
   #subscribeChildFacts(handle: ManagedChildHandle, taskId: string): () => void {

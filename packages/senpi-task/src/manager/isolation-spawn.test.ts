@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test, spyOn } from "bun:test"
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
@@ -110,13 +110,53 @@ describe("isolated child spawn", () => {
       const ended = await terminal
       expect(ended.isolation?.merge_result?.kind).toBe(merged)
 
-      runner.handles.get(task_id)?.selfResume()
+      const child = runner.handles.get(task_id)
+      if (child === undefined) throw new Error("no child handle")
+      const disposed = Promise.withResolvers<void>()
+      spyOn(child.handle, "dispose").mockImplementation(async () => disposed.resolve())
+      child.selfResume()
 
       expect(await answered.promise).toBe("task_self_resume_refused")
       const after = store.load(task_id)
       expect(after?.status).toBe(ended.status)
       expect(after?.notification.run_epoch).toBe(ended.notification.run_epoch)
+      await disposed.promise
     })
+
+  test("#given an ended isolated task whose merge result could not be saved #when its child starts a run by itself #then the run is still refused", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner([{ path: "a.txt", content: "from the child\n" }])
+    const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+    const answered = Promise.withResolvers<string>()
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner,
+      store: {
+        ...store,
+        mutate(id, mutation) {
+          return store.mutate(id, (fresh) => {
+            const next = mutation(fresh)
+            if (next.isolation?.merge_result !== undefined) throw new Error("merge result write failed")
+            return next
+          })
+        },
+        appendEvent(id, event) {
+          const written = store.appendEvent(id, event)
+          if (event.type.startsWith("task_self_resume")) answered.resolve(event.type)
+          return written
+        },
+      },
+    })
+    const { task_id } = await startAndSettle(manager)
+    const terminal = manager.waitFor(task_id)
+    runner.settle(task_id, { status: "completed", finalResponse: "done" })
+    expect((await terminal).isolation?.merge_result).toBeUndefined()
+
+    runner.handles.get(task_id)?.selfResume()
+
+    expect(await answered.promise).toBe("task_self_resume_refused")
+    expect(store.load(task_id)?.status).toBe("completed")
+  })
 
   test("#given a paused isolated task #when it gets a message #then its checkout is not called closed", async () => {
     const { manager, store } = makeIsolationManager({ fixture: tempGitRepo(), runner: new WritingRunner() })

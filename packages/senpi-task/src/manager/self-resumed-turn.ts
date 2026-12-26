@@ -18,6 +18,8 @@ export type SelfResumedTurnPorts = {
     taskId: string,
   ) => { readonly ok: false } | { readonly ok: true; commit(): void; release(): void }
   readonly trackOutcome: (taskId: string, handle: ManagedChildHandle, model: string, epoch: number) => void
+  /** End the child for good: the task is over and the child must not run again. */
+  readonly retire: (taskId: string) => Promise<void>
 }
 
 function reopenable(
@@ -54,8 +56,8 @@ export async function reopenSelfResumedTurn(
   const settled = ports.tryLoad(taskId)
   const model = ports.liveModel(taskId)
   if (!reopenable(settled, handle, ports) || model === undefined) return
-  // Its checkout is closed: what this run writes would be lost under a record that says it was applied (#17825).
-  if (settled.isolation?.merge_result !== undefined) return await refuseClosedCheckout(ports, taskId, handle)
+  // An isolated checkout is closed when its run ends: what a later run writes there is lost (#17825).
+  if (settled.isolation !== undefined) return await refuseClosedCheckout(ports, taskId)
   const epoch = nextRunEpoch(settled)
   const reservation = ports.reserveForRevive(taskId)
   let reopened = false
@@ -91,19 +93,15 @@ export async function reopenSelfResumedTurn(
   log("senpi-task child resumed on its own after its turn settled", { taskId, runEpoch: epoch })
 }
 
-async function refuseClosedCheckout(
-  ports: SelfResumedTurnPorts,
-  taskId: string,
-  handle: ManagedChildHandle,
-): Promise<void> {
+async function refuseClosedCheckout(ports: SelfResumedTurnPorts, taskId: string): Promise<void> {
   ports.store.appendEvent(taskId, {
     type: "task_self_resume_refused",
     payload: { reason: "isolated_not_revivable" },
   })
   log("senpi-task refused a run a settled isolated child started on its own", { taskId })
   try {
-    await handle.abort()
+    await ports.retire(taskId)
   } catch (error) {
-    log("senpi-task could not stop a refused self-started run", { taskId, error: String(error) })
+    log("senpi-task could not end the child of a refused self-started run", { taskId, error: String(error) })
   }
 }
