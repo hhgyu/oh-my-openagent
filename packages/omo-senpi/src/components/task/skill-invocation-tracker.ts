@@ -5,6 +5,8 @@ import {
   type SkillInvocationState,
 } from "@oh-my-opencode/senpi-task"
 
+import { resolve } from "node:path"
+
 import type { SenpiExtensionAPI } from "../../extension/types"
 import {
   depositSessionHandoff,
@@ -189,7 +191,10 @@ export function createSkillInvocationTracker(pi: SenpiExtensionAPI): SkillInvoca
         })
         // Only a replay reads what an eval cell wrote: live, the cell's own tool calls are observed one by one.
         if (event !== undefined)
-          observeToolResult({ ...event, writtenFiles: writtenFilesFromDetails(message["details"]) }, sessionId)
+          observeToolResult(
+            { ...event, writtenFiles: writtenFilesFromDetails(message["details"], eventCtx) },
+            sessionId,
+          )
       }
     }
     restore(sessionId, kept)
@@ -293,11 +298,14 @@ type ToolResultEvent = {
   readonly isError: boolean
 }
 
-function writtenFilesFromDetails(details: unknown): readonly string[] {
+// An eval result lists its files relative to the session folder, while the same write was observed live by its full path.
+function writtenFilesFromDetails(details: unknown, eventCtx: unknown): readonly string[] {
   if (!isRecord(details)) return []
   const written = details["writtenFiles"]
   if (!isRecord(written) || !Array.isArray(written["files"])) return []
-  return written["files"].filter((file): file is string => typeof file === "string")
+  const files = written["files"].filter((file): file is string => typeof file === "string")
+  const cwd = isRecord(eventCtx) ? eventCtx["cwd"] : undefined
+  return typeof cwd === "string" ? files.map((file) => resolve(cwd, file)) : files
 }
 
 function asToolResultEvent(payload: unknown): ToolResultEvent | undefined {

@@ -394,4 +394,30 @@ describe("omo-senpi ulw-loop continuation", () => {
 
     expect(pi.messages).toHaveLength(1)
   })
+
+  it("#given an ended run waiting to continue #when a session switch is announced but not carried out #then the continuation still runs, while a shutdown drops it", async () => {
+    for (const [event, sent] of [
+      ["session_before_switch", 1],
+      ["session_shutdown", 0],
+    ] as const) {
+      // given
+      const pi = new FakeExtensionAPI()
+      await createUlwLoopComponent({
+        readStatus: async () => ({ code: 0, stdout: activeStatus("SWITCH") }),
+        planExists: () => true,
+      }).register(pi, { logger: createLogger(), config: { getFlag: () => false } })
+      await pi.dispatch(
+        "agent_end",
+        { type: "agent_end", messages: [{ role: "assistant", stopReason: "stop" }] },
+        sessionEventCtx("/repo"),
+      )
+
+      // when
+      await pi.dispatch(event, { type: event }, sessionEventCtx("/repo"))
+      await pi.dispatch("agent_settled", { type: "agent_settled" }, sessionEventCtx("/repo"))
+
+      // then
+      expect(pi.messages).toHaveLength(sent)
+    }
+  })
 })

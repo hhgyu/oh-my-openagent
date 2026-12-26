@@ -62,6 +62,7 @@ export function wireEventBridge(
   // for it; those consumers wait on this ONE gate. It settles false when a newer start superseded it.
   let reconciledGate: Promise<boolean> = Promise.resolve(true)
   let recovered: Promise<void> = Promise.resolve()
+  let closed = false
   const runPause = state.runPause ?? engine.runPause?.bridge
   wireDagVerificationContext(pi, engine.runtime)
   const taskRpc = wireTaskRpcBridge(pi, engine, deps.taskRpc)
@@ -77,6 +78,7 @@ export function wireEventBridge(
   }
 
   pi.on("session_start", async (_payload, eventCtx) => {
+    closed = false
     engine.runtime.captureFrom(asLiveContext(eventCtx))
     const sessionId = engine.runtime.sessionId()
     // A child session that has not reported its own id yet has nothing to reconcile: its records
@@ -200,13 +202,16 @@ export function wireEventBridge(
 
   // A compaction that was stopped or threw ends with this event alone; without it every background result would wait
   // for the next compaction.
+  // It can also arrive after the shutdown, when nothing here may start again.
   pi.on("session_compact_failed", (_payload, eventCtx) => {
+    if (closed) return
     engine.runtime.captureFrom(asLiveContext(eventCtx))
     transitions.onCompact(engine.runtime.sessionId())
     statusUi.scheduleSync()
   })
 
   pi.on("session_shutdown", async (payload, eventCtx) => {
+    closed = true
     startup?.abort()
     const liveContext = asLiveContext(eventCtx)
     unsubscribeTaskSnapshots()

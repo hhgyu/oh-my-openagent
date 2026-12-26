@@ -175,11 +175,8 @@ export function createUlwLoopComponent(options: UlwLoopComponentOptions = {}): O
         footerStatus.sync(eventCtx, status?.active ?? false)
       })
 
-      pi.on("session_before_switch", () => {
-        state.epoch += 1
-        state.pendingRun = undefined
-        footerStatus.dispose()
-      })
+      // A later hook can still refuse the switch, so only the shutdown drops this session's run.
+      pi.on("session_before_switch", () => footerStatus.dispose())
       pi.on("session_shutdown", () => {
         state.epoch += 1
         state.pendingRun = undefined

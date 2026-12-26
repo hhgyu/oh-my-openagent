@@ -59,10 +59,11 @@ export function createSessionTransitionBridge(deps: SessionTransitionBridgeDeps)
     onBeforeSwitch: (sessionId) => mark("session_switching", sessionId),
     onBeforeCompact: (sessionId) => mark("compacting", sessionId),
     onShutdown: (sessionId) => mark("session_shutdown", sessionId),
-    // Compaction resumes the SAME session, so its completion buffer is delivered, never dropped. A compaction the
-    // shutdown or a switch cut short ends too, and must not open the session those are closing.
+    // Compaction resumes the SAME session, so its completion buffer is delivered, never dropped. A shutdown can end a
+    // compaction too; that must not reopen the closing session. An announced switch can still be refused, so it does
+    // not hold the buffer: the shutdown that carries it out does.
     onCompact: (sessionId) => {
-      if (marked?.transition === "compacting") resolve(sessionId)
+      if (marked?.transition !== "session_shutdown") resolve(sessionId)
     },
     onSessionStart: (sessionId) => resolve(sessionId),
   }

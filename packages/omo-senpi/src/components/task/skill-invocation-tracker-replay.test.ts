@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { resolve } from "node:path"
 
 import { evaluateInvocationGuard } from "@oh-my-opencode/senpi-task"
 
@@ -332,5 +333,25 @@ describe("createSkillInvocationTracker - replay on session_start (omo#10378 2b)"
     expect(state.planArtifactReferences().map((ref) => [ref.path, ref.count])).toEqual([[evalPlan, 1]])
     expect(evaluateInvocationGuard("plan-consultant", state)).toEqual({ kind: "allow" })
     expect(evaluateInvocationGuard("plan-reviewer", state)).toEqual({ kind: "allow" })
+  })
+
+  test("#given a plan read by its full path and then written by an eval cell #when reopened #then both count for the same plan", async () => {
+    // given
+    const cwd = process.platform === "win32" ? "D:\\repo" : "/repo"
+    const plan = resolve(cwd, ".omo/plans/one.md")
+    const branch = [
+      toolCall("r1", "read", { path: plan }),
+      toolResult("r1", "read"),
+      toolCall("ev1", "eval", { language: "js", code: "write('.omo/plans/one.md', '# plan')" }),
+      toolResult("ev1", "eval", false, { writtenFiles: { files: [".omo/plans/one.md"], total: 1, hooked: 1 } }),
+    ]
+
+    // when
+    const state = await replay("sess-alias", { ...compactedCtx("sess-alias", branch), cwd })
+
+    // then
+    expect(state.planArtifactReferences().map((ref) => [ref.path, ref.count])).toEqual([
+      [plan.replaceAll("\\", "/"), 2],
+    ])
   })
 })
