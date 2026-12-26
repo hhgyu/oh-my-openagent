@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:2118914161d203016a3dace5f52e8a8ebfcb142622077d5f7f8593aace155c48:da15d148f17fea9f9fc2c87f558753105479993b0872a74d8f0288cd0515dc40
+// omo-codex-install:888fbea05d0e7c3ddbcddb489b1258842eccc22b3ca8474658e388ab3ec02f9d:5cb32b54e517c92ce10487a3f436ab586e04204bdbfab322c2fa6648c0884e7f
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -12984,7 +12984,7 @@ function ensureMarketplaceBlock(config, marketplaceName, source) {
 function withoutLastUpdated(block) {
   return block.replaceAll(`\r
 `, `
-`).replace(/^last_updated = .*\n/m, "").trimEnd();
+`).replace(/^last_updated = "\d{4}-\d\d-\d\dT[\d:.]+Z"\n/m, "").trimEnd();
 }
 
 // packages/omo-codex/src/install/codex-config-permissions.ts
@@ -24886,7 +24886,7 @@ function resolveUpdateInvocation(command, args, env = process.env) {
     if (!value.includes("%"))
       return quoteForCmd(value);
     const name = `OMO_UPDATE_VALUE_${index}`;
-    variables[name] = value.replaceAll('"', '""');
+    variables[name] = escapeQuoted(value);
     return `"%${name}%"`;
   });
   return {
@@ -24913,7 +24913,10 @@ function readWindowsVariable(env, name) {
   return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
 }
 function quoteForCmd(value) {
-  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`;
+  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${escapeQuoted(value)}"`;
+}
+function escapeQuoted(value) {
+  return value.replace(/(\\*)"/g, '$1$1""').replace(/\\+$/, "$&$&");
 }
 function defaultRunCommandForManualUpdate(command, args, options) {
   return new Promise((resolve, reject) => {

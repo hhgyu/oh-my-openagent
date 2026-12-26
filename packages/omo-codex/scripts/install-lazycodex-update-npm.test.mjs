@@ -200,3 +200,40 @@ test(
     ])
   },
 )
+
+test(
+  "#given arguments with trailing backslashes and quotes #when an npx.cmd forwards them to Node #then each arrives unchanged",
+  windowsOnly,
+  async () => {
+    const home = await makeTempDir()
+    homes.push(home)
+    const dir = join(home, "bin")
+    const received = join(home, "received.json")
+    writeShims(dir, "installed", join(home, "log.txt"))
+    const print = join(home, "print.cjs")
+    writeFileSync(
+      print,
+      `require("node:fs").writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)))\n`,
+    )
+    writeFileSync(join(dir, "npx.cmd"), `@"${process.execPath}" "${print}" %*\r\n`)
+    const args = [
+      "--prefix",
+      "C:\\Tools Folder\\",
+      "--no-tui",
+      "",
+      "C:\\%OMO_LITERAL% x\\",
+      'say "hi"',
+      'end\\"',
+      "last",
+    ]
+
+    const result = updateWith(home, dir, home, {
+      OMO_LITERAL: "expanded",
+      LAZYCODEX_AUTO_UPDATE_COMMAND: "npx",
+      LAZYCODEX_AUTO_UPDATE_ARGS_JSON: JSON.stringify(args),
+    })
+
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.deepEqual(JSON.parse(readFileSync(received, "utf8")), args)
+  },
+)

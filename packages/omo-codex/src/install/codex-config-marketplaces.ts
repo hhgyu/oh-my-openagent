@@ -75,6 +75,6 @@ export function ensureMarketplaceBlock(
 function withoutLastUpdated(block: string): string {
   return block
     .replaceAll("\r\n", "\n")
-    .replace(/^last_updated = .*\n/m, "")
+    .replace(/^last_updated = "\d{4}-\d\d-\d\dT[\d:.]+Z"\n/m, "")
     .trimEnd()
 }

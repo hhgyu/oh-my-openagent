@@ -329,6 +329,18 @@ describe("config.toml replacement", () => {
     expect(await readFile(configPath, "utf8")).toContain('model = "second"')
   })
 
+  test("#given an invalid marketplace timestamp #when the config is updated #then a valid one replaces it", async () => {
+    const configPath = join(await codexHome(), "config.toml")
+    await update(configPath)
+    const broken = (await readFile(configPath, "utf8")).replace(/^last_updated = .*$/m, "last_updated = false")
+    await writeFile(configPath, broken)
+
+    await update(configPath)
+
+    expect(broken).toContain("last_updated = false")
+    expect(await readFile(configPath, "utf8")).toMatch(/^last_updated = "\d{4}-/m)
+  })
+
   test("#given an up-to-date config with Windows line endings #when it is updated #then it is not rewritten", async () => {
     const configPath = join(await codexHome(), "config.toml")
     await update(configPath)

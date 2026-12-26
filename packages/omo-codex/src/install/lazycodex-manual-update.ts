@@ -251,7 +251,7 @@ function resolveUpdateInvocation(
   const line = [file, ...args].map((value, index) => {
     if (!value.includes("%")) return quoteForCmd(value)
     const name = `OMO_UPDATE_VALUE_${index}`
-    variables[name] = value.replaceAll('"', '""')
+    variables[name] = escapeQuoted(value)
     return `"%${name}%"`
   })
   return {
@@ -279,7 +279,12 @@ function readWindowsVariable(env: NodeJS.ProcessEnv, name: string): string | und
 }
 
 function quoteForCmd(value: string): string {
-  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`
+  return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${escapeQuoted(value)}"`
+}
+
+/** The program behind a `.cmd` file reads a backslash before a quote as an escape, so those are doubled. */
+function escapeQuoted(value: string): string {
+  return value.replace(/(\\*)"/g, '$1$1""').replace(/\\+$/, "$&$&")
 }
 
 function defaultRunCommandForManualUpdate(
