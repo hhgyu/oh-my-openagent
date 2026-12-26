@@ -20,7 +20,9 @@ async function providerFixture(chosen: string | undefined, explicit?: string) {
   // still there, and the folder goes last, whatever a closer does (#17792).
   onTestFinished(async () => {
     try {
-      for (const close of closers) await close()
+      const closed = await Promise.allSettled(closers.map((close) => close()))
+      const failed = closed.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
+      if (failed.length > 0) throw new AggregateError(failed, "the memory did not shut down")
     } finally {
       await cleanup()
     }

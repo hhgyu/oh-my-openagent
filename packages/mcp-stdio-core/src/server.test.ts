@@ -577,11 +577,16 @@ function createLineReader(stream: ReadableStream<Uint8Array>): { readonly nextLi
 const CHILD_EVENT_TIMEOUT_MS = 15_000
 
 async function withTimeout<T>(pending: Promise<T>, timeoutMs: number, description: string): Promise<T> {
-  const timeout = Symbol("timeout")
-  const timer = Bun.sleep(timeoutMs).then(() => timeout)
-  const settled = await Promise.race([pending, timer])
-  if (settled === timeout) throw new Error(`timed out after ${timeoutMs}ms waiting for ${description}`)
-  return settled as T
+  const deadline = Promise.withResolvers<never>()
+  const timer = setTimeout(
+    () => deadline.reject(new Error(`timed out after ${timeoutMs}ms waiting for ${description}`)),
+    timeoutMs,
+  )
+  try {
+    return await Promise.race([pending, deadline.promise])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function nextEventLine(
