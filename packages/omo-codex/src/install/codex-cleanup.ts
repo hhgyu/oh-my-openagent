@@ -10,7 +10,6 @@ import { readInstalledCodexBinDir } from "./codex-installed-bin-dir"
 import { repairProjectLocalCodexArtifactsBestEffort } from "./codex-project-local-cleanup-best-effort"
 import type { SkippedCleanupPath } from "./codex-cleanup-safety"
 import type { ProjectLocalCodexCleanupResult } from "./codex-project-local-cleanup"
-import { cleanLegacyClaudeInstall } from "./legacy-claude-install"
 
 const INSTALLED_AGENTS_MANIFEST = ".installed-agents.json"
 
@@ -35,7 +34,6 @@ export interface CodexCleanupResult {
   readonly skippedAgentLinks: readonly string[]
   readonly removedBinLinks: readonly string[]
   readonly projectCleanup: ProjectLocalCodexCleanupResult
-  readonly legacyClaudeNotices: readonly string[]
 }
 
 export async function cleanupCodexLight(input: CodexCleanupOptions = {}): Promise<CodexCleanupResult> {
@@ -100,7 +98,6 @@ export async function cleanupCodexLight(input: CodexCleanupOptions = {}): Promis
     skippedAgentLinks: agentCleanup.skipped,
     removedBinLinks,
     projectCleanup,
-    legacyClaudeNotices: await cleanLegacyClaudeInstall(codexHome, env),
   }
 }
 
