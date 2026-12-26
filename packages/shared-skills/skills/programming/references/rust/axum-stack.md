@@ -36,7 +36,10 @@ validator = { version = "0.18", features = ["derive"] }
 # Types
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 jiff = { version = "1", features = ["serde"] }
-jiff-sqlx = "1"
+jiff-sqlx = { version = "1", features = ["postgres"] }
+
+# HTTP client
+reqwest = "0.13"
 
 # Config
 config = { version = "0.14", features = ["toml", "yaml"] }
@@ -127,6 +130,7 @@ Pattern: business errors return `AppResult<T>`; the `IntoResponse` impl translat
 ```rust
 // src/state.rs
 use std::sync::Arc;
+use secrecy::ExposeSecret;
 use sqlx::PgPool;
 
 #[derive(Clone)]
@@ -180,6 +184,7 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    #[sqlx(try_from = "jiff_sqlx::Timestamp")]
     pub created_at: jiff::Timestamp,
 }
 
@@ -195,7 +200,7 @@ pub async fn create_user(
         User,
         r#"INSERT INTO users (id, email, name, created_at)
            VALUES ($1, $2, $3, NOW())
-           RETURNING id, email, name, created_at as "created_at: jiff::Timestamp""#,
+           RETURNING id, email, name, created_at as "created_at: jiff_sqlx::Timestamp""#,
         id, body.email, body.name
     )
     .fetch_one(&state.db)
@@ -216,7 +221,7 @@ pub async fn get_user(
 ) -> AppResult<Json<User>> {
     sqlx::query_as!(
         User,
-        r#"SELECT id, email, name, created_at as "created_at: jiff::Timestamp"
+        r#"SELECT id, email, name, created_at as "created_at: jiff_sqlx::Timestamp"
            FROM users WHERE id = $1"#,
         id
     )

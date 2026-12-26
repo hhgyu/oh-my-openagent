@@ -30,7 +30,7 @@ class PermissionDeniedError(Exception):
         return f"user {self.user_id} needs role {self.required_role}"
 ```
 
-**`__str__` is mandatory** on dataclass exceptions. `@dataclass` replaces `Exception.__init__`, so `self.args` is always `()`. Without `__str__`, `str(e)` returns an empty string and logging/monitoring breaks.
+**`__str__` is mandatory** on dataclass exceptions. `@dataclass` replaces `Exception.__init__`, so `self.args` holds only the positionally passed values and is `()` for keyword construction. Without `__str__`, `str(e)` is then an empty string (or bare values with no message) and logging/monitoring breaks.
 
 Exception dataclasses are **not frozen**: raising one through a `@contextmanager` assigns `__traceback__` and `add_note()` assigns `__notes__`, and both fail with `FrozenInstanceError` on a frozen instance. They carry `# noqa: MUTABLE_OK`.
 

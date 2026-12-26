@@ -32,17 +32,17 @@ Together: IME popups appear where the user is typing. As they should.
 ```go
 module github.com/your-org/mytui
 
-go 1.26
+go 1.26.0
 
 require (
-    charm.land/bubbletea/v2 v2.0.0-rc.2
-    charm.land/bubbles/v2   v2.0.0-rc.1
-    charm.land/lipgloss/v2  v2.0.0-beta.3
-    github.com/mattn/go-runewidth v0.0.19
+    charm.land/bubbletea/v2 v2.4.1
+    charm.land/bubbles/v2   v2.2.2
+    charm.land/lipgloss/v2  v2.1.1
+    github.com/mattn/go-runewidth v0.0.31
 )
 ```
 
-The packages live under `charm.land/` (NOT `github.com/charmbracelet/...`) for v2. This is the Charm team's deliberate import-path break to keep v2 separate from v1 until stable.
+The packages live under `charm.land/` (NOT `github.com/charmbracelet/...`) for v2. This is the Charm team's deliberate import-path break to keep v2 separate from v1.
 
 ---
 
@@ -351,9 +351,9 @@ func TestModel_typing_cjk_keeps_cursor_in_position(t *testing.T) {
 
 ## Sources
 
-- bubbletea v2 RC: https://github.com/charmbracelet/bubbletea/tree/v2
-- bubbles v2: https://github.com/charmbracelet/bubbles/tree/v2
-- lipgloss v2: https://github.com/charmbracelet/lipgloss/tree/v2
+- bubbletea v2: https://github.com/charmbracelet/bubbletea
+- bubbles v2: https://github.com/charmbracelet/bubbles
+- lipgloss v2: https://github.com/charmbracelet/lipgloss
 - bubbletea-wm (IME reference): https://github.com/code-yeongyu/bubbletea-wm
 - crush CLI (production IME impl): https://github.com/charmbracelet/crush
 - go-runewidth: https://github.com/mattn/go-runewidth

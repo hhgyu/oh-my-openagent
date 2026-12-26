@@ -161,7 +161,7 @@ See `cobra-stack.md`.
 
 ## TUI — `bubbletea v2` + `bubbles v2` + `lipgloss v2`
 
-Use **v2 RC** (`charm.land/bubbletea/v2`), not v1. The v2 model adds:
+Use **v2** (`charm.land/bubbletea/v2`), not v1. The v2 model adds:
 
 - `tea.View{Cursor: *tea.Cursor, ...}` for real-cursor positioning.
 - `SetVirtualCursor(false)` on textareas — lets the terminal own the cursor, which is **required** for CJK IME (Korean Hangul composition, Japanese kana→kanji conversion, Chinese pinyin lookup).

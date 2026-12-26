@@ -161,7 +161,7 @@ async def main() -> None:
         print(result.output)
 ```
 
-Use `load_mcp_toolsets()` (replaces `load_mcp_servers`) to load multiple servers from config. Install client support with `uv add 'pydantic-ai-slim[mcp]'` (or `pydantic-ai`).
+Use `load_mcp_toolsets()` (replaces `load_mcp_servers`) to load multiple servers from config. Install client support with `uv add 'pydantic-ai-slim[mcp,openai]'` (`openai` serves the `openai:` model above) or `pydantic-ai`.
 
 ---
 
@@ -234,13 +234,14 @@ Use a `@dataclass` container, pass the **type** to `deps_type`, and pass an **in
 
 ```python
 from dataclasses import dataclass
-import httpx
+import httpx2
 from pydantic_ai import Agent, RunContext
+from http_factory import create_async_client  # the factory from httpx2-optimization.md
 
 @dataclass
 class Deps:
     api_key: str
-    http_client: httpx.AsyncClient
+    http_client: httpx2.AsyncClient
 
 agent = Agent('openai:gpt-5', deps_type=Deps)
 
@@ -254,7 +255,7 @@ async def fetch_data(ctx: RunContext[Deps], endpoint: str) -> str:
     return r.text
 
 async def main() -> None:
-    async with httpx.AsyncClient() as client:
+    async with create_async_client(base_url='https://api.example.com') as client:
         deps = Deps(api_key='sk-...', http_client=client)
         result = await agent.run('Get /users', deps=deps)
         print(result.output)
