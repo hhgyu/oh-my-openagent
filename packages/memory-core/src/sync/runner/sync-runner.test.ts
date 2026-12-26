@@ -605,8 +605,8 @@ function manualTimers() {
       },
     },
     armed: (ms: number) => armed.filter((t) => t.ms === ms && t.run !== null).length,
-    fire: (ms: number) => {
-      for (const t of armed.filter((entry) => entry.ms === ms && entry.run !== null)) {
+    fire: (ms: number, count?: number) => {
+      for (const t of armed.filter((entry) => entry.ms === ms && entry.run !== null).slice(0, count)) {
         const run = t.run
         t.run = null
         run?.()
@@ -960,4 +960,43 @@ test("#given a sign-out #when closing the engine fails #then the failure is logg
 
   // then
   expect(await warned.promise).toContain("sign-out")
+})
+
+test("#given an expired start and its retry both waiting for the previous close #when the expired one stops waiting #then the status still answers at once", async () => {
+  // given
+  const paths = await identity()
+  const clock = manualTimers()
+  const engine = slowCloseOpener()
+  const runner = createSyncRunner({
+    loadRuntime: noRuntime,
+    logger,
+    resolveSession: async () => session,
+    open: engine.open,
+    watchHead: () => () => undefined,
+    closeWaitMs: 10_000,
+    startPassDeadlineMs: 5_000,
+    deferredRetryMs: 1_000,
+    timers: clock.timers,
+  })
+  await runner.acquire("agent", paths, { enabled: true })
+  const first = runner.release(paths.repo)
+  await engine.closeStarted.promise
+  const acquired = runner.acquire("agent", paths, { enabled: true })
+  clock.fire(5_000)
+  await acquired
+  clock.fire(1_000)
+  expect(clock.armed(10_000)).toBe(2)
+
+  // when
+  clock.fire(10_000, 1)
+  await new Promise((resolve) => setImmediate(resolve))
+  const blocked = new Promise<"blocked">((resolve) => setImmediate(() => resolve("blocked")))
+
+  // then
+  expect(await Promise.race([runner.status(paths.repo), blocked])).toBeNull()
+  engine.close.resolve()
+  await first
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(await runner.status(paths.repo)).toEqual({ kind: "never_synced" })
+  await runner.release(paths.repo)
 })

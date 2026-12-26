@@ -145,8 +145,8 @@ interface RepoStart {
 
 /** Shared by every pass of one launch. */
 interface LaunchState {
-  /** The start still waits for the previous engine's close; it reads the account and the off switch only after that. */
-  waiting: boolean
+  /** Passes still waiting for the previous engine's close; they read the account and the off switch only after that. */
+  waiting: number
   released: boolean
 }
 
@@ -250,7 +250,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   // one; never rejects.
   const idleIfTurnedOff = async (repo: string): Promise<boolean> => {
     const held = repos.get(repo)
-    if (held === undefined || held.launchState.waiting) return false
+    if (held === undefined || held.launchState.waiting > 0) return false
     try {
       const running = await held.ready
       if (running === null || !("device" in running) || running.turnedOff === undefined) return false
@@ -386,7 +386,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
 
   const launch = (identity: string, paths: MemoryIdentityPaths, space: SyncSpaceInputs, users: number): Held => {
     // Every pass launchStart puts in the registry carries its start, so resumeIdle can relaunch it (#14093).
-    const launchState: LaunchState = { waiting: false, released: false }
+    const launchState: LaunchState = { waiting: 0, released: false }
     const withStart = (held: HeldStart<HeldOutcome>): Held =>
       Object.assign(held, { identity, paths, space, launchState })
     return withStart(
@@ -398,9 +398,9 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
           start: async (hooks) => {
             const pending = closing.get(paths.repo)
             if (pending !== undefined) {
-              launchState.waiting = true
+              launchState.waiting += 1
               await awaitPreviousClose(pending, identity)
-              launchState.waiting = false
+              launchState.waiting -= 1
               // Its last session left, or its deadline passed: the lease belongs to whoever comes next.
               if (launchState.released || hooks.replaced()) return null
             }
@@ -487,7 +487,9 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       )
     },
     async resumeIdle() {
-      await Promise.all([...repos].map(([repo, held]) => (held.launchState.waiting ? undefined : resume(repo, held))))
+      await Promise.all(
+        [...repos].map(([repo, held]) => (held.launchState.waiting > 0 ? undefined : resume(repo, held))),
+      )
     },
     deviceName(principal) {
       for (const lookup of nameLookups.values()) {
@@ -498,7 +500,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
     },
     async status(repo) {
       const held = repos.get(repo)
-      if (held === undefined || held.launchState.waiting) return null
+      if (held === undefined || held.launchState.waiting > 0) return null
       const running = await held.ready
       if (running === null) return null
       return "device" in running ? running.device.status() : running
