@@ -660,10 +660,7 @@ describe("formatter executor", () => {
   test("inspection cancellation joins an actual command and preserves caller abort identity", async () => {
     const f = fixture()
     const marker = join(f.root, "inspection-pid")
-    localGit(
-      f.root,
-      `require('fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`,
-    )
+    localGit(f.root, `${publish(marker, "String(process.pid)")};setInterval(()=>{},1000)`)
     const executor = createFormatterExecutor({
       directory: f.root,
       authorize: () => {},
