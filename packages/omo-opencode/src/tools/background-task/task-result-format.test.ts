@@ -93,4 +93,21 @@ describe("formatTaskResult", () => {
     expect(output).toContain("Session error: Continuation provider failed")
     expect(output).not.toContain("Aborted")
   })
+
+  test("#given a report followed by a provider error #when collecting #then the report comes with the error", async () => {
+    const task = createTask({ sessionId: "ses-report-then-error" })
+    const data: BackgroundOutputMessage[] = [
+      { info: { role: "assistant", time: { created: 1 } }, parts: [{ type: "text", text: "PARTIAL_REPORT" }] },
+      {
+        info: { role: "assistant", time: { created: 2 }, error: { data: { message: "Provider failed" } } },
+        parts: [],
+      },
+    ]
+    const client: BackgroundOutputClient = { session: { messages: async () => ({ data }) } }
+
+    const output = await formatTaskResult(task, client)
+
+    expect(output).toContain("Session error: Provider failed")
+    expect(output).toContain("PARTIAL_REPORT")
+  })
 })

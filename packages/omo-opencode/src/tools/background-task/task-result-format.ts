@@ -67,36 +67,6 @@ Session ID: ${task.sessionId}
   const newMessages = consumeNewMessages(task.sessionId, sortedMessages)
   const latestAssistant = newMessages.findLast((message) => message.info?.role === "assistant")
   const sessionError = extractErrorMessage(latestAssistant?.info?.error)
-  if (sessionError) {
-    return `Task Result
-
-Task ID: ${task.id}
-Description: ${task.description}
-Duration: ${formatDuration(task.startedAt ?? new Date(), task.completedAt)}
-Session ID: ${task.sessionId}
-
----
-
-Session error: ${sessionError}`
-  }
-
-  if (newMessages.length === 0) {
-    const duration = formatDuration(task.startedAt ?? new Date(), task.completedAt)
-    return `Task Result
-
-Task ID: ${task.id}
-Description: ${task.description}
-Duration: ${duration}
-Session ID: ${task.sessionId}
-
----
-
-(No new output since last check)
-
-To retrieve the complete output, re-call this tool with:
-- background_output(task_id="${task.id}", full_session=true): re-fetches all messages, bypassing the incremental cursor
-- Or use session_read(session_id="${task.sessionId}") to read the full child session transcript`
-  }
 
   const extractedContent: string[] = []
   for (const message of newMessages) {
@@ -125,6 +95,38 @@ To retrieve the complete output, re-call this tool with:
   }
 
   const textContent = extractedContent.filter((text) => text.length > 0).join("\n\n")
+
+  if (sessionError) {
+    return `Task Result
+
+Task ID: ${task.id}
+Description: ${task.description}
+Duration: ${formatDuration(task.startedAt ?? new Date(), task.completedAt)}
+Session ID: ${task.sessionId}
+
+---
+
+Session error: ${sessionError}${textContent && `\n\n${textContent}`}`
+  }
+
+  if (newMessages.length === 0) {
+    const duration = formatDuration(task.startedAt ?? new Date(), task.completedAt)
+    return `Task Result
+
+Task ID: ${task.id}
+Description: ${task.description}
+Duration: ${duration}
+Session ID: ${task.sessionId}
+
+---
+
+(No new output since last check)
+
+To retrieve the complete output, re-call this tool with:
+- background_output(task_id="${task.id}", full_session=true): re-fetches all messages, bypassing the incremental cursor
+- Or use session_read(session_id="${task.sessionId}") to read the full child session transcript`
+  }
+
   const duration = formatDuration(task.startedAt ?? new Date(), task.completedAt)
 
   return `Task Result

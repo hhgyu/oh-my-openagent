@@ -396,7 +396,7 @@ describe("maybeCreateSisyphusConfig", () => {
 
         // then
         expect(config).toBeDefined()
-        expect(config?.model).toBe("anthropic/claude-opus-5-5")
+        expect(config?.model).toBe("anthropic/claude-opus-5-6")
       } finally {
         cacheSpy.mockRestore()
       }

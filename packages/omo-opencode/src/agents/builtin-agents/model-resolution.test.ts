@@ -82,6 +82,39 @@ describe("getFirstFallbackModel", () => {
     })
   })
 
+  describe("#given a chain of two models from different providers", () => {
+    const chain = {
+      fallbackChain: [
+        { providers: ["kimi-for-coding", "opencode-go"], model: "kimi-k3" },
+        { providers: ["openai"], model: "gpt-6-luna", variant: "low" },
+      ],
+    }
+
+    test("#when only the second model's provider is connected #then the second model is used with its variant", () => {
+      const cacheSpy = spyOn(connectedProvidersCache, "readConnectedProvidersCache").mockReturnValue(["openai"])
+      try {
+        expect(getFirstFallbackModel(chain, new Set())).toEqual({
+          model: "openai/gpt-6-luna",
+          provenance: "provider-fallback",
+          variant: "low",
+        })
+      } finally {
+        cacheSpy.mockRestore()
+      }
+    })
+
+    test("#when the cache names one provider and the model set another #then the one with models is used", () => {
+      const cacheSpy = spyOn(connectedProvidersCache, "readConnectedProvidersCache").mockReturnValue([
+        "kimi-for-coding",
+      ])
+      try {
+        expect(getFirstFallbackModel(chain, new Set(["opencode-go/glm-5.3"]))?.model).toStartWith("opencode-go/")
+      } finally {
+        cacheSpy.mockRestore()
+      }
+    })
+  })
+
   describe("#given an empty requirement", () => {
     test("#when fallbackChain is missing #then undefined is returned", () => {
       expect(getFirstFallbackModel(undefined, new Set())).toBeUndefined()

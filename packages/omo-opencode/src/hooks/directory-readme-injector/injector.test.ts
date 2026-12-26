@@ -292,6 +292,43 @@ describe("processFilePathForReadmeInjection", () => {
     expect(countReadmeMarkers(next.output)).toBe(1)
   })
 
+  it("#given two READMEs above a file #when the session cache is reset after the first is read #then nothing is appended", async () => {
+    // given
+    const sourceDirectory = join(testRoot, "src")
+    mkdirSync(sourceDirectory, { recursive: true })
+    writeFileSync(join(testRoot, "README.md"), "# Root README")
+    writeFileSync(join(sourceDirectory, "README.md"), "# Source README")
+    const { processFilePathForReadmeInjection } = await import("./injector")
+    const sessionCaches = new Map<string, Set<string>>()
+    const output = { title: "Read", output: "original", metadata: {} }
+    const truncator = createTruncator()
+    let reads = 0
+
+    // when
+    await processFilePathForReadmeInjection({
+      ctx: createPluginContext(testRoot),
+      sessionCaches,
+      sessionID: "session-reset-between",
+      filePath: join(sourceDirectory, "file.ts"),
+      truncator: {
+        ...truncator,
+        truncate: async (sessionID, content) => {
+          reads += 1
+          if (reads === 2) {
+            sessionCaches.delete(sessionID)
+            storageMaps.delete(sessionID)
+          }
+          return truncator.truncate(sessionID, content)
+        },
+      },
+      output,
+    })
+
+    // then
+    expect(reads).toBe(2)
+    expect(output.output).toBe("original")
+  })
+
   it("shows truncation notice when content is truncated", async () => {
     // given
     const sourceDirectory = join(testRoot, "src")
