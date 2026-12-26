@@ -33,7 +33,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.8.0",
+    "typescript": "^7.1.2",
     "@types/bun": "latest"
   }
 }
@@ -583,7 +583,7 @@ return explicit ?? (query ? "3.2.0" : "3.1.0");
 
 | Feature | Zod v3 | Zod v4 (`^4.6.7`) |
 |---------|--------|-------------------|
-| Standard Schema | ❌ No | ✅ Yes (native) |
+| Standard Schema | ✅ Yes (since 3.24) | ✅ Yes (native) |
 | `hono-openapi` extra deps | `zod-openapi@4` | None |
 | Import path | `import { z } from 'zod'` | `import { z } from 'zod'` (or `zod/v4` for explicit) |
 
@@ -668,7 +668,7 @@ bun add hono@^5.0.3 hono-openapi@^1.6.1 @scalar/hono-api-reference@^0.12.34 @hon
 bun add -d typescript @types/bun
 
 # 4. Write app.ts (copy from section 3 above)
-# 5. Run (or test without starting a dev server via `npx @hono/cli request /health`)
+# 5. Run (or test without starting a dev server via `npx @hono/cli request /health app.ts`)
 bun run --hot app.ts
 ```
 
