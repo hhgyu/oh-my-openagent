@@ -94,11 +94,16 @@ export async function reopenSelfResumedTurn(
 }
 
 async function refuseClosedCheckout(ports: SelfResumedTurnPorts, taskId: string): Promise<void> {
-  ports.store.appendEvent(taskId, {
-    type: "task_self_resume_refused",
-    payload: { reason: "isolated_not_revivable" },
-  })
   log("senpi-task refused a run a settled isolated child started on its own", { taskId })
+  try {
+    ports.store.appendEvent(taskId, {
+      type: "task_self_resume_refused",
+      payload: { reason: "isolated_not_revivable" },
+    })
+  } catch (error) {
+    // The record of the refusal is lost, but the child must still be ended.
+    log("senpi-task could not record a refused self-started run", { taskId, error: String(error) })
+  }
   try {
     await ports.retire(taskId)
   } catch (error) {

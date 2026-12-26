@@ -158,6 +158,35 @@ describe("isolated child spawn", () => {
     expect(store.load(task_id)?.status).toBe("completed")
   })
 
+  test("#given an event log that cannot be written #when an ended isolated child starts a run by itself #then the child is still ended", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner([{ path: "a.txt", content: "from the child\n" }])
+    const store = createTaskRecordStore({ project_dir: fixture.projectDir })
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner,
+      store: {
+        ...store,
+        appendEvent(id, event) {
+          if (event.type === "task_self_resume_refused") throw new Error("event log unavailable")
+          return store.appendEvent(id, event)
+        },
+      },
+    })
+    const { task_id } = await startAndSettle(manager)
+    const terminal = manager.waitFor(task_id)
+    runner.settle(task_id, { status: "completed", finalResponse: "done" })
+    await terminal
+    const child = runner.handles.get(task_id)
+    if (child === undefined) throw new Error("no child handle")
+    const disposed = Promise.withResolvers<void>()
+    spyOn(child.handle, "dispose").mockImplementation(async () => disposed.resolve())
+
+    child.selfResume()
+
+    await disposed.promise
+  })
+
   test("#given a paused isolated task #when it gets a message #then its checkout is not called closed", async () => {
     const { manager, store } = makeIsolationManager({ fixture: tempGitRepo(), runner: new WritingRunner() })
     const { task_id } = await startAndSettle(manager)
