@@ -66,6 +66,27 @@ describe("publishLockRecord", () => {
     })
 
     await expect(published).rejects.toThrow("refused")
+    expect(await publishLockRecord(path, await buildLockRecord("next"))).toBe(true)
+  })
+
+  test("#given no hard links #when the record write fails after another holder replaced the lock #then that lock stays", async () => {
+    const path = await lockPath()
+    const successor = await buildLockRecord("successor")
+    let writes = 0
+
+    const published = publishLockRecord(path, await buildLockRecord("stalled"), {
+      link: refuse("EPERM"),
+      beforeRecordWrite: async () => {
+        writes += 1
+        if (writes < 2) return
+        await rename(path, `${path}.reclaimed`)
+        await writeFile(path, successor)
+        throw new Error("write failed")
+      },
+    })
+
+    await expect(published).rejects.toThrow("write failed")
+    expect(await readFile(path, "utf8")).toBe(successor)
   })
 
   test("#given another holder #when writing the record fails #then the error is reported instead of contention", async () => {

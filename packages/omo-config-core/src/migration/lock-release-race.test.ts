@@ -290,6 +290,33 @@ describe("migration lock release race (#17502)", () => {
     })
   }
 
+  test("#given no hard links and a stalled record write #when another process replaced the empty lock #then the stalled one does not get it", () => {
+    const { acquire, lockPath } = setup("no-links-stalled")
+    const fileSystem = createMigrationFileSystem({
+      linkSync: () => {
+        throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" })
+      },
+    })
+    const write = DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync
+    let successor: ReturnType<typeof acquire> | undefined
+    const stalled = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "writeFileExclusiveSync").mockImplementation((path, content) => {
+      if (path !== lockPath || successor !== undefined) return write(path, content)
+      // The file exists but its record is not written yet; the write then goes to a file that lost its name.
+      write(path, "")
+      successor = null
+      successor = acquire(3, 10_000)
+    })
+
+    try {
+      expect(acquire(2, 0, fileSystem)).toBeNull()
+    } finally {
+      stalled.mockRestore()
+    }
+
+    expect(successor).not.toBeNull()
+    expect(readFileSync(lockPath, "utf-8")).toContain('"pid":3')
+  })
+
   for (const operation of ["release", "renew"] as const) {
     test(`#given a stalled ${operation} that moved an expired successor aside #when a third process takes over and finishes #then the old lock does not come back`, () => {
       const { acquire, lockPath } = setup(`resurrect-${operation}`)
@@ -332,21 +359,21 @@ describe("migration lock release race (#17502)", () => {
     expect(existsSync(lockPath)).toBe(false)
   })
 
-  test("#given a staged lock that cannot be removed #when acquiring ends #then the guard is still released", () => {
+  test("#given a staged lock that cannot be removed #when the lock was published #then the caller gets it and the guard is released", () => {
     const { acquire, lockPath } = setup("guard-cleanup")
     const guardPath = `${lockPath}.guard`
 
-    expect(() =>
-      acquire(1, 0, {
-        ...DEFAULT_MIGRATION_FILE_SYSTEM,
-        unlinkSync: (path) => {
-          if (path.startsWith(`${guardPath}.`)) throw Object.assign(new Error("cleanup denied"), { code: "EIO" })
-          DEFAULT_MIGRATION_FILE_SYSTEM.unlinkSync(path)
-        },
-      }),
-    ).toThrow("cleanup denied")
+    const holder = acquire(1, 0, {
+      ...DEFAULT_MIGRATION_FILE_SYSTEM,
+      unlinkSync: (path) => {
+        if (path.startsWith(`${guardPath}.`)) throw Object.assign(new Error("cleanup denied"), { code: "EIO" })
+        DEFAULT_MIGRATION_FILE_SYSTEM.unlinkSync(path)
+      },
+    })
 
     expect(existsSync(guardPath)).toBe(false)
+    required(holder).release()
+    expect(existsSync(lockPath)).toBe(false)
   })
 
   test("#given a renewed lock whose staged copy cannot be removed #when the holder releases #then the lock is gone", () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { access, link, open, readFile, unlink } from "node:fs/promises"
+import { access, link, open, readFile, stat, unlink } from "node:fs/promises"
 import { dirname } from "node:path"
 
 import {
@@ -81,7 +81,13 @@ export async function publishLockRecord(
   const linkFile = deps.link ?? link
   const unlinkFile = deps.unlink ?? unlink
 
-  async function writeNewFile(path: string): Promise<boolean> {
+  /** Removes a file this call created, unless another holder has put its own at that path since. */
+  async function removeCreated(path: string, created: bigint | undefined): Promise<void> {
+    const current = await stat(path, { bigint: true }).catch(() => undefined)
+    if (created !== undefined && current?.ino === created) await unlinkFile(path).catch(() => undefined)
+  }
+
+  async function writeNewFile(path: string): Promise<bigint | false> {
     let fileHandle: Awaited<ReturnType<typeof open>>
     try {
       fileHandle = await openFile(path, "wx")
@@ -89,27 +95,36 @@ export async function publishLockRecord(
       await assertRetryableLockOpenError(lockPath, error, deps)
       return false
     }
+    let created: bigint | undefined
     try {
+      created = (await fileHandle.stat({ bigint: true })).ino
       await deps.beforeRecordWrite?.()
       await fileHandle.writeFile(record)
       await fileHandle.close()
-      return true
+      return created
     } catch (error) {
       await fileHandle.close().catch(() => undefined)
-      await unlinkFile(path).catch(() => undefined)
+      await removeCreated(path, created)
       throw error
     }
   }
 
   async function publish(): Promise<boolean> {
-    if (!(await writeNewFile(tempPath))) return false
+    if ((await writeNewFile(tempPath)) === false) return false
     try {
       await linkFile(tempPath, lockPath)
       return true
     } catch (error) {
       if (NO_HARD_LINK_CODES.has(errorCode(error)) && !(await pathMayExist(lockPath, deps))) {
         // A write that stalls past the torn-record grace can lose the path to a contender that reclaimed it.
-        return (await writeNewFile(lockPath)) && (await readLockContent(lockPath, deps)) === record
+        const created = await writeNewFile(lockPath)
+        if (created === false) return false
+        try {
+          return (await readLockContent(lockPath, deps)) === record
+        } catch (readError) {
+          await removeCreated(lockPath, created)
+          throw readError
+        }
       }
       if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false
       throw error

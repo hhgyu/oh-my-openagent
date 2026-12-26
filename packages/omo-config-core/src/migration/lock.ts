@@ -187,6 +187,7 @@ export function acquireMigrationLock(input: {
     // Publish the source before the guard so revocation can never precede staging.
     input.fileSystem.writeFileExclusiveSync(staged, currentContent)
     let guardContent: string | null = null
+    let isPublished = false
     try {
       guardContent = acquireMutationGuard(input, nonce)
       if (guardContent === null) return null
@@ -208,6 +209,7 @@ export function acquireMigrationLock(input: {
         try {
           if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null
           input.fileSystem.linkSync(staged, path)
+          isPublished = true
           return createLock(nonce, currentContent)
         } catch (error) {
           if (isFileMissingError(error)) return null
@@ -228,6 +230,9 @@ export function acquireMigrationLock(input: {
     } finally {
       try {
         revokePublication(input.fileSystem, guardPath, nonce)
+      } catch (error) {
+        // The caller must get a published lock, or nobody could release it. The staged copy left behind is inert.
+        if (!isPublished) throw error
       } finally {
         if (guardContent !== null)
           releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })

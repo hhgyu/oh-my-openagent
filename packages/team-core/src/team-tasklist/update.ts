@@ -5,7 +5,7 @@ import { getTaskClaimLockPath, getTaskClaimsDir, getTaskFilePath, resolveBaseDir
 import { atomicWrite, withLock } from "../team-state-store/locks"
 import { TaskSchema } from "../types"
 import type { Task } from "../types"
-import { claimTask } from "./claim"
+import { AlreadyClaimedError, claimTask } from "./claim"
 import { getTask } from "./get"
 
 const ALLOWED_TRANSITIONS: Readonly<Record<Task["status"], ReadonlyArray<Task["status"]>>> = {
@@ -45,7 +45,14 @@ export async function updateTaskStatus(
   const task = await getTask(teamRunId, taskId, config)
 
   if (task.status === "pending" && newStatus === "in_progress") {
-    await claimTask(teamRunId, taskId, memberName, config)
+    try {
+      await claimTask(teamRunId, taskId, memberName, config)
+    } catch (error) {
+      if (error instanceof AlreadyClaimedError && (await getTask(teamRunId, taskId, config)).status === "deleted") {
+        throw new InvalidTaskTransitionError("deleted", newStatus)
+      }
+      throw error
+    }
     return updateTaskStatus(teamRunId, taskId, newStatus, memberName, config)
   }
 

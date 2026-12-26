@@ -176,10 +176,12 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       hardLink(source, destination)
     } catch (error) {
       if (!(error instanceof Error) || !NO_HARD_LINK_CODES.has(Reflect.get(error, "code"))) throw error
-      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(
-        destination,
-        DEFAULT_WRITE_FILE_SYSTEM.readFileSync(source, "utf-8"),
-      )
+      const content = DEFAULT_WRITE_FILE_SYSTEM.readFileSync(source, "utf-8")
+      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(destination, content)
+      // A write that stalled may have lost the path to a contender that found the file empty.
+      if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(destination, "utf-8") !== content) {
+        throw Object.assign(new Error(`${destination} was taken over while it was written`), { code: "EEXIST" })
+      }
     }
   }
   /** Links `source` to `path` unless `path` exists or a successor already took `source` away. */

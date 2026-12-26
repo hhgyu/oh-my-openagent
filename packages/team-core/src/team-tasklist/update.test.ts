@@ -282,3 +282,29 @@ test("a member gets no success for a status another member reached while it wait
     await fixture.cleanup()
   }
 })
+
+test("updateTaskStatus reports the deletion when a pending task is deleted before its claim", async () => {
+  const fixture = await createTasklistFixture()
+
+  try {
+    const task = await createTask(fixture.teamRunId, createTaskInput(), fixture.config)
+    const withLock = locks.withLock
+    let deleted = false
+    const spy = spyOn(locks, "withLock").mockImplementation(async (...args) => {
+      if (!deleted) {
+        deleted = true
+        await updateTaskStatus(fixture.teamRunId, task.id, "deleted", "lead-member", fixture.config)
+      }
+      return withLock(...args)
+    })
+
+    try {
+      const started = updateTaskStatus(fixture.teamRunId, task.id, "in_progress", "member-a", fixture.config)
+      await expect(started).rejects.toBeInstanceOf(InvalidTaskTransitionError)
+    } finally {
+      spy.mockRestore()
+    }
+  } finally {
+    await fixture.cleanup()
+  }
+}, 30_000)
