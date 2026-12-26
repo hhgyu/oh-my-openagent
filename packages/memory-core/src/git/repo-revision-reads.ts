@@ -3,7 +3,7 @@
 import { join } from "node:path"
 import { existsSync } from "../fs/resilient"
 import type { GitExecResult } from "./exec"
-import { FSCK_TIMEOUT_MS, fsckArgs } from "./repo-arguments"
+import { commandError, FSCK_TIMEOUT_MS, fsckArgs } from "./repo-arguments"
 import { readHeadFromFiles } from "./repo-head"
 import { parseLogOutput, parseLogOutputWithPaths } from "./repo-log"
 import { parseLsTreeBlobs, parseLsTreeSized, readCatFileBatch } from "./repo-tree"
@@ -72,6 +72,17 @@ export class GitRevisionReads {
       if (type === "blob" && content !== undefined) blobs.set(oid, content)
     }
     return blobs
+  }
+
+  /** The object ids git no longer has, from ONE `git cat-file --batch-check` process. */
+  async missingObjects(oids: readonly string[]): Promise<ReadonlySet<string>> {
+    const unique = [...new Set(oids)]
+    if (unique.length === 0) return new Set()
+    const argv = ["cat-file", "--batch-check"]
+    const run = await this.git.result(argv, `${unique.join("\n")}\n`)
+    if (run.code !== 0) throw commandError(argv, run)
+    const missing = run.stdout.split("\n").filter((line) => line.endsWith(" missing"))
+    return new Set(missing.map((line) => line.slice(0, line.indexOf(" "))))
   }
 
   async log(options: GitLogOptions = {}): Promise<readonly MemoryCommit[]> {
