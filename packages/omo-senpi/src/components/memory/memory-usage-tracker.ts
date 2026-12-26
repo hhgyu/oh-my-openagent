@@ -94,12 +94,13 @@ export class MemoryUsageTracker {
       // The debounce is detached; a late filesystem failure must never become an
       // unhandled rejection after the session or its runtime directories are gone.
       this.logger?.warn("memory-usage ledger flush failed", { error: String(error) })
+      if (signal?.aborted === true) this.restore(batch)
     }
   }
 
   // The tracker serves every session of the identity, so one session's deadline must not drop the others' reads.
+  // The next read or flush writes them; a timer here could write after the last session removed its directories.
   private restore(batch: ReadonlyMap<string, number>): void {
     for (const [path, count] of batch) this.pending.set(path, (this.pending.get(path) ?? 0) + count)
-    this.scheduleFlush()
   }
 }

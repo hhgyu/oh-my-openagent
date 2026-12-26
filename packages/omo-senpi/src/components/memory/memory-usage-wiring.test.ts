@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { acquireLock, createLockRecord, releaseLock } from "@oh-my-opencode/memory-core"
@@ -207,6 +207,59 @@ describe("memory usage flush while another batch is in flight", () => {
       expect(ledger["notes/facts.md"]?.count).toBe(1)
     } finally {
       await releaseLock(paths.lockPath, holder)
+    }
+  })
+
+  test("#given a flush aborted while another writer keeps the ledger lock #when the lock wait times out #then the reads stay for the next flush", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+
+      // #when
+      deadline.abort()
+      await aborted
+      await releaseLock(paths.lockPath, holder)
+      await tracker.flush()
+
+      // #then
+      const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+      expect(ledger["reference/project/foo.md"]?.count).toBe(1)
+    } finally {
+      await releaseLock(paths.lockPath, holder)
+    }
+  })
+
+  test("#given a flush aborted before the write #when nothing else is read #then no later write is scheduled", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const timers = spyOn(globalThis, "setTimeout")
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const debounces = () => timers.mock.calls.filter(([, delay]) => delay === 500).length
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+      const before = debounces()
+
+      // #when
+      deadline.abort()
+      await releaseLock(paths.lockPath, holder)
+      await aborted
+
+      // #then
+      expect(debounces()).toBe(before)
+    } finally {
+      timers.mockRestore()
+      await releaseLock(paths.lockPath, holder)
+      await tracker.flush()
     }
   })
 })
