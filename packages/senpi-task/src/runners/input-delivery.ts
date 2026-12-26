@@ -28,23 +28,31 @@ export function createInputDelivery(input: {
       await input.effects.send({ type: "prompt", message, streamingBehavior: "followUp", ...options })
     }
   }
+  // A turn the child accepted, or was found at after a restart, runs until it settles, whatever becomes of later messages.
+  let accepted = false
   const runPrompt = async (
     message: string,
     streamingBehavior: RpcStreamingBehavior = "steer",
     clientMessageId?: string,
     asText?: boolean,
   ): Promise<void> => {
+    const working = accepted && !input.turnSettled()
     input.beginTurn()
     try {
       await prompt(message, streamingBehavior, clientMessageId, asText)
+      accepted = true
     } catch (error) {
-      if (!(error instanceof InputUncertainError)) input.promptFailed(error)
+      // Refused by a child at work, the message is lost to its sender alone: the turn ends with the child's own outcome.
+      if (!working && !(error instanceof InputUncertainError)) input.promptFailed(error)
       throw error
     }
   }
   return {
     prompt,
     runPrompt,
+    foundAtWork: (): void => {
+      accepted = true
+    },
     followUp: (message: string, clientMessageId?: string): Promise<void> =>
       runPrompt(message, "followUp", clientMessageId, true),
     // A prompt with steer behavior joins a running turn or starts one; the engine's `steer` command
