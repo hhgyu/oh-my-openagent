@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:8f294ac74422c0f72397a6117f54adc5454a317ae7403c5d32f6f8c6314e9b94:6a6ba15912c2774b6df9a4a97a125f8a0e3bb62ff4982a4a56c24b4b3bd85897
+// omo-codex-install:888fbea05d0e7c3ddbcddb489b1258842eccc22b3ca8474658e388ab3ec02f9d:5cb32b54e517c92ce10487a3f436ab586e04204bdbfab322c2fa6648c0884e7f
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -24903,20 +24903,11 @@ function findOnWindowsPath(command, env) {
       continue;
     for (const extension of [".exe", ".cmd"]) {
       const file = join41(directory, `${command.toLowerCase()}${extension}`);
-      if (isFile2(file))
+      if (statSync(file, { throwIfNoEntry: false })?.isFile())
         return file;
     }
   }
   return;
-}
-function isFile2(path) {
-  try {
-    return statSync(path).isFile();
-  } catch (error) {
-    if (error instanceof Error)
-      return false;
-    throw error;
-  }
 }
 function readWindowsVariable(env, name) {
   return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];

@@ -268,20 +268,10 @@ function findOnWindowsPath(command: string, env: NodeJS.ProcessEnv): string | un
     if (!isAbsolute(directory)) continue
     for (const extension of [".exe", ".cmd"]) {
       const file = join(directory, `${command.toLowerCase()}${extension}`)
-      if (isFile(file)) return file
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file
     }
   }
   return undefined
-}
-
-/** A PATH entry that cannot be read is skipped, as Windows itself does. */
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile()
-  } catch (error) {
-    if (error instanceof Error) return false
-    throw error
-  }
 }
 
 function readWindowsVariable(env: NodeJS.ProcessEnv, name: string): string | undefined {
