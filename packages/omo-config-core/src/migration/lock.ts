@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { toPosixPath } from "../internal/posix-path"
 import { resolveHomeDir } from "../loader"
 import type { MigrationClock, MigrationEnvironment, MigrationFileSystem, MigrationProcess } from "./types"
@@ -79,15 +79,26 @@ function sleepSync(clock: MigrationClock, milliseconds: number): void {
   Atomics.wait(MUTATION_GUARD_SLEEP_VIEW, 0, 0, milliseconds)
 }
 
-function acquireMutationGuard(input: {
-  readonly clock: MigrationClock
-  readonly env: MigrationEnvironment
-  readonly fileSystem: MigrationFileSystem
-  readonly process: MigrationProcess
-}): string | null {
+function revokePublication(fileSystem: MigrationFileSystem, guardPath: string, nonce: string): void {
+  try {
+    fileSystem.unlinkSync(`${guardPath}.${nonce}`)
+  } catch (error) {
+    if (!isFileMissingError(error)) throw error
+  }
+}
+
+function acquireMutationGuard(
+  input: {
+    readonly clock: MigrationClock
+    readonly env: MigrationEnvironment
+    readonly fileSystem: MigrationFileSystem
+    readonly process: MigrationProcess
+  },
+  nonce = randomUUID(),
+): string | null {
   const path = mutationGuardPath(input.env)
   for (let attempt = 0; attempt <= MUTATION_GUARD_RETRY_DELAYS_MS.length; attempt += 1) {
-    const content = leaseContent(input.process, input.clock, GUARD_LEASE_DURATION_MS, randomUUID())
+    const content = leaseContent(input.process, input.clock, GUARD_LEASE_DURATION_MS, nonce)
     try {
       input.fileSystem.writeFileExclusiveSync(path, content)
       return content
@@ -99,6 +110,9 @@ function acquireMutationGuard(input: {
       const observedContent = input.fileSystem.readFileSync(path, "utf-8")
       const observed = parseLockRecord(observedContent)
       if (observed === null || isReclaimable(observed, input.clock, input.process, GUARD_LEASE_DURATION_MS)) {
+        if (observed?.nonce && /^[\da-f-]{36}$/.test(observed.nonce)) {
+          revokePublication(input.fileSystem, path, observed.nonce)
+        }
         input.fileSystem.removeIfContentsMatchSync(path, observedContent)
       }
     } catch (error) {
@@ -162,16 +176,37 @@ export function acquireMigrationLock(input: {
   }
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const guardContent = acquireMutationGuard(input)
-    if (guardContent === null) return null
+    const nonce = randomUUID()
+    const guardPath = mutationGuardPath(input.env)
+    const staged = `${guardPath}.${nonce}`
+    const currentContent = leaseContent(input.process, input.clock, leaseDurationMs, nonce)
+    // Publish the source before the guard so revocation can never precede staging.
+    input.fileSystem.writeFileExclusiveSync(staged, currentContent)
+    let guardContent: string | null = null
     try {
-      const nonce = randomUUID()
-      const currentContent = leaseContent(input.process, input.clock, leaseDurationMs, nonce)
-      try {
-        input.fileSystem.writeFileExclusiveSync(path, currentContent)
-        return createLock(nonce, currentContent)
-      } catch (error) {
-        if (!isFileExistsError(error)) throw error
+      guardContent = acquireMutationGuard(input, nonce)
+      if (guardContent === null) return null
+      if (!input.fileSystem.existsSync(path)) {
+        // A stalled mutation can outlive its guard while the successor's lease is still displaced.
+        const directory = toPosixPath(dirname(path))
+        for (const name of input.fileSystem.readdirSync(directory)) {
+          if (!/^\.migration\.lock\.(removing|replacing)-[\da-f-]{36}$/.test(name)) continue
+          const displaced = toPosixPath(join(directory, name))
+          try {
+            const record = parseLockRecord(input.fileSystem.readFileSync(displaced, "utf-8"))
+            if (record && !isReclaimable(record, input.clock, input.process, leaseDurationMs)) return null
+          } catch (error) {
+            if (!isFileMissingError(error)) throw error
+          }
+        }
+        try {
+          if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null
+          input.fileSystem.linkSync(staged, path)
+          return createLock(nonce, currentContent)
+        } catch (error) {
+          if (isFileMissingError(error)) return null
+          if (!isFileExistsError(error)) throw error
+        }
       }
 
       let observedContent: string
@@ -185,7 +220,9 @@ export function acquireMigrationLock(input: {
       if (observed !== null && !isReclaimable(observed, input.clock, input.process, leaseDurationMs)) return null
       input.fileSystem.removeIfContentsMatchSync(path, observedContent)
     } finally {
-      releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      revokePublication(input.fileSystem, guardPath, nonce)
+      if (guardContent !== null)
+        releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
     }
   }
   return null

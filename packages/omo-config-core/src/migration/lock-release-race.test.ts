@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { acquireMigrationLock, migrationLockPath } from "./lock"
-import { createMigrationFileSystem, DEFAULT_MIGRATION_FILE_SYSTEM, type MigrationClock } from "./types"
+import {
+  createMigrationFileSystem,
+  DEFAULT_MIGRATION_FILE_SYSTEM,
+  type MigrationClock,
+  type MigrationFileSystem,
+} from "./types"
 
 function virtualClock(start: number): MigrationClock {
   let now = start
@@ -152,5 +158,103 @@ describe("migration lock release race (#17502)", () => {
     expect(() => holderA.renew()).toThrow("Migration lock ownership was lost")
     expect(hookFired).toBe(true)
     expect(readFileSync(lockPath, "utf-8")).toBe(contenderContent)
+  })
+
+  function setup(name: string) {
+    const home = mkdtempSync(join(tmpdir(), `omo-migration-lock-17502-${name}-`))
+    directories.push(home)
+    const env = { HOME: home }
+    const acquire = (pid: number, now: number, fileSystem: MigrationFileSystem = DEFAULT_MIGRATION_FILE_SYSTEM) =>
+      acquireMigrationLock({ clock: virtualClock(now), env, fileSystem, process: { isAlive: () => true, pid } })
+    return { acquire, lockPath: migrationLockPath(env) }
+  }
+
+  function required<T>(value: T | null): T {
+    if (value === null) throw new Error("Expected to acquire the migration lock")
+    return value
+  }
+
+  for (const operation of ["release", "renew"] as const) {
+    test(`#given a stale holder that displaced its successor #when the guard expires during ${operation} #then a third process cannot acquire`, () => {
+      const { acquire, lockPath } = setup(`displaced-${operation}`)
+      let contender: ReturnType<typeof acquire> | undefined
+      const stale = required(
+        acquire(
+          1,
+          0,
+          createMigrationFileSystem({
+            beforeRestore: (path) => {
+              if (path === lockPath) contender = acquire(3, 94_000)
+            },
+          }),
+        ),
+      )
+      required(acquire(2, 90_001))
+
+      if (operation === "renew") expect(() => stale.renew()).toThrow("ownership was lost")
+      else stale.release()
+
+      expect(contender).toBeNull()
+      expect(readFileSync(lockPath, "utf-8")).toContain('"pid":2')
+    })
+
+    test(`#given a displaced successor #when ${operation} cannot restore it #then its lease still protects the lock`, () => {
+      const { acquire } = setup(`denied-${operation}`)
+      const stale = required(
+        acquire(
+          1,
+          0,
+          createMigrationFileSystem({
+            linkSync: () => {
+              throw new Error("restore denied")
+            },
+          }),
+        ),
+      )
+      required(acquire(2, 90_001))
+
+      expect(() => stale[operation]()).toThrow("restore denied")
+
+      expect(acquire(3, 94_000)).toBeNull()
+    })
+  }
+
+  test("#given a contender that already looked for displaced leases #when its guard is reclaimed and the new lock displaced #then it cannot publish", () => {
+    const { acquire, lockPath } = setup("scan")
+    let successor: ReturnType<typeof acquire> | undefined
+    const contender = acquire(2, 0, {
+      ...DEFAULT_MIGRATION_FILE_SYSTEM,
+      readdirSync: (path) => {
+        const names = DEFAULT_MIGRATION_FILE_SYSTEM.readdirSync(path)
+        if (successor === undefined) {
+          successor = acquire(3, 10_000)
+          renameSync(lockPath, `${lockPath}.removing-${randomUUID()}`)
+        }
+        return names
+      },
+    })
+
+    expect(successor).not.toBeNull()
+    expect(contender).toBeNull()
+    expect(existsSync(lockPath)).toBe(false)
+  })
+
+  test("#given a contender about to publish #when its guard is reclaimed and the new lock displaced #then the late publication fails", () => {
+    const { acquire, lockPath } = setup("publish")
+    let successor: ReturnType<typeof acquire> | undefined
+    const contender = acquire(2, 0, {
+      ...DEFAULT_MIGRATION_FILE_SYSTEM,
+      linkSync: (from, to) => {
+        if (successor === undefined) {
+          successor = acquire(3, 10_000)
+          renameSync(lockPath, `${lockPath}.removing-${randomUUID()}`)
+        }
+        DEFAULT_MIGRATION_FILE_SYSTEM.linkSync(from, to)
+      },
+    })
+
+    expect(successor).not.toBeNull()
+    expect(contender).toBeNull()
+    expect(existsSync(lockPath)).toBe(false)
   })
 })

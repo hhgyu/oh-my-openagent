@@ -18,6 +18,7 @@ export type MigrationProcess = {
 }
 
 export type MigrationFileSystem = OmoConfigWriteFileSystem & {
+  readonly linkSync: (source: string, destination: string) => void
   readonly replaceIfContentsMatchSync: (path: string, expected: string, content: string) => boolean
   readonly removeIfContentsMatchSync: (path: string, expected: string) => boolean
 }
@@ -160,12 +161,27 @@ export const DEFAULT_MIGRATION_PROCESS: MigrationProcess = {
 }
 
 export type MigrationFileSystemHooks = {
+  readonly linkSync?: typeof linkSync
   readonly beforeRestore?: (path: string, operation: "remove-mismatch" | "replace-mismatch" | "replace-publish") => void
 }
 
 export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): MigrationFileSystem {
+  const link = hooks?.linkSync ?? linkSync
+  function publish(tombstone: string, path: string): boolean {
+    let published = false
+    try {
+      link(tombstone, path)
+      published = true
+    } catch (error) {
+      if (!(error instanceof Error) || Reflect.get(error, "code") !== "EEXIST") throw error
+    }
+    DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
+    return published
+  }
+
   return {
     ...DEFAULT_WRITE_FILE_SYSTEM,
+    linkSync,
     removeIfContentsMatchSync: (path: string, expected: string): boolean => {
       const tombstone = `${path}.removing-${randomUUID()}`
       try {
@@ -179,13 +195,7 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
         return true
       }
       hooks?.beforeRestore?.(path, "remove-mismatch")
-      try {
-        linkSync(tombstone, path)
-      } catch (error) {
-        if (!(error instanceof Error) || Reflect.get(error, "code") !== "EEXIST") throw error
-      } finally {
-        DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
-      }
+      publish(tombstone, path)
       return false
     },
     replaceIfContentsMatchSync: (path: string, expected: string, content: string): boolean => {
@@ -198,27 +208,12 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       }
       if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(tombstone, "utf-8") !== expected) {
         hooks?.beforeRestore?.(path, "replace-mismatch")
-        try {
-          linkSync(tombstone, path)
-        } catch (error) {
-          if (!(error instanceof Error) || Reflect.get(error, "code") !== "EEXIST") throw error
-        } finally {
-          DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
-        }
+        publish(tombstone, path)
         return false
       }
       DEFAULT_WRITE_FILE_SYSTEM.writeFileSync(tombstone, content, "utf-8")
       hooks?.beforeRestore?.(path, "replace-publish")
-      let published = false
-      try {
-        linkSync(tombstone, path)
-        published = true
-      } catch (error) {
-        if (!(error instanceof Error) || Reflect.get(error, "code") !== "EEXIST") throw error
-      } finally {
-        DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
-      }
-      return published
+      return publish(tombstone, path)
     },
   }
 }
