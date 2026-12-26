@@ -19,7 +19,7 @@ import {
 } from "./provider"
 import { selectRecallCandidates } from "./select"
 import type { RecallStrategy } from "./strategy"
-import { SegmentWriter } from "./text-segment"
+import { RecallTextSegment, SegmentWriter } from "./text-segment"
 import { RECALL_TEXT_STORE_NAME, SEGMENT_GRACE_MS } from "./text-store"
 
 const AUTHOR = { agentId: "recall-agent", authorName: "Recall Agent" }
@@ -512,6 +512,50 @@ describe("recall terms and note text", () => {
     expect((await readdir(texts)).filter((name) => name.endsWith(".seg"))).toEqual([])
     expect(String(errors[0])).toContain("ENOSPC")
     rankAll(documents)
+  })
+
+  it("#given a purged note and a temp file that cannot be removed #when the rewrite fails #then the purged text is removed all the same", async () => {
+    // given
+    const { dir, repo, texts } = await createRepo()
+    await newCache().loadForRanking(repo)
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir })
+    const purged = git("rev-parse", "HEAD:reference/n03.md").stdout.toString().trim()
+    git("rm", "-q", "reference/n03.md")
+    git("commit", "-q", "--no-verify", "-m", "remove", "-m", "Omo-Writer: memory-tool")
+    const present = spyOn(GitMemoryRepo.prototype, "missingObjects").mockResolvedValue(new Set([purged]))
+    const finish = spyOn(SegmentWriter.prototype, "finish").mockRejectedValue(new Error("ENOSPC: no space left"))
+    const close = SegmentWriter.prototype.abort
+    const abort = spyOn(SegmentWriter.prototype, "abort").mockImplementation(async function (this: SegmentWriter) {
+      await close.call(this)
+      throw new Error("EBUSY: temp file in use")
+    })
+
+    // when
+    await newCache(() => undefined).loadForRanking(repo)
+    for (const spy of [present, finish, abort]) spy.mockRestore()
+
+    // then
+    expect((await readdir(texts)).filter((name) => name.endsWith(".seg"))).toEqual([])
+  })
+
+  it("#given a segment that opens but never reads #when a memory is ranked #then its notes come from git", async () => {
+    // given
+    const { repo } = await createRepo()
+    await newCache().loadForRanking(repo)
+    const cache = newCache(() => undefined)
+    const prototype = RecallTextSegment.prototype as unknown as { withFile(): never }
+    const read = spyOn(prototype, "withFile").mockImplementation(function (this: RecallTextSegment): never {
+      this.damage = "unreadable"
+      throw Object.assign(new Error("EIO"), { name: "RecallTextLostError" })
+    })
+
+    // when
+    const ranked = await retryLostRecallText(async () => rankAll((await cache.loadForRanking(repo)).documents))
+    read.mockRestore()
+
+    // then
+    expect(ranked).toEqual(rankAll((await loadRecallCorpus(repo)).documents))
   })
 
   it("#given git cannot say what it still has #when a memory is loaded #then the failure is reported and the notes load", async () => {

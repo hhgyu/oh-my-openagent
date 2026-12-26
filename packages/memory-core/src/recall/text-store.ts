@@ -35,6 +35,8 @@ const STALE_TEMP_MS = 10 * 60_000
  */
 export const SEGMENT_GRACE_MS = 60 * 60_000
 const LOCK_NAME = "write.lock"
+/** After this many refused reads this process stops using the store, and its notes stay in the heap. */
+const MAX_REFUSALS = 8
 /**
  * How long a file of another version of this store stays. Both versions can run side by side for days, and each would
  * otherwise remove what the other one reads.
@@ -84,6 +86,9 @@ export class RecallTextStore {
    */
   private readonly rejected = new Map<string, { readonly identity: string; readonly isDamaged: boolean }>()
 
+  /** Segments the system refused to read from. A new copy of one would fail the same way on a bad disk. */
+  private refusals = 0
+
   private constructor(
     private readonly repoDir: string,
     private readonly onError: (error: unknown) => void,
@@ -129,15 +134,20 @@ export class RecallTextStore {
    * its notes come from git. A lost segment is opened again, because the refusal may have been a passing one.
    */
   async refresh(): Promise<void> {
-    const names = (await this.names()).filter((name) => name.endsWith(SEGMENT_SUFFIX))
+    const names = this.isGivenUp ? [] : (await this.names()).filter((name) => name.endsWith(SEGMENT_SUFFIX))
     const segments = new Map<string, RecallTextSegment>()
     for (const name of names) {
       const known = this.segments.get(name)
       if (known?.damage === "changed") this.rejected.set(name, { identity: known.identity, isDamaged: true })
+      if (known?.damage === "unreadable") this.refusals += 1
       const segment = known === undefined || known.isLost ? await this.openSegment(name) : known
       if (segment !== undefined) segments.set(name, segment)
     }
-    this.segments = segments
+    this.segments = this.isGivenUp ? new Map() : segments
+  }
+
+  private get isGivenUp(): boolean {
+    return this.refusals >= MAX_REFUSALS
   }
 
   /**
@@ -149,7 +159,7 @@ export class RecallTextStore {
     fill: (add: (input: SegmentInput) => Promise<void>) => Promise<void>,
     options: RecallTextWriteOptions,
   ): Promise<boolean> {
-    if (isRecallTermSaveExcluded(this.repoDir)) return false
+    if (this.isGivenUp || isRecallTermSaveExcluded(this.repoDir)) return false
     const writing = this.writeLocked(fill, options)
     trackRecallTermSave(
       this.repoDir,
@@ -196,13 +206,13 @@ export class RecallTextStore {
         await writer?.finish()
         writer = undefined
       } finally {
-        await writer?.abort()
         // Also when their live text could not be carried over: git still has that, and must not have less than this cache.
         // Another process that still reads one of these gets its text from git instead.
         for (const [name] of purged) {
           await this.remove(name)
           this.segments.delete(name)
         }
+        await writer?.abort()
       }
       await this.refresh()
       return true
