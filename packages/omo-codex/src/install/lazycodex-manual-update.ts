@@ -1,9 +1,8 @@
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
-import { defaultRunCommand, resolveRunCommandInvocation } from "./codex-process"
 import { isBunGlobalEntrypointPath } from "./lazycodex-bun-global-paths"
 import type { RunCommand } from "./types"
 
@@ -52,7 +51,7 @@ export async function runLazyCodexManualUpdate(
 ): Promise<number> {
   const env = input.env ?? process.env
   const log = input.log ?? console.log
-  const commandRunner = input.runCommand ?? defaultRunCommand
+  const commandRunner = input.runCommand ?? defaultRunCommandForManualUpdate
   const currentVersion = resolveCurrentVersion(env)
   const latestVersion = resolveLatestVersion(env, log)
   const plan = resolveLazyCodexUpdatePlan({
@@ -148,7 +147,7 @@ function resolveCurrentVersion(env: NodeJS.ProcessEnv): string | undefined {
 
 function resolveLatestVersion(env: NodeJS.ProcessEnv, log: (line: string) => void): string | undefined {
   if (env.LAZYCODEX_LATEST_VERSION?.trim()) return env.LAZYCODEX_LATEST_VERSION.trim()
-  const npm = resolveRunCommandInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"])
+  const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"])
   const result = spawnSync(npm.command, npm.args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] })
   if (result.status !== 0) {
     log(`npm view lazycodex-ai version failed: ${result.error?.message ?? `exit code ${result.status}`}`)
@@ -218,6 +217,39 @@ function isKnownLazyCodexBunTrustPackage(packageName: string): boolean {
 
 function isBunGlobalEntrypoint(invokedPath: string | undefined, env: NodeJS.ProcessEnv): boolean {
   return isBunGlobalEntrypointPath(invokedPath, env)
+}
+
+/** On Windows npm and npx are `.cmd` files or native programs, and only cmd.exe finds both by their bare name. */
+function resolveUpdateInvocation(
+  command: string,
+  args: readonly string[],
+): { readonly command: string; readonly args: readonly string[] } {
+  if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command)) return { command, args }
+  return { command: "cmd.exe", args: ["/d", "/s", "/c", command, ...args] }
+}
+
+function defaultRunCommandForManualUpdate(
+  command: string,
+  args: readonly string[],
+  options: { readonly cwd: string; readonly env?: NodeJS.ProcessEnv },
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const invocation = resolveUpdateInvocation(command, args)
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: "inherit",
+      shell: false,
+    })
+    child.once("error", reject)
+    child.once("close", (code) => {
+      if (code === 0) {
+        resolve()
+        return
+      }
+      reject(new Error(`${command} ${args.join(" ")} exited with ${code ?? "unknown status"}`))
+    })
+  })
 }
 
 function parseVersion(version: string | undefined): Version | null {

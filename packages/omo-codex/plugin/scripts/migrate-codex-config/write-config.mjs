@@ -70,9 +70,10 @@ async function closeToOthers(path) {
   if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
   try {
     if (stats.uid === 0 && process.getuid?.() === 0) await giveToPerson(path, stats, dirname(path))
-    if ((stats.mode & 0o077) !== 0) await chmod(path, CODEX_CONFIG_MODE)
+    // Windows has no such modes; there chmod would only clear the read-only attribute.
+    if (process.platform !== "win32" && (stats.mode & 0o077) !== 0) await chmod(path, CODEX_CONFIG_MODE)
   } catch (error) {
-    if (error?.code !== "EPERM" && error?.code !== "EROFS") throw error
+    if (!["EPERM", "EROFS", "ENOENT"].includes(error?.code)) throw error
   }
 }
 

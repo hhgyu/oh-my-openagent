@@ -245,6 +245,29 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
 })
 
 describe("config.toml replacement", () => {
+  test.if(process.platform !== "win32")(
+    "#given a backup that disappears before its mode changes #when the config is written #then the update succeeds",
+    async () => {
+      const configPath = join(await codexHome(), "config.toml")
+      await update(configPath)
+      const backup = `${configPath}.backup-2026-12-01T10-11-12-345Z`
+      await writeFile(backup, "", { mode: 0o644 })
+      const original = fsPromises.chmod
+      const gone = spyOn(fsPromises, "chmod").mockImplementation(async (path, mode) => {
+        if (path === backup) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+        await original(path, mode)
+      })
+
+      try {
+        await update(configPath, ["omo", "other"])
+      } finally {
+        gone.mockRestore()
+      }
+
+      expect(await readFile(configPath, "utf8")).toContain("other@debug")
+    },
+  )
+
   test("#given a config that cannot be replaced #when it is cleaned up #then it is written in place", async () => {
     const root = await codexHome()
     const configPath = join(root, "config.toml")

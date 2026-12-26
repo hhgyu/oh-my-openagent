@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import test, { afterEach } from "node:test"
@@ -61,3 +61,66 @@ test("#given an npm that fails #when updating #then the reason is named and noth
   assert.match(stdout, /exit code 7/)
   assert.equal(installed, undefined)
 })
+
+test("#given a custom update command #when input is piped to the update #then the command receives it", async () => {
+  const home = await makeTempDir()
+  homes.push(home)
+  const received = join(home, "received.txt")
+  const script = `process.stdin.pipe(require("node:fs").createWriteStream(${JSON.stringify(received)}))`
+
+  const result = spawnSync(process.execPath, [installer, "update"], {
+    encoding: "utf8",
+    input: "sample-input",
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: join(home, ".codex"),
+      LAZYCODEX_CURRENT_VERSION: "5.1.106",
+      LAZYCODEX_LATEST_VERSION: "5.1.193",
+      LAZYCODEX_AUTO_UPDATE_COMMAND: process.execPath,
+      LAZYCODEX_AUTO_UPDATE_ARGS_JSON: JSON.stringify(["-e", script]),
+    },
+  })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.equal(readFileSync(received, "utf8"), "sample-input")
+})
+
+test(
+  "#given npm and npx as native programs on Windows #when updating #then they are used",
+  { skip: windows ? false : "only Windows has .exe and .cmd forms" },
+  async () => {
+    const home = await makeTempDir()
+    homes.push(home)
+    const dir = join(home, "native-bin")
+    mkdirSync(dir)
+    // A copy of Node stands in for both programs. The preloaded script lets the npm copy answer the lookup; the npx
+    // copy refuses the option `--yes` by its own name, which shows that it was started.
+    for (const name of ["npm", "npx"]) copyFileSync(process.execPath, join(dir, `${name}.exe`))
+    const preload = join(home, "act.cjs")
+    writeFileSync(
+      preload,
+      `if (require("node:path").basename(process.execPath) === "npm.exe") { console.log("5.1.193"); process.exit(0) }\n`,
+    )
+
+    const result = spawnSync(process.execPath, [installer, "update"], {
+      encoding: "utf8",
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        ComSpec: process.env.ComSpec,
+        PATHEXT: process.env.PATHEXT,
+        TEMP: home,
+        TMP: home,
+        HOME: home,
+        USERPROFILE: home,
+        CODEX_HOME: join(home, ".codex"),
+        PATH: [dir, join(process.env.SystemRoot ?? "", "System32")].join(delimiter),
+        NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"`,
+        LAZYCODEX_CURRENT_VERSION: "5.1.106",
+      },
+    })
+
+    assert.match(result.stdout + result.stderr, /npx: bad option: --yes/)
+  },
+)

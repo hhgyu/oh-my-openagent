@@ -1407,6 +1407,40 @@ test(
   },
 )
 
+test(
+  "#given an up-to-date read-only config on Windows #when migrating #then it stays read-only",
+  { skip: process.platform === "win32" ? false : "Windows maps the write bit to the read-only attribute" },
+  async (t) => {
+    const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
+    t.after(async () => {
+      await chmod(home.configPath, 0o666)
+      await rm(home.root, { recursive: true, force: true })
+    })
+    await home.migrate()
+    await chmod(home.configPath, 0o444)
+
+    await home.migrate()
+
+    assert.equal((await stat(home.configPath)).mode & 0o222, 0)
+  },
+)
+
+test(
+  "#given a backup that disappears before its mode changes #when migrating #then the migration succeeds",
+  POSIX_MODES,
+  async (t) => {
+    const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
+    t.after(() => rm(home.root, { recursive: true, force: true }))
+    await home.migrate()
+    await writeFile(`${home.configPath}.backup-2026-12-01T10-11-12-345Z`, "", { mode: 0o644 })
+    mockFs(t, "chmod", async () => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+    })
+
+    await home.migrate()
+  },
+)
+
 test("#given a config that cannot be replaced #when migrating #then it is written in place", async (t) => {
   const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
   t.after(() => rm(home.root, { recursive: true, force: true }))
