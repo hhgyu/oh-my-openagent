@@ -146,4 +146,17 @@ describe("memory hooks fail closed when git diff --cached cannot run (#17638)", 
     expect(result.code).toBe(1)
     expect(result.stdout).toContain("system/locked.md: committed version could not be read")
   })
+
+  it("#given a binary attachment that contains a provenance line #when commit-msg runs #then it is not taken for a claim receipt", async () => {
+    // given
+    const repo = await createRepo()
+    await writeFiles(repo, { "notes.tar": "\0\nprovenance: build log\n", COMMIT_EDITMSG: "manual edit\n" })
+    await run(["git", "add", "notes.tar"], repo)
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
+
+    // then
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+  })
 })
