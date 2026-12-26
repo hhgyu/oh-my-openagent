@@ -391,6 +391,7 @@ test("#given an engine idled by a turn-off #when sessions open before and after 
   const lines: string[] = []
   let off = false
   const runner = createSyncRunner({
+    loadRuntime: noRuntime,
     logger: { ...logger, info: (line: string) => lines.push(line) },
     resolveSession: async () => (off ? { idle: "sync_off" } : { ...session, turnedOff: async () => off }),
     open: fake.open,
@@ -422,6 +423,7 @@ test("#given a start that is told sync is off #when another session opened befor
   const firstAnswer = Promise.withResolvers<{ readonly idle: string }>()
   const answers: Promise<{ readonly idle: string } | SyncSession>[] = [firstAnswer.promise, Promise.resolve(session)]
   const runner = createSyncRunner({
+    loadRuntime: noRuntime,
     logger,
     resolveSession: async () => (await answers.shift()) ?? null,
     open: fake.open,
@@ -622,6 +624,7 @@ test("#given an engine whose turn-off close is still pending #when sync is turne
   const close = Promise.withResolvers<void>()
   const closeStarted = Promise.withResolvers<void>()
   const runner = createSyncRunner({
+    loadRuntime: noRuntime,
     logger,
     resolveSession: async () => ({ ...session, turnedOff: async () => off }),
     open: async (): Promise<DeviceSync> => {
@@ -666,6 +669,7 @@ test("#given a held repo waiting on its own deferred retry #when sync is turned 
   const clock = manualTimers()
   let reads = 0
   const runner = createSyncRunner({
+    loadRuntime: noRuntime,
     logger,
     resolveSession: async () => {
       reads += 1
@@ -691,6 +695,7 @@ test("#given a start replaced at its deadline whose replacement runs #when the d
   let reads = 0
   const opened: string[] = []
   const runner = createSyncRunner({
+    loadRuntime: noRuntime,
     logger,
     resolveSession: async () => {
       reads += 1
