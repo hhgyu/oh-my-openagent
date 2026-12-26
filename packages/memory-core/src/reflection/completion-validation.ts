@@ -140,7 +140,7 @@ const MAX_REPAIR_ROUNDS = 3
  * the dropped paths), also when a caller only probes eligibility, and also on a later failure: a run that then
  * fails is discarded, so the rewrite is never merged. The squashed commit carries one
  * `Omo-Completion-Dropped` trailer per dropped entry, so validating the same tip again reports them. Each round collects
- * every per-entry failure (secret-like content or name, invalid frontmatter, a note a reflection cut down); when there are any,
+ * every per-entry failure (secret-like content or name, invalid frontmatter, a note the run may not change or cut down); when there are any,
  * the branch is rewritten without those entries and screened again. Structural refusals (a path
  * escaping the repository, no changed paths) still fail the whole run.
  */
@@ -218,9 +218,11 @@ async function findNoteLosses(
   tipSha: string,
   kind: "reflection" | "dream",
 ): Promise<Map<string, string>> {
-  if (kind === "dream") return new Map()
-  const { findShrunkNotes } = await import("#memory-completion-links")
-  return findShrunkNotes((argv, stdin) => git(exec, dir, argv, stdin), baseSha, tipSha)
+  const { findProtectedNotes, findShrunkNotes } = await import("#memory-completion-links")
+  const read = (argv: readonly string[], stdin?: string) => git(exec, dir, argv, stdin)
+  const losses = await findProtectedNotes(read, baseSha, tipSha, kind)
+  if (kind === "dream") return losses
+  return new Map([...(await findShrunkNotes(read, baseSha, tipSha)), ...losses])
 }
 
 export async function listReflectionChangedPaths(

@@ -121,7 +121,7 @@ const SECRET_SCAN_LINES = HOOK_SECRET_PATTERNS.map(({ class: patternClass, ere, 
  *   and `expires` (#11450); any other key fails the commit.
  *   SKILL.md may carry any additional key (`name`, `version`, `deprecated`).
  * - `read_only` is protected: it cannot be added, changed or removed by the
- *   agent, and a file that is `read_only: true` in HEAD cannot be modified.
+ *   agent, and a file that is `read_only: true` in HEAD cannot be modified, whatever folder it is in.
  * - Skills must be folders: `skills/<name>/SKILL.md`. Flat `skills/<name>.md`
  *   is rejected.
  * - The renderer quotes provenance. An unreadable expires value means no expiry.
@@ -248,6 +248,17 @@ check_file() {
   fi
 }
 
+check_read_only() {
+  git rev-parse --verify --quiet "HEAD:$1" >/dev/null 2>&1 || return 0
+  head_content=$(git show "HEAD:$1" 2>/dev/null) || {
+    printf '  %s: committed version could not be read to check read_only\\n' "$1"
+    return 0
+  }
+  if [ "$(fm_value "$head_content" read_only)" = "true" ]; then
+    printf '  %s: file is read_only and cannot be modified\\n' "$1"
+  fi
+}
+
 git rev-parse --git-dir >/dev/null 2>&1 || fail_scan "cannot scan staged changes (not in a git repository)"
 staged_names=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR 2>/dev/null) ||
   fail_scan "cannot list staged files"
@@ -271,6 +282,12 @@ if [ -n "$staged_names" ]; then
       grep -E '^(memory/)?skills/.+/SKILL\\.md$' |
       while IFS= read -r file; do
         check_file "$file" skill
+      done
+
+    printf '%s\\n' "$staged_names" |
+      grep '\\.md$' | grep -vE '^(memory/)?((system|reference|people)/|skills/.+/SKILL\\.md$)' |
+      while IFS= read -r file; do
+        check_read_only "$file"
       done
   )
 fi

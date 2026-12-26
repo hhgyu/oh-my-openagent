@@ -12,6 +12,7 @@ import { listTree, must, removedPaths } from "./link-removals"
 import { repointLinks } from "./link-rewrite"
 
 // The note checks of the completion screen share this lazily loaded entry with the link repair.
+export { findProtectedNotes } from "./completion-protected"
 export { findShrunkNotes } from "./completion-shrink"
 
 /** The gate's link-repair commit sitting on a run tip, recognised by recomputing it (#12642). */

@@ -31,7 +31,12 @@ export { retentionResumePending, runMaintenanceHostSweep, runMaintenanceRetentio
 export { formatStaleLockFixLines, reclaimDeadOwnerLocks, runStaleLockReaper } from "@oh-my-opencode/memory-core"
 // memory-core's `#memory-completion-links` (the dream archive link repair, #12642, and the note checks) maps here in the plugin manifest:
 // it runs only when a dream or reflection run is finalized, so the entry bundle loads it from here.
-export { applyLinkRepair, findShrunkNotes, recognizeLinkRepair } from "@oh-my-opencode/memory-core/completion-links"
+export {
+  applyLinkRepair,
+  findProtectedNotes,
+  findShrunkNotes,
+  recognizeLinkRepair,
+} from "@oh-my-opencode/memory-core/completion-links"
 
 type CommandRegistrar = (pi: MemoryCommandPort, deps: MemoryCommandDeps) => void
 

@@ -82,7 +82,7 @@ For each learning that survived Phase 2, make surgical, well-placed changes.
 
 **Identity preservation**: persona and behavioral files are load-bearing. Edit them surgically: append, modify specific entries, adjust wording. Never rewrite them wholesale or silently overwrite established identity.
 
-**Existing text**: never replace a note with a shorter summary of it. A change that leaves most of a note's old text in no note is undone when the run is checked: the note goes back to its old text and your edit to it is lost. Correct the entry that is wrong and leave the rest; text you move to another note is not counted as lost.
+**Existing text**: never replace a note with a shorter summary of it. A change that leaves most of a note's old text in no note is undone when the run is checked: the note goes back to its old text and your edit to it is lost. Correct the entry that is wrong and leave the rest; text you move to another note is not counted as lost. A note marked `read_only: true` stays as it is, and files under `notes/facts/` belong to the facts writer and to dreams: put what you learned into another note. Delete a note that has to go; never leave it empty. The check undoes each of these changes too.
 
 **Contradiction resolution**: if new information contradicts existing memory, fix the stale entry at the source. Don't append the new version alongside the old.
 
