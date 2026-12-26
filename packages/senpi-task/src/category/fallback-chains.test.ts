@@ -43,6 +43,11 @@ describe("CATEGORY_FALLBACK_CHAINS", () => {
         },
         {
           providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
+          model: "claude-opus-5-6",
+          variant: "max",
+        },
+        {
+          providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
           model: "claude-opus-5-5",
           variant: "max",
         },
@@ -107,6 +112,11 @@ describe("CATEGORY_FALLBACK_CHAINS", () => {
         },
         {
           providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
+          model: "claude-opus-5-6",
+          variant: "max",
+        },
+        {
+          providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
           model: "claude-opus-5-5",
           variant: "max",
         },
@@ -164,6 +174,11 @@ describe("CATEGORY_FALLBACK_CHAINS", () => {
       "unspecified-high": [
         {
           providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
+          model: "claude-opus-5-6",
+          variant: "medium",
+        },
+        {
+          providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
           model: "claude-opus-5-5",
           variant: "medium",
         },
@@ -176,6 +191,11 @@ describe("CATEGORY_FALLBACK_CHAINS", () => {
       ],
       writing: [
         { providers: ["google", "google-vertex", "opencode"], model: "gemini-4-argon", variant: "low" },
+        {
+          providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
+          model: "claude-opus-5-6",
+          variant: "low",
+        },
         {
           providers: ["anthropic-subscription", "anthropic", "anthropic-api", "github-copilot", "opencode"],
           model: "claude-opus-5-5",

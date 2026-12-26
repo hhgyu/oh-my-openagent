@@ -40,7 +40,7 @@ it("loads and executes the private Core selector in a fresh process without harn
     ` +
     (await built.outputs[0].text()) +
     `
-    const result = resolveModelProfile({ active: "daily-normal", availableModels: ["anthropic/claude-opus-5-5"] });
+    const result = resolveModelProfile({ active: "daily-normal", availableModels: ["anthropic/claude-opus-5-6"] });
     const productionBlockedLoads = blockedLoads;
     let blockerCanary = false;
     try { await import("@code-yeongyu/senpi") } catch (error) { blockerCanary = error.message === "BLOCKED_HARNESS_IMPORT" }
@@ -54,7 +54,7 @@ it("loads and executes the private Core selector in a fresh process without harn
   expect(stderr).toBe("")
   expect(code).toBe(0)
   expect(JSON.parse(stdout)).toMatchObject({
-    result: { kind: "resolved", provider: "anthropic", modelId: "claude-opus-5-5", reasoning: "medium" },
+    result: { kind: "resolved", provider: "anthropic", modelId: "claude-opus-5-6", reasoning: "medium" },
     productionBlockedLoads: 0,
     blockerCanary: true,
     blockedLoads: 1,
