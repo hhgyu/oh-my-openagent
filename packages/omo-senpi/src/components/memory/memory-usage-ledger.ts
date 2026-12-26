@@ -61,16 +61,19 @@ export function createMemoryUsageLockRecord(): Promise<LockRecord> {
   return createLockRecord("memory-usage")
 }
 
-/** Merges a batch under the identity-scoped lock so concurrent sessions lose no increments. */
+/**
+ * Merges a batch under the identity-scoped lock so concurrent sessions lose no increments. Answers false when the
+ * signal aborted before the write, so the caller still owns the batch.
+ */
 export async function incrementMemoryUsageBatch(
   paths: MemoryUsageLedgerPath,
   increments: ReadonlyMap<string, number>,
   now: () => Date,
   record: LockRecord,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   const isAborted = (): boolean => signal?.aborted === true
-  await withLock(
+  return withLock(
     paths.lockPath,
     record,
     async () => {
@@ -84,10 +87,11 @@ export async function incrementMemoryUsageBatch(
           lastUsedAt: timestamp,
         }
       }
-      if (isAborted()) return
+      if (isAborted()) return false
       await mkdir(join(paths.ledgerPath, ".."), { recursive: true })
-      if (isAborted()) return
+      if (isAborted()) return false
       await writeLedgerAtomic(paths.ledgerPath, updated)
+      return true
     },
     { waitTimeoutMs: LOCK_WAIT_MS },
   )

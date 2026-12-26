@@ -178,4 +178,35 @@ describe("memory usage flush while another batch is in flight", () => {
       await releaseLock(paths.lockPath, holder)
     }
   })
+
+  test("#given a flush waiting on the ledger lock #when its deadline aborts before the write #then the reads stay for the next flush", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({
+      paths,
+      repoDir,
+      now: () => new Date("2026-01-15T10:00:00Z"),
+    })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+      tracker.recordRead(join(repoDir, "notes", "facts.md"))
+
+      // #when
+      deadline.abort()
+      await releaseLock(paths.lockPath, holder)
+      await aborted
+      await tracker.flush()
+
+      // #then
+      const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+      expect(ledger["reference/project/foo.md"]?.count).toBe(1)
+      expect(ledger["notes/facts.md"]?.count).toBe(1)
+    } finally {
+      await releaseLock(paths.lockPath, holder)
+    }
+  })
 })

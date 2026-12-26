@@ -57,19 +57,16 @@ export class MemoryUsageTracker {
 
   /** Flushes pending increments immediately. Never throws. */
   async flush(signal?: AbortSignal): Promise<void> {
-    const isAborted = (): boolean => signal?.aborted === true
-    if (isAborted()) return
-    for (;;) {
-      if (this.timer !== undefined) {
-        clearTimeout(this.timer)
-        this.timer = undefined
-      }
+    while (signal?.aborted !== true) {
       // Another flush owns the ledger lock: wait for it, then drain increments that landed meanwhile
       // so a shutdown flush never returns with reads still buffered.
       if (this.flushPromise !== undefined) {
         await this.flushPromise
-        if (isAborted()) return
         continue
+      }
+      if (this.timer !== undefined) {
+        clearTimeout(this.timer)
+        this.timer = undefined
       }
       if (this.pending.size === 0) return
       const batch = new Map(this.pending)
@@ -78,7 +75,6 @@ export class MemoryUsageTracker {
         this.flushPromise = undefined
       })
       await this.flushPromise
-      if (isAborted()) return
     }
   }
 
@@ -91,16 +87,19 @@ export class MemoryUsageTracker {
   }
 
   private async flushBatch(batch: ReadonlyMap<string, number>, signal?: AbortSignal): Promise<void> {
-    const isAborted = (): boolean => signal?.aborted === true
-    if (isAborted()) return
     try {
       const record = await createMemoryUsageLockRecord()
-      if (isAborted()) return
-      await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal)
+      if (!(await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal))) this.restore(batch)
     } catch (error) {
       // The debounce is detached; a late filesystem failure must never become an
       // unhandled rejection after the session or its runtime directories are gone.
       this.logger?.warn("memory-usage ledger flush failed", { error: String(error) })
     }
+  }
+
+  // The tracker serves every session of the identity, so one session's deadline must not drop the others' reads.
+  private restore(batch: ReadonlyMap<string, number>): void {
+    for (const [path, count] of batch) this.pending.set(path, (this.pending.get(path) ?? 0) + count)
+    this.scheduleFlush()
   }
 }
