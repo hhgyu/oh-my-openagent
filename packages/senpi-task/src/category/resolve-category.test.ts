@@ -260,7 +260,7 @@ describe("resolveCategory", () => {
     })
   })
 
-  test("#given writing's Opus 5.5 default is unavailable and Opus 4.6 is available #when resolved #then the Opus 4.6 rung is selected at max", () => {
+  test("#given writing's Opus 5.6 default is unavailable and Opus 4.6 is available #when resolved #then the Opus 4.6 rung is selected at max", () => {
     // given
     const models = registry([model("anthropic", "claude-fable-5-1"), model("anthropic", "claude-opus-4-6")])
 
@@ -460,7 +460,7 @@ describe("builtin category defaults", () => {
       ["deep-high", "chatgpt-subscription/gpt-6.2-astra", "high"],
       ["quick", "chatgpt-subscription/gpt-6-luna-fast", "low"],
       ["unspecified-low", "anthropic/claude-sonnet-5-5", "medium"],
-      ["unspecified-high", "anthropic/claude-opus-5-5", "medium"],
+      ["unspecified-high", "anthropic/claude-opus-5-6", "medium"],
       ["architect", "anthropic/claude-fable-5-2", "xhigh"],
       ["writing", "google/gemini-4-argon", "low"],
     ])

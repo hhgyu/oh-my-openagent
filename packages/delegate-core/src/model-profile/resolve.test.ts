@@ -4,9 +4,9 @@ import { mergeModelProfiles, resolveModelProfile } from "./resolve"
 describe("prepared Native main-profile selector", () => {
   it("selects each lane with its current effort and subscription provider ranking", () => {
     const availableModels = [
-      "opencode/claude-opus-5-5",
-      "anthropic/claude-opus-5-5",
-      "anthropic-subscription/claude-opus-5-5",
+      "opencode/claude-opus-5-6",
+      "anthropic/claude-opus-5-6",
+      "anthropic-subscription/claude-opus-5-6",
       "opencode/claude-fable-5-2",
       "anthropic-subscription/claude-fable-5-2",
       "openai/gpt-6-astra",
@@ -14,8 +14,8 @@ describe("prepared Native main-profile selector", () => {
       "chatgpt-subscription/gpt-6.2-astra",
     ]
     for (const [active, provider, modelId, reasoning] of [
-      ["daily-normal", "anthropic-subscription", "claude-opus-5-5", "medium"],
-      ["daily-heavy", "anthropic-subscription", "claude-fable-5-2", "high"],
+      ["daily-normal", "anthropic-subscription", "claude-opus-5-6", "medium"],
+      ["daily-heavy", "anthropic-subscription", "claude-opus-5-6", "xhigh"],
       ["geeky-normal", "chatgpt-subscription", "gpt-6.2-astra", "medium"],
       ["geeky-heavy", "chatgpt-subscription", "gpt-6.2-astra", "high"],
     ])
@@ -36,11 +36,16 @@ describe("prepared Native main-profile selector", () => {
       provider: "moonshotai",
       modelId: "kimi-k3.1-pro",
       reasoning: "max",
-      skipped: ["anthropic-subscription/claude-opus-5-5", "anthropic-subscription/claude-fable-5-2"],
+      skipped: [
+        "anthropic-subscription/claude-opus-5-6",
+        "anthropic-subscription/claude-opus-5-5",
+        "anthropic-subscription/claude-fable-5-2",
+      ],
     })
     expect(resolveModelProfile({ active: "daily-normal", availableModels: [] })).toMatchObject({
       kind: "unavailable",
       chain: [
+        "anthropic-subscription/claude-opus-5-6",
         "anthropic-subscription/claude-opus-5-5",
         "anthropic-subscription/claude-fable-5-2",
         "kimi-coding/kimi-k3.1-pro",
@@ -51,7 +56,7 @@ describe("prepared Native main-profile selector", () => {
   it("replaces a builtin chain wholesale, keeping its lane metadata without mutating input", () => {
     const profiles = { "daily-normal": { display_name: "House" } }
     expect(
-      resolveModelProfile({ active: "daily-normal", profiles, availableModels: ["anthropic/claude-opus-5-5"] }),
+      resolveModelProfile({ active: "daily-normal", profiles, availableModels: ["anthropic/claude-opus-5-6"] }),
     ).toEqual({
       kind: "empty",
       profile: { id: "daily-normal", displayName: "House", source: "user", family: "daily", tier: "normal" },
@@ -63,21 +68,21 @@ describe("prepared Native main-profile selector", () => {
   })
 
   it("keeps explicit scoped user rungs exact while bare user IDs can match an unlisted provider", () => {
-    const availableModels = ["gateway/claude-opus-5-5", "openai/claude-opus-5-5-extra"]
+    const availableModels = ["gateway/claude-opus-5-6", "openai/claude-opus-5-6-extra"]
     expect(
       resolveModelProfile({
         active: "scoped",
-        profiles: { scoped: { models: ["openai/claude-opus-5-5"] } },
+        profiles: { scoped: { models: ["openai/claude-opus-5-6"] } },
         availableModels,
       }).kind,
     ).toBe("unavailable")
     expect(
       resolveModelProfile({
         active: "bare",
-        profiles: { bare: { models: ["claude-opus-5-5"] } },
+        profiles: { bare: { models: ["claude-opus-5-6"] } },
         availableModels: [availableModels[0]],
       }),
-    ).toMatchObject({ kind: "resolved", provider: "gateway", modelId: "claude-opus-5-5" })
+    ).toMatchObject({ kind: "resolved", provider: "gateway", modelId: "claude-opus-5-6" })
     expect(resolveModelProfile({ active: "daily-normal", availableModels: [availableModels[0]] }).kind).toBe(
       "unavailable",
     )
@@ -85,26 +90,26 @@ describe("prepared Native main-profile selector", () => {
 
   it("uses declared custom providers only for exact declared model IDs and after listed providers", () => {
     const customProviders = [
-      { provider: "proxy-b", modelIds: ["claude-opus-5-5"] },
-      { provider: "proxy-a", modelIds: ["claude-opus-5-5"] },
+      { provider: "proxy-b", modelIds: ["claude-opus-5-6"] },
+      { provider: "proxy-a", modelIds: ["claude-opus-5-6"] },
     ]
     const input = {
       active: "daily-normal",
       customProviders,
-      availableModels: ["proxy-a/claude-opus-5-5", "proxy-b/claude-opus-5-5"],
+      availableModels: ["proxy-a/claude-opus-5-6", "proxy-b/claude-opus-5-6"],
     }
     expect(resolveModelProfile(input)).toMatchObject({
       kind: "resolved",
       provider: "proxy-b",
-      modelId: "claude-opus-5-5",
+      modelId: "claude-opus-5-6",
     })
     expect(
-      resolveModelProfile({ ...input, availableModels: [...input.availableModels, "anthropic/claude-opus-5-5"] }),
+      resolveModelProfile({ ...input, availableModels: [...input.availableModels, "anthropic/claude-opus-5-6"] }),
     ).toMatchObject({ kind: "resolved", provider: "anthropic" })
     expect(
       resolveModelProfile({ ...input, customProviders: [{ provider: "proxy-a", modelIds: ["other"] }] }).kind,
     ).toBe("unavailable")
-    expect(resolveModelProfile({ ...input, availableModels: ["proxy-b/anthropic/claude-opus-5-5"] }).kind).toBe(
+    expect(resolveModelProfile({ ...input, availableModels: ["proxy-b/anthropic/claude-opus-5-6"] }).kind).toBe(
       "unavailable",
     )
   })
@@ -112,7 +117,7 @@ describe("prepared Native main-profile selector", () => {
   it("preserves pins, suffix effort and explicit object reasoning precedence", () => {
     const pin = "openai/exact:high"
     expect(
-      resolveModelProfile({ active: pin, availableModels: ["openai/exact", "anthropic/claude-opus-5-5"] }),
+      resolveModelProfile({ active: pin, availableModels: ["openai/exact", "anthropic/claude-opus-5-6"] }),
     ).toMatchObject({
       kind: "resolved",
       profile: { id: pin, source: "pin" },
