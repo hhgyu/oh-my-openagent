@@ -143,7 +143,14 @@ interface RepoStart {
   readonly space: SyncSpaceInputs
 }
 
-type Held = HeldStart<HeldOutcome> & RepoStart
+/** Shared by every pass of one launch. */
+interface LaunchState {
+  /** The start still waits for the previous engine's close; it reads the account and the off switch only after that. */
+  waiting: boolean
+  released: boolean
+}
+
+type Held = HeldStart<HeldOutcome> & RepoStart & { readonly launchState: LaunchState }
 
 export interface SyncRunner {
   acquire(
@@ -243,7 +250,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   // one; never rejects.
   const idleIfTurnedOff = async (repo: string): Promise<boolean> => {
     const held = repos.get(repo)
-    if (held === undefined) return false
+    if (held === undefined || held.launchState.waiting) return false
     try {
       const running = await held.ready
       if (running === null || !("device" in running) || running.turnedOff === undefined) return false
@@ -379,7 +386,9 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
 
   const launch = (identity: string, paths: MemoryIdentityPaths, space: SyncSpaceInputs, users: number): Held => {
     // Every pass launchStart puts in the registry carries its start, so resumeIdle can relaunch it (#14093).
-    const withStart = (held: HeldStart<HeldOutcome>): Held => Object.assign(held, { identity, paths, space })
+    const launchState: LaunchState = { waiting: false, released: false }
+    const withStart = (held: HeldStart<HeldOutcome>): Held =>
+      Object.assign(held, { identity, paths, space, launchState })
     return withStart(
       launchStart(
         {
@@ -388,7 +397,13 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
           // The wait for the previous close belongs to the start, so the repo is held (and a release counted) meanwhile.
           start: async (hooks) => {
             const pending = closing.get(paths.repo)
-            if (pending !== undefined) await awaitPreviousClose(pending, identity)
+            if (pending !== undefined) {
+              launchState.waiting = true
+              await awaitPreviousClose(pending, identity)
+              launchState.waiting = false
+              // Its last session left, or its deadline passed: the lease belongs to whoever comes next.
+              if (launchState.released || hooks.replaced()) return null
+            }
             return start(identity, paths, space, hooks)
           },
           running: (outcome) => "device" in outcome,
@@ -437,6 +452,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       held.users -= 1
       if (held.users > 0) return
       repos.delete(repo)
+      held.launchState.released = true
       idleSaid.delete(repo)
       const done = trackClose(
         repo,
@@ -471,7 +487,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       )
     },
     async resumeIdle() {
-      await Promise.all([...repos].map(([repo, held]) => resume(repo, held)))
+      await Promise.all([...repos].map(([repo, held]) => (held.launchState.waiting ? undefined : resume(repo, held))))
     },
     deviceName(principal) {
       for (const lookup of nameLookups.values()) {
@@ -481,8 +497,10 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       return undefined
     },
     async status(repo) {
-      const running = await repos.get(repo)?.ready
-      if (running === undefined || running === null) return null
+      const held = repos.get(repo)
+      if (held === undefined || held.launchState.waiting) return null
+      const running = await held.ready
+      if (running === null) return null
       return "device" in running ? running.device.status() : running
     },
   }

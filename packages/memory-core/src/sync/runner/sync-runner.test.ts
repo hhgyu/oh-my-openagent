@@ -847,7 +847,81 @@ test("#given a session waiting for the previous close #when it ends first #then 
   await Promise.all([first, acquired, second])
 
   // then
+  expect(engine.state.opens).toBe(1)
   expect(await runner.status(paths.repo)).toBeNull()
+})
+
+test("#given a session waiting for the previous close #when sync is turned off or read #then neither waits for that session's start", async () => {
+  // given
+  const paths = await identity()
+  const engine = slowCloseOpener()
+  const account = Promise.withResolvers<void>()
+  let reads = 0
+  const runner = createSyncRunner({
+    loadRuntime: noRuntime,
+    logger,
+    resolveSession: async () => {
+      reads += 1
+      if (reads === 2) await account.promise
+      return session
+    },
+    open: engine.open,
+    watchHead: () => () => undefined,
+  })
+  await runner.acquire("agent", paths, { enabled: true })
+  const released = runner.release(paths.repo)
+  await engine.closeStarted.promise
+  const acquired = runner.acquire("agent", paths, { enabled: true })
+
+  // when
+  const answers = Promise.all([runner.idleTurnedOff(), runner.resumeIdle(), runner.status(paths.repo)])
+  engine.close.resolve()
+  await released
+
+  // then
+  expect((await answers)[2]).toBeNull()
+  account.resolve()
+  await acquired
+  expect(engine.state.opens).toBe(2)
+  await runner.release(paths.repo)
+})
+
+test("#given a start that expired while waiting for the previous close #when that close ends #then it reads no account", async () => {
+  // given
+  const paths = await identity()
+  const clock = manualTimers()
+  const engine = slowCloseOpener()
+  let reads = 0
+  const runner = createSyncRunner({
+    loadRuntime: noRuntime,
+    logger,
+    resolveSession: async () => {
+      reads += 1
+      return session
+    },
+    open: engine.open,
+    watchHead: () => () => undefined,
+    closeWaitMs: 7_000,
+    startPassDeadlineMs: 1_000,
+    deferredRetryMs: 2_000,
+    timers: clock.timers,
+  })
+  await runner.acquire("agent", paths, { enabled: true })
+  const first = runner.release(paths.repo)
+  await engine.closeStarted.promise
+  const acquired = runner.acquire("agent", paths, { enabled: true })
+
+  // when
+  clock.fire(1_000)
+  await acquired
+  const second = runner.release(paths.repo)
+  engine.close.resolve()
+  await Promise.all([first, second])
+  // Every continuation the close released has run once the event loop reaches its next phase.
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // then
+  expect(reads).toBe(1)
 })
 
 test("#given a sign-out #when closing the engine fails #then the failure is logged instead of floating", async () => {
