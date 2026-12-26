@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { publishLockRecord } from "./lock-publish"
-import { buildLockRecord } from "./lock-record"
+import { buildLockRecord, isLockRecordStale } from "./lock-record"
 
 const roots: string[] = []
 
@@ -57,16 +57,13 @@ describe("publishLockRecord", () => {
     expect(await readFile(path, "utf8")).toBe(successor)
   })
 
-  test("#given no hard links #when the created lock cannot be read back #then the error is reported instead of contention", async () => {
+  test("#given no hard links #when the created lock cannot be read back but is still there #then the holder gets it", async () => {
     const path = await lockPath()
+    const record = await buildLockRecord("me")
 
-    const published = publishLockRecord(path, await buildLockRecord("me"), {
-      link: refuse("EPERM"),
-      readFile: refuse("EIO"),
-    })
+    expect(await publishLockRecord(path, record, { link: refuse("EPERM"), readFile: refuse("EIO") })).toBe(true)
 
-    await expect(published).rejects.toThrow("refused")
-    expect(await publishLockRecord(path, await buildLockRecord("next"))).toBe(true)
+    expect(await readFile(path, "utf8")).toBe(record)
   })
 
   test("#given no hard links #when the record write fails after another holder replaced the lock #then that lock stays", async () => {
@@ -87,6 +84,30 @@ describe("publishLockRecord", () => {
 
     await expect(published).rejects.toThrow("write failed")
     expect(await readFile(path, "utf8")).toBe(successor)
+  })
+
+  test("#given a failed write whose file cannot be removed #when this process looks at the record #then it counts as released", async () => {
+    const path = await lockPath()
+    const record = await buildLockRecord("me")
+    let writes = 0
+    const openLate: typeof open = async (...args) => {
+      const handle = await open(...args)
+      writes += 1
+      if (writes < 2) return handle
+      const close = handle.close.bind(handle)
+      handle.close = async () => {
+        await close()
+        throw Object.assign(new Error("close failed"), { code: "EIO" })
+      }
+      return handle
+    }
+
+    await expect(
+      publishLockRecord(path, record, { link: refuse("EPERM"), open: openLate, unlink: refuse("EBUSY") }),
+    ).rejects.toThrow("close failed")
+
+    expect(await readFile(path, "utf8")).toBe(record)
+    expect(await isLockRecordStale({ content: record, modifiedAtEpochMs: Date.now() }, 300_000)).toBe(true)
   })
 
   test("#given another holder #when writing the record fails #then the error is reported instead of contention", async () => {

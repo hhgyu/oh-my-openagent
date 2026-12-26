@@ -81,10 +81,14 @@ export async function publishLockRecord(
   const linkFile = deps.link ?? link
   const unlinkFile = deps.unlink ?? unlink
 
-  /** Removes a file this call created, unless another holder has put its own at that path since. */
-  async function removeCreated(path: string, created: bigint | undefined): Promise<void> {
-    const current = await stat(path, { bigint: true }).catch(() => undefined)
-    if (created !== undefined && current?.ino === created) await unlinkFile(path).catch(() => undefined)
+  /** Whether `path` is still the file this call created, and not one another holder has put there since. */
+  async function isCreatedFile(path: string, created: bigint | undefined): Promise<boolean> {
+    try {
+      return (await stat(path, { bigint: true })).ino === created
+    } catch (error) {
+      if (isPathAbsenceError(error)) return false
+      throw error
+    }
   }
 
   async function writeNewFile(path: string): Promise<bigint | false> {
@@ -104,7 +108,7 @@ export async function publishLockRecord(
       return created
     } catch (error) {
       await fileHandle.close().catch(() => undefined)
-      await removeCreated(path, created)
+      if (await isCreatedFile(path, created).catch(() => false)) await unlinkFile(path).catch(() => undefined)
       throw error
     }
   }
@@ -121,9 +125,9 @@ export async function publishLockRecord(
         if (created === false) return false
         try {
           return (await readLockContent(lockPath, deps)) === record
-        } catch (readError) {
-          await removeCreated(lockPath, created)
-          throw readError
+        } catch {
+          // Unreadable is not lost: the record was written, so the file decides who holds the lock.
+          return await isCreatedFile(lockPath, created)
         }
       }
       if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false
@@ -133,14 +137,13 @@ export async function publishLockRecord(
     }
   }
 
-  let published = false
   try {
-    published = await publish()
-    return published
-  } finally {
-    if (!published) {
-      markLockRecordReleased(record)
-      forgetLockRecord(record)
-    }
+    const isPublished = await publish()
+    if (!isPublished) forgetLockRecord(record)
+    return isPublished
+  } catch (error) {
+    // The file may still be there. The marker lets this live process recognize it as abandoned.
+    markLockRecordReleased(record)
+    throw error
   }
 }

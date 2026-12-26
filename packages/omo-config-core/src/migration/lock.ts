@@ -87,6 +87,15 @@ function unlinkIfPresent(fileSystem: MigrationFileSystem, path: string): void {
   }
 }
 
+function isGuardHeld(fileSystem: MigrationFileSystem, guardPath: string, guardContent: string): boolean {
+  try {
+    return fileSystem.readFileSync(guardPath, "utf-8") === guardContent
+  } catch (error) {
+    // Unreadable is not lost: the new lock must reach its caller, who alone can release it.
+    return !isFileMissingError(error)
+  }
+}
+
 function revokePublication(fileSystem: MigrationFileSystem, guardPath: string, nonce: string): void {
   unlinkIfPresent(fileSystem, `${guardPath}.${nonce}`)
 }
@@ -166,7 +175,14 @@ export function acquireMigrationLock(input: {
     return {
       release: (): void => {
         const guardContent = acquireMutationGuard(input)
-        if (guardContent === null) return
+        if (guardContent === null) {
+          // Nobody may take over a current lease, so it can be removed without the guard. One about to end is left
+          // alone: this removal could displace the successor's lock.
+          const leaseExpiresAt = parseLockRecord(ownedContent)?.leaseExpiresAt ?? 0
+          if (leaseExpiresAt > input.clock.now() + GUARD_LEASE_DURATION_MS)
+            input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
+          return
+        }
         try {
           input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
         } finally {
@@ -209,6 +225,11 @@ export function acquireMigrationLock(input: {
         try {
           if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null
           input.fileSystem.linkSync(staged, path)
+          // Without hard links a publication can outlive its guard and land while a successor's lease is displaced.
+          if (!isGuardHeld(input.fileSystem, guardPath, guardContent)) {
+            input.fileSystem.removeIfContentsMatchSync(path, currentContent)
+            return null
+          }
           isPublished = true
           return createLock(nonce, currentContent)
         } catch (error) {
@@ -229,13 +250,16 @@ export function acquireMigrationLock(input: {
       input.fileSystem.removeIfContentsMatchSync(path, observedContent)
     } finally {
       try {
-        revokePublication(input.fileSystem, guardPath, nonce)
+        try {
+          revokePublication(input.fileSystem, guardPath, nonce)
+        } finally {
+          if (guardContent !== null)
+            releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+        }
       } catch (error) {
-        // The caller must get a published lock, or nobody could release it. The staged copy left behind is inert.
+        // The caller must get a published lock, or nobody could release it. The staged copy left behind is inert and
+        // the guard expires within a second.
         if (!isPublished) throw error
-      } finally {
-        if (guardContent !== null)
-          releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
       }
     }
   }

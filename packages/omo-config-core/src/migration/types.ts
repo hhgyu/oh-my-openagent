@@ -179,9 +179,17 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       const content = DEFAULT_WRITE_FILE_SYSTEM.readFileSync(source, "utf-8")
       DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(destination, content)
       // A write that stalled may have lost the path to a contender that found the file empty.
-      if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(destination, "utf-8") !== content) {
+      if (!isUnchanged(destination, content)) {
         throw Object.assign(new Error(`${destination} was taken over while it was written`), { code: "EEXIST" })
       }
+    }
+  }
+  function isUnchanged(path: string, content: string): boolean {
+    try {
+      return DEFAULT_WRITE_FILE_SYSTEM.readFileSync(path, "utf-8") === content
+    } catch (error) {
+      // Unreadable is not lost: the content was written, and the caller must be able to release it.
+      return !(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT"
     }
   }
   /** Links `source` to `path` unless `path` exists or a successor already took `source` away. */
@@ -209,7 +217,7 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
     unlinkIfPresent(tombstone)
   }
 
-  return {
+  const fileSystem: MigrationFileSystem = {
     ...DEFAULT_WRITE_FILE_SYSTEM,
     linkSync: link,
     removeIfContentsMatchSync: (path: string, expected: string): boolean => {
@@ -246,8 +254,14 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       let published = false
       try {
         hooks?.beforeRestore?.(path, "replace-publish")
+        // The renewed lease is in place before the old one goes, so a contender always finds one of them.
+        published = linkIfFree(renewed, path)
         // Whoever removes the tombstone owns the lease: a successor that removed it first has taken over.
-        published = unlinkIfPresent(tombstone) && linkIfFree(renewed, path)
+        const isTakenOver = !unlinkIfPresent(tombstone)
+        if (published && isTakenOver) {
+          published = false
+          fileSystem.removeIfContentsMatchSync(path, content)
+        }
       } finally {
         try {
           unlinkIfPresent(renewed)
@@ -259,6 +273,7 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       return published
     },
   }
+  return fileSystem
 }
 
 export const DEFAULT_MIGRATION_FILE_SYSTEM: MigrationFileSystem = createMigrationFileSystem()

@@ -144,28 +144,33 @@ describe("acquireMigrationLock", () => {
     expect(fileSystem.existsSync(path)).toBe(false)
   })
 
-  test("#given persistent mutation guard contention #when release retries are exhausted #then the lock remains untouched", () => {
-    // given
-    const fileSystem = new ReleaseContentionFileSystem(false)
-    const path = migrationLockPath(migrationFixture.env)
-    const lock = acquireMigrationLock({
-      clock: { now: () => 10 },
-      env: migrationFixture.env,
-      fileSystem,
-      process: { isAlive: (pid) => pid === 99, pid: 100 },
+  for (const { now, lease, isRemoved } of [
+    { now: 10, lease: "current", isRemoved: true },
+    { now: 30_000, lease: "expiring", isRemoved: false },
+  ]) {
+    test(`#given persistent mutation guard contention and a lease that is ${lease} #when release retries are exhausted #then the lock is ${isRemoved ? "removed" : "left to its successor"}`, () => {
+      // given
+      const fileSystem = new ReleaseContentionFileSystem(false)
+      const path = migrationLockPath(migrationFixture.env)
+      let time = 10
+      const lock = acquireMigrationLock({
+        clock: { now: () => time },
+        env: migrationFixture.env,
+        fileSystem,
+        process: { isAlive: (pid) => pid === 99, pid: 100 },
+      })
+      if (lock === null) throw new Error("Expected migration lock")
+
+      // when
+      time = now
+      fileSystem.blockGuardWrites = true
+      lock.release()
+
+      // then
+      expect(fileSystem.guardWriteAttempts).toBe(7)
+      expect(fileSystem.existsSync(path)).toBe(!isRemoved)
     })
-    if (lock === null) throw new Error("Expected migration lock")
-
-    const held = fileSystem.readFileSync(path, "utf-8")
-
-    // when
-    fileSystem.blockGuardWrites = true
-    lock.release()
-
-    // then
-    expect(fileSystem.guardWriteAttempts).toBe(7)
-    expect(fileSystem.readFileSync(path, "utf-8")).toBe(held)
-  })
+  }
 
   test("#given a stale mutation guard owned by a live process #when taking over and releasing #then the guard cannot wedge either mutation", () => {
     // given

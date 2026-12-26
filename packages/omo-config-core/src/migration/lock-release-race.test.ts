@@ -317,6 +317,93 @@ describe("migration lock release race (#17502)", () => {
     expect(readFileSync(lockPath, "utf-8")).toContain('"pid":3')
   })
 
+  test("#given no hard links and a contender about to create the lock #when its guard is reclaimed and the new lock displaced #then it does not get the lock", () => {
+    const { acquire, lockPath } = setup("no-links-displaced")
+    const fileSystem = createMigrationFileSystem({
+      linkSync: () => {
+        throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" })
+      },
+    })
+    const write = DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync
+    let successor: ReturnType<typeof acquire> | undefined
+    const stalled = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "writeFileExclusiveSync").mockImplementation((path, content) => {
+      if (path === lockPath && successor === undefined) {
+        successor = null
+        successor = acquire(3, 10_000)
+        renameSync(lockPath, `${lockPath}.removing-${randomUUID()}`)
+      }
+      write(path, content)
+    })
+
+    try {
+      expect(acquire(2, 0, fileSystem)).toBeNull()
+    } finally {
+      stalled.mockRestore()
+    }
+
+    expect(successor).not.toBeNull()
+    expect(existsSync(lockPath)).toBe(false)
+  })
+
+  test("#given a renewal that stalls between its file operations #when its guard expires before its lease #then nobody else can acquire", () => {
+    const { acquire } = setup("renew-gap")
+    const holder = required(acquire(1, 0))
+    const unlink = DEFAULT_WRITE_FILE_SYSTEM.unlinkSync
+    const contenders: ReturnType<typeof acquire>[] = []
+    let isProbing = false
+    const stalled = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "unlinkSync").mockImplementation((path) => {
+      unlink(path)
+      if (isProbing) return
+      isProbing = true
+      contenders.push(acquire(2, 10_000))
+      isProbing = false
+    })
+
+    try {
+      holder.renew()
+    } finally {
+      stalled.mockRestore()
+    }
+
+    expect(contenders.length).toBeGreaterThan(0)
+    expect(contenders.every((contender) => contender === null)).toBe(true)
+  })
+
+  test("#given a published lock whose guard cannot be removed #when acquiring ends #then the caller gets the lock", () => {
+    const { acquire, lockPath } = setup("guard-denied")
+
+    const holder = acquire(1, 0, {
+      ...DEFAULT_MIGRATION_FILE_SYSTEM,
+      removeIfContentsMatchSync: (path, expected) => {
+        if (path.endsWith(".guard")) throw Object.assign(new Error("guard busy"), { code: "EBUSY" })
+        return DEFAULT_MIGRATION_FILE_SYSTEM.removeIfContentsMatchSync(path, expected)
+      },
+    })
+
+    expect(holder).not.toBeNull()
+    expect(existsSync(lockPath)).toBe(true)
+  })
+
+  test("#given no hard links #when the new lock cannot be read back #then the caller still gets it", () => {
+    const { acquire, lockPath } = setup("no-links-unreadable")
+    const fileSystem = createMigrationFileSystem({
+      linkSync: () => {
+        throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" })
+      },
+    })
+    const read = DEFAULT_WRITE_FILE_SYSTEM.readFileSync
+    const denied = spyOn(DEFAULT_WRITE_FILE_SYSTEM, "readFileSync").mockImplementation((path, encoding) => {
+      if (path === lockPath) throw Object.assign(new Error("read failed"), { code: "EIO" })
+      return read(path, encoding)
+    })
+
+    try {
+      expect(acquire(1, 0, fileSystem)).not.toBeNull()
+    } finally {
+      denied.mockRestore()
+    }
+  })
+
   for (const operation of ["release", "renew"] as const) {
     test(`#given a stalled ${operation} that moved an expired successor aside #when a third process takes over and finishes #then the old lock does not come back`, () => {
       const { acquire, lockPath } = setup(`resurrect-${operation}`)
