@@ -57,6 +57,17 @@ describe("publishLockRecord", () => {
     expect(await readFile(path, "utf8")).toBe(successor)
   })
 
+  test("#given no hard links #when the created lock cannot be read back #then the error is reported instead of contention", async () => {
+    const path = await lockPath()
+
+    const published = publishLockRecord(path, await buildLockRecord("me"), {
+      link: refuse("EPERM"),
+      readFile: refuse("EIO"),
+    })
+
+    await expect(published).rejects.toThrow("refused")
+  })
+
   test("#given another holder #when writing the record fails #then the error is reported instead of contention", async () => {
     const path = await lockPath()
     await writeFile(path, "held")

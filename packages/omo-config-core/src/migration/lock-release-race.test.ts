@@ -360,6 +360,7 @@ describe("migration lock release race (#17502)", () => {
 
     try {
       holder.renew()
+      expect(denied.mock.calls.some(([path]) => path.includes(".renewing-"))).toBe(true)
     } finally {
       denied.mockRestore()
     }

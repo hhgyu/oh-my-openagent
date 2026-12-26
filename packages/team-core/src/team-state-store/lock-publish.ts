@@ -20,6 +20,7 @@ export type LockPublishDeps = LockOpenErrorDeps & {
   readonly link?: typeof link
   readonly unlink?: typeof unlink
   readonly open?: typeof open
+  readonly readFile?: (path: string, encoding: "utf8") => Promise<string>
 }
 
 async function pathMayExist(path: string, deps: LockOpenErrorDeps = {}): Promise<boolean> {
@@ -45,6 +46,15 @@ export async function assertRetryableLockOpenError(
     if ((deps?.platform ?? process.platform) === "win32" && (await pathMayExist(dirname(lockPath), deps))) return
   }
   throw error
+}
+
+async function readLockContent(path: string, deps: LockPublishDeps): Promise<string | undefined> {
+  try {
+    return await (deps.readFile ?? readFile)(path, "utf8")
+  } catch (error) {
+    if (isPathAbsenceError(error)) return undefined
+    throw error
+  }
 }
 
 const NO_HARD_LINK_CODES: ReadonlySet<string | null> = new Set(["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
@@ -99,7 +109,7 @@ export async function publishLockRecord(
     } catch (error) {
       if (NO_HARD_LINK_CODES.has(errorCode(error)) && !(await pathMayExist(lockPath, deps))) {
         // A write that stalls past the torn-record grace can lose the path to a contender that reclaimed it.
-        return (await writeNewFile(lockPath)) && (await readFile(lockPath, "utf8").catch(() => undefined)) === record
+        return (await writeNewFile(lockPath)) && (await readLockContent(lockPath, deps)) === record
       }
       if (errorCode(error) === "EEXIST" || (await pathMayExist(lockPath, deps))) return false
       throw error
