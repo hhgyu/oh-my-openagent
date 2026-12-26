@@ -1383,6 +1383,7 @@
     "packages/omo-senpi/src/components/memory/wiring-shutdown.ts",
     "packages/omo-senpi/src/components/memory/wiring-static.ts",
     "packages/omo-senpi/src/components/memory/wiring.ts",
+    "packages/omo-senpi/src/components/memory/worker/child-engine-trust-env.ts",
     "packages/omo-senpi/src/components/memory/worker/child-log.ts",
     "packages/omo-senpi/src/components/memory/worker/completion-contracts.ts",
     "packages/omo-senpi/src/components/memory/worker/completion-delivery.ts",
