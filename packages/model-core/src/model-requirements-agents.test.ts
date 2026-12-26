@@ -29,12 +29,17 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     const sisyphus = AGENT_MODEL_REQUIREMENTS["sisyphus"]
 
     // when
-    const [primary, second, kimiK3Fallback, solFallback, fourth, last] = sisyphus.fallbackChain
+    const [primary, opus55Fallback, second, kimiK3Fallback, solFallback, fourth, last] = sisyphus.fallbackChain
 
     // then
-    expect(sisyphus.fallbackChain).toHaveLength(6)
+    expect(sisyphus.fallbackChain).toHaveLength(7)
     expect(sisyphus.requiresAnyModel).toBe(true)
     expect(primary).toEqual({
+      providers: ["anthropic", "github-copilot", "opencode"],
+      model: "claude-opus-5-6",
+      variant: "max",
+    })
+    expect(opus55Fallback).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
       model: "claude-opus-5-5",
       variant: "max",
@@ -100,7 +105,7 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     })
   })
 
-  test("prometheus uses Fable 5.2 xhigh, then Fable 5.1 xhigh, then Opus 5.5 max, before Kimi K3.1 Pro max and Kimi K3 max", () => {
+  test("prometheus uses Fable 5.2 xhigh, then Fable 5.1 xhigh, then Opus 5.6 max, before Kimi K3.1 Pro max and Kimi K3 max", () => {
     // given
     const prometheus = AGENT_MODEL_REQUIREMENTS["prometheus"]
 
@@ -108,8 +113,8 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     const chain = prometheus.fallbackChain
 
     // then
-    const [fableLead, fableFallback, opusFallback, kimiFallback, kimiK3Fallback] = chain
-    expect(chain).toHaveLength(5)
+    const [fableLead, fableFallback, opusFallback, opus55Fallback, kimiFallback, kimiK3Fallback] = chain
+    expect(chain).toHaveLength(6)
     expect(fableLead).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
       model: "claude-fable-5-2",
@@ -121,6 +126,11 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
       variant: "xhigh",
     })
     expect(opusFallback).toEqual({
+      providers: ["anthropic", "github-copilot", "opencode"],
+      model: "claude-opus-5-6",
+      variant: "max",
+    })
+    expect(opus55Fallback).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
       model: "claude-opus-5-5",
       variant: "max",
@@ -137,7 +147,7 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     })
   })
 
-  test("metis uses Fable 5.2 max, then Fable 5.1 max, then Opus 5.5 max, then Kimi K3.1 Pro max and Kimi K3 max", () => {
+  test("metis uses Fable 5.2 max, then Fable 5.1 max, then Opus 5.6 max, then Kimi K3.1 Pro max and Kimi K3 max", () => {
     // given
     const metis = AGENT_MODEL_REQUIREMENTS["metis"]
 
@@ -145,8 +155,8 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     const chain = metis.fallbackChain
 
     // then
-    const [fableLead, fableFallback, opusFallback, kimiFallback, kimiK3Fallback] = chain
-    expect(chain).toHaveLength(5)
+    const [fableLead, fableFallback, opusFallback, opus55Fallback, kimiFallback, kimiK3Fallback] = chain
+    expect(chain).toHaveLength(6)
     expect(fableLead).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
       model: "claude-fable-5-2",
@@ -158,6 +168,11 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
       variant: "max",
     })
     expect(opusFallback).toEqual({
+      providers: ["anthropic", "github-copilot", "opencode"],
+      model: "claude-opus-5-6",
+      variant: "max",
+    })
+    expect(opus55Fallback).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
       model: "claude-opus-5-5",
       variant: "max",
@@ -210,7 +225,7 @@ describe("AGENT_MODEL_REQUIREMENTS", () => {
     })
     expect(opusFallback).toEqual({
       providers: ["anthropic", "github-copilot", "opencode"],
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       variant: "max",
     })
     expect(momus.fallbackChain.some((entry) => entry.model.startsWith("gpt-5.6-"))).toBe(false)

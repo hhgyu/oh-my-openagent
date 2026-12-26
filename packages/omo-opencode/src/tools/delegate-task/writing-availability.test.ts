@@ -64,7 +64,7 @@ describe("writing category availability", () => {
 
     expect(result.actualModel).toBeUndefined()
     expect(result.error).toContain('Category "writing" has no available model')
-    expect(result.error).toContain("claude-opus-5-5")
+    expect(result.error).toContain("claude-opus-5-6")
     expect(result.error).not.toContain(SYSTEM_DEFAULT_MODEL)
   })
 
@@ -77,11 +77,11 @@ describe("writing category availability", () => {
     expect(result.actualModel).toBe("anthropic/claude-opus-4-6")
   })
 
-  test("#given Copilot's dotted Opus 5.5 id #when writing config resolves #then the lane stays open", () => {
-    stubProviderCache({ "github-copilot": ["claude-opus-5.5"] })
+  test("#given Copilot's dotted Opus 5.6 id #when writing config resolves #then the lane stays open", () => {
+    stubProviderCache({ "github-copilot": ["claude-opus-5.6"] })
 
     expect(
-      resolveCategoryConfig("writing", { availableModels: new Set(["github-copilot/claude-opus-5.5"]) }),
+      resolveCategoryConfig("writing", { availableModels: new Set(["github-copilot/claude-opus-5.6"]) }),
     ).not.toBeNull()
   })
 
