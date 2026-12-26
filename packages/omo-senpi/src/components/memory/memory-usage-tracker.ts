@@ -57,19 +57,25 @@ export class MemoryUsageTracker {
 
   /** Flushes pending increments immediately. Never throws. */
   async flush(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted === true) return
-    if (this.flushPromise !== undefined) return this.flushPromise
-    if (this.timer !== undefined) {
-      clearTimeout(this.timer)
-      this.timer = undefined
+    while (signal?.aborted !== true) {
+      // Another flush owns the ledger lock: wait for it, then drain increments that landed meanwhile
+      // so a shutdown flush never returns with reads still buffered.
+      if (this.flushPromise !== undefined) {
+        await this.flushPromise
+        continue
+      }
+      if (this.timer !== undefined) {
+        clearTimeout(this.timer)
+        this.timer = undefined
+      }
+      if (this.pending.size === 0) return
+      const batch = new Map(this.pending)
+      this.pending.clear()
+      this.flushPromise = this.flushBatch(batch, signal).finally(() => {
+        this.flushPromise = undefined
+      })
+      await this.flushPromise
     }
-    if (this.pending.size === 0) return
-    const batch = new Map(this.pending)
-    this.pending.clear()
-    this.flushPromise = this.flushBatch(batch, signal).finally(() => {
-      this.flushPromise = undefined
-    })
-    return this.flushPromise
   }
 
   private scheduleFlush(): void {
@@ -81,16 +87,26 @@ export class MemoryUsageTracker {
   }
 
   private async flushBatch(batch: ReadonlyMap<string, number>, signal?: AbortSignal): Promise<void> {
-    const isAborted = (): boolean => signal?.aborted === true
-    if (isAborted()) return
+    let written = false
     try {
       const record = await createMemoryUsageLockRecord()
-      if (isAborted()) return
-      await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal)
+      // Taking the lock creates its directory, which the session may have removed since its deadline.
+      if (signal?.aborted !== true) {
+        await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal, () => {
+          written = true
+        })
+      }
     } catch (error) {
       // The debounce is detached; a late filesystem failure must never become an
       // unhandled rejection after the session or its runtime directories are gone.
       this.logger?.warn("memory-usage ledger flush failed", { error: String(error) })
     }
+    if (!written && signal?.aborted === true) this.restore(batch)
+  }
+
+  // The tracker serves every session of the identity, so one session's deadline must not drop the others' reads.
+  // The next read or flush writes them; a timer here could write after the last session removed its directories.
+  private restore(batch: ReadonlyMap<string, number>): void {
+    for (const [path, count] of batch) this.pending.set(path, (this.pending.get(path) ?? 0) + count)
   }
 }

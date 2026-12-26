@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { acquireLock, createLockRecord, releaseLock } from "@oh-my-opencode/memory-core"
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
+import * as ledgerModule from "./memory-usage-ledger"
 import { readMemoryUsageLedger, memoryUsagePaths } from "./memory-usage-ledger"
 import { MemoryUsageTracker } from "./memory-usage-tracker"
 import { registerMemoryUsage } from "./memory-usage-wiring"
@@ -146,5 +148,194 @@ describe("memory usage flush failures", () => {
     tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
     await expect(tracker.flush()).resolves.toBeUndefined()
     expect(warnings).toEqual(["memory-usage ledger flush failed"])
+  })
+})
+
+/** Resolves once a flush has asked for the ledger lock. */
+function lockRequested() {
+  const requested = Promise.withResolvers<void>()
+  const write = ledgerModule.incrementMemoryUsageBatch
+  const spy = spyOn(ledgerModule, "incrementMemoryUsageBatch").mockImplementation((...args) => {
+    requested.resolve()
+    return write(...args)
+  })
+  return { requested: requested.promise, restore: () => spy.mockRestore() }
+}
+
+describe("memory usage flush while another batch is in flight", () => {
+  test("#given a batch flush waits on the ledger lock #when another read lands before shutdown #then the shutdown flush records both", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({
+      paths,
+      repoDir,
+      now: () => new Date("2026-01-15T10:00:00Z"),
+    })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    try {
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      // #when: the first flush is in flight (blocked on the ledger lock this test holds)
+      const firstFlush = tracker.flush()
+      tracker.recordRead(join(repoDir, "notes", "facts.md"))
+      const shutdownFlush = tracker.flush()
+      await releaseLock(paths.lockPath, holder)
+      await Promise.all([firstFlush, shutdownFlush])
+
+      // #then
+      const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+      expect(ledger["reference/project/foo.md"]).toEqual({ count: 1, lastUsedAt: "2026-01-15T10:00:00.000Z" })
+      expect(ledger["notes/facts.md"]).toEqual({ count: 1, lastUsedAt: "2026-01-15T10:00:00.000Z" })
+    } finally {
+      await releaseLock(paths.lockPath, holder)
+    }
+  })
+
+  test("#given a flush waiting on the ledger lock #when its deadline aborts before the write #then the reads stay for the next flush", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({
+      paths,
+      repoDir,
+      now: () => new Date("2026-01-15T10:00:00Z"),
+    })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const lock = lockRequested()
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+      tracker.recordRead(join(repoDir, "notes", "facts.md"))
+
+      // #when
+      await lock.requested
+      deadline.abort()
+      await releaseLock(paths.lockPath, holder)
+      await aborted
+      expect(await readMemoryUsageLedger(paths.ledgerPath)).toEqual({})
+      await tracker.flush()
+
+      // #then
+      const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+      expect(ledger["reference/project/foo.md"]?.count).toBe(1)
+      expect(ledger["notes/facts.md"]?.count).toBe(1)
+    } finally {
+      lock.restore()
+      await releaseLock(paths.lockPath, holder)
+    }
+  })
+
+  test("#given a flush aborted while another writer keeps the ledger lock #when the lock wait times out #then the reads stay for the next flush", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const lock = lockRequested()
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+
+      // #when
+      await lock.requested
+      deadline.abort()
+      await aborted
+      expect(await readMemoryUsageLedger(paths.ledgerPath)).toEqual({})
+      await releaseLock(paths.lockPath, holder)
+      await tracker.flush()
+
+      // #then
+      const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+      expect(ledger["reference/project/foo.md"]?.count).toBe(1)
+    } finally {
+      lock.restore()
+      await releaseLock(paths.lockPath, holder)
+    }
+  })
+
+  test("#given a flush aborted before the write #when nothing else is read #then no later write is scheduled", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const timers = spyOn(globalThis, "setTimeout")
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const holder = await createLockRecord("memory-usage")
+    await acquireLock(paths.lockPath, holder, { waitTimeoutMs: 5_000, retryDelayMs: 5 })
+    const debounces = () => timers.mock.calls.filter(([, delay]) => delay === 500).length
+    const lock = lockRequested()
+    try {
+      const deadline = new AbortController()
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+      const aborted = tracker.flush(deadline.signal)
+      await lock.requested
+      const before = debounces()
+
+      // #when
+      deadline.abort()
+      await releaseLock(paths.lockPath, holder)
+      await aborted
+
+      // #then
+      expect(debounces()).toBe(before)
+    } finally {
+      lock.restore()
+      timers.mockRestore()
+      await releaseLock(paths.lockPath, holder)
+      await tracker.flush()
+    }
+  })
+
+  test("#given a batch already written #when releasing the lock fails after the deadline #then the reads are not counted twice", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const deadline = new AbortController()
+    const write = ledgerModule.incrementMemoryUsageBatch
+    const spy = spyOn(ledgerModule, "incrementMemoryUsageBatch").mockImplementation(async (...args) => {
+      await write(...args)
+      deadline.abort()
+      throw new Error("lock release failed")
+    })
+    try {
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+
+      // #when
+      await tracker.flush(deadline.signal)
+    } finally {
+      spy.mockRestore()
+    }
+    await tracker.flush()
+
+    // #then
+    const ledger = await readMemoryUsageLedger(paths.ledgerPath)
+    expect(ledger["reference/project/foo.md"]?.count).toBe(1)
+  })
+
+  test("#given a flush still creating its lock record #when its deadline aborts #then it does not touch the lock directory", async () => {
+    // #given
+    const { paths, repoDir } = await fixture()
+    const tracker = new MemoryUsageTracker({ paths, repoDir, now: () => new Date("2026-01-15T10:00:00Z") })
+    const deadline = new AbortController()
+    const create = ledgerModule.createMemoryUsageLockRecord
+    const record = spyOn(ledgerModule, "createMemoryUsageLockRecord").mockImplementation(async () => {
+      deadline.abort()
+      return create()
+    })
+    const write = spyOn(ledgerModule, "incrementMemoryUsageBatch")
+    try {
+      tracker.recordRead(join(repoDir, "reference", "project", "foo.md"))
+
+      // #when
+      await tracker.flush(deadline.signal)
+
+      // #then
+      expect(write).not.toHaveBeenCalled()
+    } finally {
+      record.mockRestore()
+      write.mockRestore()
+    }
+    await tracker.flush()
+    expect((await readMemoryUsageLedger(paths.ledgerPath))["reference/project/foo.md"]?.count).toBe(1)
   })
 })
