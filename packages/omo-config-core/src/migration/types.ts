@@ -1,3 +1,5 @@
+import { linkSync } from "node:fs"
+import { randomUUID } from "node:crypto"
 import { DEFAULT_WRITE_FILE_SYSTEM, type OmoConfigEdit, type OmoConfigWriteFileSystem } from "../writer"
 
 export type MigrationEnvironment = {
@@ -7,6 +9,7 @@ export type MigrationEnvironment = {
 
 export type MigrationClock = {
   readonly now: () => number
+  readonly sleep?: (milliseconds: number) => void
 }
 
 export type MigrationProcess = {
@@ -15,6 +18,7 @@ export type MigrationProcess = {
 }
 
 export type MigrationFileSystem = OmoConfigWriteFileSystem & {
+  readonly linkSync: (source: string, destination: string) => void
   readonly replaceIfContentsMatchSync: (path: string, expected: string, content: string) => boolean
   readonly removeIfContentsMatchSync: (path: string, expected: string) => boolean
 }
@@ -84,7 +88,10 @@ export type RunMigrationOptions = {
 }
 
 export type MigrationPreview = {
-  readonly backupMoves: readonly { readonly from: string; readonly to: string }[]
+  readonly backupMoves: readonly {
+    readonly from: string
+    readonly to: string
+  }[]
   readonly targetPath: string
   readonly transform: Readonly<Record<string, unknown>>
 }
@@ -153,18 +160,103 @@ export const DEFAULT_MIGRATION_PROCESS: MigrationProcess = {
   pid: process.pid,
 }
 
-export const DEFAULT_MIGRATION_FILE_SYSTEM: MigrationFileSystem = {
-  ...DEFAULT_WRITE_FILE_SYSTEM,
-  removeIfContentsMatchSync: (path: string, expected: string): boolean => {
-    if (!DEFAULT_WRITE_FILE_SYSTEM.existsSync(path)) return false
-    if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(path, "utf-8") !== expected) return false
-    DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(path)
-    return true
-  },
-  replaceIfContentsMatchSync: (path: string, expected: string, content: string): boolean => {
-    if (!DEFAULT_WRITE_FILE_SYSTEM.existsSync(path)) return false
-    if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(path, "utf-8") !== expected) return false
-    DEFAULT_WRITE_FILE_SYSTEM.writeFileSync(path, content, "utf-8")
-    return true
-  },
+const NO_HARD_LINK_CODES: ReadonlySet<unknown> = new Set(["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+
+export type MigrationFileSystemHooks = {
+  readonly linkSync?: typeof linkSync
+  readonly beforeRestore?: (path: string, operation: "remove-mismatch" | "replace-mismatch" | "replace-publish") => void
 }
+
+export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): MigrationFileSystem {
+  const hardLink = hooks?.linkSync ?? linkSync
+  // exFAT and some network mounts have no hard links: an exclusive create keeps the lock exclusive there, without the
+  // guarantee that a revoked source stops a publication that already read it.
+  function link(source: string, destination: string): void {
+    try {
+      hardLink(source, destination)
+    } catch (error) {
+      if (!(error instanceof Error) || !NO_HARD_LINK_CODES.has(Reflect.get(error, "code"))) throw error
+      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(
+        destination,
+        DEFAULT_WRITE_FILE_SYSTEM.readFileSync(source, "utf-8"),
+      )
+    }
+  }
+  /** Links `source` to `path` unless `path` exists or a successor already took `source` away. */
+  function linkIfFree(source: string, path: string): boolean {
+    try {
+      link(source, path)
+      return true
+    } catch (error) {
+      const code = error instanceof Error ? Reflect.get(error, "code") : undefined
+      if (code !== "EEXIST" && code !== "ENOENT") throw error
+      return false
+    }
+  }
+  function unlinkIfPresent(path: string): boolean {
+    try {
+      DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(path)
+      return true
+    } catch (error) {
+      if (!(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT") throw error
+      return false
+    }
+  }
+  function restore(tombstone: string, path: string): void {
+    linkIfFree(tombstone, path)
+    unlinkIfPresent(tombstone)
+  }
+
+  return {
+    ...DEFAULT_WRITE_FILE_SYSTEM,
+    linkSync: link,
+    removeIfContentsMatchSync: (path: string, expected: string): boolean => {
+      const tombstone = `${path}.removing-${randomUUID()}`
+      try {
+        DEFAULT_WRITE_FILE_SYSTEM.renameSync(path, tombstone)
+      } catch (error) {
+        if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return false
+        throw error
+      }
+      if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(tombstone, "utf-8") === expected) {
+        DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
+        return true
+      }
+      hooks?.beforeRestore?.(path, "remove-mismatch")
+      restore(tombstone, path)
+      return false
+    },
+    replaceIfContentsMatchSync: (path: string, expected: string, content: string): boolean => {
+      const tombstone = `${path}.replacing-${randomUUID()}`
+      try {
+        DEFAULT_WRITE_FILE_SYSTEM.renameSync(path, tombstone)
+      } catch (error) {
+        if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return false
+        throw error
+      }
+      if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(tombstone, "utf-8") !== expected) {
+        hooks?.beforeRestore?.(path, "replace-mismatch")
+        restore(tombstone, path)
+        return false
+      }
+      const renewed = `${path}.renewing-${randomUUID()}`
+      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(renewed, content)
+      let published = false
+      try {
+        hooks?.beforeRestore?.(path, "replace-publish")
+        // Whoever removes the tombstone owns the lease: a successor that removed it first has taken over.
+        published = unlinkIfPresent(tombstone) && linkIfFree(renewed, path)
+      } finally {
+        try {
+          unlinkIfPresent(renewed)
+        } catch (error) {
+          // The caller must learn that its renewal is live, or it could not release it. The copy left behind is inert.
+          if (!published) throw error
+        }
+      }
+      return published
+    },
+  }
+}
+
+export const DEFAULT_MIGRATION_FILE_SYSTEM: MigrationFileSystem = createMigrationFileSystem()

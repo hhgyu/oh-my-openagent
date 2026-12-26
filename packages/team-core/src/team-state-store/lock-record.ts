@@ -14,6 +14,8 @@ export {
   forgetLockRecord,
 } from "./lock-worker-lifetime"
 
+const MIN_UNPARSEABLE_LOCK_AGE_MS = 5_000
+
 export type ObservedLockRecord = {
   readonly content: string
   readonly modifiedAtEpochMs: number
@@ -29,7 +31,8 @@ type LockOwner = {
 export async function buildLockRecord(ownerTag: string): Promise<string> {
   await registerLockWorker()
   const processStart = await lockProcessStartLine(process.pid)
-  return `${ownerTag} ${randomUUID()}\n${process.pid}\n${Date.now()}\n${lockOwnerInstanceId}\n${processStart}\n`
+  const label = ownerTag.replace(/[\r\n]+/g, " ")
+  return `${label} ${randomUUID()}\n${process.pid}\n${Date.now()}\n${lockOwnerInstanceId}\n${processStart}\n`
 }
 
 /**
@@ -55,10 +58,11 @@ function parseLockOwner(content: string): LockOwner | null {
   const lines = content.split(/\r?\n/).filter((line) => line.length > 0)
   if (lines.length !== 3 && lines.length !== 4 && lines.length !== 5) return null
 
-  const ownerPid = Number.parseInt(lines[1] ?? "", 10)
-  const acquiredAtEpochMs = Number.parseInt(lines[2] ?? "", 10)
-  if (!Number.isInteger(ownerPid) || ownerPid <= 0) return null
-  if (!Number.isInteger(acquiredAtEpochMs) || acquiredAtEpochMs <= 0) return null
+  if (!/^\d+$/.test(lines[1] ?? "") || !/^\d+$/.test(lines[2] ?? "")) return null
+  const ownerPid = Number(lines[1])
+  const acquiredAtEpochMs = Number(lines[2])
+  if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) return null
+  if (!Number.isSafeInteger(acquiredAtEpochMs) || acquiredAtEpochMs <= 0) return null
 
   return {
     ownerPid,
@@ -100,7 +104,10 @@ export async function readLockRecord(lockPath: string): Promise<ObservedLockReco
  */
 export async function isLockRecordStale(record: ObservedLockRecord, staleAfterMs: number): Promise<boolean> {
   const owner = parseLockOwner(record.content)
-  if (owner === null) return Date.now() - record.modifiedAtEpochMs > staleAfterMs
+  if (owner === null) {
+    const minimumAge = Math.max(staleAfterMs, MIN_UNPARSEABLE_LOCK_AGE_MS)
+    return Date.now() - record.modifiedAtEpochMs > minimumAge
+  }
 
   const liveness = getPidLiveness(owner.ownerPid)
   if (liveness === "dead") {

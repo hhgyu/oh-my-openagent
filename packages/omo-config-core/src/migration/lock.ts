@@ -1,4 +1,5 @@
-import { join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { dirname, join } from "node:path"
 import { toPosixPath } from "../internal/posix-path"
 import { resolveHomeDir } from "../loader"
 import type { MigrationClock, MigrationEnvironment, MigrationFileSystem, MigrationProcess } from "./types"
@@ -13,6 +14,7 @@ const MUTATION_GUARD_SLEEP_VIEW = new Int32Array(new SharedArrayBuffer(4))
 type LockRecord = {
   readonly leaseExpiresAt: number
   readonly pid: number
+  readonly nonce?: string
 }
 
 export type MigrationLock = {
@@ -42,17 +44,19 @@ function parseLockRecord(content: string): LockRecord | null {
     if (typeof value !== "object" || value === null) return null
     const pid = Reflect.get(value, "pid")
     const leaseExpiresAt = Reflect.get(value, "leaseExpiresAt")
+    const nonce = Reflect.get(value, "nonce")
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1) return null
     if (typeof leaseExpiresAt !== "number" || !Number.isFinite(leaseExpiresAt)) return null
-    return { leaseExpiresAt, pid }
+    if (nonce !== undefined && (typeof nonce !== "string" || nonce.length === 0)) return null
+    return { leaseExpiresAt, pid, nonce }
   } catch (error) {
     if (error instanceof SyntaxError) return null
     throw error
   }
 }
 
-function leaseContent(process: MigrationProcess, clock: MigrationClock, duration: number): string {
-  return `${JSON.stringify({ leaseExpiresAt: clock.now() + duration, pid: process.pid })}\n`
+function leaseContent(process: MigrationProcess, clock: MigrationClock, duration: number, nonce: string): string {
+  return `${JSON.stringify({ leaseExpiresAt: clock.now() + duration, nonce, pid: process.pid })}\n`
 }
 
 function isReclaimable(
@@ -67,19 +71,38 @@ function isReclaimable(
   return record.leaseExpiresAt + leaseDurationMs * LIVE_OWNER_STALE_LEASE_MULTIPLIER <= now
 }
 
-function sleepSync(milliseconds: number): void {
+function sleepSync(clock: MigrationClock, milliseconds: number): void {
+  if (clock.sleep !== undefined) {
+    clock.sleep(milliseconds)
+    return
+  }
   Atomics.wait(MUTATION_GUARD_SLEEP_VIEW, 0, 0, milliseconds)
 }
 
-function acquireMutationGuard(input: {
-  readonly clock: MigrationClock
-  readonly env: MigrationEnvironment
-  readonly fileSystem: MigrationFileSystem
-  readonly process: MigrationProcess
-}): string | null {
+function unlinkIfPresent(fileSystem: MigrationFileSystem, path: string): void {
+  try {
+    fileSystem.unlinkSync(path)
+  } catch (error) {
+    if (!isFileMissingError(error)) throw error
+  }
+}
+
+function revokePublication(fileSystem: MigrationFileSystem, guardPath: string, nonce: string): void {
+  unlinkIfPresent(fileSystem, `${guardPath}.${nonce}`)
+}
+
+function acquireMutationGuard(
+  input: {
+    readonly clock: MigrationClock
+    readonly env: MigrationEnvironment
+    readonly fileSystem: MigrationFileSystem
+    readonly process: MigrationProcess
+  },
+  nonce = randomUUID(),
+): string | null {
   const path = mutationGuardPath(input.env)
   for (let attempt = 0; attempt <= MUTATION_GUARD_RETRY_DELAYS_MS.length; attempt += 1) {
-    const content = leaseContent(input.process, input.clock, GUARD_LEASE_DURATION_MS)
+    const content = leaseContent(input.process, input.clock, GUARD_LEASE_DURATION_MS, nonce)
     try {
       input.fileSystem.writeFileExclusiveSync(path, content)
       return content
@@ -91,6 +114,9 @@ function acquireMutationGuard(input: {
       const observedContent = input.fileSystem.readFileSync(path, "utf-8")
       const observed = parseLockRecord(observedContent)
       if (observed === null || isReclaimable(observed, input.clock, input.process, GUARD_LEASE_DURATION_MS)) {
+        if (observed?.nonce && /^[\da-f-]{36}$/.test(observed.nonce)) {
+          revokePublication(input.fileSystem, path, observed.nonce)
+        }
         input.fileSystem.removeIfContentsMatchSync(path, observedContent)
       }
     } catch (error) {
@@ -98,7 +124,7 @@ function acquireMutationGuard(input: {
     }
 
     const retryDelayMs = MUTATION_GUARD_RETRY_DELAYS_MS[attempt]
-    if (retryDelayMs !== undefined) sleepSync(retryDelayMs)
+    if (retryDelayMs !== undefined) sleepSync(input.clock, retryDelayMs)
   }
   return null
 }
@@ -120,48 +146,75 @@ export function acquireMigrationLock(input: {
 }): MigrationLock | null {
   const leaseDurationMs = input.leaseDurationMs ?? DEFAULT_LEASE_DURATION_MS
   const path = migrationLockPath(input.env)
-  input.fileSystem.mkdirSync(toPosixPath(join(resolveHomeDir(input.env), ".omo")), { recursive: true })
+  input.fileSystem.mkdirSync(toPosixPath(join(resolveHomeDir(input.env), ".omo")), {
+    recursive: true,
+  })
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const currentContent = leaseContent(input.process, input.clock, leaseDurationMs)
-    try {
-      input.fileSystem.writeFileExclusiveSync(path, currentContent)
-      let ownedContent = currentContent
-      const mutate = (mutation: (nextContent: string) => boolean): void => {
+  const createLock = (nonce: string, currentContent: string): MigrationLock => {
+    let ownedContent = currentContent
+    const mutate = (mutation: (nextContent: string) => boolean): void => {
+      const guardContent = acquireMutationGuard(input)
+      if (guardContent === null) throw new Error("Migration lock mutation is busy")
+      try {
+        const renewedContent = leaseContent(input.process, input.clock, leaseDurationMs, nonce)
+        if (!mutation(renewedContent)) throw new Error("Migration lock ownership was lost")
+        ownedContent = renewedContent
+      } finally {
+        releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      }
+    }
+    return {
+      release: (): void => {
         const guardContent = acquireMutationGuard(input)
-        if (guardContent === null) throw new Error("Migration lock mutation is busy")
+        if (guardContent === null) return
         try {
-          const renewedContent = leaseContent(input.process, input.clock, leaseDurationMs)
-          if (!mutation(renewedContent)) throw new Error("Migration lock ownership was lost")
-          ownedContent = renewedContent
+          input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
         } finally {
           releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
         }
-      }
-      return {
-        release: (): void => {
-          const guardContent = acquireMutationGuard(input)
-          if (guardContent === null) {
-            input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
-            return
-          }
-          try {
-            input.fileSystem.removeIfContentsMatchSync(path, ownedContent)
-          } finally {
-            releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
-          }
-        },
-        renew: (): void => {
-          mutate((renewedContent) => input.fileSystem.replaceIfContentsMatchSync(path, ownedContent, renewedContent))
-        },
-      }
-    } catch (error) {
-      if (!isFileExistsError(error)) throw error
+      },
+      renew: (): void => {
+        mutate((renewedContent) => input.fileSystem.replaceIfContentsMatchSync(path, ownedContent, renewedContent))
+      },
     }
+  }
 
-    const guardContent = acquireMutationGuard(input)
-    if (guardContent === null) return null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const nonce = randomUUID()
+    const guardPath = mutationGuardPath(input.env)
+    const staged = `${guardPath}.${nonce}`
+    const currentContent = leaseContent(input.process, input.clock, leaseDurationMs, nonce)
+    // Publish the source before the guard so revocation can never precede staging.
+    input.fileSystem.writeFileExclusiveSync(staged, currentContent)
+    let guardContent: string | null = null
     try {
+      guardContent = acquireMutationGuard(input, nonce)
+      if (guardContent === null) return null
+      if (!input.fileSystem.existsSync(path)) {
+        // A stalled mutation can outlive its guard while the successor's lease is still displaced.
+        const directory = toPosixPath(dirname(path))
+        for (const name of input.fileSystem.readdirSync(directory)) {
+          if (!/^\.migration\.lock\.(removing|replacing)-[\da-f-]{36}$/.test(name)) continue
+          const displaced = toPosixPath(join(directory, name))
+          try {
+            const record = parseLockRecord(input.fileSystem.readFileSync(displaced, "utf-8"))
+            if (record && !isReclaimable(record, input.clock, input.process, leaseDurationMs)) return null
+          } catch (error) {
+            if (!isFileMissingError(error)) throw error
+          }
+          // Taking the expired lease away keeps the stalled mutation from putting it back after this takeover.
+          unlinkIfPresent(input.fileSystem, displaced)
+        }
+        try {
+          if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null
+          input.fileSystem.linkSync(staged, path)
+          return createLock(nonce, currentContent)
+        } catch (error) {
+          if (isFileMissingError(error)) return null
+          if (!isFileExistsError(error)) throw error
+        }
+      }
+
       let observedContent: string
       try {
         observedContent = input.fileSystem.readFileSync(path, "utf-8")
@@ -173,9 +226,13 @@ export function acquireMigrationLock(input: {
       if (observed !== null && !isReclaimable(observed, input.clock, input.process, leaseDurationMs)) return null
       input.fileSystem.removeIfContentsMatchSync(path, observedContent)
     } finally {
-      releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      try {
+        revokePublication(input.fileSystem, guardPath, nonce)
+      } finally {
+        if (guardContent !== null)
+          releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      }
     }
   }
-
   return null
 }
