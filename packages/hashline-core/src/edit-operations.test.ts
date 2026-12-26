@@ -111,6 +111,22 @@ describe("hashline edit operations", () => {
     expect(result).toEqual("line 1\nbefore line 2\nmodified line 2\nline 3")
   })
 
+  it("places append after the whole multi-line replacement when both target same line", () => {
+    //#given
+    const content = "line 1\nline 2\nline 3"
+    const lines = content.split("\n")
+    const edits: HashlineEdit[] = [
+      { op: "replace", pos: anchorFor(lines, 2), lines: ["new 2a", "new 2b"] },
+      { op: "append", pos: anchorFor(lines, 2), lines: "after line 2" },
+    ]
+
+    //#when
+    const result = applyHashlineEdits(content, edits)
+
+    //#then
+    expect(result).toEqual("line 1\nnew 2a\nnew 2b\nafter line 2\nline 3")
+  })
+
   it("deduplicates identical insert edits in one pass", () => {
     //#given
     const content = "line 1\nline 2"
@@ -215,6 +231,21 @@ describe("hashline edit operations", () => {
 
     //#then
     expect(result).toEqual(["before", "new 1", "new 2", "after"])
+  })
+
+  it("strips original range boundaries when an append targets the final anchor", () => {
+    // given
+    const lines = ["before", "old 1", "old 2", "after"]
+    const end = anchorFor(lines, 3)
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end, lines: ["before", "new 1", "new 2", "after"] },
+      { op: "append", pos: end, lines: "note" },
+    ])
+
+    // then
+    expect(result).toBe("before\nnew 1\nnew 2\nnote\nafter")
   })
 
   it("preserves last replacement line when indentation differs from surrounding context", () => {
