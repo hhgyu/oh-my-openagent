@@ -20,7 +20,7 @@ export interface HoldingProxy {
   holdReplies(type: string): () => void
   /** Keep the next `type` command from reaching the host until the returned release runs. */
   holdNextCommand(type: string): () => void
-  /** Resolves once the host's next reply to `type` has been passed on to its client. */
+  /** Resolves once the host's next reply to `type` has been passed on to its client, which then reads it before any cut. */
   nextReply(type: string): Promise<void>
   cut(): void
   stop(): Promise<void>
@@ -104,8 +104,11 @@ export async function startHoldingProxy(hostSocket: string): Promise<HoldingProx
           holding.push({ client, line })
           if (type !== undefined) for (const wake of heldWaiters.get(type)?.splice(0) ?? []) wake()
         } else if (!client.destroyed) {
-          client.write(`${line}\n`)
-          if (type !== undefined) for (const wake of replyWaiters.get(type)?.splice(0) ?? []) wake()
+          const waiting = type === undefined ? [] : (replyWaiters.get(type)?.splice(0) ?? [])
+          // Only a reply that left this process survives a cut() that follows at once.
+          client.write(`${line}\n`, () => {
+            for (const wake of waiting) wake()
+          })
         }
       }),
     )

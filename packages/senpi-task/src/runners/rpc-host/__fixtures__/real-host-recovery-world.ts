@@ -184,6 +184,7 @@ export async function startRealHostRecoveryWorld(
     store,
     events,
     startChild: async () => {
+      const promptAccepted = proxy.nextReply("prompt")
       const result = await execute(
         "call-1",
         { prompt: "do the thing", category: "quick", run_in_background: true },
@@ -197,6 +198,8 @@ export async function startRealHostRecoveryWorld(
       )
       const taskId = result.details.task_id
       if (typeof taskId !== "string") throw new Error(`child did not start: ${JSON.stringify(result.details)}`)
+      // Until the host accepted the prompt, a recovery sends that prompt again instead of reading the state.
+      await promptAccepted
       return taskId
     },
     dispose: async () => {
