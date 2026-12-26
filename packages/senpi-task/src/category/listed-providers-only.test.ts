@@ -27,7 +27,7 @@ function gateway(provider: string, ids: readonly string[]): readonly FakeModel[]
 const OPENROUTER_ONLY = gateway("openrouter", [
   "anthropic/claude-fable-5",
   "anthropic/claude-fable-5.1",
-  "anthropic/claude-opus-5.5",
+  "anthropic/claude-opus-5.6",
   "anthropic/claude-opus-4.6",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-haiku-4.5",
@@ -48,7 +48,7 @@ const OPENROUTER_ONLY = gateway("openrouter", [
 // opengateway spells the Anthropic ids with dashes, so `claude-fable-5-1` matches verbatim.
 const OPENGATEWAY_ONLY = gateway("opengateway", [
   "anthropic/claude-fable-5-1",
-  "anthropic/claude-opus-5-5",
+  "anthropic/claude-opus-5-6",
   "anthropic/claude-haiku-4-5",
   "openai/gpt-6-astra",
   "openai/gpt-5.6-sol",
@@ -94,8 +94,8 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
     })
   }
 
-  describe("#given the reported plan-consultant spawn: no override, OpenRouter the only lane serving Opus 5.5", () => {
-    test("#when the builtin agent resolves #then it is never source agent on openrouter/anthropic/claude-opus-5.5 at max", () => {
+  describe("#given the reported plan-consultant spawn: no override, OpenRouter the only lane serving Opus 5.6", () => {
+    test("#when the builtin agent resolves #then it is never source agent on openrouter/anthropic/claude-opus-5.6 at max", () => {
       const result = resolveAgent("plan-consultant", BUILTIN_AGENTS, registry(OPENROUTER_ONLY))
 
       expect(result.kind).toBe("model_unavailable")
@@ -106,7 +106,7 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
       const result = resolveAgent(
         "plan-consultant",
         BUILTIN_AGENTS,
-        registry([...OPENROUTER_ONLY, { provider: "anthropic", id: "claude-opus-5-5" }]),
+        registry([...OPENROUTER_ONLY, { provider: "anthropic", id: "claude-opus-5-6" }]),
       )
 
       expect(result.kind).toBe("resolved")
@@ -114,8 +114,8 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
       expect(result.resolved_model).toEqual({
         source: "agent",
         provider: "anthropic",
-        model_id: "claude-opus-5-5",
-        display: "anthropic/claude-opus-5-5",
+        model_id: "claude-opus-5-6",
+        display: "anthropic/claude-opus-5-6",
         variant: "max",
         reasoning: "max",
       })
@@ -128,7 +128,7 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
 
       expect(result).toMatchObject({
         kind: "model_unavailable",
-        unlisted_provider_model: "openrouter/anthropic/claude-opus-5.5",
+        unlisted_provider_model: "openrouter/anthropic/claude-opus-5.6",
       })
     })
 
@@ -137,12 +137,12 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
 
       expect(coverage.usable).toEqual([])
       expect(coverage.unusable.find((gap) => gap.name === "writing")?.unlistedProviderModel).toBe(
-        "openrouter/anthropic/claude-opus-5.5",
+        "openrouter/anthropic/claude-opus-5.6",
       )
     })
 
     test("#when the user pins that model #then the category resolves on it", () => {
-      const config = { categories: { writing: { model: "openrouter/anthropic/claude-opus-5.5" } } }
+      const config = { categories: { writing: { model: "openrouter/anthropic/claude-opus-5.6" } } }
       const result = resolveCategory("writing", config, registry(OPENROUTER_ONLY))
 
       expect(result.kind).toBe("resolved")
@@ -154,14 +154,14 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
     test("#when a category names it in model #then that pin is honored", () => {
       const result = resolveCategory(
         "visual-engineering",
-        { categories: { "visual-engineering": { model: "openrouter/anthropic/claude-opus-5.5" } } },
+        { categories: { "visual-engineering": { model: "openrouter/anthropic/claude-opus-5.6" } } },
         registry(OPENROUTER_ONLY),
       )
 
       expect(result.kind).toBe("resolved")
       if (result.kind !== "resolved") throw new Error("Expected resolved")
       expect(result.spec.provider).toBe("openrouter")
-      expect(result.spec.modelId).toBe("anthropic/claude-opus-5.5")
+      expect(result.spec.modelId).toBe("anthropic/claude-opus-5.6")
     })
 
     test("#when a category names it in models[] #then that pin is honored", () => {
@@ -186,14 +186,14 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
     test("#when an agent names it as its model #then that pin is honored", () => {
       const pinned = {
         ...BUILTIN_AGENTS,
-        "plan-consultant": { ...BUILTIN_AGENTS["plan-consultant"], model: "openrouter/anthropic/claude-opus-5.5" },
+        "plan-consultant": { ...BUILTIN_AGENTS["plan-consultant"], model: "openrouter/anthropic/claude-opus-5.6" },
       }
 
       const result = resolveAgent("plan-consultant", pinned, registry(OPENROUTER_ONLY))
 
       expect(result.kind).toBe("resolved")
       if (result.kind !== "resolved") throw new Error("Expected resolved")
-      expect(result.model).toBe("openrouter/anthropic/claude-opus-5.5")
+      expect(result.model).toBe("openrouter/anthropic/claude-opus-5.6")
     })
   })
 
@@ -202,7 +202,7 @@ describe("builtin chains resolve only on their listed providers (#9146)", () => 
       const result = resolveCategory(
         "unspecified-high",
         {},
-        registry([...OPENROUTER_ONLY, { provider: "anthropic", id: "claude-opus-5-5" }]),
+        registry([...OPENROUTER_ONLY, { provider: "anthropic", id: "claude-opus-5-6" }]),
       )
 
       expect(result.kind).toBe("resolved")

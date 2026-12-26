@@ -20,9 +20,9 @@ function registry(models: readonly FakeModel[]) {
   }
 }
 
-// A registry whose only providers serve none of the quick chain rungs; claude-opus-5-5 keeps
+// A registry whose only providers serve none of the quick chain rungs; claude-opus-5-6 keeps
 // visual-engineering/unspecified-high alive so the gated list is not simply empty.
-const OPUS_ONLY = registry([model("omo-mock", "mock-parent"), model("anthropic", "claude-opus-5-5")])
+const OPUS_ONLY = registry([model("omo-mock", "mock-parent"), model("anthropic", "claude-opus-5-6")])
 
 describe("dead-chain category disabling", () => {
   describe("#given a builtin category whose chain has no resolvable rung", () => {
@@ -140,9 +140,9 @@ describe("dead-chain category disabling", () => {
       expect(result.availableCategories).not.toContain("writing")
     })
 
-    test("#when Copilot serves its dotted Opus 5.5 id #then writing resolves on it", () => {
+    test("#when Copilot serves its dotted Opus 5.6 id #then writing resolves on it", () => {
       // given
-      const models = registry([model("github-copilot", "claude-opus-5.5")])
+      const models = registry([model("github-copilot", "claude-opus-5.6")])
 
       // when
       const result = resolveCategory("writing", {}, models)
