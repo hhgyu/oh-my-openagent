@@ -39,7 +39,13 @@ export async function fixture(now?: () => Date, options: { readonly registerClea
     paths: buildIdentityPaths(root, "facts-agent"),
   }
   const queue = new FactsQueue({ identityPaths: identity.paths, ...(now === undefined ? {} : { now }) })
-  await enqueue(queue, identity, "session-1", "m1", "The project uses Bun.")
+  try {
+    await enqueue(queue, identity, "session-1", "m1", "The project uses Bun.")
+  } catch (error) {
+    // The caller that cleans up itself never gets the folder when this fails.
+    if (options.registerCleanup === false) await cleanup()
+    throw error
+  }
   return { root, identity, queue, cleanup }
 }
 
