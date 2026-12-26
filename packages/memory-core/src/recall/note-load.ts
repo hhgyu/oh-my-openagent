@@ -85,15 +85,22 @@ async function loadNotes(
         .map(({ oid }) => oid),
     ),
   ]
-  const write = async (fill: Parameters<RecallTextStore["write"]>[0], waitMs: number): Promise<void> => {
+  const write = async (
+    fill: Parameters<RecallTextStore["write"]>[0],
+    waitMs: number,
+    gone?: ReadonlySet<string>,
+  ): Promise<void> => {
     try {
-      await store.write(fill, { live, waitMs })
+      await store.write(fill, { live, waitMs, ...(gone === undefined ? {} : { gone }) })
     } catch (error) {
       onError(error)
     }
   }
 
   await store.refresh()
+  // A note purged from the git history must not live on in this cache.
+  const gone = await repo.missingObjects(store.deadOids(live))
+  if (gone.size > 0) await write(async () => undefined, fillWaitMs, gone)
   // Read until the notes are known to be a small memory, which stays in the heap, or a large one, which never may.
   const oids = missing()
   let blobs = new Map<string, string>()
@@ -127,7 +134,7 @@ async function loadNotes(
     let document = reused(entry)?.document
     if (reused(entry) === undefined) {
       const text = store.find(oid)
-      const parsed = text ?? parseNote(requireBlob(blobs, oid, path))
+      const parsed = text ?? parseNote(await requireBlob(repo, blobs, oid, path))
       if (parsed?.description !== undefined) {
         const from = text ?? (parsed.body as string)
         if (known instanceof Note) known.moveTo(from)
@@ -157,14 +164,20 @@ async function loadNotes(
   }
   const reread = await repo.readBlobs(orphans.map(({ oid }) => oid))
   for (const { oid, note } of orphans) {
-    const parsed = parseNote(requireBlob(reread, oid, note.path))
+    const parsed = parseNote(await requireBlob(repo, reread, oid, note.path))
     if (parsed !== undefined) note.moveTo(parsed.body)
   }
   return loaded
 }
 
-function requireBlob(blobs: ReadonlyMap<string, string>, oid: string, path: string): string {
-  const content = blobs.get(oid)
+/** From the batch, or on its own when the segment that held it was lost after the batch was read. */
+async function requireBlob(
+  repo: GitMemoryRepo,
+  blobs: ReadonlyMap<string, string>,
+  oid: string,
+  path: string,
+): Promise<string> {
+  const content = blobs.get(oid) ?? (await repo.readBlobs([oid])).get(oid)
   if (content === undefined) throw new Error(`git cat-file did not return blob ${oid} for ${path}`)
   return content
 }

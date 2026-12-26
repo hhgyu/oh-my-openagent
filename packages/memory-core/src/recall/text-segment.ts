@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
 
-import { closeSync, fstatSync, open, openSync, readSync, rename, rm } from "../fs/resilient"
+import { closeSync, fstatSync, open, openSync, readSync, rename, rm, stat } from "../fs/resilient"
 import type { FileHandle } from "../fs/resilient"
 import type { StoredNoteText, StoredTextSource } from "./note"
 
@@ -124,11 +124,11 @@ export class RecallTextSegment implements StoredTextSource {
     path: string,
     fingerprint: string,
   ): Promise<{ readonly identity: string; readonly segment?: RecallTextSegment }> {
+    // Checked before the open: a directory may open and pass for an incomplete segment, and opening a pipe blocks.
+    if (!(await stat(path)).isFile()) throw new Error(`recall text segment ${path}: not a regular file`)
     const handle = await open(path, "r")
     try {
       const info = await handle.stat()
-      // Not every system refuses to open or read a directory, and one passed off as an incomplete segment goes unreported.
-      if (!info.isFile()) throw new Error(`recall text segment ${path}: not a regular file`)
       const identity = fileIdentity(info)
       const index = await readIndex(handle)
       if (index === undefined || index.fingerprint !== fingerprint) return { identity }
@@ -353,7 +353,12 @@ export class SegmentWriter {
     const header = Buffer.alloc(HEADER_BYTES)
     header.writeUInt32LE(MAGIC, 0)
     header.writeUInt32LE(FORMAT_VERSION, 4)
-    await writer.append(header)
+    try {
+      await writer.append(header)
+    } catch (error) {
+      await writer.abort()
+      throw error
+    }
     return writer
   }
 

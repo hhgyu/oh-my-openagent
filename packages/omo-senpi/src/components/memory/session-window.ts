@@ -269,6 +269,8 @@ function sessionSourceOf(eventCtx: unknown): SessionSource | undefined {
     id,
     manager,
     getBranch: async () => {
+      // The sidecar keeps this reader; a manager that moved on to another session must not answer for this one.
+      if (Reflect.apply(getSessionId, manager, []) !== id) return []
       const entries: unknown = await Reflect.apply(getBranch, manager, [])
       return Array.isArray(entries) ? entries : []
     },

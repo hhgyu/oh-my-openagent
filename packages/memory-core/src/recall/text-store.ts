@@ -70,6 +70,8 @@ export interface RecallTextWriteOptions {
   readonly waitMs: number
   /** Every blob id of the loaded revision, to tell live text from text no note uses any more. */
   readonly live: ReadonlySet<string>
+  /** Blob ids git no longer has. Segments that hold them are rewritten and removed without a grace period. */
+  readonly gone?: ReadonlySet<string>
 }
 
 export class RecallTextStore {
@@ -109,6 +111,11 @@ export class RecallTextStore {
       if (text !== undefined && !segment.isLost) return text
     }
     return undefined
+  }
+
+  /** Every blob id whose text is on disk here and that is not in `live`. */
+  deadOids(live: ReadonlySet<string>): string[] {
+    return [...this.segments.values()].flatMap((segment) => [...segment.texts.keys()].filter((oid) => !live.has(oid)))
   }
 
   /** Whether `text` is still served; its segment may have been removed since it was found. */
@@ -156,7 +163,7 @@ export class RecallTextStore {
 
   private async writeLocked(
     fill: (add: (input: SegmentInput) => Promise<void>) => Promise<void>,
-    { live, waitMs }: RecallTextWriteOptions,
+    { live, waitMs, gone = new Set() }: RecallTextWriteOptions,
   ): Promise<boolean> {
     await mkdir(this.dir, { recursive: true })
     const lock = join(this.dir, LOCK_NAME)
@@ -182,9 +189,19 @@ export class RecallTextStore {
         await fill(add)
         // Only a write that has something new also compacts; otherwise there is nothing to carry the text into.
         if (writer !== undefined) for (const text of this.sparseTexts(live)) await add(text.input())
+        const purged = [...this.segments].filter(([, segment]) =>
+          [...segment.texts.keys()].some((oid) => gone.has(oid)),
+        )
+        for (const [, segment] of purged)
+          for (const text of segment.texts.values()) if (live.has(text.oid)) await add(text.input())
         if (isRecallTermSaveExcluded(this.repoDir)) return false
         await writer?.finish()
         writer = undefined
+        // Another process that still reads one of these gets its text from git instead.
+        for (const [name] of purged) {
+          await this.remove(name)
+          this.segments.delete(name)
+        }
       } finally {
         await writer?.abort()
       }

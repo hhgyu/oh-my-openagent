@@ -1,6 +1,6 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { realpathSync } from "node:fs"
-import { cp, mkdir, mkdtemp, open, readdir, rename, rm, truncate, utimes, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, open, readdir, rename, rm, truncate, utimes, writeFile, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { removeTree } from "../../../../test-support/remove-tree"
@@ -19,6 +19,7 @@ import {
 } from "./provider"
 import { selectRecallCandidates } from "./select"
 import type { RecallStrategy } from "./strategy"
+import { SegmentWriter } from "./text-segment"
 import { RECALL_TEXT_STORE_NAME, SEGMENT_GRACE_MS } from "./text-store"
 
 const AUTHOR = { agentId: "recall-agent", authorName: "Recall Agent" }
@@ -447,4 +448,95 @@ describe("recall terms and note text", () => {
     expect(await child.exited).toBe(0)
     expect(grown).toBeLessThan(4 * 1024 * 1024)
   })
+
+  it("#given a note purged from the git history #when the memory is loaded again #then its text is gone from the store too", async () => {
+    // given
+    const { dir, repo, texts } = await createRepo()
+    await newCache().loadForRanking(repo)
+    const stored = async (): Promise<string> => {
+      const names = (await readdir(texts)).filter((name) => name.endsWith(".seg"))
+      return (await Promise.all(names.map((name) => readFile(join(texts, name), "utf8")))).join("\n")
+    }
+    expect(await stored()).toContain("needle3 rollback")
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: dir,
+      })
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString())
+    }
+    git("rm", "-q", "reference/n03.md")
+    git("commit", "-q", "--no-verify", "-m", "remove", "-m", "Omo-Writer: memory-tool")
+    const { documents } = await newCache().loadForRanking(repo)
+    expect(documents.map((document) => document.path)).not.toContain("reference/n03.md")
+
+    // when
+    const branch = Bun.spawnSync(["git", "branch", "--show-current"], { cwd: dir }).stdout.toString().trim()
+    git("checkout", "-q", "--orphan", "rewritten")
+    git("commit", "-q", "--no-verify", "-m", "rewritten history")
+    git("branch", "-D", branch)
+    git("branch", "-m", branch)
+    git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+    git("gc", "-q", "--prune=now")
+    const after = await newCache().loadForRanking(new GitMemoryRepo({ dir, agentId: "recall-agent" }))
+
+    // then
+    expect(await stored()).not.toContain("needle3 rollback")
+    expect(await stored()).toContain("needle4 rollback")
+    rankAll(after.documents)
+  })
+
+  it("#given a full disk #when a segment is started #then its temp file and handle are given back", async () => {
+    // given
+    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "recall-text-full-")))
+    tempDirs.push(dir)
+    const probe = await open(join(dir, "probe"), "w")
+    const prototype = Object.getPrototypeOf(probe) as { write: typeof probe.write }
+    await probe.close()
+    await rm(join(dir, "probe"))
+    const write = spyOn(prototype, "write").mockImplementation(() => Promise.reject(new Error("ENOSPC: no space left")))
+
+    // when
+    const failed = await SegmentWriter.create(dir, "fingerprint").then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    write.mockRestore()
+
+    // then
+    expect(String(failed)).toContain("ENOSPC")
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it("#given text that is lost twice in a row #when it is loaded with a retry #then a later attempt still answers", async () => {
+    // given
+    let attempts = 0
+
+    // when
+    const answer = await retryLostRecallText(async () => {
+      attempts += 1
+      if (attempts < 3) throw Object.assign(new Error("lost"), { name: "RecallTextLostError" })
+      return "text"
+    })
+
+    // then
+    expect(answer).toBe("text")
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "#given a pipe in the store #when a memory is loaded #then it is reported and does not block the load",
+    async () => {
+      // given
+      const { repo, texts } = await createRepo()
+      await mkdir(texts, { recursive: true })
+      if (Bun.spawnSync(["mkfifo", join(texts, "broken.seg")]).exitCode !== 0) throw new Error("mkfifo failed")
+      const errors: unknown[] = []
+
+      // when
+      const { documents } = await newCache((error) => errors.push(error)).loadForRanking(repo)
+
+      // then
+      expect(documents).toHaveLength(26)
+      expect(String(errors[0])).toContain("not a regular file")
+    },
+  )
 })

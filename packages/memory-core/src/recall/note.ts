@@ -79,13 +79,19 @@ export function ownedString(text: string): string {
   return Buffer.from(text, "utf8").toString("utf8")
 }
 
-/** Runs `work` once more when the text it read went away: the corpus load inside it then reads the notes from git. */
+const LOST_TEXT_ATTEMPTS = 5
+
+/**
+ * Runs `work` again when the text it read went away: the corpus load inside it then reads the notes from git. Several
+ * segments can fail one after the other.
+ */
 export async function retryLostRecallText<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work()
-  } catch (error) {
-    if (!isRecallTextLost(error)) throw error
-    return await work()
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work()
+    } catch (error) {
+      if (!isRecallTextLost(error) || attempt >= LOST_TEXT_ATTEMPTS) throw error
+    }
   }
 }
 
