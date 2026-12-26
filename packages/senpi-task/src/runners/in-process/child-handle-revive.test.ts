@@ -18,7 +18,8 @@ function createFakeSession(sessionId = "child-session-1"): FakeSessionControls {
   let settle: (() => void) | undefined
   const session: ChildSession = {
     sessionId,
-    prompt() {
+    prompt(_text, options) {
+      options?.promptDisposition?.("started")
       counters.promptCalls += 1
       return new Promise<void>((resolve) => {
         settle = resolve

@@ -17,7 +17,8 @@ function createEmittingSession(sessionId = "child-session-1"): EmittingSessionCo
   let settle: (() => void) | undefined
   const session: ChildSession = {
     sessionId,
-    prompt() {
+    prompt(_text, options) {
+      options?.promptDisposition?.("started")
       return new Promise<void>((resolve) => {
         settle = resolve
       })

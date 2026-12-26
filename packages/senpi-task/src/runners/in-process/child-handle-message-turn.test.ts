@@ -10,7 +10,7 @@ type Prompt = {
   readonly finish: (reply?: string) => void
 }
 
-function fakeSession(streaming: () => boolean = () => false) {
+function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise<undefined>) {
   const prompts: Prompt[] = []
   const queued: string[] = []
   const listeners = new Set<ChildSessionListener>()
@@ -47,6 +47,7 @@ function fakeSession(streaming: () => boolean = () => false) {
     },
     async steer(text) {
       queued.push(text)
+      await queueHeld
       return "handled"
     },
     async followUp(text) {
@@ -78,12 +79,13 @@ describe("in-process message to a child running no turn", () => {
     const { handle, prompts, queued } = await settledChild()
 
     // when
-    await handle.steer("/status now")
+    const sent = handle.steer("/status now")
 
     // then
     expect(queued).toEqual([])
     expect(prompts[1]).toMatchObject({ text: "/status now", behavior: "steer", expands: false })
     prompts[1]?.report("started")
+    await sent
     prompts[1]?.finish("second")
     expect(await handle.waitForIdle()).toEqual({ status: "completed", finalResponse: "second" })
   })
@@ -93,8 +95,9 @@ describe("in-process message to a child running no turn", () => {
     const { handle, prompts } = await settledChild()
 
     // when
-    await handle.steer("consumed by an input handler")
+    const sent = handle.steer("consumed by an input handler")
     prompts[1]?.report("handled")
+    await sent
     prompts[1]?.finish()
 
     // then
@@ -116,4 +119,37 @@ describe("in-process message to a child running no turn", () => {
     expect(fake.queued).toEqual([])
     expect(fake.prompts[1]).toMatchObject({ text: "/help", behavior: "followUp", expands: false })
   })
+})
+
+describe("in-process message held by an input handler that hangs", () => {
+  const held = [
+    { place: "an idle child", running: false, text: "one more thing" },
+    { place: "the queue of a running turn", running: true, text: "one more thing" },
+    { place: "a running turn as a slash text", running: true, text: "/one more thing" },
+  ]
+  const cases = held.flatMap((at) => (["abort", "dispose"] as const).map((end) => ({ ...at, end })))
+
+  test.each(cases)(
+    "#given a message held on the way to $place #when the child gets $end #then its sender is told at once it was not read",
+    async ({ running, text, end }) => {
+      // given
+      const fake = fakeSession(() => running, Promise.withResolvers<undefined>().promise)
+      const handle = createChildHandle({ taskId: "st_1", session: fake.session, promptText: "work" })
+      if (!running) {
+        fake.prompts[0]?.finish("first")
+        await handle.waitForIdle()
+      }
+      const refusal = handle.steer(text).then(
+        () => "accepted",
+        (error: Error) => `${error.name}: ${error.message}`,
+      )
+
+      // when
+      await handle[end]()
+
+      // then
+      expect(await refusal).toBe("AbortError: The task was stopped before it read this message.")
+      if (!running) expect(await handle.waitForIdle()).toEqual({ status: "cancelled" })
+    },
+  )
 })

@@ -207,16 +207,27 @@ async function runTurn(
 ): Promise<RunnerOutcome> {
   let disposition: PromptDisposition | undefined
   const runEnded = Promise.withResolvers<undefined>()
+  const stopped = Promise.withResolvers<undefined>()
   const endRun = (): void => runEnded.resolve(undefined)
-  options.signal.addEventListener("abort", endRun, { once: true })
+  options.signal.addEventListener(
+    "abort",
+    () => {
+      endRun()
+      stopped.resolve(undefined)
+    },
+    { once: true },
+  )
   observation.onRunEnd = endRun
   try {
-    await session.prompt(text, {
+    const prompted = session.prompt(text, {
       ...options,
       promptDisposition: (next) => {
         disposition = next
+        options.promptDisposition?.(next)
       },
     })
+    // A message an input handler holds forever must not hold the end of a stopped turn.
+    await (options.streamingBehavior === undefined ? prompted : Promise.race([prompted, stopped.promise]))
     // Queued: the input joined a run the engine was already starting, so that run ends this turn.
     if (disposition === "queued") await runEnded.promise
   } catch (error) {
@@ -294,7 +305,8 @@ function createTrackedChildHandle(
     void turn.then(settled, settled)
   }
 
-  const beginTurn = (text: string, identity?: InputIdentity, behavior?: MessageBehavior): void => {
+  /** Resolves once the session has accepted the text, or the turn it started has already ended. */
+  const beginTurn = (text: string, identity?: InputIdentity, behavior?: MessageBehavior): Promise<unknown> => {
     aborted = false
     observation.text = undefined
     observation.stopReason = undefined
@@ -306,9 +318,26 @@ function createTrackedChildHandle(
     promptCancel = new AbortController()
     // A message from the parent is text for the child, never a command or template of its own.
     const message = behavior === undefined ? undefined : { streamingBehavior: behavior, expandPromptTemplates: false }
-    const options = { ...identity, ...message, signal: promptCancel.signal }
+    const admitted = Promise.withResolvers<undefined>()
+    const promptDisposition = (): void => admitted.resolve(undefined)
+    const options = { ...identity, ...message, signal: promptCancel.signal, promptDisposition }
     const settledBefore = message === undefined ? undefined : running
-    track(runTurn(session, text, () => aborted, observation, completion, options, settledBefore))
+    const turn = runTurn(session, text, () => aborted, observation, completion, options, settledBefore)
+    track(turn)
+    return Promise.race([admitted.promise, turn])
+  }
+
+  // The sender of a message an input handler still holds is answered as soon as the child is stopped.
+  const unlessStopped = (accepted: Promise<unknown>): Promise<void> => {
+    const { signal } = promptCancel
+    const answer = Promise.withResolvers<undefined>()
+    const refuse = (): void =>
+      answer.reject(new DOMException("The task was stopped before it read this message.", "AbortError"))
+    signal.addEventListener("abort", refuse, { once: true })
+    void accepted
+      .then(() => answer.resolve(undefined), answer.reject)
+      .finally(() => signal.removeEventListener("abort", refuse))
+    return answer.promise
   }
 
   // A turn is tracked but the session is not streaming it (still starting, or just ending): only the
@@ -339,11 +368,11 @@ function createTrackedChildHandle(
     const streaming = session.isStreaming ?? turnActive
     if (session.isCompacting === true || (streaming && !text.startsWith("/"))) {
       const queue = behavior === "steer" ? session.steer : session.followUp
-      await queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition)
-      return
+      return unlessStopped(queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition))
     }
-    if (!turnActive) return beginTurn(text, identity, behavior)
-    await joinOrStart(text, behavior, identity)
+    // beginTurn arms a fresh stop signal, so it must run before unlessStopped reads it.
+    const accepted = turnActive ? joinOrStart(text, behavior, identity) : beginTurn(text, identity, behavior)
+    return unlessStopped(accepted)
   }
 
   // The engine starts a resumed turn itself: observe it from its agent_start to its agent_end.
@@ -401,7 +430,7 @@ function createTrackedChildHandle(
       return disposal
     },
   }
-  return { handle, beginTurn }
+  return { handle, beginTurn: (text, identity) => void beginTurn(text, identity) }
 }
 
 export function createChildHandle(input: CreateChildHandleInput): ChildHandle {
