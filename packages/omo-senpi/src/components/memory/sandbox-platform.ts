@@ -156,6 +156,7 @@ export function buildPathSandboxTransform<T extends SandboxableSpawnArgs>(
     for (const writableDir of writableDirs) createPlannedDirNoFollow(writableDir, input.surface)
     const trustPaths = inheritedTrustPaths(spawnArgs.env.SENPI_ENGINE_TRUST)
     // Engine trust falls back to a private folder under /tmp, which the sandbox replaces: show that folder read-only.
+    // A marker can outlive its folder; `-try` lets the child start then and import trust again.
     const hiddenTrustDirs = trustPaths
       .slice(0, 1)
       .map(dirname)
@@ -183,7 +184,7 @@ export function buildPathSandboxTransform<T extends SandboxableSpawnArgs>(
         "/dev",
         "--tmpfs",
         "/tmp",
-        ...hiddenTrustDirs.flatMap((dir) => ["--ro-bind", dir, dir]),
+        ...hiddenTrustDirs.flatMap((dir) => ["--ro-bind-try", dir, dir]),
         ...writableDirs.flatMap((writableDir) => ["--bind", writableDir, writableDir]),
         "--chdir",
         spawnArgs.cwd,

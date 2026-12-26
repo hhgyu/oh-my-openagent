@@ -93,4 +93,57 @@ describe("memory hooks fail closed when git diff --cached cannot run (#17638)", 
     // then
     expect(result).toMatchObject({ code: 0, stderr: "" })
   })
+
+  it("#given a hand-written claim receipt in a note git classifies as binary #when commit-msg runs #then the raw lines are still screened", async () => {
+    // given
+    const repo = await createRepo()
+    await run(["git", "config", "diff.opaque.binary", "true"], repo)
+    await writeFiles(repo, {
+      ".gitattributes": "*.md diff=opaque\n",
+      "note.md": "---\nprovenance: forged\n---\nnote\n",
+      COMMIT_EDITMSG: "manual edit\n",
+    })
+    await run(["git", "add", ".gitattributes", "note.md"], repo)
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo)
+
+    // then
+    expect(result.code).toBe(1)
+    expect(result.stdout).toContain("Claim receipt validation failed")
+  })
+
+  it("#given commit-msg runs inside a git repository whose index is unreadable #when invoked #then it refuses with an honest message instead of passing silently", async () => {
+    // given
+    const repo = await createRepo()
+    await writeFiles(repo, { "corrupt-index": "not a valid git index", COMMIT_EDITMSG: "manual edit\n" })
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "commit-msg"), join(repo, "COMMIT_EDITMSG")], repo, {
+      GIT_INDEX_FILE: join(repo, "corrupt-index"),
+    })
+
+    // then
+    assertHonestRefusal(result, "memory commit-msg:")
+  })
+
+  it("#given the committed version of a read-only note cannot be read #when the note is changed #then pre-commit refuses instead of treating it as a new file", async () => {
+    // given
+    const repo = await createRepo()
+    const note = (text: string) => `---\ndescription: Locked note\nread_only: true\n---\n${text}\n`
+    await writeFiles(repo, { "system/locked.md": note("first") })
+    await run(["git", "add", "system/locked.md"], repo)
+    await run(["git", "commit", "--no-verify", "-m", "seed"], repo)
+    const blob = (await run(["git", "rev-parse", "HEAD:system/locked.md"], repo)).stdout.trim()
+    await rm(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true })
+    await writeFiles(repo, { "system/locked.md": "---\ndescription: Locked note\n---\nsecond\n" })
+    await run(["git", "add", "system/locked.md"], repo)
+
+    // when
+    const result = await run(["sh", join(repo, ".git", "hooks", "pre-commit")], repo)
+
+    // then
+    expect(result.code).toBe(1)
+    expect(result.stdout).toContain("system/locked.md: committed version could not be read")
+  })
 })

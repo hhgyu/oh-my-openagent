@@ -259,6 +259,7 @@ test.skipIf(!sandboxRuns)(
     const { parentMarker, outcome } = await runParentToReflectionChild(true, true)
 
     // then
+    expect(outcome).toMatchObject({ parentAction: "adopt", childCode: 0, childStderr: "" })
     expect(outcome.childOutcome).toEqual({
       ok: true,
       action: "adopt",
@@ -276,6 +277,7 @@ test.skipIf(!sandboxRuns)(
     const { trustDir, parentMarker, outcome } = await runParentToReflectionChild(false)
 
     // then
+    expect(outcome).toMatchObject({ childCode: 0, childStderr: "" })
     expect(outcome.childOutcome).toEqual({
       ok: true,
       action: "import-exec",

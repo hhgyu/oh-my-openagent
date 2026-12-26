@@ -223,7 +223,13 @@ check_file() {
     return 0
   fi
 
-  head_content=$(git show "HEAD:$file" 2>/dev/null || true)
+  head_content=""
+  if git rev-parse --verify --quiet "HEAD:$file" >/dev/null 2>&1; then
+    head_content=$(git show "HEAD:$file" 2>/dev/null) || {
+      printf '  %s: committed version could not be read to check read_only\\n' "$file"
+      return 0
+    }
+  fi
   if [ -n "$head_content" ] && [ "$(fm_value "$head_content" read_only)" = "true" ]; then
     printf '  %s: file is read_only and cannot be modified\\n' "$file"
     return 0

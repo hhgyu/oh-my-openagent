@@ -193,6 +193,25 @@ test.skipIf(!bwrapUsable)(
 )
 
 test.skipIf(!bwrapUsable)(
+  "#given an inherited trust marker whose /tmp folder is gone #when the sandboxed child starts #then the missing folder does not stop it",
+  async () => {
+    useTestTimeout(60_000)
+    // given
+    const marker = async () => ({
+      SENPI_ENGINE_TRUST: JSON.stringify({ file: "/tmp/omo-engine-trust-gone/generation.pem" }),
+    })
+
+    // when
+    const { code, stderr, outcome } = await runInSandbox("prepare", { extraEnv: marker })
+
+    // then
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
+    expect(outcome).toMatchObject({ ok: true })
+  },
+  60_000,
+)
+
+test.skipIf(!bwrapUsable)(
   "#given a user namespace without the launcher's attestation #when the child prepares its trust directory #then it gets the named unattested refusal, not a crash",
   async () => {
     useTestTimeout(60_000)
