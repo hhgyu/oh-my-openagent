@@ -87,15 +87,21 @@ export class MemoryUsageTracker {
   }
 
   private async flushBatch(batch: ReadonlyMap<string, number>, signal?: AbortSignal): Promise<void> {
+    let written = false
     try {
       const record = await createMemoryUsageLockRecord()
-      if (!(await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal))) this.restore(batch)
+      // Taking the lock creates its directory, which the session may have removed since its deadline.
+      if (signal?.aborted !== true) {
+        await incrementMemoryUsageBatch(this.paths, batch, this.now, record, signal, () => {
+          written = true
+        })
+      }
     } catch (error) {
       // The debounce is detached; a late filesystem failure must never become an
       // unhandled rejection after the session or its runtime directories are gone.
       this.logger?.warn("memory-usage ledger flush failed", { error: String(error) })
-      if (signal?.aborted === true) this.restore(batch)
     }
+    if (!written && signal?.aborted === true) this.restore(batch)
   }
 
   // The tracker serves every session of the identity, so one session's deadline must not drop the others' reads.
