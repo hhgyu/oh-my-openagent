@@ -111,6 +111,7 @@ export class RecallTextStore {
   }
 
   find(oid: string): SegmentText | undefined {
+    if (this.isGivenUp) return undefined
     for (const segment of this.segments.values()) {
       const text = segment.texts.get(oid)
       if (text !== undefined && !segment.isLost) return text
@@ -125,6 +126,7 @@ export class RecallTextStore {
 
   /** Whether `text` is still served; its segment may have been removed since it was found. */
   serves(text: { readonly source: unknown }): boolean {
+    if (this.isGivenUp) return false
     for (const segment of this.segments.values()) if (segment === text.source) return !segment.isLost
     return false
   }
@@ -134,7 +136,7 @@ export class RecallTextStore {
    * its notes come from git. A lost segment is opened again, because the refusal may have been a passing one.
    */
   async refresh(): Promise<void> {
-    const names = this.isGivenUp ? [] : (await this.names()).filter((name) => name.endsWith(SEGMENT_SUFFIX))
+    const names = (await this.names()).filter((name) => name.endsWith(SEGMENT_SUFFIX))
     const segments = new Map<string, RecallTextSegment>()
     for (const name of names) {
       const known = this.segments.get(name)
@@ -143,9 +145,10 @@ export class RecallTextStore {
       const segment = known === undefined || known.isLost ? await this.openSegment(name) : known
       if (segment !== undefined) segments.set(name, segment)
     }
-    this.segments = this.isGivenUp ? new Map() : segments
+    this.segments = segments
   }
 
+  /** Nothing is read from or added to the store any more; purged text is still removed from it. */
   private get isGivenUp(): boolean {
     return this.refusals >= MAX_REFUSALS
   }
@@ -159,7 +162,8 @@ export class RecallTextStore {
     fill: (add: (input: SegmentInput) => Promise<void>) => Promise<void>,
     options: RecallTextWriteOptions,
   ): Promise<boolean> {
-    if (this.isGivenUp || isRecallTermSaveExcluded(this.repoDir)) return false
+    if (isRecallTermSaveExcluded(this.repoDir)) return false
+    if (this.isGivenUp && !options.gone?.size) return false
     const writing = this.writeLocked(fill, options)
     trackRecallTermSave(
       this.repoDir,
@@ -197,6 +201,7 @@ export class RecallTextStore {
       }
       const purged = [...this.segments].filter(([, segment]) => [...segment.texts.keys()].some((oid) => gone.has(oid)))
       try {
+        if (this.isGivenUp) return true
         await fill(add)
         // Only a write that has something new also compacts; otherwise there is nothing to carry the text into.
         if (writer !== undefined) for (const text of this.sparseTexts(live)) await add(text.input())

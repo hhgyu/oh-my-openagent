@@ -541,7 +541,7 @@ describe("recall terms and note text", () => {
 
   it("#given a segment that opens but never reads #when a memory is ranked #then its notes come from git", async () => {
     // given
-    const { repo } = await createRepo()
+    const { dir, repo, texts } = await createRepo()
     await newCache().loadForRanking(repo)
     const cache = newCache(() => undefined)
     const prototype = RecallTextSegment.prototype as unknown as { withFile(): never }
@@ -552,10 +552,24 @@ describe("recall terms and note text", () => {
 
     // when
     const ranked = await retryLostRecallText(async () => rankAll((await cache.loadForRanking(repo)).documents))
-    read.mockRestore()
+    const expected = rankAll((await loadRecallCorpus(repo)).documents)
 
     // then
-    expect(ranked).toEqual(rankAll((await loadRecallCorpus(repo)).documents))
+    expect(ranked).toEqual(expected)
+
+    // when a note is purged from git and the memory changes
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir })
+    const purged = git("rev-parse", "HEAD:reference/n03.md").stdout.toString().trim()
+    git("rm", "-q", "reference/n03.md")
+    git("commit", "-q", "--no-verify", "-m", "remove", "-m", "Omo-Writer: memory-tool")
+    const present = spyOn(GitMemoryRepo.prototype, "missingObjects").mockResolvedValue(new Set([purged]))
+    await cache.loadForRanking(repo)
+    present.mockRestore()
+    read.mockRestore()
+
+    // then the unreadable segments that hold it are gone too
+    expect((await readdir(texts)).filter((name) => name.endsWith(".seg"))).toEqual([])
   })
 
   it("#given git cannot say what it still has #when a memory is loaded #then the failure is reported and the notes load", async () => {
