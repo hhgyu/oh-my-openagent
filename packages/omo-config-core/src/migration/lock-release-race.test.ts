@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { acquireMigrationLock, migrationLockPath } from "./lock"
@@ -205,8 +205,9 @@ describe("migration lock release race (#17502)", () => {
           1,
           0,
           createMigrationFileSystem({
-            linkSync: () => {
-              throw new Error("restore denied")
+            linkSync: (from, to) => {
+              if (/\.(removing|replacing)-/.test(String(from))) throw new Error("restore denied")
+              linkSync(from, to)
             },
           }),
         ),
@@ -257,4 +258,24 @@ describe("migration lock release race (#17502)", () => {
     expect(contender).toBeNull()
     expect(existsSync(lockPath)).toBe(false)
   })
+
+  for (const code of ["EPERM", "ENOTSUP"]) {
+    test(`#given a file system that refuses hard links with ${code} #when a process migrates #then the lock is still exclusive, renewable and released`, () => {
+      const { acquire, lockPath } = setup(`no-links-${code}`)
+      const fileSystem = createMigrationFileSystem({
+        linkSync: () => {
+          throw Object.assign(new Error("operation not supported"), { code })
+        },
+      })
+
+      const holder = required(acquire(1, 0, fileSystem))
+      expect(acquire(2, 0, fileSystem)).toBeNull()
+      holder.renew()
+      expect(readFileSync(lockPath, "utf-8")).toContain('"pid":1')
+      holder.release()
+
+      expect(existsSync(lockPath)).toBe(false)
+      expect(acquire(2, 0, fileSystem)).not.toBeNull()
+    })
+  }
 })

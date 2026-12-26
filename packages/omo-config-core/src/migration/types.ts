@@ -160,13 +160,28 @@ export const DEFAULT_MIGRATION_PROCESS: MigrationProcess = {
   pid: process.pid,
 }
 
+const NO_HARD_LINK_CODES: ReadonlySet<unknown> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+
 export type MigrationFileSystemHooks = {
   readonly linkSync?: typeof linkSync
   readonly beforeRestore?: (path: string, operation: "remove-mismatch" | "replace-mismatch" | "replace-publish") => void
 }
 
 export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): MigrationFileSystem {
-  const link = hooks?.linkSync ?? linkSync
+  const hardLink = hooks?.linkSync ?? linkSync
+  // exFAT and some network mounts have no hard links: an exclusive create keeps the lock exclusive there, without the
+  // guarantee that a revoked source stops a publication that already read it.
+  function link(source: string, destination: string): void {
+    try {
+      hardLink(source, destination)
+    } catch (error) {
+      if (!(error instanceof Error) || !NO_HARD_LINK_CODES.has(Reflect.get(error, "code"))) throw error
+      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(
+        destination,
+        DEFAULT_WRITE_FILE_SYSTEM.readFileSync(source, "utf-8"),
+      )
+    }
+  }
   function publish(tombstone: string, path: string): boolean {
     let published = false
     try {
@@ -181,7 +196,7 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
 
   return {
     ...DEFAULT_WRITE_FILE_SYSTEM,
-    linkSync,
+    linkSync: link,
     removeIfContentsMatchSync: (path: string, expected: string): boolean => {
       const tombstone = `${path}.removing-${randomUUID()}`
       try {
