@@ -1,6 +1,6 @@
 import { readFile, realpath, stat, unlink, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
-import { userHomeDir } from "@oh-my-opencode/utils/home-directory"
 
 import { isPlainRecord } from "./codex-cache-fs"
 import { writeFileAtomic } from "./codex-config-atomic-write"
@@ -20,6 +20,9 @@ async function readIfPresent(path: string): Promise<string | undefined> {
     throw error
   }
 }
+
+// Read from the given environment, so an install into a sandboxed home never touches the real one.
+const userHomeDir = (env: Env): string => (process.platform === "win32" ? env["USERPROFILE"] : env["HOME"]) || homedir()
 
 export const resolveClaudeHome = (env: Env = process.env): string =>
   resolve(env["CLAUDE_CONFIG_DIR"]?.trim() || join(userHomeDir(env), ".claude"))
