@@ -187,7 +187,8 @@ test(
     const log = join(home, "log.txt")
     writeShims(dir, "installed", log)
 
-    const result = updateWith(home, [decoy, dir].join(delimiter), home, {
+    const unreadable = `C:\\${"x".repeat(4_000)}`
+    const result = updateWith(home, [unreadable, decoy, dir].join(delimiter), home, {
       OMO_LITERAL: "expanded",
       LAZYCODEX_AUTO_UPDATE_COMMAND: "npx",
       LAZYCODEX_AUTO_UPDATE_ARGS_JSON: JSON.stringify(["%OMO_LITERAL%", "a b"]),
