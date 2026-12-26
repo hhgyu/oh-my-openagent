@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { acquireMigrationLock, migrationLockPath } from "./lock"
@@ -259,7 +269,7 @@ describe("migration lock release race (#17502)", () => {
     expect(existsSync(lockPath)).toBe(false)
   })
 
-  for (const code of ["EPERM", "ENOTSUP"]) {
+  for (const code of ["EPERM", "ENOTSUP", "EACCES"]) {
     test(`#given a file system that refuses hard links with ${code} #when a process migrates #then the lock is still exclusive, renewable and released`, () => {
       const { acquire, lockPath } = setup(`no-links-${code}`)
       const fileSystem = createMigrationFileSystem({
@@ -278,4 +288,63 @@ describe("migration lock release race (#17502)", () => {
       expect(acquire(2, 0, fileSystem)).not.toBeNull()
     })
   }
+
+  for (const operation of ["release", "renew"] as const) {
+    test(`#given a stalled ${operation} that moved an expired successor aside #when a third process takes over and finishes #then the old lock does not come back`, () => {
+      const { acquire, lockPath } = setup(`resurrect-${operation}`)
+      const stale = required(
+        acquire(
+          1,
+          0,
+          createMigrationFileSystem({
+            beforeRestore: (path) => {
+              if (path === lockPath) required(acquire(3, 200_000)).release()
+            },
+          }),
+        ),
+      )
+      required(acquire(2, 90_001))
+
+      if (operation === "renew") expect(() => stale.renew()).toThrow("ownership was lost")
+      else stale.release()
+
+      expect(readdirSync(dirname(lockPath)).filter((name) => name.startsWith(".migration.lock"))).toEqual([])
+    })
+  }
+
+  test("#given a stalled renewal #when another process takes over and finishes meanwhile #then the renewal reports the lost ownership", () => {
+    const { acquire, lockPath } = setup("renew-consumed")
+    const holder = required(
+      acquire(
+        1,
+        0,
+        createMigrationFileSystem({
+          beforeRestore: (path, operation) => {
+            if (path === lockPath && operation === "replace-publish") required(acquire(3, 200_000)).release()
+          },
+        }),
+      ),
+    )
+
+    expect(() => holder.renew()).toThrow("ownership was lost")
+
+    expect(existsSync(lockPath)).toBe(false)
+  })
+
+  test("#given a staged lock that cannot be removed #when acquiring ends #then the guard is still released", () => {
+    const { acquire, lockPath } = setup("guard-cleanup")
+    const guardPath = `${lockPath}.guard`
+
+    expect(() =>
+      acquire(1, 0, {
+        ...DEFAULT_MIGRATION_FILE_SYSTEM,
+        unlinkSync: (path) => {
+          if (path.startsWith(`${guardPath}.`)) throw Object.assign(new Error("cleanup denied"), { code: "EIO" })
+          DEFAULT_MIGRATION_FILE_SYSTEM.unlinkSync(path)
+        },
+      }),
+    ).toThrow("cleanup denied")
+
+    expect(existsSync(guardPath)).toBe(false)
+  })
 })

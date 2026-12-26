@@ -156,13 +156,15 @@ describe("acquireMigrationLock", () => {
     })
     if (lock === null) throw new Error("Expected migration lock")
 
+    const held = fileSystem.readFileSync(path, "utf-8")
+
     // when
     fileSystem.blockGuardWrites = true
     lock.release()
 
     // then
     expect(fileSystem.guardWriteAttempts).toBe(7)
-    expect(fileSystem.existsSync(path)).toBe(true)
+    expect(fileSystem.readFileSync(path, "utf-8")).toBe(held)
   })
 
   test("#given a stale mutation guard owned by a live process #when taking over and releasing #then the guard cannot wedge either mutation", () => {

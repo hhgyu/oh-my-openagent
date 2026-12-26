@@ -160,7 +160,7 @@ export const DEFAULT_MIGRATION_PROCESS: MigrationProcess = {
   pid: process.pid,
 }
 
-const NO_HARD_LINK_CODES: ReadonlySet<unknown> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+const NO_HARD_LINK_CODES: ReadonlySet<unknown> = new Set(["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
 
 export type MigrationFileSystemHooks = {
   readonly linkSync?: typeof linkSync
@@ -182,16 +182,29 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       )
     }
   }
-  function publish(tombstone: string, path: string): boolean {
-    let published = false
+  /** Links `source` to `path` unless `path` exists or a successor already took `source` away. */
+  function linkIfFree(source: string, path: string): boolean {
     try {
-      link(tombstone, path)
-      published = true
+      link(source, path)
+      return true
     } catch (error) {
-      if (!(error instanceof Error) || Reflect.get(error, "code") !== "EEXIST") throw error
+      const code = error instanceof Error ? Reflect.get(error, "code") : undefined
+      if (code !== "EEXIST" && code !== "ENOENT") throw error
+      return false
     }
-    DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(tombstone)
-    return published
+  }
+  function unlinkIfPresent(path: string): boolean {
+    try {
+      DEFAULT_WRITE_FILE_SYSTEM.unlinkSync(path)
+      return true
+    } catch (error) {
+      if (!(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT") throw error
+      return false
+    }
+  }
+  function restore(tombstone: string, path: string): void {
+    linkIfFree(tombstone, path)
+    unlinkIfPresent(tombstone)
   }
 
   return {
@@ -210,7 +223,7 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
         return true
       }
       hooks?.beforeRestore?.(path, "remove-mismatch")
-      publish(tombstone, path)
+      restore(tombstone, path)
       return false
     },
     replaceIfContentsMatchSync: (path: string, expected: string, content: string): boolean => {
@@ -223,12 +236,18 @@ export function createMigrationFileSystem(hooks?: MigrationFileSystemHooks): Mig
       }
       if (DEFAULT_WRITE_FILE_SYSTEM.readFileSync(tombstone, "utf-8") !== expected) {
         hooks?.beforeRestore?.(path, "replace-mismatch")
-        publish(tombstone, path)
+        restore(tombstone, path)
         return false
       }
-      DEFAULT_WRITE_FILE_SYSTEM.writeFileSync(tombstone, content, "utf-8")
-      hooks?.beforeRestore?.(path, "replace-publish")
-      return publish(tombstone, path)
+      const renewed = `${path}.renewing-${randomUUID()}`
+      DEFAULT_WRITE_FILE_SYSTEM.writeFileExclusiveSync(renewed, content)
+      try {
+        hooks?.beforeRestore?.(path, "replace-publish")
+        // Whoever removes the tombstone owns the lease: a successor that removed it first has taken over.
+        return unlinkIfPresent(tombstone) && linkIfFree(renewed, path)
+      } finally {
+        unlinkIfPresent(renewed)
+      }
     },
   }
 }

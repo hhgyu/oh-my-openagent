@@ -79,12 +79,16 @@ function sleepSync(clock: MigrationClock, milliseconds: number): void {
   Atomics.wait(MUTATION_GUARD_SLEEP_VIEW, 0, 0, milliseconds)
 }
 
-function revokePublication(fileSystem: MigrationFileSystem, guardPath: string, nonce: string): void {
+function unlinkIfPresent(fileSystem: MigrationFileSystem, path: string): void {
   try {
-    fileSystem.unlinkSync(`${guardPath}.${nonce}`)
+    fileSystem.unlinkSync(path)
   } catch (error) {
     if (!isFileMissingError(error)) throw error
   }
+}
+
+function revokePublication(fileSystem: MigrationFileSystem, guardPath: string, nonce: string): void {
+  unlinkIfPresent(fileSystem, `${guardPath}.${nonce}`)
 }
 
 function acquireMutationGuard(
@@ -198,6 +202,8 @@ export function acquireMigrationLock(input: {
           } catch (error) {
             if (!isFileMissingError(error)) throw error
           }
+          // Taking the expired lease away keeps the stalled mutation from putting it back after this takeover.
+          unlinkIfPresent(input.fileSystem, displaced)
         }
         try {
           if (input.fileSystem.readFileSync(guardPath, "utf-8") !== guardContent) return null
@@ -220,9 +226,12 @@ export function acquireMigrationLock(input: {
       if (observed !== null && !isReclaimable(observed, input.clock, input.process, leaseDurationMs)) return null
       input.fileSystem.removeIfContentsMatchSync(path, observedContent)
     } finally {
-      revokePublication(input.fileSystem, guardPath, nonce)
-      if (guardContent !== null)
-        releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      try {
+        revokePublication(input.fileSystem, guardPath, nonce)
+      } finally {
+        if (guardContent !== null)
+          releaseMutationGuard({ env: input.env, fileSystem: input.fileSystem, content: guardContent })
+      }
     }
   }
   return null
