@@ -195,7 +195,6 @@ test.skipIf(!bwrapUsable)(
 test.skipIf(!bwrapUsable)(
   "#given an inherited trust marker whose /tmp folder is gone #when the sandboxed child starts #then the missing folder does not stop it",
   async () => {
-    useTestTimeout(60_000)
     // given
     const marker = async () => ({
       SENPI_ENGINE_TRUST: JSON.stringify({ file: "/tmp/omo-engine-trust-gone/generation.pem" }),
@@ -208,7 +207,6 @@ test.skipIf(!bwrapUsable)(
     expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
     expect(outcome).toMatchObject({ ok: true })
   },
-  60_000,
 )
 
 test.skipIf(!bwrapUsable)(
