@@ -40,7 +40,7 @@ export async function processFilePathForReadmeInjection(input: {
   const cache = getSessionCache(input.sessionCaches, input.sessionID)
   const readmePaths = await findReadmeMdUp({ startDir: dir, rootDir: input.ctx.directory })
 
-  let dirty = false
+  const additions: { readonly readmeDir: string; readonly text: string }[] = []
   for (const readmePath of readmePaths) {
     const readmeDir = dirname(readmePath)
     if (cache.has(readmeDir)) continue
@@ -51,9 +51,7 @@ export async function processFilePathForReadmeInjection(input: {
       const truncationNotice = truncated
         ? `\n\n[Note: Content was truncated to save context window space. For full context, please read the file directly: ${readmePath}]`
         : ""
-      input.output.output += `\n\n[Project README: ${readmePath}]\n${result}${truncationNotice}`
-      cache.add(readmeDir)
-      dirty = true
+      additions.push({ readmeDir, text: `\n\n[Project README: ${readmePath}]\n${result}${truncationNotice}` })
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : describeReadmeInjectionError(error)
       log("[directory-readme-injector] Skipped README injection after read/truncate failure", {
@@ -64,7 +62,14 @@ export async function processFilePathForReadmeInjection(input: {
     }
   }
 
-  if (dirty) {
-    saveInjectedPaths(input.sessionID, cache)
+  // Compaction may replace the cache, and another Read may inject while truncation is pending, so the
+  // additions are checked and appended in one step.
+  if (input.sessionCaches.get(input.sessionID) !== cache) return
+  const pending = additions.filter(({ readmeDir }) => !cache.has(readmeDir))
+  if (pending.length === 0) return
+  for (const { readmeDir, text } of pending) {
+    input.output.output += text
+    cache.add(readmeDir)
   }
+  saveInjectedPaths(input.sessionID, cache)
 }
