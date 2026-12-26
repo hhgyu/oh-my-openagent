@@ -49,7 +49,7 @@ export async function cleanupCodexConfig(
 
   const backupPath = `${configPath}.backup-${formatBackupTimestamp(now?.() ?? new Date())}`
   await mkdir(dirname(configPath), { recursive: true })
-  await writeFile(backupPath, original, { mode: CODEX_CONFIG_MODE })
+  await writeFile(backupPath, original, { mode: CODEX_CONFIG_MODE, flag: "wx" })
   await keepOwnerAsRoot(backupPath, configPath)
   const cleaned = `${next.trimEnd()}\n`
   // On Windows a replaced file takes its folder's permissions; writing in place keeps the file's own.

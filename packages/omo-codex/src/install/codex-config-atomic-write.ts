@@ -36,6 +36,7 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
       // A file mounted by itself, as in a dev container, can be written but not replaced.
       unless("EBUSY")(error)
       await writeFile(target, content, { mode: CODEX_CONFIG_MODE })
+      await ensureOwnerOnly(target)
     }
   } else {
     await ensureOwnerOnly(target)
@@ -51,11 +52,11 @@ export async function writeCodexConfig(configPath: string, content: string): Pro
 
 /**
  * Changes the mode, and the owner of what the superuser left. Leaves a link alone, and a file whose mode this user or a
- * read-only disk cannot change.
+ * read-only disk cannot change. A file with another name is left alone too, as that name may be the person's own.
  */
 async function ensureOwnerOnly(path: string): Promise<void> {
   const stats = await lstat(path).catch(unless("ENOENT", "EPERM", "EACCES"))
-  if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
+  if (stats === undefined || !stats.isFile() || stats.nlink > 1) return
   try {
     if (stats.uid === 0) await keepOwnerAsRoot(path, path)
     // Windows has no such modes; there chmod would only clear the read-only attribute.

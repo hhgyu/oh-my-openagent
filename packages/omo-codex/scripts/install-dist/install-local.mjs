@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:6294a170d7fef22dd97ffdaf80f2f707dc275f9faf8bb6fd00b351b7276cae3a:4e79f3d94f68ac82350bd371d97beaa2a55ff29df3229e8027553d1d4fe0968a
+// omo-codex-install:2118914161d203016a3dace5f52e8a8ebfcb142622077d5f7f8593aace155c48:da15d148f17fea9f9fc2c87f558753105479993b0872a74d8f0288cd0515dc40
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -12688,6 +12688,7 @@ async function writeCodexConfig(configPath, content) {
     } catch (error) {
       unless("EBUSY")(error);
       await writeFile5(target, content, { mode: CODEX_CONFIG_MODE });
+      await ensureOwnerOnly(target);
     }
   } else {
     await ensureOwnerOnly(target);
@@ -12702,7 +12703,7 @@ async function writeCodexConfig(configPath, content) {
 }
 async function ensureOwnerOnly(path) {
   const stats = await lstat7(path).catch(unless("ENOENT", "EPERM", "EACCES"));
-  if (stats === undefined || !stats.isFile() || stats.uid === 0 && stats.nlink > 1)
+  if (stats === undefined || !stats.isFile() || stats.nlink > 1)
     return;
   try {
     if (stats.uid === 0)
@@ -12981,7 +12982,9 @@ function ensureMarketplaceBlock(config, marketplaceName, source) {
   return appendBlock(config, block);
 }
 function withoutLastUpdated(block) {
-  return block.replace(/^last_updated = .*\r?\n/m, "").trimEnd();
+  return block.replaceAll(`\r
+`, `
+`).replace(/^last_updated = .*\n/m, "").trimEnd();
 }
 
 // packages/omo-codex/src/install/codex-config-permissions.ts
@@ -24678,7 +24681,7 @@ function shellQuote(value) {
 
 // packages/omo-codex/src/install/lazycodex-manual-update.ts
 import { spawn as spawn3, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync8, readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync6, statSync } from "node:fs";
 import { delimiter, dirname as dirname14, isAbsolute as isAbsolute9, join as join41 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -24807,8 +24810,9 @@ function resolveLatestVersion(env, log) {
   const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env);
   const result = spawnSync2(npm.command, npm.args, {
     encoding: "utf8",
-    env,
+    env: npm.env,
     stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
     windowsVerbatimArguments: npm.windowsVerbatimArguments
   });
   if (result.status !== 0) {
@@ -24869,30 +24873,44 @@ function isKnownLazyCodexBunTrustPackage(packageName) {
 function isBunGlobalEntrypoint(invokedPath, env) {
   return isBunGlobalEntrypointPath(invokedPath, env);
 }
-function resolveUpdateInvocation(command, args, env) {
+function resolveUpdateInvocation(command, args, env = process.env) {
   if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command))
-    return { command, args };
-  const file = findOnWindowsPath(command, env ?? process.env);
+    return { command, args, env };
+  const file = findOnWindowsPath(command, env);
   if (file === undefined)
-    return { command, args };
+    return { command, args, env };
   if (file.endsWith(".exe"))
-    return { command: file, args };
-  const line = [file, ...args].map(quoteForCmd).join(" ");
-  return { command: "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
+    return { command: file, args, env };
+  const variables = {};
+  const line = [file, ...args].map((value, index) => {
+    if (!value.includes("%"))
+      return quoteForCmd(value);
+    const name = `OMO_UPDATE_VALUE_${index}`;
+    variables[name] = value.replaceAll('"', '""');
+    return `"%${name}%"`;
+  });
+  return {
+    command: join41(readWindowsVariable(env, "SystemRoot") ?? "C:\\Windows", "System32", "cmd.exe"),
+    args: ["/d", "/s", "/c", `"${line.join(" ")}"`],
+    env: { ...env, ...variables },
+    windowsVerbatimArguments: true
+  };
 }
 function findOnWindowsPath(command, env) {
-  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
-  for (const entry of path.split(delimiter)) {
+  for (const entry of (readWindowsVariable(env, "PATH") ?? "").split(delimiter)) {
     const directory = entry.replaceAll('"', "");
     if (!isAbsolute9(directory))
       continue;
     for (const extension of [".exe", ".cmd"]) {
       const file = join41(directory, `${command.toLowerCase()}${extension}`);
-      if (existsSync8(file))
+      if (statSync(file, { throwIfNoEntry: false })?.isFile())
         return file;
     }
   }
   return;
+}
+function readWindowsVariable(env, name) {
+  return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
 }
 function quoteForCmd(value) {
   return /^[\w.:@/\\=-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`;
@@ -24902,9 +24920,10 @@ function defaultRunCommandForManualUpdate(command, args, options) {
     const invocation = resolveUpdateInvocation(command, args, options.env);
     const child = spawn3(invocation.command, invocation.args, {
       cwd: options.cwd,
-      env: options.env,
+      env: invocation.env,
       stdio: "inherit",
       shell: false,
+      windowsHide: true,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments
     });
     child.once("error", reject);

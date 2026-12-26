@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { chmod, lchown, lstat, readdir, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 
@@ -11,13 +12,14 @@ const RENAME_RETRY_DELAYS_MS = [10, 25, 50]
 export async function writeConfig(configPath, content) {
   const target = await resolveLink(configPath)
   const existing = await ignoreMissing(stat(target))
-  if (existing !== undefined && process.platform === "win32") {
-    // On Windows a replaced file takes its folder's permissions; writing in place keeps the file's own.
+  const uid = process.getuid?.()
+  if (existing !== undefined && (uid === undefined || (uid !== 0 && uid !== existing.uid))) {
+    // Replacing the file would give it its folder's permissions on Windows, and this user as owner elsewhere.
     await writeFile(target, content)
     return
   }
   const mode = existing?.mode ?? CODEX_CONFIG_MODE
-  const temporaryPath = join(dirname(target), `.tmp-${basename(target)}-${process.pid}-${Date.now()}`)
+  const temporaryPath = join(dirname(target), `.tmp-${basename(target)}-${process.pid}-${randomUUID()}`)
   try {
     await writeFile(temporaryPath, content, { mode: CODEX_CONFIG_MODE, flag: "wx" })
     await chmod(temporaryPath, mode & 0o777)
@@ -68,7 +70,7 @@ export async function ensureOwnerOnly(configPath) {
 // read-only disk keeps its mode: only its owner can change it, and that must not stop Codex from starting.
 async function closeToOthers(path) {
   const stats = await ignoreUnreadable(lstat(path))
-  if (stats === undefined || !stats.isFile() || (stats.uid === 0 && stats.nlink > 1)) return
+  if (stats === undefined || !stats.isFile() || stats.nlink > 1) return
   try {
     if (stats.uid === 0 && process.getuid?.() === 0) await giveToPerson(path, stats, dirname(path))
     // Windows has no such modes; there chmod would only clear the read-only attribute.

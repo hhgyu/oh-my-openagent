@@ -143,8 +143,19 @@ if (name === "npx.exe") { require("node:fs").writeFileSync(${JSON.stringify(rece
   },
 )
 
+/** An npm and npx that log which copy ran and with what. */
+function writeShims(folder, label, log) {
+  mkdirSync(folder)
+  // A percent sign in a batch file is written twice.
+  const target = log.replaceAll("%", "%%")
+  writeFileSync(join(folder, "npm.cmd"), `@echo off\r\n>>"${target}" echo ${label} npm\r\necho 5.1.193\r\n`)
+  writeFileSync(join(folder, "npx.cmd"), `@echo off\r\n>>"${target}" echo ${label} npx %*\r\n`)
+}
+
+const STOCK_RUN = "installed npx --yes lazycodex-ai@latest install --no-tui --codex-autonomous"
+
 test(
-  "#given a project with its own npm and npx files #when updating there #then only those on PATH run",
+  "#given a project with its own npm, npx and cmd.exe #when updating there #then only the installed ones run",
   windowsOnly,
   async () => {
     const home = await makeTempDir()
@@ -152,21 +163,40 @@ test(
     const dir = join(home, "installed bin")
     const project = join(home, "project")
     const log = join(home, "log.txt")
-    for (const [folder, label] of [
-      [dir, "installed"],
-      [project, "project"],
-    ]) {
-      mkdirSync(folder)
-      writeFileSync(join(folder, "npm.cmd"), `@echo off\r\n>>"${log}" echo ${label} npm\r\necho 5.1.193\r\n`)
-      writeFileSync(join(folder, "npx.cmd"), `@echo off\r\n>>"${log}" echo ${label} npx %*\r\n`)
-    }
+    writeShims(dir, "installed", log)
+    writeShims(project, "project", log)
+    copyFileSync(process.execPath, join(project, "cmd.exe"))
 
     const result = updateWith(home, dir, project, {})
 
     assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.deepEqual(readFileSync(log, "utf8").trim().split(/\r?\n/), ["installed npm", STOCK_RUN])
+  },
+)
+
+test(
+  "#given npm in a folder with percent signs and a folder named npm.exe #when updating #then the right npm runs with literal arguments",
+  windowsOnly,
+  async () => {
+    const home = await makeTempDir()
+    homes.push(home)
+    const decoy = join(home, "decoy")
+    mkdirSync(join(decoy, "npm.exe"), { recursive: true })
+    mkdirSync(join(decoy, "npx.exe"))
+    const dir = join(home, "bin %OMO_LITERAL% (x) & y")
+    const log = join(home, "log.txt")
+    writeShims(dir, "installed", log)
+
+    const result = updateWith(home, [decoy, dir].join(delimiter), home, {
+      OMO_LITERAL: "expanded",
+      LAZYCODEX_AUTO_UPDATE_COMMAND: "npx",
+      LAZYCODEX_AUTO_UPDATE_ARGS_JSON: JSON.stringify(["%OMO_LITERAL%", "a b"]),
+    })
+
+    assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.deepEqual(readFileSync(log, "utf8").trim().split(/\r?\n/), [
       "installed npm",
-      "installed npx --yes lazycodex-ai@latest install --no-tui --codex-autonomous",
+      'installed npx "%OMO_LITERAL%" "a b"',
     ])
   },
 )

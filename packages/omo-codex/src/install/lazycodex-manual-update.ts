@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
@@ -150,8 +150,9 @@ function resolveLatestVersion(env: NodeJS.ProcessEnv, log: (line: string) => voi
   const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env)
   const result = spawnSync(npm.command, npm.args, {
     encoding: "utf8",
-    env,
+    env: npm.env,
     stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
     windowsVerbatimArguments: npm.windowsVerbatimArguments,
   })
   if (result.status !== 0) {
@@ -227,37 +228,54 @@ function isBunGlobalEntrypoint(invokedPath: string | undefined, env: NodeJS.Proc
 type UpdateInvocation = {
   readonly command: string
   readonly args: readonly string[]
+  readonly env?: NodeJS.ProcessEnv
   readonly windowsVerbatimArguments?: boolean
 }
 
 /**
  * On Windows npm and npx are native programs or `.cmd` files, and starting `npm` finds only the former. The first one
- * on PATH is used by its full path: cmd.exe would look in the current folder first and could run a project's own file.
+ * on PATH is used by its full path, and so is cmd.exe: a bare name is looked up in the current folder first and could
+ * run a project's own file.
  */
 function resolveUpdateInvocation(
   command: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv | undefined,
+  env: NodeJS.ProcessEnv = process.env,
 ): UpdateInvocation {
-  if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command)) return { command, args }
-  const file = findOnWindowsPath(command, env ?? process.env)
-  if (file === undefined) return { command, args }
-  if (file.endsWith(".exe")) return { command: file, args }
-  const line = [file, ...args].map(quoteForCmd).join(" ")
-  return { command: "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true }
+  if (process.platform !== "win32" || !/^(npm|npx)$/i.test(command)) return { command, args, env }
+  const file = findOnWindowsPath(command, env)
+  if (file === undefined) return { command, args, env }
+  if (file.endsWith(".exe")) return { command: file, args, env }
+  // cmd.exe expands %NAME% once, also inside quotes, so a value with a percent sign is passed through a variable.
+  const variables: Record<string, string> = {}
+  const line = [file, ...args].map((value, index) => {
+    if (!value.includes("%")) return quoteForCmd(value)
+    const name = `OMO_UPDATE_VALUE_${index}`
+    variables[name] = value.replaceAll('"', '""')
+    return `"%${name}%"`
+  })
+  return {
+    command: join(readWindowsVariable(env, "SystemRoot") ?? "C:\\Windows", "System32", "cmd.exe"),
+    args: ["/d", "/s", "/c", `"${line.join(" ")}"`],
+    env: { ...env, ...variables },
+    windowsVerbatimArguments: true,
+  }
 }
 
 function findOnWindowsPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
-  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? ""
-  for (const entry of path.split(delimiter)) {
+  for (const entry of (readWindowsVariable(env, "PATH") ?? "").split(delimiter)) {
     const directory = entry.replaceAll('"', "")
     if (!isAbsolute(directory)) continue
     for (const extension of [".exe", ".cmd"]) {
       const file = join(directory, `${command.toLowerCase()}${extension}`)
-      if (existsSync(file)) return file
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file
     }
   }
   return undefined
+}
+
+function readWindowsVariable(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  return Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1]
 }
 
 function quoteForCmd(value: string): string {
@@ -273,9 +291,10 @@ function defaultRunCommandForManualUpdate(
     const invocation = resolveUpdateInvocation(command, args, options.env)
     const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
-      env: options.env,
+      env: invocation.env,
       stdio: "inherit",
       shell: false,
+      windowsHide: true,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     })
     child.once("error", reject)

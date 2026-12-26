@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import * as fsPromises from "node:fs/promises"
-import { chmod, lstat, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, link, lstat, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { cleanupCodexConfig } from "./codex-cleanup-config"
+import { ensureMarketplaceBlock } from "./codex-config-marketplaces"
 import { updateCodexConfig } from "./codex-config-toml"
 
 const roots: string[] = []
@@ -268,8 +269,12 @@ describe("config.toml replacement", () => {
       const backup = `${configPath}.backup-2026-12-01T10-11-12-345Z`
       await writeFile(backup, "", { mode: 0o644 })
       const original = fsPromises.chmod
+      const refused: unknown[] = []
       const gone = spyOn(fsPromises, "chmod").mockImplementation(async (path, mode) => {
-        if (path === backup) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+        if (path === backup) {
+          refused.push(mode)
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+        }
         await original(path, mode)
       })
 
@@ -279,6 +284,7 @@ describe("config.toml replacement", () => {
         gone.mockRestore()
       }
 
+      expect(refused).toEqual([0o600])
       expect(await readFile(configPath, "utf8")).toContain("other@debug")
     },
   )
@@ -288,7 +294,10 @@ describe("config.toml replacement", () => {
     const configPath = join(root, "config.toml")
     await update(configPath)
     await writeFile(configPath, `${await readFile(configPath, "utf8")}\n[plugins."omo@sisyphuslabs"]\nenabled = true\n`)
+    await chmod(configPath, 0o644)
+    let attempts = 0
     const busy = spyOn(fsPromises, "rename").mockImplementation(async () => {
+      attempts += 1
       throw Object.assign(new Error("EBUSY"), { code: "EBUSY" })
     })
 
@@ -300,6 +309,34 @@ describe("config.toml replacement", () => {
 
     expect(await readFile(configPath, "utf8")).not.toContain("omo@sisyphuslabs")
     expect((await readdir(root)).filter((name) => name.includes(".tmp-"))).toEqual([])
+    if (process.platform !== "win32") {
+      expect(attempts).toBeGreaterThan(0)
+      expect(await modeOf(configPath)).toBe(0o600)
+    }
+  })
+
+  test("#given a clean-up backup of the same moment #when cleaning up again #then the first backup is kept", async () => {
+    const configPath = join(await codexHome(), "config.toml")
+    const now = () => new Date("2026-12-01T10:11:12.345Z")
+    const managed = '[plugins."omo@sisyphuslabs"]\nenabled = true\n'
+    await writeFile(configPath, `model = "first"\n${managed}`)
+    const { backupPath } = await cleanupCodexConfig(configPath, now)
+    await writeFile(configPath, `model = "second"\n${managed}`)
+
+    await expect(cleanupCodexConfig(configPath, now)).rejects.toThrow("EEXIST")
+
+    expect(await readFile(backupPath ?? "", "utf8")).toContain('model = "first"')
+    expect(await readFile(configPath, "utf8")).toContain('model = "second"')
+  })
+
+  test("#given an up-to-date config with Windows line endings #when it is updated #then it is not rewritten", async () => {
+    const configPath = join(await codexHome(), "config.toml")
+    await update(configPath)
+    const windowsText = (await readFile(configPath, "utf8")).replaceAll("\n", "\r\n")
+
+    expect(
+      ensureMarketplaceBlock(windowsText, "debug", { sourceType: "local", source: "/repo/packages/omo-codex" }),
+    ).toBe(windowsText)
   })
 
   test("#given a backup that disappears during an update #when the config is written #then the update succeeds", async () => {
@@ -321,7 +358,23 @@ describe("config.toml replacement", () => {
     }
 
     expect(await readFile(configPath, "utf8")).toContain("omo@debug")
+    expect(await readdir(root)).toEqual(["config.toml"])
   })
+
+  test.if(process.platform !== "win32")(
+    "#given a backup that shares its content with another file #when the config is updated #then neither changes mode",
+    async () => {
+      const root = await codexHome()
+      const configPath = join(root, "config.toml")
+      await writeFile(join(root, "mine.toml"), "", { mode: 0o644 })
+      const backup = `${configPath}.backup-2026-12-01T10-11-12-345Z`
+      await link(join(root, "mine.toml"), backup)
+
+      await update(configPath)
+
+      expect(await modeOf(backup)).toBe(0o644)
+    },
+  )
 
   // A replaced file takes the permissions of its folder on Windows, so the file must stay the same one.
   test.if(process.platform === "win32")(

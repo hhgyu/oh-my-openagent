@@ -1433,11 +1433,15 @@ test(
     t.after(() => rm(home.root, { recursive: true, force: true }))
     await home.migrate()
     await writeFile(`${home.configPath}.backup-2026-12-01T10-11-12-345Z`, "", { mode: 0o644 })
-    mockFs(t, "chmod", async () => {
+    const refused = []
+    mockFs(t, "chmod", async (path) => {
+      refused.push(path)
       throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
     })
 
     await home.migrate()
+
+    assert.deepEqual(refused, [`${home.configPath}.backup-2026-12-01T10-11-12-345Z`])
   },
 )
 
