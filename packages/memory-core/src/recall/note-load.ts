@@ -99,7 +99,10 @@ async function loadNotes(
 
   await store.refresh()
   // A note purged from the git history must not live on in this cache.
-  const gone = await repo.missingObjects(store.deadOids(live))
+  const gone = await repo.missingObjects(store.deadOids(live)).catch((error: unknown) => {
+    onError(error)
+    return new Set<string>()
+  })
   if (gone.size > 0) await write(async () => undefined, fillWaitMs, gone)
   // Read until the notes are known to be a small memory, which stays in the heap, or a large one, which never may.
   const oids = missing()

@@ -79,7 +79,8 @@ export function ownedString(text: string): string {
   return Buffer.from(text, "utf8").toString("utf8")
 }
 
-const LOST_TEXT_ATTEMPTS = 5
+/** Above any number of segments that can be lost at once; each failed attempt finds at least one of them. */
+const LOST_TEXT_ATTEMPTS = 50
 
 /**
  * Runs `work` again when the text it read went away: the corpus load inside it then reads the notes from git. Several

@@ -485,6 +485,50 @@ describe("recall terms and note text", () => {
     rankAll(after.documents)
   })
 
+  it("#given a purged note and a full disk #when the memory is loaded again #then its text is removed although it cannot be rewritten", async () => {
+    // given
+    const { dir, repo, texts } = await createRepo()
+    await newCache().loadForRanking(repo)
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: dir,
+      })
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString())
+      return run.stdout.toString().trim()
+    }
+    const purged = git("rev-parse", "HEAD:reference/n03.md")
+    git("rm", "-q", "reference/n03.md")
+    git("commit", "-q", "--no-verify", "-m", "remove", "-m", "Omo-Writer: memory-tool")
+    const present = spyOn(GitMemoryRepo.prototype, "missingObjects").mockResolvedValue(new Set([purged]))
+    const create = spyOn(SegmentWriter, "create").mockRejectedValue(new Error("ENOSPC: no space left"))
+    const errors: unknown[] = []
+
+    // when
+    const { documents } = await newCache((error) => errors.push(error)).loadForRanking(repo)
+    present.mockRestore()
+    create.mockRestore()
+
+    // then
+    expect((await readdir(texts)).filter((name) => name.endsWith(".seg"))).toEqual([])
+    expect(String(errors[0])).toContain("ENOSPC")
+    rankAll(documents)
+  })
+
+  it("#given git cannot say what it still has #when a memory is loaded #then the failure is reported and the notes load", async () => {
+    // given
+    const { repo } = await createRepo()
+    const check = spyOn(GitMemoryRepo.prototype, "missingObjects").mockRejectedValue(new Error("batch-check failed"))
+    const errors: unknown[] = []
+
+    // when
+    const { documents } = await newCache((error) => errors.push(error)).loadForRanking(repo)
+    check.mockRestore()
+
+    // then
+    expect(documents).toHaveLength(26)
+    expect(String(errors[0])).toContain("batch-check failed")
+  })
+
   it("#given a full disk #when a segment is started #then its temp file and handle are given back", async () => {
     // given
     const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "recall-text-full-")))

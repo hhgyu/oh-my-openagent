@@ -185,25 +185,24 @@ export class RecallTextStore {
         writer ??= await SegmentWriter.create(this.dir, this.fingerprint)
         await writer.add(input)
       }
+      const purged = [...this.segments].filter(([, segment]) => [...segment.texts.keys()].some((oid) => gone.has(oid)))
       try {
         await fill(add)
         // Only a write that has something new also compacts; otherwise there is nothing to carry the text into.
         if (writer !== undefined) for (const text of this.sparseTexts(live)) await add(text.input())
-        const purged = [...this.segments].filter(([, segment]) =>
-          [...segment.texts.keys()].some((oid) => gone.has(oid)),
-        )
         for (const [, segment] of purged)
           for (const text of segment.texts.values()) if (live.has(text.oid)) await add(text.input())
         if (isRecallTermSaveExcluded(this.repoDir)) return false
         await writer?.finish()
         writer = undefined
+      } finally {
+        await writer?.abort()
+        // Also when their live text could not be carried over: git still has that, and must not have less than this cache.
         // Another process that still reads one of these gets its text from git instead.
         for (const [name] of purged) {
           await this.remove(name)
           this.segments.delete(name)
         }
-      } finally {
-        await writer?.abort()
       }
       await this.refresh()
       return true

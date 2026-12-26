@@ -7,6 +7,7 @@
 // each other because a search reads all of them and a body is read for a returned note only.
 
 import { createHash, randomUUID } from "node:crypto"
+import { constants } from "node:fs"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
 
@@ -185,7 +186,8 @@ export class RecallTextSegment implements StoredTextSource {
   private withFile<T>(use: (fd: number) => T): T {
     let fd: number
     try {
-      fd = openSync(this.path, "r")
+      // A pipe put in its place must not block; it ends early and counts as lost.
+      fd = openSync(this.path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     } catch (error) {
       throw this.unreadable(error)
     }
