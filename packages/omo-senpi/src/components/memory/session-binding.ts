@@ -177,12 +177,23 @@ export function createSessionBinder(deps: SessionBinderDeps): SessionBinder {
   }
 }
 
-export function releaseSession(state: SessionState | undefined, syncRunner?: SyncRunner): void {
+export function releaseSession(
+  state: SessionState | undefined,
+  sync?: { readonly runner: SyncRunner; readonly logger: ComponentContext["logger"] },
+): void {
   if (state?.context === undefined) return
   revokeProjectMemoryReads(state.context)
   memoryModuleSupervisor.release()
   state.context = undefined
-  if (state.syncRepo !== undefined && syncRunner !== undefined) void syncRunner.release(state.syncRepo)
+  if (state.syncRepo !== undefined && sync !== undefined) {
+    const repo = state.syncRepo
+    void sync.runner.release(repo).catch((error: unknown) =>
+      sync.logger.warn("memory sync: closing the engine of a released session failed", {
+        repo,
+        error: String(error),
+      }),
+    )
+  }
   state.syncRepo = undefined
 }
 

@@ -256,7 +256,7 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Omo
         syncRpc?.retireBinding()
         syncSessionId = surface.id
         wiring.clearStatus(eventCtx)
-        releaseSession(sessions.get(surface.id), syncRunner)
+        releaseSession(sessions.get(surface.id), { runner: syncRunner, logger: ctx.logger })
         await bindSession(surface, eventCtx, { existing: undefined, verifyRepository: false })
       })
 

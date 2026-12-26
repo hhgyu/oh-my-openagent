@@ -208,14 +208,13 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   }
 
   // A close in flight is recorded until it settles, so a start of the same repo waits for the engine lease it drops.
-  const trackClose = async (repo: string, done: Promise<void>): Promise<void> => {
-    const settled = done.catch(() => undefined)
-    closing.set(repo, settled)
-    try {
-      await done
-    } finally {
+  // It joins an earlier one still in flight: releasing a parked repo closes nothing and must not hide that close.
+  const trackClose = (repo: string, done: Promise<void>): Promise<void> => {
+    const settled = Promise.allSettled([closing.get(repo), done]).then(() => {
       if (closing.get(repo) === settled) closing.delete(repo)
-    }
+    })
+    closing.set(repo, settled)
+    return done
   }
 
   // A start right after the repo's previous engine began closing would otherwise race its lease and stay idle.
@@ -365,7 +364,12 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       () => device.notifyLocalCommit(),
       (message) => logger.warn(message, { identity }),
     )
-    session.onEnded?.(() => void endSession(identity, paths.repo))
+    session.onEnded?.(
+      () =>
+        void endSession(identity, paths.repo).catch((error: unknown) =>
+          logger.warn("memory sync: closing the engine after a sign-out failed", { identity, error: String(error) }),
+        ),
+    )
     // A watch is armed some time after it is created (measured: an append right after creation was
     // missed 9 times in 30, every later one delivered). One debounced local-commit cycle covers a
     // commit that landed in that window.
@@ -381,7 +385,12 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
         {
           logger,
           identity,
-          start: (hooks) => start(identity, paths, space, hooks),
+          // The wait for the previous close belongs to the start, so the repo is held (and a release counted) meanwhile.
+          start: async (hooks) => {
+            const pending = closing.get(paths.repo)
+            if (pending !== undefined) await awaitPreviousClose(pending, identity)
+            return start(identity, paths, space, hooks)
+          },
           running: (outcome) => "device" in outcome,
           discard: async (outcome) => {
             if (!("device" in outcome)) return
@@ -404,9 +413,6 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   // synced by another OmO process until now. One that still cannot sync stays idle.
   const resume = async (repo: string, held: Held): Promise<void> => {
     if ((await held.ready) !== null || held.retryPending() || repos.get(repo) !== held) return
-    const pending = closing.get(repo)
-    if (pending !== undefined) await awaitPreviousClose(pending, held.identity)
-    if (repos.get(repo) !== held) return
     const resumed = launch(held.identity, held.paths, held.space, held.users)
     repos.set(repo, resumed)
     if ((await resumed.ready) !== null) options.onStatusChange?.(repo)
@@ -415,8 +421,6 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   return {
     async acquire(identity, paths, settings, space) {
       if (!settings.enabled) return
-      const pending = closing.get(paths.repo)
-      if (pending !== undefined) await awaitPreviousClose(pending, identity)
       const held = repos.get(paths.repo)
       if (held !== undefined) {
         held.users += 1
