@@ -16,10 +16,11 @@
  *   no-explicit-any-return  - `(): any` return types (opt out: `// no-excuse-ok: any`)
  *   empty-catch             - `catch { }` or `catch (e) { }` with empty body
  *   catch-without-narrowing - catch block that uses error without instanceof narrowing
- *   oversized-file          - more than 250 pure LOC without a SIZE_OK marker
+ *   oversized-file          - more than 250 pure LOC without a `// allow: SIZE_OK` comment
+ *                             naming a reason in the first 10 lines
  *
  * Usage:
- *   bun run scripts/check-no-excuse-rules.ts <file-or-dir>...
+ *   bun run scripts/typescript/check-no-excuse-rules.ts <file-or-dir>...
  *
  * The `typescript` package is resolved from the caller project (process.cwd()),
  * not from this script's location, so the script works when executed from an
@@ -44,20 +45,28 @@ type TsModule = {
   readonly ast: TsAstModule
 }
 
+// TypeScript 7.1 exports the API at `./async` and `./ast`; 7.0 has them under `./unstable/`.
+const API_LAYOUTS = [
+  ["typescript/async", "typescript/ast"],
+  ["typescript/unstable/async", "typescript/unstable/ast"],
+] as const
+
 function loadTypescriptFromCaller(): TsModule {
   // A static import resolves from this script's installed skill-cache path
   // instead of the caller project. Resolve each TypeScript 7 API subpath from
   // the caller so the script uses the project it audits.
   const callerRequire = createRequire(path.join(process.cwd(), "no-excuse-anchor.cjs"))
-  try {
-    const api: Partial<TsApiModule> = callerRequire("typescript/unstable/async")
-    const ast: Partial<TsAstModule> = callerRequire("typescript/unstable/ast")
-    if (typeof api.API === "function" && typeof ast.isAsExpression === "function") {
-      return { api: api as TsApiModule, ast: ast as TsAstModule }
+  for (const [apiPath, astPath] of API_LAYOUTS) {
+    try {
+      const api: Partial<TsApiModule> = callerRequire(apiPath)
+      const ast: Partial<TsAstModule> = callerRequire(astPath)
+      if (typeof api.API === "function" && typeof ast.isAsExpression === "function") {
+        return { api: api as TsApiModule, ast: ast as TsAstModule }
+      }
+    } catch {
+      // no-excuse-ok: catch
+      // try the next layout; the error below covers a caller with neither
     }
-  } catch {
-    // no-excuse-ok: catch
-    // fall through to the clear error below
   }
   console.error(
     `error: cannot resolve "typescript" from the caller project (${process.cwd()}). ` +
@@ -107,51 +116,60 @@ const IGNORED_DIRECTORIES = new Set([
 
 const OPT_OUT_RE = /\/\/\s*no-excuse-ok:\s*any/
 const CATCH_OK_RE = /\/\/\s*no-excuse-ok:\s*catch/
-const SIZE_OK_RE = /\/\/\s*allow:\s*SIZE_OK\b/
+const SIZE_OK_RE = /\/\/\s*allow:\s*SIZE_OK\b\s*[-:\u2014]?\s*[^\s\-:\u2014]/
 const PURE_LOC_LIMIT = 250
 
-function pureLoc(source: string): number {
-  let inBlockComment = false
-  let count = 0
-  for (const line of source.split(/\r?\n/)) {
-    let code = ""
-    let offset = 0
-    while (offset < line.length) {
-      if (inBlockComment) {
-        const end = line.indexOf("*/", offset)
-        if (end < 0) break
-        inBlockComment = false
-        offset = end + 2
-        continue
-      }
-      const blockStart = line.indexOf("/*", offset)
-      const lineStart = line.indexOf("//", offset)
-      if (lineStart >= 0 && (blockStart < 0 || lineStart < blockStart)) {
-        code += line.slice(offset, lineStart)
-        break
-      }
-      if (blockStart < 0) {
-        code += line.slice(offset)
-        break
-      }
-      code += line.slice(offset, blockStart)
-      const end = line.indexOf("*/", blockStart + 2)
-      if (end < 0) {
-        inBlockComment = true
-        break
-      }
-      offset = end + 2
+// Start and end offsets of literals, where `//` and `/*` are text rather than comments.
+function literalRanges(sourceFile: tsTypes.SourceFile): ReadonlyMap<number, number> {
+  const ranges = new Map<number, number>()
+  const collect = (node: tsTypes.Node): void => {
+    if (ts.isJsxText(node)) {
+      ranges.set(node.pos, node.end)
+    } else if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      ranges.set(node.getStart(sourceFile), node.end)
     }
-    if (code.trim()) count++
+    node.forEachChild(collect)
   }
-  return count
+  collect(sourceFile)
+  return ranges
 }
 
-function hasSizeMarker(source: string): boolean {
-  return source
-    .split(/\r?\n/)
-    .slice(0, 10)
-    .some((line) => SIZE_OK_RE.test(line))
+function measureSize(sourceFile: tsTypes.SourceFile): { pureLoc: number; hasSizeMarker: boolean } {
+  const source = sourceFile.text
+  const literals = literalRanges(sourceFile)
+  let code = ""
+  let hasSizeMarker = false
+  let offset = 0
+  while (offset < source.length) {
+    const literalEnd = literals.get(offset)
+    if (literalEnd !== undefined && literalEnd > offset) {
+      code += source.slice(offset, literalEnd)
+      offset = literalEnd
+    } else if (source.startsWith("//", offset)) {
+      const newline = source.indexOf("\n", offset)
+      const end = newline < 0 ? source.length : newline
+      if (sourceFile.getLineAndCharacterOfPosition(offset).line < 10) {
+        hasSizeMarker ||= SIZE_OK_RE.test(source.slice(offset, end))
+      }
+      offset = end
+    } else if (source.startsWith("/*", offset)) {
+      const close = source.indexOf("*/", offset + 2)
+      const end = close < 0 ? source.length : close + 2
+      code += source.slice(offset, end).replace(/[^\n]/g, "")
+      offset = end
+    } else {
+      code += source[offset]
+      offset++
+    }
+  }
+  return { pureLoc: code.split("\n").filter((line) => line.trim()).length, hasSizeMarker }
 }
 
 function isIncludedFile(filePath: string): boolean {
@@ -198,7 +216,10 @@ function getLineText(sourceFile: tsTypes.SourceFile, line: number): string {
 async function parseSourceFiles(filePaths: readonly string[]): Promise<ReadonlyMap<string, tsTypes.SourceFile>> {
   const compiler = new typescript.api.API({ cwd: process.cwd() })
   try {
-    const snapshot = await compiler.updateSnapshot({ openFiles: [...filePaths] })
+    // TypeScript 7.1 renamed the public snapshot call to createSnapshot.
+    const params = { openFiles: [...filePaths] }
+    const { createSnapshot } = compiler as { createSnapshot?: typeof compiler.updateSnapshot }
+    const snapshot = await (createSnapshot ?? compiler.updateSnapshot).call(compiler, params)
     try {
       const sourceFiles = await Promise.all(
         filePaths.map(async (filePath) => {
@@ -223,7 +244,8 @@ function analyzeFile(filePath: string, sourceFile: tsTypes.SourceFile): Violatio
   const source = fs.readFileSync(filePath, "utf-8")
   const violations: Violation[] = []
 
-  if (pureLoc(source) > PURE_LOC_LIMIT && !hasSizeMarker(source)) {
+  const size = measureSize(sourceFile)
+  if (size.pureLoc > PURE_LOC_LIMIT && !size.hasSizeMarker) {
     violations.push({
       ruleId: "oversized-file",
       filePath,
@@ -405,7 +427,6 @@ function analyzeFile(filePath: string, sourceFile: tsTypes.SourceFile): Violatio
   visit(sourceFile)
 
   // ── @ts-ignore / @ts-expect-error in comments ──
-  const commentRanges = [...(ts.getLeadingCommentRanges(source, 0) ?? [])]
   // Scan all comments via regex for reliability
   const commentRegex = /\/\/\s*@ts-(ignore|expect-error)/g
   let match: RegExpExecArray | null

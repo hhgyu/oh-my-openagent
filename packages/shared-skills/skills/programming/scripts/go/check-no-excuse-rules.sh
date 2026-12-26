@@ -36,13 +36,49 @@ is_generated_file() {
     esac
     # First-line check for "Code generated ... DO NOT EDIT." (the official marker)
     if [ -f "$file" ]; then
-        head -n 5 "$file" 2>/dev/null | grep -qE "^// Code generated .* DO NOT EDIT\.$" && return 0
+        head -n 5 "$file" 2>/dev/null | grep -qE $'^// Code generated .* DO NOT EDIT\\.\r?$' && return 0
     fi
     return 1
 }
 
+# The separator is a hyphen, a colon, or the em dash (written as bytes).
 has_size_exception() {
-    head -n 10 "$1" 2>/dev/null | grep -qE 'SIZE_OK[[:space:]]*[-:][[:space:]]*[^[:space:]]'
+    head -n 10 "$1" 2>/dev/null | grep -qE $'SIZE_OK[[:space:]]*([-:]|\xe2\x80\x94)[[:space:]]*[^[:space:]]'
+}
+
+# Prints the source with comments removed; string, rune and raw string literals stay.
+code_without_comments() {
+    awk '
+        {
+            sub(/\r$/, "")
+            out = ""
+            i = 1
+            while (i <= length($0)) {
+                c = substr($0, i, 1)
+                two = substr($0, i, 2)
+                if (block) {
+                    if (two == "*/") { block = 0; i++ }
+                    i++
+                    continue
+                }
+                if (quote == "") {
+                    if (two == "//") break
+                    if (two == "/*") { block = 1; i += 2; continue }
+                    if (c == "\"" || c == "\047" || c == "`") quote = c
+                } else if (c == "\\" && quote != "`") {
+                    out = out two
+                    i += 2
+                    continue
+                } else if (c == quote) {
+                    quote = ""
+                }
+                out = out c
+                i++
+            }
+            if (quote != "`") quote = ""
+            print out
+        }
+    ' "$1"
 }
 
 for file in "$@"; do
@@ -56,33 +92,11 @@ for file in "$@"; do
         continue
     fi
 
+    code=$(code_without_comments "$file")
+    package_name=$(awk '$1 == "package" { print $2; exit }' <<<"$code")
+
     if ! has_size_exception "$file"; then
-        pure_loc=$(awk '
-            BEGIN { block = 0; count = 0 }
-            {
-                line = $0
-                if (block) {
-                    if (line ~ /\*\//) {
-                        sub(/^.*\*\//, "", line)
-                        block = 0
-                    } else {
-                        next
-                    }
-                }
-                while (line ~ /\/\*/) {
-                    sub(/\/\*.*\*\//, "", line)
-                    if (line !~ /\/\*/) break
-                }
-                if (line ~ /\/\*/) {
-                    sub(/\/\*.*$/, "", line)
-                    block = 1
-                }
-                sub(/\/\/.*$/, "", line)
-                gsub(/[[:space:]]/, "", line)
-                if (line != "") count++
-            }
-            END { print count }
-        ' "$file")
+        pure_loc=$(grep -c '[^[:space:]]' <<<"$code" || true)
         if [ "$pure_loc" -gt 250 ]; then
             report "$file" 1 "oversized-file" "file has ${pure_loc} pure LOC; split it or add SIZE_OK with a reason in the first 10 lines"
         fi
@@ -96,7 +110,7 @@ for file in "$@"; do
     line_no=0
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
         line_no=$((line_no + 1))
-        line="$raw_line"
+        line="${raw_line%$'\r'}"
 
         # Strip line comments before pattern checks
         # (block comments are not handled - keep the rules robust to that limitation).
@@ -122,8 +136,7 @@ for file in "$@"; do
         if [[ "$code_only" =~ [^a-zA-Z0-9_]panic\( ]] || [[ "$code_only" =~ ^[[:space:]]*panic\( ]]; then
             if [ "$in_test" -eq 0 ]; then
                 # main package main.go is the one exception
-                pkg_line=$(head -n 5 "$file" 2>/dev/null | grep -m1 "^package ")
-                if [[ "$pkg_line" != "package main" ]]; then
+                if [[ "$package_name" != "main" ]]; then
                     report "$file" "$line_no" "panic-in-lib" "panic outside main/test - return error instead"
                 fi
             fi
@@ -132,8 +145,7 @@ for file in "$@"; do
         # ── Rule: no `log.Fatal` / `log.Panic` in library code ───────────
         if [[ "$code_only" =~ log\.(Fatal|Panic)(f|ln)?\( ]]; then
             if [ "$in_test" -eq 0 ]; then
-                pkg_line=$(head -n 5 "$file" 2>/dev/null | grep -m1 "^package ")
-                if [[ "$pkg_line" != "package main" ]]; then
+                if [[ "$package_name" != "main" ]]; then
                     report "$file" "$line_no" "log-fatal-in-lib" "log.Fatal/Panic outside main - return error"
                 fi
             fi
@@ -156,8 +168,7 @@ for file in "$@"; do
         # ── Rule: no `context.Background()` inside functions (only in main/init/test) ──
         if [[ "$code_only" =~ context\.Background\(\) ]]; then
             if [ "$in_test" -eq 0 ]; then
-                pkg_line=$(head -n 5 "$file" 2>/dev/null | grep -m1 "^package ")
-                if [[ "$pkg_line" != "package main" ]]; then
+                if [[ "$package_name" != "main" ]]; then
                     report "$file" "$line_no" "ctx-background-in-lib" "context.Background() outside main - propagate ctx as parameter"
                 fi
             fi
@@ -172,8 +183,7 @@ for file in "$@"; do
         # Acceptable in main.go (CLI output) and tests. Reject in libraries.
         if [[ "$code_only" =~ fmt\.(Print|Println|Printf)\( ]]; then
             if [ "$in_test" -eq 0 ]; then
-                pkg_line=$(head -n 5 "$file" 2>/dev/null | grep -m1 "^package ")
-                if [[ "$pkg_line" != "package main" ]]; then
+                if [[ "$package_name" != "main" ]]; then
                 report "$file" "$line_no" "fmt-print-in-lib" "fmt.Print* in library - use slog for structured logs"
                 fi
             fi

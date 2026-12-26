@@ -20,6 +20,8 @@ function check(name: string, source: string) {
   return { status: result.status, stderr: result.stderr }
 }
 
+const items = (count: number) => Array.from({ length: count }, () => "pub fn item() {}").join("\n")
+
 describeUnix("#given the Rust no-excuse checker", () => {
   beforeAll(() => {
     workDir = mkdtempSync(join(tmpdir(), "rust-no-excuse-"))
@@ -90,11 +92,34 @@ describeUnix("#given the Rust no-excuse checker", () => {
     expect(result.stderr).toContain("[oversized-file]")
   })
 
-  test("#when a 250-pure-LOC file has a first-line SIZE_OK reason #then it passes", () => {
-    const result = check(
-      "sized.rs",
-      `// SIZE_OK: generated state table\n${Array.from({ length: 250 }, () => "pub fn item() {}").join("\n")}\n`,
-    )
+  test("#when a 251-pure-LOC file has a first-line SIZE_OK reason #then it passes", () => {
+    const result = check("sized.rs", `// SIZE_OK: generated state table\n${items(251)}\n`)
     expect(result.status).toBe(0)
+  })
+
+  test("#when the SIZE_OK marker uses the documented dash form #then it passes", () => {
+    const result = check("sized-dash.rs", `// allow: SIZE_OK \u2014 generated state table\n${items(251)}\n`)
+    expect(result.status).toBe(0)
+  })
+
+  test("#when code follows a block comment close #then those lines count", () => {
+    const result = check(
+      "after-close.rs",
+      `${"/* a */ pub fn item() {}\n".repeat(200)}${"/*\n*/ pub fn item() {}\n".repeat(51)}`,
+    )
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when block comments nest #then the outer comment is not counted", () => {
+    const result = check("nested.rs", `/*\n/* inner */\n${items(251)}\n*/\npub fn real() {}\n`)
+    expect(result.status).toBe(0)
+  })
+
+  test("#when string literals hold comment openers #then the following lines still count", () => {
+    const openers = 'pub const A: &str = "/*";\npub const B: &str = r#"" /*"#;\npub const C: char = \'"\';\n'
+    const result = check("openers.rs", `${openers}${items(249)}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
   })
 })
