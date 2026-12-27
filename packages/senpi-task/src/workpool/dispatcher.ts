@@ -250,6 +250,9 @@ export function createWorkpoolDispatcher(ports: {
       .catch((error: unknown) => {
         completions.delete(identity)
         if (controller.signal.aborted) return
+        // A result the worker recorded before it was lost from view still counts.
+        const turn = { pool_id: pool.pool_id, generation: pool.generation, task_id: taskId, run_epoch: epoch }
+        reconcileWorkerTurn(stores, turn, "yields")
         emit({
           kind: "admission_failed",
           pool_id: pool.pool_id,

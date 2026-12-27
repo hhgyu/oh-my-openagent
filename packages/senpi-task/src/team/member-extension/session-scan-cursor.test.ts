@@ -109,4 +109,16 @@ describe("createSessionJsonlScanner", () => {
     writeFileSync(path, ordinaryLineOfSize(100), "utf8")
     expect(await scanner.contains(messageId)).toBe(false)
   })
+
+  test("#given a session file rewritten in place to at least its old size #when rescanned #then an id written before the old end is found", async () => {
+    const root = tempDir()
+    const path = join(root, "session.jsonl")
+    writeFileSync(path, `${envelopeLine("scanner-old-1")}${ordinaryLine(0)}`, "utf8")
+    const scanner = createSessionJsonlScanner(root)
+    expect(await scanner.contains("scanner-old-1")).toBe(true)
+
+    writeFileSync(path, `${envelopeLine("scanner-new-1")}${ordinaryLine(1)}${ordinaryLine(2)}`, "utf8")
+
+    expect(await scanner.contains("scanner-new-1")).toBe(true)
+  })
 })

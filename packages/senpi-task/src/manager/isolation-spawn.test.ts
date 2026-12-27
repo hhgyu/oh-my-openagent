@@ -544,7 +544,7 @@ describe("isolated child spawn", () => {
     })
   }
 
-  test("#given a cancel that waits for a started merge #when the run is let go before its end is recorded #then the cancel returns", async () => {
+  test("#given a cancel that waits for a started merge #when the run is let go before its end is recorded #then the cancel returns without marking applied work cancelled", async () => {
     const fixture = tempGitRepo()
     const runner = new WritingRunner([{ path: "seed.txt", content: "child edit\n" }])
     const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
@@ -570,7 +570,8 @@ describe("isolated child spawn", () => {
     try {
       const cancellation = manager.cancelTask(task_id)
       manager.forget(task_id, { path: "park" })
-      expect((await cancellation).kind).toBe("cancelled")
+      expect((await cancellation).kind).toBe("noop")
+      expect(manager.get(task_id)?.status).toBe("running")
     } finally {
       resume.resolve()
     }

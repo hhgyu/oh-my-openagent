@@ -879,21 +879,19 @@ class TaskManagerImpl implements TaskManager {
     const record =
       this.#tryLoad(idOrName) ?? this.#options.store.list().records.find((entry) => entry.name === idOrName)
     const merging = record === undefined ? undefined : this.#isolation.applying(record.task_id)
-    // Once merge can change the checkout, wait for that run's end. Steering a newer run after the wait would be wrong.
+    // Once merge can change the checkout, wait for that run's end instead of cancelling it.
     if (
       record !== undefined &&
       merging !== undefined &&
       (options?.expectedRunEpoch === undefined || fenceRun(record, options.expectedRunEpoch) === "live")
     ) {
       await merging
-      const ended = this.#tryLoad(record.task_id) ?? record
-      if (isTerminalRecord(ended) || ended.notification.run_epoch !== record.notification.run_epoch) {
-        return {
-          kind: "noop",
-          task_id: record.task_id,
-          status: ended.status,
-          reason: `Task ${record.task_id} had already started merging isolated changes.`,
-        }
+      // Never cancel after the wait, even when the end could not be recorded: the changes may be in the checkout.
+      return {
+        kind: "noop",
+        task_id: record.task_id,
+        status: this.#tryLoad(record.task_id)?.status ?? record.status,
+        reason: `Task ${record.task_id} had already started merging isolated changes.`,
       }
     }
     const outcome = await this.#steering.cancelTask(idOrName, reason, options)

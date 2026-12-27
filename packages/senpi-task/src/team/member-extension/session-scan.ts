@@ -3,6 +3,7 @@ import { open, readdir, stat, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 
 const READ_CHUNK_BYTES = 64 * 1024
+const TAIL_BYTES = 256
 const ENVELOPE_MARKER = "<peer_message "
 const ENVELOPE_MARKER_BYTES = new TextEncoder().encode(ENVELOPE_MARKER)
 const MESSAGE_ID_PREFIX = 'messageId="'
@@ -13,6 +14,9 @@ const UNICODE_ESCAPE_BYTE = 0x75
 type FileCursor = {
   readonly ino: bigint
   verifiedOffset: number
+  /** The bytes before `verifiedOffset` and the file time they were read at: a rewrite in place changes them. */
+  tail: Uint8Array
+  mtimeNs: bigint
   readonly knownMessageIds: Set<string>
 }
 
@@ -36,7 +40,13 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
   const readBuffer = new Uint8Array(READ_CHUNK_BYTES)
 
   const resetCursor = (name: string, ino: bigint): FileCursor => {
-    const cursor: FileCursor = { ino, verifiedOffset: 0, knownMessageIds: new Set() }
+    const cursor: FileCursor = {
+      ino,
+      verifiedOffset: 0,
+      tail: new Uint8Array(0),
+      mtimeNs: 0n,
+      knownMessageIds: new Set(),
+    }
     cursors.set(name, cursor)
     return cursor
   }
@@ -86,6 +96,12 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
     }
   }
 
+  const readTail = async (handle: FileHandle, end: number): Promise<Uint8Array> => {
+    const tail = new Uint8Array(Math.min(TAIL_BYTES, end))
+    const { bytesRead } = await handle.read(tail, 0, tail.byteLength, end - tail.byteLength)
+    return tail.subarray(0, bytesRead)
+  }
+
   const scanFile = async (name: string, wanted: ReadonlySet<string>, found: Set<string>): Promise<void> => {
     const path = join(sessionDir, name)
     let info: BigIntStats
@@ -102,7 +118,7 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
     if (cursor === undefined || cursor.ino !== info.ino || info.size < BigInt(cursor.verifiedOffset)) {
       cursor = resetCursor(name, info.ino)
     }
-    if (Number(info.size) > cursor.verifiedOffset) {
+    if (Number(info.size) > cursor.verifiedOffset || info.mtimeNs !== cursor.mtimeNs) {
       let handle: FileHandle
       try {
         handle = await open(path, "r")
@@ -118,8 +134,12 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
         if (opened.ino !== cursor.ino || opened.size < BigInt(cursor.verifiedOffset)) {
           cursor = resetCursor(name, opened.ino)
         }
+        // Rewritten in place: read it again. Ids seen before stay known, since they prove a past delivery.
+        if (Buffer.compare(await readTail(handle, cursor.verifiedOffset), cursor.tail) !== 0) cursor.verifiedOffset = 0
         const size = Number(opened.size)
         if (size > cursor.verifiedOffset) await readNewLines(handle, size, cursor)
+        cursor.tail = await readTail(handle, cursor.verifiedOffset)
+        cursor.mtimeNs = opened.mtimeNs
       } finally {
         await handle.close()
       }

@@ -265,6 +265,29 @@ export function runRecoveryCases(): void {
     ])
   })
 
+  test("#given a durable yield behind a lost acknowledgment #when the closing pool's worker can no longer be observed #then the parent gets the yielded result", async () => {
+    // given
+    const f = deliveryFixture()
+    const worker = await f.start()
+    await f.settle(worker.taskId)
+    await f.park(worker.taskId)
+    f.followUp(async () => {
+      throw new Error("fixture lost acknowledgment")
+    })
+    const messages = captureAggregates(f)
+    const failed = f.event("admission_failed")
+    f.push("yielded")
+    f.manager.workpools.close(f.caller, f.pool.pool_id)
+    await failed
+    f.yieldResults(worker.taskId, 1, [{ key: "yielded", data: 42 }])
+    // when
+    const lost = f.event("admission_failed")
+    f.manager.markObservationUncertain(worker.taskId, new ChildObservationUncertain("fixture-lost-observation"))
+    await lost
+    // then
+    expect(messages.map((message) => message.results[1])).toEqual([{ key: "yielded", data: 42 }])
+  })
+
   test("#given a row-10 running record without delivery metadata #when reloaded #then uncertainty hashes the recorded launch message rather than a fabricated identity", async () => {
     // given
     const f = deliveryFixture({ mode: "fresh" })
