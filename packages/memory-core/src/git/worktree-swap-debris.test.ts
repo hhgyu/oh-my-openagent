@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { applyFactsRecovery } from "../facts/recovery"
 import { planFactsMutation } from "../facts/mutation-plan"
+import { getProcessStartIdentity } from "../locks/process-identity"
 import { buildDefaultSeedFiles } from "../seeds"
 import { DirtyRepoError } from "./errors"
 import { GitMemoryRepo } from "./repo"
+import { settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
 
 const AUTHOR = { agentId: "swap-debris", authorName: "Swap Debris" }
 const NOTE = "notes/swap.md"
@@ -35,9 +37,25 @@ function deadPid(): number {
   return spawnSync(process.execPath, ["-e", ""]).pid
 }
 
-function swapName(dir: string, path: string, kind: "moved-" | "reserved-" | "", pid: number): string {
+function swapName(dir: string, path: string, kind: "moved-" | "reserved-" | "", pid: number, stamp?: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1)
-  return join(dir, dirname(path), `.${name}.omo-${kind}${pid}-${randomUUID()}`)
+  const owner = stamp === undefined ? String(pid) : `${pid}.${stamp}`
+  return join(dir, dirname(path), `.${name}.omo-${kind}${owner}-${randomUUID()}`)
+}
+
+function stampOf(identity: string): string {
+  const hex = (value: string) => createHash("sha256").update(value).digest("hex")
+  return `${hex(identity.slice(0, identity.indexOf(":"))).slice(0, 4)}${hex(identity).slice(0, 12)}`
+}
+
+/** A writer that died with its reservation in place: the note moved aside, the reservation at its path. */
+async function strandReservation(dir: string): Promise<{ readonly moved: string; readonly target: string }> {
+  const moved = swapName(dir, NOTE, "moved-", deadPid())
+  const target = join(dir, NOTE)
+  await rename(target, moved)
+  await mkdir(target)
+  await writeFile(join(target, ".omo-reservation"), "marker")
+  return { moved, target }
 }
 
 async function preserved(dir: string): Promise<string[]> {
@@ -93,7 +111,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
     expect(await repo.status()).toBe("")
-    expect(await preserved(dir)).toEqual(["claimed marker", "half written", "marker"])
+    expect(await preserved(dir)).toEqual(["half written"])
   }, 30_000)
 
   test("#given a foreign file claimed from the target path #when settled #then it returns to the target and the older copy is preserved", async () => {
@@ -142,5 +160,89 @@ describe("stranded worktree swaps", () => {
     // then
     expect(result.outcome).toBe("committed")
     expect(await repo.status()).toBe("")
+  }, 30_000)
+
+  test("#given a user's file that replaces the reservation after it was checked #when settled #then the file stays where it is", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const { moved, target } = await strandReservation(dir)
+    const beforeRemoveReservation = async () => {
+      await rm(target, { recursive: true })
+      await writeFile(target, "typed in an editor\n")
+    }
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(dir, await repo.status(), { beforeRemoveReservation })
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(target, "utf8")).toBe("typed in an editor\n")
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
+  }, 30_000)
+
+  test("#given a user's folder that replaces the reservation after it was checked #when settled #then the folder stays where it is", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const { moved, target } = await strandReservation(dir)
+    const beforeRemoveReservation = async () => {
+      await rm(target, { recursive: true })
+      await mkdir(target)
+      await writeFile(join(target, "mine.md"), "user note\n")
+    }
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(dir, await repo.status(), { beforeRemoveReservation })
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(join(target, "mine.md"), "utf8")).toBe("user note\n")
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
+  }, 30_000)
+
+  test("#given a user's folder with content at the target #when settled #then nothing is moved", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const moved = swapName(dir, NOTE, "moved-", deadPid())
+    await rename(join(dir, NOTE), moved)
+    await mkdir(join(dir, NOTE))
+    await writeFile(join(dir, NOTE, "mine.md"), "user note\n")
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(dir, await repo.status())
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(join(dir, NOTE, "mine.md"), "utf8")).toBe("user note\n")
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
+  }, 30_000)
+
+  test("#given a swap name whose pid now belongs to another process #when settled #then the note is restored", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const identity = (await getProcessStartIdentity(process.ppid)) ?? ""
+    const earlier = stampOf(`${identity.slice(0, identity.indexOf(":"))}:earlier`)
+    await rename(join(dir, NOTE), swapName(dir, NOTE, "moved-", process.ppid, earlier))
+
+    // when
+    await repo.cleanCheck()
+
+    // then
+    expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
+    expect(await repo.status()).toBe("")
+  }, 30_000)
+
+  test("#given a swap name whose writer is still the process holding its pid #when settled #then it is left alone", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const identity = (await getProcessStartIdentity(process.ppid)) ?? ""
+    const moved = swapName(dir, NOTE, "moved-", process.ppid, stampOf(identity))
+    await rename(join(dir, NOTE), moved)
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(dir, await repo.status())
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
   }, 30_000)
 })

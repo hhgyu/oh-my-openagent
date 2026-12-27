@@ -12,8 +12,9 @@ import {
   writeFile,
   writeHandleAll,
 } from "../fs/resilient"
-import { basename, dirname, join } from "node:path"
+import { dirname, join } from "node:path"
 import { GitPathStateError } from "./path-state"
+import { swapPath } from "./swap-names"
 
 export async function writeWorktreeFile(
   root: string,
@@ -27,7 +28,7 @@ export async function writeWorktreeFile(
   if (!exclusive) await assertReplaceableTarget(target)
   await mkdir(dirname(target), { recursive: true })
   await assertSafeParents(root, path)
-  const temporary = join(dirname(target), `.${basename(target)}.omo-${process.pid}-${randomUUID()}`)
+  const temporary = await swapPath(target, "temporary")
   const file = await open(temporary, "wx", mode)
   try {
     await writeHandleAll(file, content, "utf8")
@@ -61,7 +62,7 @@ export async function moveWorktreeFile(root: string, path: string): Promise<stri
   try {
     const stat = await lstat(target)
     if (!stat.isFile()) throw unsupportedWorktree(path, stat.isSymbolicLink() ? "symlink" : "non-file")
-    const moved = join(dirname(target), `.${basename(target)}.omo-moved-${process.pid}-${randomUUID()}`)
+    const moved = await swapPath(target, "moved-")
     await rename(target, moved)
     return moved
   } catch (error) {
@@ -127,7 +128,7 @@ export async function reserveMovedWorktreeDeletion(
       }
       return {
         finish: async () => {
-          const claimed = join(dirname(target), `.${basename(target)}.omo-reserved-${process.pid}-${randomUUID()}`)
+          const claimed = await swapPath(target, "reserved-")
           try {
             await rename(target, claimed)
           } catch (error) {
