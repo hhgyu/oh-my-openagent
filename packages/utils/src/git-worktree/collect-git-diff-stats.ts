@@ -11,6 +11,7 @@ export function collectGitDiffStats(directory: string): GitFileStat[] {
       cwd: directory,
       encoding: "utf-8",
       timeout: 5000,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     })
 
@@ -21,6 +22,7 @@ export function collectGitDiffStats(directory: string): GitFileStat[] {
         cwd: directory,
         encoding: "utf-8",
         timeout: 5000,
+        windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       },
     )
@@ -29,6 +31,7 @@ export function collectGitDiffStats(directory: string): GitFileStat[] {
       cwd: directory,
       encoding: "utf-8",
       timeout: 5000,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     })
 

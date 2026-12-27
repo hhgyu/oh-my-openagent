@@ -78,6 +78,9 @@ function importedEntryPoints(source: string): readonly string[] {
       locals.add((aliasPart ?? imported).trim())
     }
   }
+  for (const [, namespace] of source.matchAll(/import\s*\*\s*as\s+(\w+)\s+from\s*["'](?:node:)?child_process["']/g)) {
+    for (const entryPoint of ENTRY_POINTS) locals.add(`${namespace}.${entryPoint}`)
+  }
   return [...locals]
 }
 
@@ -104,7 +107,7 @@ function isCommentLine(source: string, offset: number): boolean {
 function collectCalls(file: string, source: string): readonly ChildProcessCall[] {
   const calls: ChildProcessCall[] = []
   for (const local of importedEntryPoints(source)) {
-    for (const match of source.matchAll(new RegExp(String.raw`(?<![\w$.])${local}\(`, "g"))) {
+    for (const match of source.matchAll(new RegExp(String.raw`(?<![\w$.])${local.replace(".", "\\.")}\(`, "g"))) {
       if (isCommentLine(source, match.index)) continue
       calls.push({
         file,
@@ -208,6 +211,23 @@ describe("utils win32 console suppression", () => {
 
       // then
       expect(calls.map((call) => call.callee)).toEqual(["run"])
+      expect(calls[0]?.text.includes("windowsHide: true")).toBe(false)
+    })
+  })
+
+  describe("#given a namespace import without the flag", () => {
+    test("#when the source is audited #then the call is reported, not silently skipped", () => {
+      // given
+      const source = [
+        'import * as childProcess from "node:child_process"',
+        'childProcess.execFileSync("git", ["status"], { timeout: 5000 })',
+      ].join("\n")
+
+      // when
+      const calls = collectCalls("fixture.ts", source)
+
+      // then
+      expect(calls.map((call) => call.callee)).toEqual(["childProcess.execFileSync"])
       expect(calls[0]?.text.includes("windowsHide: true")).toBe(false)
     })
   })

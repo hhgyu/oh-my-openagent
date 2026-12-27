@@ -24,9 +24,11 @@ describe("project-discovery-dirs", () => {
 
   it("#given repeated worktree detection #when detecting twice #then reuses the cached result", async () => {
     worktreeSpawnCount = 0
+    const spawnOptions: unknown[] = []
     mock.module("node:child_process", () => ({
-      execFileSync: () => {
+      execFileSync: (_file: string, _args: string[], options: unknown) => {
         worktreeSpawnCount += 1
+        spawnOptions.push(options)
         return TEST_DIR
       },
     }))
@@ -36,6 +38,7 @@ describe("project-discovery-dirs", () => {
     expect(detectWorktreePath("/some/dir")).toBe(canonicalPath(TEST_DIR))
     expect(detectWorktreePath("/some/dir")).toBe(canonicalPath(TEST_DIR))
     expect(worktreeSpawnCount).toBe(1)
+    expect(spawnOptions).toEqual([expect.objectContaining({ windowsHide: true })])
   })
 
   it("#given nested opencode skill directories #when finding them #then aliases resolve nearest-first", async () => {

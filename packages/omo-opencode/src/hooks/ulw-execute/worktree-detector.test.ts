@@ -61,7 +61,7 @@ describe("detectWorktreePath", () => {
       expect(execFileSyncSpy).toHaveBeenCalledWith(
         "git",
         ["rev-parse", "--show-toplevel"],
-        expect.objectContaining({ cwd: "/repo/some/subdir" }),
+        expect.objectContaining({ cwd: "/repo/some/subdir", windowsHide: true }),
       )
     })
   })
@@ -168,7 +168,7 @@ describe("listWorktrees", () => {
     expect(execFileSyncSpy).toHaveBeenCalledWith(
       "git",
       ["worktree", "list", "--porcelain"],
-      expect.objectContaining({ cwd: "/repo" }),
+      expect.objectContaining({ cwd: "/repo", windowsHide: true }),
     )
   })
 
