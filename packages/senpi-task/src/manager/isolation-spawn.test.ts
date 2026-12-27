@@ -550,6 +550,7 @@ describe("isolated child spawn", () => {
     const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
     const entered = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
+    const cleaned = Promise.withResolvers<void>()
     const { manager } = makeIsolationManager({
       fixture,
       runner,
@@ -561,6 +562,7 @@ describe("isolated child spawn", () => {
           await resume.promise
           return result
         },
+        cleanup: (handle) => runtime.cleanup(handle).finally(cleaned.resolve),
       },
     })
     const { task_id } = await startAndSettle(manager)
@@ -574,6 +576,7 @@ describe("isolated child spawn", () => {
       expect(manager.get(task_id)?.status).toBe("running")
     } finally {
       resume.resolve()
+      await cleaned.promise
     }
   })
 
