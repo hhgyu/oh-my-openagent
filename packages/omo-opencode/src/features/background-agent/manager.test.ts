@@ -758,6 +758,7 @@ describe("BackgroundManager prompt rejection fallback routing", () => {
     }
     const client = {
       session: {
+        messages: async () => ({ data: [] }),
         promptAsync: async () => {
           throw promptError
         },
@@ -821,6 +822,7 @@ describe("BackgroundManager prompt rejection fallback routing", () => {
     let abortCalls = 0
     const client = {
       session: {
+        messages: async () => ({ data: [] }),
         promptAsync: async () => {
           throw new Error("JSON Parse error: Unexpected EOF")
         },
@@ -3179,6 +3181,7 @@ describe("BackgroundManager.resume promptAsync gate state", () => {
     const client = {
       session: {
         status: async () => ({ data: { "session-active-resume": { type: "busy" } } }),
+        messages: async () => ({ data: [] }),
         promptAsync: async () => {
           promptCallCount += 1
           return {}
@@ -3232,6 +3235,7 @@ describe("BackgroundManager.resume promptAsync gate state", () => {
     let promptCallCount = 0
     const client = {
       session: {
+        messages: async () => ({ data: [] }),
         promptAsync: async () => {
           promptCallCount += 1
           return {}
@@ -3294,16 +3298,24 @@ describe("BackgroundManager.resume model persistence", () => {
   let manager: BackgroundManager
   let promptCalls: Array<{ path: { id: string }; body: Record<string, unknown> }>
 
+  let promptSent: Promise<void>
+
   beforeEach(() => {
     // given
     promptCalls = []
+    let markPromptSent = () => {}
+    promptSent = new Promise<void>((resolve) => {
+      markPromptSent = resolve
+    })
     const promptMock = async (args: { path: { id: string }; body: Record<string, unknown> }) => {
       promptCalls.push(args)
+      markPromptSent()
       return {}
     }
     const client = {
       session: {
         prompt: promptMock,
+        messages: async () => ({ data: [] }),
         promptAsync: promptMock,
         abort: async () => ({}),
       },
@@ -3346,6 +3358,7 @@ describe("BackgroundManager.resume model persistence", () => {
     })
 
     // then
+    await promptSent
     expect(promptCalls).toHaveLength(1)
     expect(promptCalls[0].body.model).toEqual({ providerID: "anthropic", modelID: "claude-sonnet-4-20250514" })
     expect(promptCalls[0].body.agent).toBe("explore")
@@ -3387,6 +3400,7 @@ describe("BackgroundManager.resume model persistence", () => {
     })
 
     // then
+    await promptSent
     expect(promptCalls).toHaveLength(1)
     expect(promptCalls[0].body.model).toEqual({
       providerID: "openai",
@@ -3431,6 +3445,7 @@ describe("BackgroundManager.resume model persistence", () => {
     })
 
     // then
+    await promptSent
     expect(promptCalls).toHaveLength(1)
     expect("model" in promptCalls[0].body).toBe(false)
     expect(promptCalls[0].body.agent).toBe("explore")
@@ -8497,10 +8512,16 @@ describe("BackgroundManager - tool permission spread order", () => {
   test("resume respects explore agent restrictions", async () => {
     //#given
     let capturedTools: Record<string, unknown> | undefined
+    let markPromptSent = () => {}
+    const promptSent = new Promise<void>((resolve) => {
+      markPromptSent = resolve
+    })
     const client = {
       session: {
+        messages: async () => ({ data: [] }),
         promptAsync: async (args: { path: { id: string }; body: Record<string, unknown> }) => {
           capturedTools = args.body.tools as Record<string, unknown>
+          markPromptSent()
           return {}
         },
         abort: async () => ({}),
@@ -8530,6 +8551,7 @@ describe("BackgroundManager - tool permission spread order", () => {
     })
 
     //#then
+    await promptSent
     expect(capturedTools).toBeDefined()
     expect(capturedTools?.call_omo_agent).toBe(false)
     expect(capturedTools?.task).toBe(false)
@@ -8542,10 +8564,16 @@ describe("BackgroundManager - tool permission spread order", () => {
   test("resume keeps agent when explicit model is configured", async () => {
     //#given
     let promptCall: { path: { id: string }; body: Record<string, unknown> } | undefined
+    let markPromptSent = () => {}
+    const promptSent = new Promise<void>((resolve) => {
+      markPromptSent = resolve
+    })
     const client = {
       session: {
+        messages: async () => ({ data: [] }),
         promptAsync: async (args: { path: { id: string }; body: Record<string, unknown> }) => {
           promptCall = args
+          markPromptSent()
           return {}
         },
         abort: async () => ({}),
@@ -8576,6 +8604,7 @@ describe("BackgroundManager - tool permission spread order", () => {
     })
 
     //#then
+    await promptSent
     expect(promptCall).toBeDefined()
     expect(promptCall?.body.agent).toBe("explore")
     expect(promptCall?.body.model).toEqual({ providerID: "anthropic", modelID: "claude-sonnet-4-20250514" })

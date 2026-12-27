@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import type { PluginInput } from "@opencode-ai/plugin"
 import type { BackgroundTaskConfig, TmuxConfig } from "../../config/schema"
@@ -76,6 +77,7 @@ import { ParentWakeNotifier, type ParentWakePromptContext } from "./parent-wake-
 import type { PendingParentWake } from "./parent-wake-dedupe"
 import { registerManagerForCleanup, unregisterManagerForCleanup } from "./process-cleanup"
 import { removeTaskToastTracking } from "./remove-task-toast-tracking"
+import { messagesOfRun, runPromptMetadata, type RunOutputBaseline } from "./run-output-baseline"
 import { MIN_SESSION_GONE_POLLS, verifySessionExists as verifySessionStillExists } from "./session-existence"
 import { getStoppedSessionError, MIN_ERRORED_IDLE_POLLS } from "./session-stopped-on-error"
 import { handleSessionIdleBackgroundEvent } from "./session-idle-event-handler"
@@ -120,6 +122,7 @@ type ResumeTaskSnapshot = {
   completedAt?: Date
   error?: string
   startedAt?: Date
+  runBaseline?: RunOutputBaseline
   progress?: BackgroundTask["progress"]
   parentSessionId: string
   parentMessageId: string
@@ -507,6 +510,7 @@ export class BackgroundManager {
       completedAt: task.completedAt,
       error: task.error,
       startedAt: task.startedAt,
+      runBaseline: task.runBaseline,
       progress: task.progress,
       parentSessionId: task.parentSessionId,
       parentMessageId: task.parentMessageId,
@@ -545,6 +549,7 @@ export class BackgroundManager {
     task.completedAt = snapshot.completedAt
     task.error = snapshot.error
     task.startedAt = snapshot.startedAt
+    task.runBaseline = snapshot.runBaseline
     task.progress = snapshot.progress
     task.parentMessageId = snapshot.parentMessageId
     task.parentModel = snapshot.parentModel
@@ -1509,6 +1514,8 @@ The fallback retry session is now created and can be inspected directly.
     // Reset startedAt on resume to prevent immediate completion
     // The MIN_IDLE_TIME_MS check uses startedAt, so resumed tasks need fresh timing
     existingTask.startedAt = new Date()
+    const run: RunOutputBaseline = { sessionID: existingTask.sessionId, promptTag: randomUUID() }
+    existingTask.runBaseline = run
     this.taskHistory.record(input.parentSessionId, {
       id: existingTask.id,
       sessionID: existingTask.sessionId,
@@ -1595,7 +1602,7 @@ The fallback retry session is now created and can be inspected directly.
             setSessionTools(existingTask.sessionId!, tools)
             return tools
           })(),
-          parts: [createInternalAgentTextPart(input.prompt)],
+          parts: [{ ...createInternalAgentTextPart(input.prompt), metadata: runPromptMetadata(run) }],
         },
         query: { directory: existingTask.cwd ?? this.directory },
       },
@@ -2478,7 +2485,10 @@ The task was re-queued on a fallback model after a retryable failure.
    * Prevents premature completion when session.idle fires before agent responds.
    */
   private async validateSessionHasOutput(sessionID: string): Promise<boolean> {
-    if (this.observedOutputSessions.has(sessionID)) {
+    // A resumed session still holds its earlier answer, so neither the cache nor old messages prove anything.
+    const baseline = this.findBySession(sessionID)?.runBaseline
+    const run = baseline?.sessionID === sessionID ? baseline : undefined
+    if (!run && this.observedOutputSessions.has(sessionID)) {
       return true
     }
 
@@ -2491,9 +2501,10 @@ The task was re-queued on a fallback model after a retryable failure.
         this.directory,
       )
 
-      const messages = normalizeSDKResponse(response, [] as Array<{ info?: { role?: string } }>, {
+      const history = normalizeSDKResponse(response, [] as Array<{ info?: { id?: string; role?: string } }>, {
         preferResponseOnMissingData: true,
       })
+      const messages = run ? messagesOfRun(history, run) : history
 
       // Check for at least one assistant or tool message
       const hasAssistantOrToolMessage = messages.some(
@@ -2539,8 +2550,9 @@ The task was re-queued on a fallback model after a retryable failure.
       return true
     } catch (error) {
       log("[background-agent] Error validating session output:", error)
-      // On error, allow completion to proceed (don't block indefinitely)
-      return true
+      // On error, allow completion to proceed (don't block indefinitely).
+      // A resumed run waits for a readable history instead; the stale timeout bounds that wait.
+      return !run
     }
   }
 
@@ -3338,6 +3350,9 @@ The task was re-queued on a fallback model after a retryable failure.
     if (this.pollingInFlight) return
     this.pollingInFlight = true
     try {
+      // A resume during the reads below starts a new run, which this poll's evidence says nothing about.
+      const runStarts = new Map([...this.tasks.values()].map((task) => [task, task.startedAt]))
+      const isPolledRun = (task: BackgroundTask) => task.status === "running" && task.startedAt === runStarts.get(task)
       let allStatuses: SessionStatusMap | undefined
       const sessionStatusMethod = this.client?.session?.status
       if (typeof sessionStatusMethod !== "function") {
@@ -3364,7 +3379,7 @@ The task was re-queued on a fallback model after a retryable failure.
       await this.checkAndInterruptStaleTasks(allStatuses)
 
       for (const task of this.tasks.values()) {
-        if (task.status !== "running") continue
+        if (!isPolledRun(task)) continue
 
         const sessionID = task.sessionId
         if (!sessionID) continue
@@ -3420,9 +3435,11 @@ The task was re-queued on a fallback model after a retryable failure.
           const completionSource =
             sessionStatus?.type === "idle" ? "polling (idle status)" : "polling (session gone from status)"
           const hasValidOutput = await this.validateSessionHasOutput(sessionID)
+          if (!isPolledRun(task)) continue
           if (!hasValidOutput) {
             if (sessionGoneThresholdReached) {
               const sessionExists = await this.verifySessionExists(sessionID)
+              if (!isPolledRun(task)) continue
               if (!sessionExists) {
                 log("[background-agent] Session no longer exists (crashed), marking task as error:", task.id)
                 await this.failCrashedTask(
@@ -3435,6 +3452,7 @@ The task was re-queued on a fallback model after a retryable failure.
               task.consecutiveMissedPolls = 0
             }
             const stoppedError = await this.readStoppedSessionError(sessionID)
+            if (!isPolledRun(task)) continue
             if (stoppedError) {
               task.consecutiveErroredIdlePolls = (task.consecutiveErroredIdlePolls ?? 0) + 1
               if (task.consecutiveErroredIdlePolls >= MIN_ERRORED_IDLE_POLLS) {
@@ -3459,10 +3477,8 @@ The task was re-queued on a fallback model after a retryable failure.
             continue
           }
 
-          // Re-check status after async operation
-          if (task.status !== "running") continue
-
           const hasIncompleteTodos = await this.checkSessionTodos(sessionID)
+          if (!isPolledRun(task)) continue
           if (hasIncompleteTodos) {
             log("[background-agent] Task has incomplete todos via polling, waiting:", task.id)
             continue

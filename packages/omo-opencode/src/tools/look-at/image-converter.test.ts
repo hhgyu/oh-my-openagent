@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import * as childProcess from "node:child_process"
 import { chmodSync, existsSync, mkdtempSync, writeFileSync, unlinkSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 
 type ImageConverterModule = typeof import("./image-converter")
 
@@ -90,9 +90,9 @@ describe("image-converter command execution safety", () => {
     expect(Array.isArray(firstArgs)).toBe(true)
     expect(["sips", "convert", "magick"]).toContain(firstCommand)
     expect(firstArgs).toContain("--")
-    expect(firstArgs).toContain(inputPath)
-    expect(firstArgs.indexOf("--") < firstArgs.indexOf(inputPath)).toBe(true)
-    expect(firstArgs.join(" ")).not.toContain(`"${inputPath}"`)
+    const inputArgument = inputPath.split(sep).join("/")
+    expect(firstArgs[firstArgs.indexOf("--") + 1]).toBe(inputArgument)
+    expect(firstArgs.join(" ")).not.toContain(`"${inputArgument}"`)
 
     expect(existsSync(outputPath)).toBe(true)
 
@@ -144,7 +144,7 @@ describe("image-converter command execution safety", () => {
       const [command, args] = execFileSyncSpy.mock.calls[0] as [string, string[]]
       expect(command).toBe("magick")
       expect(args).toContain("--")
-      expect(args.indexOf("--") < args.indexOf(inputPath)).toBe(true)
+      expect(args[args.indexOf("--") + 1]).toBe(inputPath.split(sep).join("/"))
       expect(existsSync(outputPath)).toBe(true)
 
       cleanupConvertedImage(outputPath)
@@ -174,6 +174,24 @@ describe("image-converter command execution safety", () => {
     cleanupConvertedImage(outputPath)
     if (existsSync(inputPath)) unlinkSync(inputPath)
     rmSync(testDir, { recursive: true, force: true })
+  })
+
+  test("hides the console window of every conversion command on Windows", async () => {
+    await withMockPlatform("darwin", async () => {
+      const testDir = mkdtempSync(join(tmpdir(), "img-converter-window-test-"))
+      const inputPath = join(testDir, "photo.heic")
+      writeFileSync(inputPath, "fake-heic-data")
+      const { convertImageToJpeg } = await loadImageConverter()
+
+      expect(() => convertImageToJpeg(inputPath, "image/heic")).toThrow("No image conversion tool available")
+
+      const options = execFileSyncSpy.mock.calls.map((call) => call[2])
+      expect(options).toEqual([
+        expect.objectContaining({ windowsHide: true }),
+        expect.objectContaining({ windowsHide: true }),
+      ])
+      rmSync(testDir, { recursive: true, force: true })
+    })
   })
 
   test("attaches temporary output path to conversion errors", async () => {

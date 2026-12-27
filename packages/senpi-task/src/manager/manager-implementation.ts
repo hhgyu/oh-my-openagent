@@ -85,6 +85,7 @@ import {
   recordSpawnedRunner,
   nextRungManagedSpec,
 } from "./manager-helpers"
+import { inheritReasoning } from "../state/resolved-reasoning"
 import { createIsolationWiring, type IsolationWiring } from "./isolation-wiring"
 import type { IsolationPreparation } from "../isolation"
 import { createOutcomeTracker, type OutcomeTracker } from "./manager-outcome"
@@ -1655,8 +1656,8 @@ class TaskManagerImpl implements TaskManager {
     if (!this.#ownsLaunch(context, record)) return { kind: "stale" }
     const chain =
       credentials === undefined ? (record.fallback_models ?? []) : chainWithoutRefusingProvider(record, credentials)
-    const nextModel = chain[0]
-    if (nextModel === undefined) return undefined
+    if (chain[0] === undefined) return undefined
+    const nextModel = inheritReasoning(chain[0], record.resolved_model)
 
     this.#releaseSlot(record.task_id, context.model, record.notification.run_epoch)
 
@@ -1913,7 +1914,8 @@ class TaskManagerImpl implements TaskManager {
 
     const record = this.#tryLoad(input.taskId)
     const candidates = record == null ? undefined : runtimeFallbackCandidates(record, input.outcome.failure.message)
-    const nextModel = candidates?.remaining[0]
+    const nextCandidate = candidates?.remaining[0]
+    const nextModel = nextCandidate && inheritReasoning(nextCandidate, record?.resolved_model)
     const live = this.#live.get(input.taskId)
     const fallbackExhausted =
       record !== null &&

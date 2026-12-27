@@ -51,9 +51,12 @@ export function handleSessionIdleBackgroundEvent(args: {
     return
   }
 
+  // A resume during the reads below replaces startedAt, so this idle no longer speaks for the task.
+  const isIdleRun = () => task.status === "running" && task.startedAt === startedAt
+
   validateSessionHasOutput(sessionID)
     .then(async (hasValidOutput) => {
-      if (task.status !== "running") {
+      if (!isIdleRun()) {
         log("[background-agent] Task status changed during validation, skipping:", {
           taskId: task.id,
           status: task.status,
@@ -68,7 +71,7 @@ export function handleSessionIdleBackgroundEvent(args: {
 
       const hasIncompleteTodos = await checkSessionTodos(sessionID)
 
-      if (task.status !== "running") {
+      if (!isIdleRun()) {
         log("[background-agent] Task status changed during todo check, skipping:", {
           taskId: task.id,
           status: task.status,

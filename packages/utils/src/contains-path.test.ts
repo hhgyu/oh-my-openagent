@@ -16,6 +16,28 @@ afterEach(() => {
 })
 
 describe("containsPath", () => {
+  test("#given a child whose name starts with two dots #when checking containment #then it is inside", async () => {
+    // given
+    const root = mkdtempSync(join(tmpdir(), "omo-contains-path-"))
+    tempDirectories.push(root)
+    const { containsPath } = await import("./contains-path")
+
+    // when / then
+    expect(containsPath(root, join(root, "..cache", "file.txt"))).toBe(true)
+    expect(containsPath(root, join(root, "..foo"))).toBe(true)
+  })
+
+  test("#given a parent or sibling path #when checking containment #then it is outside", async () => {
+    // given
+    const root = mkdtempSync(join(tmpdir(), "omo-contains-path-"))
+    tempDirectories.push(root)
+    const { containsPath } = await import("./contains-path")
+
+    // when / then
+    expect(containsPath(root, join(root, ".."))).toBe(false)
+    expect(containsPath(root, join(root, "..", "elsewhere"))).toBe(false)
+  })
+
   test("#given realpath fails for a missing candidate ancestor #when checking containment #then falls back to the resolved ancestor path", async () => {
     // given
     const root = mkdtempSync(join(tmpdir(), "omo-contains-path-"))

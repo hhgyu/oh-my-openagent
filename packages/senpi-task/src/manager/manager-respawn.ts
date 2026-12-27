@@ -7,6 +7,7 @@ import { hostSessionResumePath, readHostDrainingHold } from "../lifecycle/host-s
 import type { RespawnResult } from "../lifecycle/port"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import type { AwaitingInputReason, TaskRecord } from "../state"
+import { resolvedReasoningFields } from "../state/resolved-reasoning"
 import { adaptRpcHandle, discardManagedHandle, discardRpcHandle, type ManagedChildHandle } from "./child-handle"
 import {
   sessionTailContinuationBlocker,
@@ -76,7 +77,7 @@ async function respawnFresh(input: {
       taskStoreDir: input.stateDir,
       prompt: rebuilt.spec.prompt,
       model: input.record.model,
-      ...(input.record.resolved_model?.variant === undefined ? {} : { variant: input.record.resolved_model.variant }),
+      ...resolvedReasoningFields(input.record.resolved_model),
       ...(input.record.fallback_models === undefined
         ? {}
         : { fallbackModels: input.record.fallback_models.map(modelSelector) }),
@@ -167,7 +168,7 @@ async function respawnProcess(input: {
       // The recorded endpoint, never a re-derived one: a pre-migration child keeps living where it was.
       ...(input.record.host_session === undefined ? {} : { hostSocket: input.record.host_session.socket }),
       model: input.record.model,
-      ...(input.record.resolved_model?.variant === undefined ? {} : { variant: input.record.resolved_model.variant }),
+      ...resolvedReasoningFields(input.record.resolved_model),
       ...(input.record.fallback_models === undefined
         ? {}
         : { fallbackModels: input.record.fallback_models.map(modelSelector) }),
