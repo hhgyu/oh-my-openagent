@@ -63,6 +63,31 @@ describe("TaskManager spawn spill admission", () => {
     expect(record?.spawn_spec).toMatchObject({ version: 1 })
   })
 
+  for (const { own, level } of [
+    { own: "low", level: "low" },
+    { own: undefined, level: "xhigh" },
+  ])
+    test(`#given a primary at xhigh and a fallback at ${own ?? "no level"} #when a spawn spills #then child and record are at ${level}`, async () => {
+      const { variant: _variant, ...bare } = fallback
+      const plan = {
+        ...spillPlan(),
+        resolved_model: { ...primary, reasoning: "xhigh" },
+        variant: "xhigh",
+        fallback_models: [{ ...bare, ...(own === undefined ? {} : { reasoning: own }) }],
+      }
+      const { manager, store, inProcess } = makeManager({
+        planner: planner(plan),
+        config: settings({ default_concurrency: 1, max_depth: 1 }),
+      })
+      await manager.start(baseSpec({ name: "holder", model: primary.display }))
+
+      const result = await manager.start(baseSpec({ name: "spill" }))
+
+      if (result.kind !== "started") throw new Error("expected spill")
+      expect(inProcess.startedSpecs.find((spec) => spec.taskId === result.task_id)?.variant).toBe(level)
+      expect(store.load(result.task_id)?.resolved_model?.reasoning).toBe(level)
+    })
+
   test("#given a full global cap and a locally free fallback #when spawning #then it queues on the primary", async () => {
     const { manager, store } = makeManager({
       planner: planner(spillPlan()),

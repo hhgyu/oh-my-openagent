@@ -92,6 +92,19 @@ describe("sessionTailContinuationBlocker (senpi#3266)", () => {
     await expect(sessionTailNeedsContinuation(path, HOST_RESPAWN_CONTINUATION)).resolves.toBe(true)
   })
 
+  // A compaction, and the model call behind it, are rows of their own, also when an idle session is compacted.
+  for (const row of [
+    { type: "usage", kind: "compaction", provider: "p", model: "m", usage: { input: 1, output: 1 } },
+    { type: "compaction", summary: "s", firstKeptEntryId: "e1", tokensBefore: 100 },
+    { type: "configuration_update", reasoning: { effort: "high" } },
+  ])
+    test(`#given an aborted turn followed by a ${row.type} row #then the turn still needs continuation`, async () => {
+      const path = transcript(tempProject(), [...ABORTED_TURN, row])
+
+      await expect(sessionTailContinuationBlocker(path)).resolves.toBe("aborted")
+      await expect(sessionTailNeedsContinuation(path, HOST_RESPAWN_CONTINUATION)).resolves.toBe(true)
+    })
+
   test("#given a missing transcript #then there is no blocker to read", async () => {
     // given / when / then
     await expect(sessionTailContinuationBlocker(join(tempProject(), "missing.jsonl"))).resolves.toBeUndefined()

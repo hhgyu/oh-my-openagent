@@ -1,4 +1,5 @@
 import type { ResolvedModelRecord } from "../state"
+import { inheritReasoning, resolvedReasoningFields } from "../state/resolved-reasoning"
 import type { ResolvedChildPlan } from "./types"
 import type { TaskConcurrency } from "./concurrency"
 
@@ -59,10 +60,14 @@ function candidatesFor(plan: ResolvedChildPlan, concurrency: TaskConcurrency): r
 
 function effectivePlan(plan: ResolvedChildPlan, candidate: Candidate): ResolvedChildPlan {
   const remaining = (plan.fallback_models ?? []).slice(candidate.index)
+  const { variant: _variant, ...rest } = plan
+  const resolved = candidate.resolved && inheritReasoning(candidate.resolved, plan.resolved_model)
+  const variant = resolvedReasoningFields(resolved).variant ?? plan.variant
   return {
-    ...plan,
+    ...rest,
     model: candidate.model,
-    resolved_model: candidate.resolved,
+    resolved_model: resolved,
+    ...(variant === undefined ? {} : { variant }),
     ...(remaining.length === 0 ? { fallback_models: [] } : { fallback_models: remaining }),
   }
 }
