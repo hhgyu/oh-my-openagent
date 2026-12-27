@@ -179,6 +179,13 @@ async function readConversationTail(sessionPath: string): Promise<ConversationTa
   }
 }
 
+/**
+ * A compaction shortens the next request, not the transcript: the turn before its row is still the last one. The usage
+ * row is what a model call outside the conversation used, such as a compaction's (senpi#9672), and a configuration
+ * update repeats the reasoning level after it.
+ */
+const ROWS_AFTER_A_TURN: ReadonlySet<string> = new Set(["usage", "compaction", "configuration_update"])
+
 function classifyRecord(line: string): TailVerdict {
   const parsed: unknown = JSON.parse(line)
   if (isSessionMessageEntry(parsed))
@@ -192,6 +199,7 @@ function classifyRecord(line: string): TailVerdict {
     return { kind: "end", event: parsed.data }
   }
   if (isNamedBookkeepingEntry(parsed)) return { kind: "skip" }
+  if (isRecord(parsed) && typeof parsed.type === "string" && ROWS_AFTER_A_TURN.has(parsed.type)) return { kind: "skip" }
   return { kind: "stop" }
 }
 
