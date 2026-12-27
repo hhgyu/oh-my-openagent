@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 
 import { lstat, mkdir, readdir, rename, rmdir, unlink } from "../fs/resilient"
+import { GitBusyError } from "./errors"
 import { resolveCommonGitDir } from "./git-dir"
 import { errorCode, restoreMovedWorktreeFile } from "./path-state-files"
 import { parsePorcelainPath } from "./porcelain"
@@ -40,6 +41,15 @@ export async function settleStrandedWorktreeSwaps(
     if (await settleTarget(root, entries, hooks)) settled = true
   }
   return settled
+}
+
+/** A swap still running dirties the status only until it ends, so it must not read as foreign state. */
+export async function assertNoLiveWorktreeSwap(porcelain: string): Promise<void> {
+  for (const entries of swapsByTarget(porcelain).values()) {
+    for (const entry of entries) {
+      if (!(await isSwapOwnerGone(entry))) throw new GitBusyError(`A memory write is still in progress: ${entry.path}`)
+    }
+  }
 }
 
 function swapsByTarget(porcelain: string): Map<string, SwapEntry[]> {

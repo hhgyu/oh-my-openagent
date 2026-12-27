@@ -7,7 +7,7 @@ import { readFile } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
 import {
-  StrandedGitLockError,
+  GitBusyError,
   findFactsBatchReceipt,
   parseAgreementRecordsJsonl,
   validateAgreementSource,
@@ -87,7 +87,7 @@ export async function finalizeClaimedFactsRun(input: FinalizeClaimedFactsRunInpu
     applied = await applyWithRetries(input, records, agreements)
   } catch (error) {
     // No terminal: the run stays pending with its plan and the next reconcile retries it.
-    if (error instanceof StrandedGitLockError) throw error
+    if (error instanceof GitBusyError) throw error
     if (error instanceof MemorySecretError) {
       await fail("secret_like_content", error.message)
       return { status: "failed", runId }

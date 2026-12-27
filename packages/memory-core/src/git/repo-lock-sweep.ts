@@ -6,7 +6,7 @@ import { memoryWriterLockPath, parseLockRecord, type LockRecord } from "../locks
 import { isLockOwnerProvenDead } from "../locks/acquire"
 import { provenDeadTakeoverFor } from "../locks/proven-dead-takeovers"
 import { isGitLockError, withGitLockRetry } from "./config-lock"
-import { GitError } from "./errors"
+import { GitBusyError } from "./errors"
 import { identityLocksDirForRepo, probeGitActivityIdle } from "./git-activity-lock"
 import { PRODUCTION_LOCK_SCANS, type GitLockScans } from "./lock-scans"
 
@@ -45,7 +45,7 @@ const KEPT_REASON_TEXT: Record<KeptGitLockReason, string> = {
 
 // A stranded git-internal lock is reported, never removed, unless every gate proves it is debris:
 // the file may belong to a LIVE writer whose fd is already closed (omo #10199 review HIGH 1).
-export class StrandedGitLockError extends GitError {
+export class StrandedGitLockError extends GitBusyError {
   readonly paths: readonly string[]
 
   constructor(readonly kept: readonly KeptGitLock[]) {

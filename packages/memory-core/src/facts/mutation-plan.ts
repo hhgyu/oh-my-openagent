@@ -19,6 +19,7 @@ import {
 } from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
 import { stampReceipt } from "../tools/claim-frontmatter"
+import { assertNoLiveWorktreeSwap } from "../git/worktree-swap-debris"
 import {
   factsRoutingPaths,
   planFactsRouting,
@@ -63,7 +64,7 @@ export async function planFactsMutation(
 ): Promise<FactsApplyRecovery> {
   const headBeforeApply = await repo.head()
   if (headBeforeApply === null) throw new Error("facts repository has no HEAD")
-  await repo.settledStatus()
+  await assertNoLiveWorktreeSwap(await repo.settledStatus())
   const routing = await withLiveLedgers(repo, await planFactsRouting(repo.dir, batch.records, people, onAliasTie))
   const agreementRecords = batch.agreements ?? []
   const ledger =

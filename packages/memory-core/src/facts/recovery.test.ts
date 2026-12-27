@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { GitMemoryRepo, createNodeGitExec } from "../git"
+import { GitBusyError, GitMemoryRepo, createNodeGitExec } from "../git"
 import { buildDefaultSeedFiles } from "../seeds"
 import { applyFactsBatch, type FactsBatch } from "./extraction"
 import { planFactsMutation } from "./mutation-plan"
@@ -75,6 +76,47 @@ describe("facts path-state recovery ownership", () => {
     await rm(lock)
     expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
   }, 30_000)
+
+  test("#given the index lock is taken after the preflight #when the recovery writes #then it waits instead of reporting foreign state", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const recovery = await planFactsMutation(repo, batch(), undefined)
+    const lock = join(dir, ".git", "index.lock")
+    const originalCaptureAll = repo.pathState.captureAll.bind(repo.pathState)
+    repo.pathState.captureAll = async (paths) => {
+      repo.pathState.captureAll = originalCaptureAll
+      await writeFile(lock, "")
+      return originalCaptureAll(paths)
+    }
+
+    // when / then
+    await expect(applyFactsRecovery(repo, recovery, 1, AUTHOR)).rejects.toThrow("Stranded git lock")
+    await rm(lock)
+    expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
+  })
+
+  test("#given a file is held by another process #when the batch is applied #then the failure says to try again", async () => {
+    // given
+    const { repo } = await fixture()
+    repo.settledStatus = async () => {
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" })
+    }
+
+    // when / then
+    await expect(applyFactsBatch(repo, batch(), AUTHOR)).rejects.toBeInstanceOf(GitBusyError)
+  })
+
+  test("#given a worktree swap whose owner is still running #when the batch is applied #then it waits instead of reporting foreign state", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const swap = join(dir, `.note.md.omo-moved-${process.pid}-${randomUUID()}`)
+    await writeFile(swap, "in flight")
+
+    // when / then
+    await expect(applyFactsBatch(repo, batch(), AUTHOR)).rejects.toBeInstanceOf(GitBusyError)
+    await rm(swap)
+    expect((await applyFactsBatch(repo, batch(), AUTHOR)).outcome).toBe("committed")
+  })
 
   test("rejects tracked worktree drift without changing index or worktree bytes", async () => {
     const { dir, repo } = await fixture()

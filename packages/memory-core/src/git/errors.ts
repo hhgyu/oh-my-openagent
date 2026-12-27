@@ -7,6 +7,9 @@ export class GitError extends Error {
   }
 }
 
+/** Something else holds the repository or one of its files; the same work succeeds once it lets go. */
+export class GitBusyError extends GitError {}
+
 export class GitCommandError extends GitError {
   readonly detail: string
 
