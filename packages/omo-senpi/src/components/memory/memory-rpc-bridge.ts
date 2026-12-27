@@ -116,8 +116,10 @@ export interface MemoryRpcBridge {
   sync(signal?: AbortSignal): Promise<void>
   /** Publishes in journal-request order, without waiting for full builds, git or the journal writer lock. */
   syncJournal(entries: readonly TranscriptProjection[]): Promise<void>
-  /** Unbinds the session so later syncs publish nothing. */
-  /** `ended` names a session that is over, so its subscription is forgotten. A reload passes none. */
+  /**
+   * Unbinds the session so later syncs publish nothing. `ended` names a session that is over, so its
+   * subscription is forgotten; a reload passes none.
+   */
   detach(ended?: string): void
   /** Retires the bridge; every later call is a no-op. */
   dispose(): void
