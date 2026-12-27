@@ -53,7 +53,18 @@ function fold(value: string): Folded {
       dropped.push(offset - dropped.length)
       return "i"
     })
-  return { text, source: (at) => at + dropped.filter((position) => position < at).length }
+  return { text, source: (at) => at + countBelow(dropped, at) }
+}
+
+function countBelow(positions: readonly number[], at: number): number {
+  let low = 0
+  let high = positions.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if ((positions[middle] as number) < at) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 /** The window around the first match, or around the first passage that holds more of the terms than it. */
