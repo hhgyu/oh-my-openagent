@@ -480,38 +480,116 @@ describe("BackgroundManager pollRunningTasks", () => {
 })
 
 describe("BackgroundManager polling a resumed task", () => {
-  function assistantAnswer(created: number, text: string) {
-    return { info: { role: "assistant", finish: "end_turn", time: { created } }, parts: [{ type: "text", text }] }
+  type HistoryMessage = {
+    info: { id: string; role: string; finish?: string; time: { created: number } }
+    parts: Array<{ type: string; text: string }>
   }
 
-  describe("#given the child has not started the resumed turn yet", () => {
-    test("#when polled #then only output of the resumed run completes it", async () => {
-      //#given
-      const history = [assistantAnswer(Date.now() - 60_000, "earlier answer")]
-      const manager = createManagerWithClient({
-        status: async () => ({ data: {} }),
-        messages: async () => ({ data: history }),
-      })
-      const task: BackgroundTask = { ...createRunningTask("ses_resumed_window"), status: "completed" }
-      injectTask(manager, task)
-      manager["observedOutputSessions"].add("ses_resumed_window")
-      await manager.resume({
-        sessionId: "ses_resumed_window",
-        prompt: "continue",
-        parentSessionId: "parent-session",
-        parentMessageId: "parent-msg-2",
-      })
+  function message(id: string, role: string, created: number): HistoryMessage {
+    return {
+      info: { id, role, ...(role === "assistant" ? { finish: "end_turn" } : {}), time: { created } },
+      parts: [{ type: "text", text: id }],
+    }
+  }
 
-      //#when
-      await manager["pollRunningTasks"]()
-      const statusBeforeNewOutput = task.status
-      history.push(assistantAnswer(Date.now(), "resumed answer"))
-      await manager["pollRunningTasks"]()
-      await manager.shutdown()
-
-      //#then
-      expect(statusBeforeNewOutput).toBe("running")
-      expect(task.status).toBe("completed")
+  async function resumeCompletedTask(sessionID: string) {
+    const host = {
+      history: [message("msg_1", "user", Date.now()), message("msg_2", "assistant", Date.now())],
+      failingReads: 0,
+    }
+    let admitted = () => {}
+    const promptAdmitted = new Promise<void>((resolve) => {
+      admitted = resolve
     })
+    const manager = createManagerWithClient({
+      messages: async () => {
+        if (host.failingReads > 0) {
+          host.failingReads -= 1
+          throw new Error("history unavailable")
+        }
+        return { data: [...host.history] }
+      },
+      promptAsync: async () => {
+        host.history.push(message("msg_3", "user", Date.now()))
+        admitted()
+        return {}
+      },
+    })
+    const task: BackgroundTask = { ...createRunningTask(sessionID), status: "completed" }
+    injectTask(manager, task)
+    manager["observedOutputSessions"].add(sessionID)
+    await manager.resume({
+      sessionId: sessionID,
+      prompt: "continue",
+      parentSessionId: "parent-session",
+      parentMessageId: "parent-msg-2",
+    })
+    return { host, manager, task, promptAdmitted }
+  }
+
+  async function pollOnce(manager: BackgroundManager, task: BackgroundTask): Promise<string> {
+    await manager["pollRunningTasks"]()
+    return task.status
+  }
+
+  test("#given the earlier answer carries the resume timestamp #when polled before the new turn #then the task keeps running", async () => {
+    //#given
+    const { host, manager, task, promptAdmitted } = await resumeCompletedTask("ses_resume_same_ms")
+    const startedAt = task.startedAt?.getTime() ?? 0
+    for (const old of host.history.slice(0, 2)) old.info.time.created = startedAt
+    await promptAdmitted
+
+    //#when
+    const status = await pollOnce(manager, task)
+    await manager.shutdown()
+
+    //#then
+    expect(status).toBe("running")
+  })
+
+  test("#given the host stamps the new answer before the plugin clock #when polled #then the task completes", async () => {
+    //#given
+    const { host, manager, task, promptAdmitted } = await resumeCompletedTask("ses_resume_skew")
+    await promptAdmitted
+    for (const old of host.history.slice(0, 2)) old.info.time.created = (task.startedAt?.getTime() ?? 0) - 60_000
+    host.history.push(message("msg_4", "assistant", (task.startedAt?.getTime() ?? 0) - 1000))
+
+    //#when
+    const status = await pollOnce(manager, task)
+    await manager.shutdown()
+
+    //#then
+    expect(status).toBe("completed")
+  })
+
+  test("#given the new turn finished before the first poll #when polled #then the task completes at once", async () => {
+    //#given
+    const { host, manager, task, promptAdmitted } = await resumeCompletedTask("ses_resume_fast")
+    await promptAdmitted
+    host.history.push(message("msg_4", "assistant", task.startedAt?.getTime() ?? 0))
+
+    //#when
+    const status = await pollOnce(manager, task)
+    await manager.shutdown()
+
+    //#then
+    expect(status).toBe("completed")
+  })
+
+  test("#given a failed history read #when polled again after it recovers #then only the successful read completes the task", async () => {
+    //#given
+    const { host, manager, task, promptAdmitted } = await resumeCompletedTask("ses_resume_read_failure")
+    await promptAdmitted
+    host.history.push(message("msg_4", "assistant", Date.now()))
+    host.failingReads = 1
+
+    //#when
+    const afterFailedRead = await pollOnce(manager, task)
+    const afterRecovery = await pollOnce(manager, task)
+    await manager.shutdown()
+
+    //#then
+    expect(afterFailedRead).toBe("running")
+    expect(afterRecovery).toBe("completed")
   })
 })

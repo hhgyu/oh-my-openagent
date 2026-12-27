@@ -202,6 +202,7 @@ describe("BackgroundManager child session directory", () => {
           createCalls.push(input)
           return { data: { id: "ses_child" } }
         },
+        messages: async () => ({ data: [] }),
         promptAsync: async (input: Record<string, unknown>) => {
           promptCalls.push(input)
           promptStarted.resolve()

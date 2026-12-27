@@ -76,6 +76,7 @@ import { ParentWakeNotifier, type ParentWakePromptContext } from "./parent-wake-
 import type { PendingParentWake } from "./parent-wake-dedupe"
 import { registerManagerForCleanup, unregisterManagerForCleanup } from "./process-cleanup"
 import { removeTaskToastTracking } from "./remove-task-toast-tracking"
+import { messagesOfRun, readRunOutputBaseline, type RunOutputBaseline } from "./run-output-baseline"
 import { MIN_SESSION_GONE_POLLS, verifySessionExists as verifySessionStillExists } from "./session-existence"
 import { getStoppedSessionError, MIN_ERRORED_IDLE_POLLS } from "./session-stopped-on-error"
 import { handleSessionIdleBackgroundEvent } from "./session-idle-event-handler"
@@ -120,7 +121,7 @@ type ResumeTaskSnapshot = {
   completedAt?: Date
   error?: string
   startedAt?: Date
-  runOutputSince?: Date
+  runBaseline?: RunOutputBaseline
   progress?: BackgroundTask["progress"]
   parentSessionId: string
   parentMessageId: string
@@ -508,7 +509,7 @@ export class BackgroundManager {
       completedAt: task.completedAt,
       error: task.error,
       startedAt: task.startedAt,
-      runOutputSince: task.runOutputSince,
+      runBaseline: task.runBaseline,
       progress: task.progress,
       parentSessionId: task.parentSessionId,
       parentMessageId: task.parentMessageId,
@@ -547,7 +548,7 @@ export class BackgroundManager {
     task.completedAt = snapshot.completedAt
     task.error = snapshot.error
     task.startedAt = snapshot.startedAt
-    task.runOutputSince = snapshot.runOutputSince
+    task.runBaseline = snapshot.runBaseline
     task.progress = snapshot.progress
     task.parentMessageId = snapshot.parentMessageId
     task.parentModel = snapshot.parentModel
@@ -1512,7 +1513,8 @@ The fallback retry session is now created and can be inspected directly.
     // Reset startedAt on resume to prevent immediate completion
     // The MIN_IDLE_TIME_MS check uses startedAt, so resumed tasks need fresh timing
     existingTask.startedAt = new Date()
-    existingTask.runOutputSince = existingTask.startedAt
+    const run: RunOutputBaseline = {}
+    existingTask.runBaseline = run
     this.taskHistory.record(input.parentSessionId, {
       id: existingTask.id,
       sessionID: existingTask.sessionId,
@@ -1574,36 +1576,50 @@ The fallback retry session is now created and can be inspected directly.
       applySessionPromptParams(existingTask.sessionId!, existingTask.model)
     }
 
-    dispatchInternalPrompt({
-      mode: "async",
-      client: this.client,
-      sessionID: existingTask.sessionId,
-      source: "background-agent-resume",
-      settleMs: 0,
-      queueBehavior: "defer",
-      input: {
-        path: { id: existingTask.sessionId },
-        body: {
-          agent: existingTask.agent,
-          ...(resumeModel ? { model: resumeModel } : {}),
-          ...(resumeVariant ? { variant: resumeVariant } : {}),
-          tools: (() => {
-            const tools = {
-              task: false,
-              call_omo_agent: true,
-              question: false,
-              ...getAgentToolRestrictions(existingTask.agent, {
-                includeTeamToolDenylist: existingTask.teamRunId === undefined,
-              }),
-            }
-            setSessionTools(existingTask.sessionId!, tools)
-            return tools
-          })(),
-          parts: [createInternalAgentTextPart(input.prompt)],
-        },
-        query: { directory: existingTask.cwd ?? this.directory },
+    const resumeSessionID = existingTask.sessionId
+    const baselineFailure = await readRunOutputBaseline(this.client, resumeSessionID, this.directory).then(
+      (messageIds) => {
+        run.messageIds = messageIds
+        return undefined
       },
-    })
+      (error: unknown) => ({ error }),
+    )
+    // Cancelled or resumed again while the history was being read.
+    if (existingTask.runBaseline !== run || existingTask.status !== "running") return existingTask
+
+    const dispatch = baselineFailure
+      ? Promise.reject(baselineFailure.error)
+      : dispatchInternalPrompt({
+          mode: "async",
+          client: this.client,
+          sessionID: existingTask.sessionId,
+          source: "background-agent-resume",
+          settleMs: 0,
+          queueBehavior: "defer",
+          input: {
+            path: { id: existingTask.sessionId },
+            body: {
+              agent: existingTask.agent,
+              ...(resumeModel ? { model: resumeModel } : {}),
+              ...(resumeVariant ? { variant: resumeVariant } : {}),
+              tools: (() => {
+                const tools = {
+                  task: false,
+                  call_omo_agent: true,
+                  question: false,
+                  ...getAgentToolRestrictions(existingTask.agent, {
+                    includeTeamToolDenylist: existingTask.teamRunId === undefined,
+                  }),
+                }
+                setSessionTools(existingTask.sessionId!, tools)
+                return tools
+              })(),
+              parts: [createInternalAgentTextPart(input.prompt)],
+            },
+            query: { directory: existingTask.cwd ?? this.directory },
+          },
+        })
+    dispatch
       .then((promptResult) => {
         if (promptResult.status === "failed") {
           if (isAmbiguousPostDispatchPromptFailure(promptResult)) {
@@ -2483,8 +2499,8 @@ The task was re-queued on a fallback model after a retryable failure.
    */
   private async validateSessionHasOutput(sessionID: string): Promise<boolean> {
     // A resumed session still holds its earlier answer, so neither the cache nor old messages prove anything.
-    const outputSince = this.findBySession(sessionID)?.runOutputSince?.getTime()
-    if (outputSince === undefined && this.observedOutputSessions.has(sessionID)) {
+    const run = this.findBySession(sessionID)?.runBaseline
+    if (!run && this.observedOutputSessions.has(sessionID)) {
       return true
     }
 
@@ -2497,13 +2513,10 @@ The task was re-queued on a fallback model after a retryable failure.
         this.directory,
       )
 
-      const history = normalizeSDKResponse(
-        response,
-        [] as Array<{ info?: { role?: string; time?: { created?: number } } }>,
-        { preferResponseOnMissingData: true },
-      )
-      const messages =
-        outputSince === undefined ? history : history.filter((m) => (m.info?.time?.created ?? 0) >= outputSince)
+      const history = normalizeSDKResponse(response, [] as Array<{ info?: { id?: string; role?: string } }>, {
+        preferResponseOnMissingData: true,
+      })
+      const messages = run ? messagesOfRun(history, run) : history
 
       // Check for at least one assistant or tool message
       const hasAssistantOrToolMessage = messages.some(
@@ -2549,8 +2562,9 @@ The task was re-queued on a fallback model after a retryable failure.
       return true
     } catch (error) {
       log("[background-agent] Error validating session output:", error)
-      // On error, allow completion to proceed (don't block indefinitely)
-      return true
+      // On error, allow completion to proceed (don't block indefinitely).
+      // A resumed run waits for a readable history instead; the stale timeout bounds that wait.
+      return !run
     }
   }
 
