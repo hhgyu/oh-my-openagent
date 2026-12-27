@@ -13,7 +13,7 @@ import { landsIn } from "../fs/spy-scope.test-support"
 import { buildDefaultSeedFiles } from "../seeds"
 import { DirtyRepoError, isGitBusyError } from "./errors"
 import { GitMemoryRepo } from "./repo"
-import { settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
+import { keepBesideNote, settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
 
 const AUTHOR = { agentId: "swap-debris", authorName: "Swap Debris" }
 const NOTE = "notes/swap.md"
@@ -344,5 +344,23 @@ describe("stranded worktree swaps", () => {
     await expect(settling).rejects.toThrow("omo-swap-recovered")
     expect(await readFile(join(claimed, "mine.md"), "utf8")).toBe("user note\n")
     expect(await readFile(target, "utf8")).toBe("typed in an editor\n")
+  })
+
+  test("#given a kept save #when the user adds notes with similar names #then only the exact kept name is ignored", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const source = join(dir, "notes/source.md")
+    await writeFile(source, "displaced\n")
+    const kept = basename(await keepBesideNote(dir, source, NOTE))
+
+    // when
+    await writeFile(join(dir, "notes/note.omo-recovered-draft.md"), "mine\n")
+    await writeFile(join(dir, "notes", `${kept}.md`), "mine\n")
+    const status = await repo.status()
+
+    // then
+    expect(status.trim().split("\n").sort()).toEqual(
+      ["?? notes/note.omo-recovered-draft.md", `?? notes/${kept}.md`].sort(),
+    )
   })
 })

@@ -177,7 +177,8 @@ async function moveUnderGitDir(root: string, path: string): Promise<string | und
   return destination
 }
 
-const KEPT_PATTERN = "*.omo-recovered-*"
+// Exactly the names keepBesideNote creates, so no file of the user's is ever hidden.
+const KEPT_PATTERN = `*.omo-recovered-${[8, 4, 4, 4, 12].map((length) => "[0-9a-f]".repeat(length)).join("-")}`
 
 /** Puts a file next to its note under a name git ignores, so the user sees it and no write commits it. */
 export async function keepBesideNote(root: string, file: string, path: string): Promise<string> {
