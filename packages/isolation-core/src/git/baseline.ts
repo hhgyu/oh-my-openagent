@@ -193,6 +193,16 @@ export async function captureRepoBaseline(
   return { repoRoot, headCommit, staged, unstaged, untrackedFiles, untrackedPatch: patches.join("") }
 }
 
+/** The launch baseline as the clone holds it: an ignored repository the backend left out was not there for the child. */
+export async function keepClonedIgnoredRepos(baseline: WorktreeBaseline, cloneDir: string): Promise<WorktreeBaseline> {
+  if (baseline.ignoredRepos === undefined) return baseline
+  const ignoredRepos: string[] = []
+  for (const path of baseline.ignoredRepos) {
+    if (await exists(join(cloneDir, path, ".git"))) ignoredRepos.push(path)
+  }
+  return { ...baseline, ignoredRepos }
+}
+
 export async function captureBaseline(
   repoRoot: string,
   budgetBytes = ISOLATION_BASELINE_MAX_CONTENT_BYTES,

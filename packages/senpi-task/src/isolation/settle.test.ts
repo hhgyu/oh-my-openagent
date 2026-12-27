@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { cleanupIsolationProjects, tempGitRepo } from "../manager/__fixtures__/isolation-fakes"
+import { prepareIsolation } from "./prepare"
 import { createIsolationRuntime } from "./runtime"
 import { settleIsolation } from "./settle"
 
@@ -53,5 +54,46 @@ describe("the mark that lets a sweep delete a clone", () => {
     // then
     expect(result.partial).toBe(true)
     expect(await runtime.readSaved(handle.baseDir)).toBeNull()
+  })
+
+  test("#given an ignored repository the clone left out #when the child makes its own there #then the clone is not marked and stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    writeFileSync(join(fixture.repoRoot, ".gitignore"), "vendor/\n")
+    const inCheckout = join(fixture.repoRoot, "vendor", "tool")
+    mkdirSync(inCheckout, { recursive: true })
+    git(inCheckout, "init", "--initial-branch=main")
+    const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
+    const stateDir = join(fixture.projectDir, "state")
+    const prepared = await prepareIsolation({
+      runtime,
+      cwd: fixture.repoRoot,
+      taskId: "st_40000003",
+      stateDir,
+      backend: "rcopy",
+      mode: "patch",
+      apply: true,
+      hostPid: process.pid,
+    })
+    if (!prepared.ok) throw new Error(prepared.reason)
+    const made = join(prepared.handle.mergedDir, "vendor", "tool")
+    mkdirSync(made, { recursive: true })
+    git(made, "init", "--initial-branch=main")
+    writeFileSync(join(made, "work.txt"), "only copy\n")
+    git(made, "add", "work.txt")
+
+    // when
+    await settleIsolation({
+      runtime,
+      stateDir,
+      taskId: "st_40000003",
+      isolation: prepared.spec,
+      baseline: prepared.baseline,
+      claimApply: () => true,
+    })
+
+    // then
+    expect(await runtime.readSaved(prepared.handle.baseDir)).toBeNull()
+    expect(existsSync(join(made, "work.txt"))).toBe(true)
   })
 })
