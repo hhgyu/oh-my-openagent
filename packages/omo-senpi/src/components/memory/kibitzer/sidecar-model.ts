@@ -245,7 +245,6 @@ export function createKibitzerSidecarChildStarter(
   const refusedModels = new Set<string>()
   return async (input) => {
     const registry = options.modelRegistry()
-    const projectTrusted = options.projectTrusted?.()
     const resolution = resolveKibitzerSidecarModel({
       ...(options.category === undefined ? {} : { category: options.category }),
       config: options.loadConfig(),
@@ -285,6 +284,8 @@ export function createKibitzerSidecarChildStarter(
       throw new KibitzerSidecarStartError("runtime_unavailable", "no in-process runner available")
     let lastError: unknown
     for (const candidate of kibitzerStartLadder(resolution, refusedModels)) {
+      // Read after every await above: trust can be revoked while the engine loads.
+      const projectTrusted = options.projectTrusted?.()
       const spec = buildKibitzerSidecarSpec({
         sessionId: input.sessionId,
         generation: input.generation,

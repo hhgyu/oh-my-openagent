@@ -357,6 +357,31 @@ describe("createKibitzerSidecarChildStarter", () => {
     })
   })
 
+  test("#given trust revoked while the engine is loading #when the child starts #then its spec carries the revocation", async () => {
+    let trusted = true
+    const specs: ChildSpec[] = []
+    const start = createKibitzerSidecarChildStarter({
+      ...base,
+      projectTrusted: () => trusted,
+      loadTaskRuntime: async () => {
+        trusted = false
+        return {
+          createInProcessJudgeRunner: () => ({
+            start: async (spec: ChildSpec) => (specs.push(spec), {} as ChildHandle),
+          }),
+          findModelReference: () => undefined,
+          isModelUnavailableStart: () => false,
+        } as unknown as Awaited<
+          ReturnType<NonNullable<Parameters<typeof createKibitzerSidecarChildStarter>[0]["loadTaskRuntime"]>>
+        >
+      },
+    })
+
+    await start({ sessionId: "parent-1", generation: 1, prompt: "<kibitzer-seed/>", tools: [nudgeTool()], maxItems: 2 })
+
+    expect(specs[0]?.projectTrusted).toBe(false)
+  })
+
   test("#given an unreadable persona or an unresolvable category #when the starter runs #then it fails typed with the cause and starts nothing", async () => {
     let starts = 0
     const runner = () => ({ start: async () => ((starts += 1), {} as ChildHandle) })

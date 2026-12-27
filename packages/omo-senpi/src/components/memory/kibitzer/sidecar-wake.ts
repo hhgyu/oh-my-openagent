@@ -7,7 +7,7 @@
 import type { RecallCandidate, RecallNudge } from "@oh-my-opencode/memory-core"
 import type { ChildHandle, RunnerOutcome } from "@oh-my-opencode/senpi-task"
 
-import type { SidecarAdmission } from "./sidecar-admission"
+import type { Admission, SidecarAdmission } from "./sidecar-admission"
 import type { KibitzerOfferResult } from "./sidecar-contract"
 import { describe } from "./describe-error"
 import type { Child, Envelope, Payload, SidecarCore, Turn } from "./sidecar-core"
@@ -88,8 +88,12 @@ export function createWakeTransitions(
       )
   }
 
-  async function seed(fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult> {
-    const admitted = await admission.admit()
+  async function seed(
+    fresh: readonly RecallCandidate[],
+    maxItems: number,
+    held?: Extract<Admission, { status: "acquired" }>,
+  ): Promise<KibitzerOfferResult> {
+    const admitted = held ?? (await admission.admit())
     if (admitted.status !== "acquired") return admission.refused(admitted, core.generations + 1, maxItems, fresh.length)
     // Cut the payload here, as followUp does: a hook captured while the child is starting opens the
     // next batch instead of being drained unread once the child exists.
@@ -117,6 +121,8 @@ export function createWakeTransitions(
       void abandonPendingStart(turn)
     })
     let handle: ChildHandle
+    // This start reads the current trust, so an earlier replacement request is already met.
+    core.childStale = false
     try {
       handle = await core.options.startChild({
         sessionId: core.sessionId,
@@ -167,6 +173,11 @@ export function createWakeTransitions(
   ): Promise<KibitzerOfferResult> {
     const admitted = await admission.admit()
     if (admitted.status !== "acquired") return admission.refused(admitted, current.generation, maxItems, fresh.length)
+    if (core.childStale) {
+      // Replaced while this wake waited for the slot: the old child must not run it.
+      recovery.reseed()
+      return seed(fresh, maxItems, admitted)
+    }
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
     core.carry = []
     const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false))

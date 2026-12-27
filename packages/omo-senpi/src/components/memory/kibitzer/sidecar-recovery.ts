@@ -18,6 +18,8 @@ export interface SidecarRecovery {
   clearBackoff(): void
   /** Unsubscribes and disposes the current child, if any; a dispose failure is logged, never thrown. */
   disposeChild(): void
+  /** Drops the idle child; the next wake seeds its replacement. */
+  reseed(): void
 }
 
 export function createRecovery(core: SidecarCore): SidecarRecovery {
@@ -67,5 +69,11 @@ export function createRecovery(core: SidecarCore): SidecarRecovery {
     }
   }
 
-  return { prepareReseed, enterBackoff, clearBackoff, disposeChild }
+  function reseed(): void {
+    prepareReseed(core.wakeSeq)
+    disposeChild()
+    core.state = "reseeding"
+  }
+
+  return { prepareReseed, enterBackoff, clearBackoff, disposeChild, reseed }
 }

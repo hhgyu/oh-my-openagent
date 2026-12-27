@@ -87,9 +87,7 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
       await wake.settle(turn, { status: "cancelled" })
       return
     }
-    recovery.prepareReseed(core.wakeSeq)
-    recovery.disposeChild()
-    core.state = "reseeding"
+    recovery.reseed()
   }
 
   function replaceChild(): Promise<void> {
