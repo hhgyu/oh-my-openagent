@@ -207,9 +207,16 @@ function isSentAssistantPart(part: Part): boolean {
   return part.type === "text" || part.type === "reasoning" || part.type === "tool"
 }
 
+// Of a user turn's text only non-empty, non-ignored parts are sent, and plain text or directory files are not.
+function isSentUserPart(part: Part): boolean {
+  if (part.type === "text") return !part.ignored && part.text !== ""
+  if (part.type === "file") return part.mime !== "text/plain" && part.mime !== "application/x-directory"
+  return part.type === "compaction" || part.type === "subtask"
+}
+
 // OpenCode leaves out empty turns, and errored ones unless an abort left more than steps and reasoning.
 function reachesRequest(message: MessageWithParts): boolean {
-  if (message.info.role !== "assistant") return message.parts.length > 0
+  if (message.info.role !== "assistant") return message.parts.some(isSentUserPart)
 
   const { error } = message.info
   const abortedWithContent =

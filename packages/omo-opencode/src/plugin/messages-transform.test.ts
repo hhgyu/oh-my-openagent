@@ -978,6 +978,29 @@ describe("createMessagesTransformHandler assistant tail ending on a tool result"
     },
   )
 
+  // The host also leaves out a user turn that has no text of its own to send.
+  it.each([
+    { turn: "only ignored text", part: { type: "text", text: "note", ignored: true }, added: 1 },
+    { turn: "only empty text", part: { type: "text", text: "" }, added: 1 },
+    { turn: "an image", part: { type: "file", mime: "image/png", url: "data:image/png;base64,AA==" }, added: 0 },
+  ])(
+    "#given a user turn with $turn precedes an errored round #when messages transform runs #then $added recovery turns are added",
+    async ({ part, added }) => {
+      //#given
+      const messages: TestMessage[] = [
+        ...prefillRejectingHistory(textRound),
+        { info: { role: "user", id: "msg_u2", sessionID: "ses_tail" }, parts: [part] },
+        assistantTurn("msg_b", toolRound, { name: "APIError" }),
+      ]
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(4 + added)
+    },
+  )
+
   it("#given only the user prompt survives an errored round #when messages transform runs #then no recovery turn is added", async () => {
     //#given
     const messages = prefillRejectingHistory(toolRound, { name: "APIError" })
