@@ -109,7 +109,6 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
   const dir = resolve(options.artifactsDir, "isolation", options.id)
   await assertNoSymlinkComponents(dir, options.artifactsDir)
   await mkdir(dir, { recursive: true })
-  // One run has one capturer, and a capture that was killed is always taken again.
   await removeStaleTemporaries(dir)
   const patch_path = join(dir, "root.patch")
   const patches: SavedPatch[] = []

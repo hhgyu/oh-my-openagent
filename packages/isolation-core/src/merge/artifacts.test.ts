@@ -25,13 +25,18 @@ test("a second capture replaces the patch file instead of truncating the first o
   }
 })
 
-test("the next capture removes the temporary files a killed write left behind", async () => {
+test("the next capture removes the temporary files of dead writers only", async () => {
   // given
+  const writer = Bun.spawn([process.execPath, "--version"], { stdout: "ignore" })
+  await writer.exited
   const artifactsDir = await mkdtemp(join(tmpdir(), "omo-artifacts-"))
   try {
     const dir = join(artifactsDir, "isolation", "st_1")
     await mkdir(join(dir, "nested"), { recursive: true })
-    const left = "0b6f7c1e-9a52-4f3e-8d21-5c4b7a9e1f00.tmp"
+    const uuid = "0b6f7c1e-9a52-4f3e-8d21-5c4b7a9e1f00"
+    const left = `${writer.pid}.${uuid}.tmp`
+    const inProgress = `root.patch.${process.pid}.${uuid}.tmp`
+    await writeFile(join(dir, inProgress), "half")
     await writeFile(join(dir, `root.patch.${left}`), "half")
     await writeFile(join(dir, "nested", `gone.patch.${left}`), "half")
 
@@ -40,7 +45,7 @@ test("the next capture removes the temporary files a killed write left behind", 
 
     // then
     const names = await readdir(dir, { recursive: true })
-    expect(names.filter((name) => name.endsWith(".tmp"))).toEqual([])
+    expect(names.filter((name) => name.endsWith(".tmp"))).toEqual([inProgress])
   } finally {
     await rm(artifactsDir, { recursive: true, force: true })
   }
