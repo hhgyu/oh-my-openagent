@@ -202,6 +202,52 @@ describe("selectRecallCandidates", () => {
     expect(candidates[0]?.excerpt).toContain("mentions kubernetes")
   })
 
+  it("#given a later passage holding more query terms #when the excerpt is built #then that passage is shown", () => {
+    // given
+    const body = `kubernetes is mentioned once. ${"filler word ".repeat(40)}the kubernetes rollout of the ingress gateway failed. ${"trailing word ".repeat(40)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes rollout ingress"], {
+      ...BASE_OPTS,
+      strategy: "bm25",
+    })
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("kubernetes rollout of the ingress gateway")
+    expect(excerpt.length).toBeLessThanOrEqual(200)
+  })
+
+  it("#given a later passage holding as many query terms #when the excerpt is built #then the first match keeps the window", () => {
+    // given
+    const body = `first kubernetes rollout. ${"filler word ".repeat(40)}second kubernetes rollout. ${"trailing word ".repeat(40)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes rollout"], { ...BASE_OPTS, strategy: "bm25" })
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("first kubernetes")
+    expect(excerpt).not.toContain("second")
+  })
+
+  it("#given astral characters at both window edges #when the excerpt is built #then no surrogate pair is split", () => {
+    // given
+    const body = `${"\u{1F600}".repeat(150)}x kubernetes rollout ${"\u{1F600}".repeat(150)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes"], BASE_OPTS)
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("kubernetes")
+    expect(excerpt.isWellFormed()).toBe(true)
+    expect(excerpt.length).toBeLessThanOrEqual(200)
+  })
+
   it("#given the same document objects #when selection repeats #then the normalized haystack is composed once", () => {
     // given: a document that matches nothing, so only the haystack ever reads the body
     let bodyReads = 0
