@@ -55,7 +55,7 @@ import {
   type ManagedChildListener,
 } from "./child-handle"
 import { TaskConcurrency } from "./concurrency"
-import { failOwnedRun, isSameRun, launchRunOf, ownsRun } from "./launch-fence"
+import { type LaunchRun, failOwnedRun, isSameRun, launchRunOf, ownsRun } from "./launch-fence"
 import { runtimeFallbackCandidates } from "./credential-failure"
 import { chainWithoutRefusingProvider, startCredentialsRefusal } from "./start-credentials-refusal"
 import { createWorkpoolAdmission } from "./workpool-admission"
@@ -1369,11 +1369,13 @@ class TaskManagerImpl implements TaskManager {
 
   // Parks only a launch that is still this host's and has never reached a child: no session, no pid.
   // started_at goes too, so revival reads it as never started and relaunches it fresh instead of
-  // deferring it for a transcript that never existed. A launch cancelled or admitted meanwhile is left alone.
-  #parkUnadmittedLaunch(taskId: string): boolean {
+  // deferring it for a transcript that never existed. A launch cancelled or admitted meanwhile is left alone,
+  // and so is a record that a newer run than the failed launch `run` has taken.
+  #parkUnadmittedLaunch(taskId: string, run?: LaunchRun): boolean {
     let parked = false
     this.#options.store.mutate(taskId, (fresh) => {
       if (fresh.status !== "running" || fresh.host_pid !== this.#hostPid) return fresh
+      if (run !== undefined && !isSameRun(run, fresh)) return fresh
       if (fresh.child_session_id !== undefined || fresh.host_session !== undefined || fresh.pid !== undefined)
         return fresh
       parked = true
@@ -1584,7 +1586,7 @@ class TaskManagerImpl implements TaskManager {
     const original = this.#describeStartFailure(fresh, error)
     // A parent that quit under an opening child did not fail the task: the next session relaunches it.
     const revivable = isParentRetired(error) && this.#options.config.resume_children !== false
-    if (revivable && this.#parkUnadmittedLaunch(record.task_id)) return original
+    if (revivable && this.#parkUnadmittedLaunch(record.task_id, launchRunOf(record))) return original
     const queued = fresh?.pending_steering?.length ?? 0
     const park =
       queued > 0 &&

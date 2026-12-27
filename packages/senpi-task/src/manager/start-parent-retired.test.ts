@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import { ParentRetiredError } from "../runners/parent-link"
 import { RpcProcessRunner } from "../runners/rpc-process"
+import type { TaskRecordStore } from "../store"
 import { createRpcManagedRunner } from "./runner"
+import type { ManagedRunner } from "./types"
 import { cleanupProjects, launchSettled, makeManager, settings } from "./__fixtures__/manager-fakes"
 
 afterEach(() => cleanupProjects())
@@ -51,6 +53,29 @@ describe("TaskManager launch under a parent that shut down", () => {
     expect(record?.host_pid).toBeUndefined()
     expect(record?.started_at).toBeUndefined()
     expect(record?.error_message).toBeUndefined()
+  })
+
+  test("#given a newer launch took the task #when the older launch learns the parent has quit #then the newer run keeps its claim", async () => {
+    // given
+    const taken: { store?: TaskRecordStore } = {}
+    const superseded: ManagedRunner = {
+      start: (spec) => {
+        taken.store?.mutate(spec.taskId, (fresh) => ({ ...fresh, residency_claim: "newer-launch" }))
+        return Promise.reject(new ParentRetiredError())
+      },
+    }
+    const { manager, store } = makeManager({ process: superseded })
+    taken.store = store
+
+    // when
+    const result = await manager.start(START)
+    if (result.kind === "started") await launchSettled(manager, result.task_id)
+
+    // then
+    const record = store.list().records[0]
+    expect(record?.residency_claim).toBe("newer-launch")
+    expect(record?.host_pid).toBeDefined()
+    expect(record?.residency_state).not.toBe("persisted_only")
   })
 
   test("#given automatic revival is off #when the parent quits under a first launch #then the task reports the shutdown", async () => {
