@@ -1,8 +1,8 @@
-import { access, mkdir } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 
 import type { TeamModeConfig } from "../config"
 import { getTaskClaimLockPath, getTaskClaimsDir, getTaskFilePath, resolveBaseDir } from "../team-registry"
-import { atomicWrite, detectStaleLock, reapStaleLock, withLock } from "../team-state-store/locks"
+import { atomicWrite, withLock } from "../team-state-store/locks"
 import { TaskSchema } from "../types"
 import type { Task } from "../types"
 import { canClaim } from "./dependencies"
@@ -10,16 +10,6 @@ import { getTask } from "./get"
 import { listTasks } from "./list"
 
 const CLAIM_STALE_AFTER_MS = 300_000
-
-async function lockExists(lockPath: string): Promise<boolean> {
-  try {
-    await access(lockPath)
-    return true
-  } catch (error) {
-    error instanceof Error
-    return false
-  }
-}
 
 function getBlockingTaskIds(task: Task, allTasks: Task[]): string[] {
   return task.blockedBy.filter((blockerId) => {
@@ -54,22 +44,6 @@ export async function claimTask(
   const claimLockPath = getTaskClaimLockPath(baseDirectory, teamRunId, taskId)
 
   await mkdir(claimsDirectory, { recursive: true, mode: 0o700 })
-
-  const task = await getTask(teamRunId, taskId, config)
-  if (task.status !== "pending") {
-    throw new AlreadyClaimedError()
-  }
-
-  const allTasks = await listTasks(teamRunId, config)
-  if (!canClaim(task, allTasks)) {
-    throw new BlockedByError(getBlockingTaskIds(task, allTasks))
-  }
-
-  if (await detectStaleLock(claimLockPath, CLAIM_STALE_AFTER_MS)) {
-    await reapStaleLock(claimLockPath, CLAIM_STALE_AFTER_MS)
-  } else if (await lockExists(claimLockPath)) {
-    throw new AlreadyClaimedError()
-  }
 
   return withLock(
     claimLockPath,
