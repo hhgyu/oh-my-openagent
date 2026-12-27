@@ -9,7 +9,7 @@
 //   failure (backoff) so a batch that keeps stranding parks instead of relaunching forever;
 // - its queue claim is released either way, so the entries are launchable again at once.
 
-import type { FactsQueue } from "@oh-my-opencode/memory-core"
+import { noteFactsStall, type FactsQueue } from "@oh-my-opencode/memory-core"
 import { describeError } from "./binding"
 import {
   ledgerPath,
@@ -58,6 +58,9 @@ export async function recoverFactsRuns(deps: FactsRecoveryDeps): Promise<boolean
         runDir,
         error: describeError(error),
       })
+      await noteFactsStall(runDir, describeError(error)).catch((noteError: unknown) =>
+        deps.warn("facts stall note could not be written", { runDir, error: describeError(noteError) }),
+      )
       continue
     }
     await releaseLedgerClaim(deps.queue, ledger, deps.warn)

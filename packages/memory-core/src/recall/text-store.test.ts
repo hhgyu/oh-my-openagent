@@ -378,6 +378,22 @@ describe("recall text store", () => {
     expect(rankAll(documents)).toEqual(rankAll((await loadRecallCorpus(repo)).documents))
   })
 
+  it("#given stored text no note uses any more #when a later load has nothing to write #then the old file goes", async () => {
+    const { dir, repo, texts } = await createRepo()
+    await newCache().load(repo)
+    const [first = ""] = await segments(texts)
+    const paths = (await readdir(join(dir, "reference"))).map((name) => `reference/${name}`)
+    for (const path of paths) await writeFile(join(dir, path), `---\ndescription: short\n---\n${path}\n`)
+    await repo.commitWrite(paths, "shrink every note", AUTHOR)
+    const old = new Date(Date.now() - SEGMENT_GRACE_MS - 60_000)
+    await utimes(join(texts, first), old, old)
+
+    const { documents } = await newCache().load(repo)
+
+    expect(await segments(texts)).toEqual([])
+    expect(documents.map(isStored)).not.toContain(true)
+  })
+
   it("#given HEAD moves while the first load runs #when the corpus is loaded again #then the second load reuses the notes of the first", async () => {
     const { dir, repo, texts } = await createRepo()
     const cache = newCache()
@@ -448,6 +464,22 @@ describe("recall terms and note text", () => {
     expect(await child.exited).toBe(0)
     expect(grown).toBeLessThan(4 * 1024 * 1024)
   })
+
+  for (const mode of ["heap", "store"]) {
+    it(`#given notes that change one by one #when each revision is loaded (${mode}) #then no tree listing is kept`, async () => {
+      const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "recall-text-listing-")))
+      tempDirs.push(dir)
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, "path-retention-child.ts"), dir, mode], {
+        stderr: "inherit",
+      })
+
+      const { documents, grown } = JSON.parse(await new Response(child.stdout).text())
+
+      expect(documents).toBe(2_000)
+      // A kept listing is about 400 KB for each of the 60 revisions.
+      expect(grown).toBeLessThan(8 * 1024 * 1024)
+    })
+  }
 
   it("#given a note purged from the git history #when the memory is loaded again #then its text is gone from the store too", async () => {
     // given

@@ -1,5 +1,6 @@
 import type { GitMemoryRepo, GitPathState } from "../git"
 import { parsePorcelainPath } from "../git"
+import { assertNoLiveWorktreeSwap } from "../git/worktree-swap-debris"
 import type { FactsApplyRecovery } from "./mutation-plan"
 
 export type FactsOwnedState = ReadonlyMap<string, GitPathState>
@@ -10,7 +11,9 @@ export async function captureOwnedFactsState(
 ): Promise<FactsOwnedState | undefined> {
   if ((await repo.head()) !== recovery.headBeforeApply) return undefined
   const allowed = new Set(recovery.paths.map((entry) => entry.path))
-  const dirty = (await repo.status()).split(/\r?\n/).filter(Boolean)
+  const status = await repo.settledStatus()
+  await assertNoLiveWorktreeSwap(status)
+  const dirty = status.split(/\r?\n/).filter(Boolean)
   if (
     dirty.some((line) => {
       const path = parsePorcelainPath(line)

@@ -18,8 +18,22 @@ export function parsePorcelainPath(line: string): string | null {
   if (status === " D" || status === "D " || status === "DD") return null
 
   const rawPath = line.slice(3)
+  // An untracked line names one path, so ` -> ` in it is part of the name.
+  if (status === "??") return unquotePath(rawPath)
   const path = rawPath.includes(" -> ") ? (rawPath.split(" -> ").pop() ?? rawPath) : rawPath
   return path.replace(/^"|"$/g, "")
+}
+
+const ESCAPES: Readonly<Record<string, string>> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" }
+
+// git quotes a name C-style. Under core.quotePath=false its octal escapes cover control characters only.
+function unquotePath(path: string): string {
+  if (!path.startsWith('"') || !path.endsWith('"')) return path
+  return path
+    .slice(1, -1)
+    .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+      code.length === 3 ? String.fromCharCode(Number.parseInt(code, 8)) : (ESCAPES[code] ?? code),
+    )
 }
 
 function describeMarkdownEncodingIssue(root: string, relativePath: string): string | null {

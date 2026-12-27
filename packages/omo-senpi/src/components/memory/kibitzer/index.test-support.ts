@@ -49,7 +49,10 @@ interface Harness {
   dispatch(event: string, payload: unknown, sessionId: string, branchLength: number): Promise<unknown[]>
 }
 
-export async function harness(overrides: Partial<OmoMemorySettings> = {}): Promise<Harness> {
+export async function harness(
+  overrides: Partial<OmoMemorySettings> = {},
+  host: { readonly projectTrusted?: boolean } = {},
+): Promise<Harness> {
   const root = realpathSync.native(await mkdtemp(join(tmpdir(), "omo-kibitzer-composition-")))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const identityPaths = buildIdentityPaths(join(root, "memory"), IDENTITY)
@@ -124,10 +127,16 @@ export async function harness(overrides: Partial<OmoMemorySettings> = {}): Promi
             maxItems: 2,
           })
           children.push(child)
-          for (const waiter of childWaiters.splice(0)) waiter(child)
+          let armed = false
           // The fake handle's methods close over the fake, not `this`, so a wrapped copy is safe.
           return {
             ...child.handle,
+            // The sidecar first waits on a child once its turn is armed; only then can it take tool calls.
+            waitForIdle() {
+              if (!armed) for (const waiter of childWaiters.splice(0)) waiter(child)
+              armed = true
+              return child.handle.waitForIdle()
+            },
             async followUp(text) {
               await child.handle.followUp(text)
               for (const waiter of followUpWaiters.splice(0)) waiter()
@@ -171,6 +180,7 @@ export async function harness(overrides: Partial<OmoMemorySettings> = {}): Promi
       },
       hasPendingMessages: () => guard(false),
       isIdle: () => guard(false),
+      ...(host.projectTrusted === undefined ? {} : { isProjectTrusted: () => guard(host.projectTrusted) }),
     }
     return {
       ctx,

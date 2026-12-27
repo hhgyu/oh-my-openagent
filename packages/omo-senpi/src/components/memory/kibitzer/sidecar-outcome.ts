@@ -1,6 +1,6 @@
 // How one resident wake ended. A wake is one child turn: the seed or followUp that started it plus
-// every steer the turn absorbed. The sidecar aborts a turn itself for three reasons (the tool
-// budget, the wake deadline, session shutdown), and none of them is a child failure: only a turn
+// every steer the turn absorbed. The sidecar aborts a turn itself for four reasons (the tool
+// budget, the wake deadline, session shutdown, its child being replaced), and none of them is a child failure: only a turn
 // the engine settled as an error, or a child that could not be started, counts toward the
 // diagnostic streak that eventually raises the `omo-kibitzer:gate` notice - with one exception: a
 // start refused because the pinned recall category cannot serve a model (`category_unavailable`,
@@ -15,7 +15,7 @@ import type { RunnerOutcome } from "@oh-my-opencode/senpi-task"
 import { classifyJudgeTurn, normalizeGateReason } from "./judge-outcome"
 
 /** The sidecar's own reasons for aborting a running turn. */
-export type KibitzerWakeAbort = "tool_budget" | "deadline" | "shutdown"
+export type KibitzerWakeAbort = "tool_budget" | "deadline" | "shutdown" | "replaced"
 
 export type KibitzerWakeFailureCause = "child_failed" | "child_failed_upstream" | "start_failed"
 
@@ -41,8 +41,8 @@ export type KibitzerWakeEnd =
       /** Present when the start refusal is a configuration state, never a transient failure. */
       readonly configuration?: KibitzerWakeConfiguration
     }
-  /** The main session shut down under the turn. Nothing is delivered. */
-  | { readonly status: "cancelled"; readonly cause: "shutdown" }
+  /** The main session shut down under the turn, or its child had to be replaced. Nothing is delivered. */
+  | { readonly status: "cancelled"; readonly cause: "shutdown" | "replaced" }
 
 export type KibitzerWakeStatus = KibitzerWakeEnd["status"]
 
@@ -62,7 +62,7 @@ export interface KibitzerWakeOutcome {
   /** Which child answered: 1 for the first, +1 per backoff or reseed recreation. */
   readonly generation: number
   readonly status: KibitzerWakeStatus
-  readonly cause?: KibitzerWakeFailureCause | "shutdown"
+  readonly cause?: KibitzerWakeFailureCause | "shutdown" | "replaced"
   readonly reason?: string
   /** The configuration state a start refusal resolved to; such failures are never diagnostic. */
   readonly configuration?: KibitzerWakeConfiguration
@@ -106,6 +106,8 @@ export function classifyWakeEnd(
       return { status: "deadline" }
     case "shutdown":
       return { status: "cancelled", cause: "shutdown" }
+    case "replaced":
+      return { status: "cancelled", cause: "replaced" }
     case undefined:
       break
     default:

@@ -1,4 +1,5 @@
 export { loadFactsPersona } from "./assets/assets"
+export { noteFactsStall, readFactsStalls, type FactsStalls } from "./stalled-runs"
 export { readFactsPeoplePayload } from "./people-payload"
 export { FactsQueue, type FactsEnqueueRequest, type FactsEnqueueResult, type FactsQueueOptions } from "./queue"
 export {

@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "bun:test"
-import { chmod, lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import { existsSync } from "node:fs"
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { GitMemoryRepo, GitPathStateError, createNodeGitExec } from "./index"
+import { basename, join } from "node:path"
+import { GitMemoryRepo, GitPathStateError, GitPathStateStore, createNodeGitExec } from "./index"
+import * as swapNames from "./swap-names"
 
 const AUTHOR = { agentId: "path-state-agent", authorName: "Path State Agent" }
 const tempDirs: string[] = []
@@ -181,6 +183,67 @@ describe("GitPathStateStore", () => {
 
     await git(dir, ["add", "--", "link.md"])
     expect(await rejectedError(repo.pathState.capture("link.md"))).toBeInstanceOf(GitPathStateError)
+  })
+
+  it("#given the note is saved twice around a swap #when the conditional write gives up #then the first save is kept", async () => {
+    // given
+    const { dir, repo } = await fixture([{ relativePath: "tracked.md", content: "base\n" }])
+    const expected = (await repo.pathState.capture("tracked.md")).worktree
+    const target = join(dir, "tracked.md")
+    await writeFile(target, "first save\n")
+    const node = createNodeGitExec()
+    const store = new GitPathStateStore(dir, {
+      run: async (argv, options) => {
+        // The moved file is being hashed: the note's own path is free for another save.
+        if (argv[0] === "hash-object" && !existsSync(target)) await writeFile(target, "second save\n")
+        return node.run(argv, options)
+      },
+    })
+
+    // when
+    const written = await store.writeWorktreeIfIdentity("tracked.md", expected, { kind: "missing" })
+
+    // then
+    expect(written).toBe(false)
+    expect(await readFile(target, "utf8")).toBe("second save\n")
+    const kept = store.consumeOwnershipLossRecoveryPath()
+    expect(kept === undefined ? undefined : await readFile(kept, "utf8")).toBe("first save\n")
+    // It sits beside the note where the user sees it, and no write commits it or is blocked by it.
+    expect(kept === undefined ? undefined : basename(kept).startsWith("tracked.md.omo-recovered-")).toBe(true)
+    expect(await readdir(dir)).toContain(basename(kept ?? ""))
+    await repo.commitWrite(["tracked.md"], "keep the second save", AUTHOR)
+    expect(await repo.status()).toBe("")
+    expect(await git(dir, ["ls-files"])).toBe("tracked.md")
+  })
+
+  it("#given a folder takes the path while the swap name is computed #when the note is replaced #then the folder is not moved", async () => {
+    // given
+    const { dir, repo } = await fixture([{ relativePath: "tracked.md", content: "base\n" }])
+    const before = await repo.pathState.capture("tracked.md")
+    const next = await repo.pathState.hashWorktreeBlob("next\n", true)
+    const swapPath = swapNames.swapPath
+    const spy = spyOn(swapNames, "swapPath").mockImplementation(async (target, kind) => {
+      if (kind === "moved-") {
+        await rm(join(dir, "tracked.md"))
+        await mkdir(join(dir, "tracked.md"))
+      }
+      return swapPath(target, kind)
+    })
+
+    // when
+    const writing = repo.pathState.writeWorktreeIfIdentity("tracked.md", before.worktree, {
+      kind: "file",
+      mode: 0o644,
+      oid: next,
+    })
+
+    // then
+    try {
+      await expect(writing).rejects.toThrow("Unsupported worktree non-file")
+    } finally {
+      spy.mockRestore()
+    }
+    expect((await lstat(join(dir, "tracked.md"))).isDirectory()).toBe(true)
   })
 
   it("rejects unmerged entries", async () => {

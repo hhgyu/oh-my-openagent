@@ -87,8 +87,16 @@ async function fixture(): Promise<Fixture> {
             tools: (spec.memberScopedTools ?? []) as readonly AnyKibitzerSidecarTool[],
             maxItems: 2,
           })
-          for (const waiter of waiters.splice(0)) waiter(child)
-          return child.handle
+          let armed = false
+          return {
+            ...child.handle,
+            // The sidecar first waits on a child once its turn is armed; only then can it take tool calls.
+            waitForIdle() {
+              if (!armed) for (const waiter of waiters.splice(0)) waiter(child)
+              armed = true
+              return child.handle.waitForIdle()
+            },
+          }
         },
       }),
     },

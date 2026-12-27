@@ -104,6 +104,8 @@ async function loadNotes(
     return new Set<string>()
   })
   if (gone.size > 0) await write(async () => undefined, fillWaitMs, gone)
+  // A load with nothing to add still has to let old files go: every process keeps an index of each one in its heap.
+  if (await store.hasStale(live)) await write(async () => undefined, 0)
   // Read until the notes are known to be a small memory, which stays in the heap, or a large one, which never may.
   const oids = missing()
   let blobs = new Map<string, string>()
@@ -141,7 +143,8 @@ async function loadNotes(
       if (parsed?.description !== undefined) {
         const from = text ?? (parsed.body as string)
         if (known instanceof Note) known.moveTo(from)
-        document = known ?? new Note(path, parsed.description, from)
+        // A note outlives this load, and a slice of the tree listing would keep all of it.
+        document = known ?? new Note(ownedString(path), parsed.description, from)
       }
     }
     loaded.set(path, { oid, document })

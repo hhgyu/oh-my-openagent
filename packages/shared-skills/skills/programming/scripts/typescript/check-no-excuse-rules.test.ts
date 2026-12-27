@@ -68,6 +68,40 @@ describe("#given the no-excuse script is executed from an installed ~/.codex-sty
     rmSync(tempRoot, { recursive: true, force: true })
   })
 
+  test("#when run as documented from a folder with no node_modules #then it reports the missing typescript and Bun fetches nothing", async () => {
+    // given a registry that records whatever Bun's auto-install would ask for
+    const requests: string[] = []
+    const registry = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        requests.push(new URL(request.url).pathname)
+        return new Response("not found", { status: 404 })
+      },
+    })
+    try {
+      // when: no --no-install, and an empty package cache so nothing is served from disk
+      const child = Bun.spawn([process.execPath, cachedScript, "clean.ts"], {
+        cwd: callerWithoutTypescriptDir,
+        env: {
+          ...process.env,
+          BUN_CONFIG_REGISTRY: registry.url.href,
+          BUN_INSTALL_CACHE_DIR: join(tempRoot, "empty-install-cache"),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited])
+
+      // then
+      expect(requests).toEqual([])
+      expect(stderr).toContain('cannot resolve "typescript" from the caller project')
+      expect(status).toBe(2)
+    } finally {
+      await registry.stop(true)
+    }
+  })
+
   test("#when the caller project provides typescript #then it resolves the caller's typescript and exits 0", () => {
     // when no-excuse runs from the cache copy against the caller project
     const result = runNoExcuse(callerDir, "clean.ts")
