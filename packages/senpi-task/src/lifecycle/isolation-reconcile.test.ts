@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { markIsolationSaved, type OwnerProbe, type OwnerStatus } from "@oh-my-opencode/isolation-core"
 
-import { createIsolationRuntime, type IsolationRuntime } from "../isolation"
+import { createIsolationRuntime, prepareIsolation, type IsolationRuntime } from "../isolation"
 import type { TaskRecord } from "../state"
 import type { TaskRecordStore } from "../store"
 import { createTaskLifecycle } from "./create"
@@ -87,6 +87,29 @@ function marker(id: string, host: number, child?: Record<string, unknown>, host_
 }
 
 describe("startup isolation reclamation", () => {
+  test("#given a host died between publishing a clone and recording it #when a session starts #then the clone that never ran is reclaimed", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const prepared = await prepareIsolation({
+      runtime: createIsolationRuntime({ homeDir: fixture.homeDir }),
+      cwd: fixture.repoRoot,
+      taskId: "st_40000002",
+      stateDir: store.stateDir,
+      backend: "rcopy",
+      mode: "patch",
+      apply: true,
+      hostPid: 5001,
+    })
+    if (!prepared.ok) throw new Error(prepared.reason)
+
+    // when
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(existsSync(prepared.handle.baseDir)).toBe(false)
+  })
+
   test("#given stale clones of many owner kinds #when a session starts #then only the provably dead ones are reclaimed", async () => {
     const fixture = tempGitRepo()
     const store = tempStore()

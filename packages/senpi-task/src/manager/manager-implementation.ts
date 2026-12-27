@@ -766,6 +766,7 @@ class TaskManagerImpl implements TaskManager {
         spawn_spec: isolation === undefined ? spawnSpec : { ...spawnSpec, isolation: isolation.spec },
       }
       this.#options.store.replace(finalRecord)
+      if (isolation !== undefined) await this.#isolation.occupy(finalRecord.task_id)
       if (spec.run_in_background === true) this.#background.add(finalRecord.task_id)
     } catch (cause) {
       if (isolation !== undefined) await this.#isolation.discard(claimed.task_id)

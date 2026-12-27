@@ -46,7 +46,7 @@ export async function prepareIsolation(input: PrepareIsolationInput): Promise<Is
       repoRoot,
       id: input.taskId,
       preferred: input.backend,
-      owner: { host: { pid: input.hostPid } },
+      owner: { host: { pid: input.hostPid }, unstarted: true },
     })
   } catch (error) {
     return { ok: false, reason: message(error) }

@@ -16,6 +16,8 @@ export interface IsolationOwner {
   readonly child?:
     | { readonly kind: "process"; readonly pid: number }
     | { readonly kind: "host-session"; readonly socket: string; readonly session_path: string }
+  /** No child has run in the clone yet. Rewrite the marker without it before one does. */
+  readonly unstarted?: true
 }
 interface ProcessOwner {
   readonly pid: number
@@ -29,6 +31,7 @@ interface OwnerMarker {
   readonly child?:
     | (ProcessOwner & { readonly kind: "process" })
     | { readonly kind: "host-session"; readonly socket: string; readonly session_path: string }
+  readonly unstarted?: true
 }
 
 export async function writeOwnerMarker(
@@ -50,6 +53,7 @@ export async function writeOwnerMarker(
     created_at: Date.now(),
     host,
     ...(child ? { child } : {}),
+    ...(owner.unstarted === true ? { unstarted: true } : {}),
   }
   await writeFileAtomic(join(baseDir, OWNER_FILE), JSON.stringify(marker), 0o600)
 }
@@ -110,6 +114,12 @@ async function readMarker(baseDir: string): Promise<{ readonly marker: unknown }
       return "denied"
     throw error
   }
+}
+
+/** Whether the clone's owner file proves that no child ever ran in it. */
+export async function hasNeverRunAChild(baseDir: string): Promise<boolean> {
+  const read = await readMarker(baseDir)
+  return read !== "denied" && isOwnerMarker(read.marker) && read.marker.unstarted === true
 }
 
 /**

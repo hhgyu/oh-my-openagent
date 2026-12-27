@@ -1,7 +1,7 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { isBackendKind, type IsolationBackend } from "./backend"
-import { readOwnerLiveness, type OwnerProbe } from "./owner"
+import { hasNeverRunAChild, readOwnerLiveness, type OwnerProbe } from "./owner"
 import { processOwnerProbe } from "./process-identity"
 import { exists } from "./git/command"
 import { readIsolationSaved } from "./saved-mark"
@@ -89,8 +89,9 @@ export async function sweepStaleIsolations(
           continue
         }
         // Clones of every project share this folder, so only proof of saved work removes one.
-        // A half-created clone never ran a child.
-        if (!entry.name.includes(".creating-") && !(await isCopySaved(path, options.saved?.has(path) === true))) {
+        // A half-created clone never ran a child, and neither did one still marked so by its owner file.
+        const neverRan = entry.name.includes(".creating-") || (await hasNeverRunAChild(path))
+        if (!neverRan && !(await isCopySaved(path, options.saved?.has(path) === true))) {
           result.kept.push(path)
           continue
         }

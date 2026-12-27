@@ -18,6 +18,7 @@ import {
   makeIsolationManager,
   tempGitRepo,
 } from "./__fixtures__/isolation-fakes"
+import type { ManagedStartSpec } from "./types"
 import { flush } from "./__fixtures__/manager-fakes"
 
 afterEach(cleanupIsolationProjects)
@@ -30,6 +31,26 @@ async function startAndSettle(manager: ReturnType<typeof makeIsolationManager>["
 }
 
 describe("isolated child spawn", () => {
+  test("#given an isolated spawn #when its child starts #then the clone no longer counts as never run", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const owners: string[] = []
+    class OwnerReadingRunner extends WritingRunner {
+      override start(spec: ManagedStartSpec) {
+        owners.push(readFileSync(join(dirname(spec.cwd), ".omo-isolation-owner.json"), "utf8"))
+        return super.start(spec)
+      }
+    }
+    const { manager } = makeIsolationManager({ fixture, runner: new OwnerReadingRunner() })
+
+    // when
+    await startAndSettle(manager)
+
+    // then
+    expect(owners).toHaveLength(1)
+    expect(JSON.parse(owners[0] ?? "{}")).not.toHaveProperty("unstarted")
+  })
+
   for (const [end, outcome, merged] of [
     ["finished", { status: "completed", finalResponse: "done" }, "applied"],
     ["failed", { status: "error", failure: { kind: "child_error", message: "boom" } }, "retained"],
