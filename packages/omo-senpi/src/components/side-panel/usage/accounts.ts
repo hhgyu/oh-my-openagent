@@ -155,8 +155,14 @@ function collectSlots(slots: Record<PropertyKey, unknown>, parsed: Record<string
   }
 }
 
+/** Senpi's account directory id; it refuses to open a claude CLI account stored under any other. */
+const CLAUDE_CLI_DIR_ID = /^[0-9a-f]{32}$/
+
 function canServe(account: Record<string, unknown>): boolean {
-  if (account["store"] === "claude-cli") return account["signInRequired"] === undefined
+  if (account["store"] === "claude-cli") {
+    const dirId = account["dirId"]
+    return account["signInRequired"] === undefined && typeof dirId === "string" && CLAUDE_CLI_DIR_ID.test(dirId)
+  }
   return usableToken(account["access"])
 }
 

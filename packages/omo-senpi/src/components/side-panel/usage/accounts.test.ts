@@ -264,6 +264,20 @@ describe("resolveUsageCredential with claude CLI accounts", () => {
     expect(credential).toEqual({ state: "ok", account: "personal", pinnedAccount: "work" })
   })
 
+  test("#given a CLI account whose directory id the engine refuses #when resolved #then it never serves", () => {
+    // given: the engine only opens a 32 hex digit account directory
+    const auth = file([cli("work", { dirId: "../work" }), cli("personal")], "work")
+
+    // when
+    const credential = resolveUsageCredential(auth, undefined, PROVIDER, NOW)
+
+    // then
+    expect(credential).toEqual({ state: "ok", account: "personal", pinnedAccount: "work" })
+    for (const dirId of [undefined, "", "0".repeat(31), "A".repeat(32)]) {
+      expect(resolveUsageCredential(file([cli("work", { dirId })], "work"), undefined, PROVIDER, NOW)).toBeUndefined()
+    }
+  })
+
   test("#given the pinned CLI account must sign in again #when resolved #then it never serves", () => {
     // given
     const auth = file([cli("work", { signInRequired: "login_expired" }), cli("personal")], "work")
