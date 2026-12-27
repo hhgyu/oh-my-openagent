@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -23,6 +23,12 @@ const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn()
+  const baseTmp = tmpdir()
+  for (const entry of readdirSync(baseTmp)) {
+    if (entry.startsWith("senpi-rpc-host-internal-") || entry.startsWith("senpi-rpc-host-locks-")) {
+      rmSync(join(baseTmp, entry), { recursive: true, force: true })
+    }
+  }
   cleanupProjects()
 })
 
