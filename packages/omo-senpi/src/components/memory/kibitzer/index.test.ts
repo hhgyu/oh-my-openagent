@@ -69,9 +69,62 @@ describe("createKibitzerComposition", () => {
       await f.composition.whenIdle()
 
       // then
-      expect(f.specs[0]?.projectTrusted).toBe(projectTrusted)
+      expect(f.specs[0]?.projectTrusted).toBe(projectTrusted === true)
     },
   )
+
+  test.each([false, undefined])(
+    "#given an idle child of a trusted project #when a later hook reports %p #then the next wake runs an untrusted replacement",
+    async (decision) => {
+      // given
+      const host: { projectTrusted?: boolean } = { projectTrusted: true }
+      const f = await harness({}, host)
+      f.script(SESSION_A, [K8S])
+      const started = f.nextChild()
+      await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+      const trusted = await started
+      trusted.settle(completed)
+      await f.composition.whenIdle()
+
+      // when
+      host.projectTrusted = decision
+      f.script(SESSION_A, [HELM])
+      const replaced = f.nextChild()
+      await f.dispatch("before_agent_start", prompt("which helm values do we pin"), SESSION_A, 2)
+      const replacement = await withinMs(replaced, "the replacement child")
+      replacement.settle(completed)
+      await f.composition.whenIdle()
+
+      // then
+      expect(trusted.disposed).toBe(true)
+      expect(trusted.followUps).toHaveLength(0)
+      expect(f.specs.map((spec) => spec.projectTrusted)).toEqual([true, false])
+    },
+  )
+
+  test("#given a running child of a trusted project #when a later hook reports no trust #then that child is ended without waiting for a wake", async () => {
+    // given
+    const host = { projectTrusted: true }
+    const f = await harness({}, host)
+    f.script(SESSION_A, [K8S])
+    const started = f.nextChild()
+    await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+    const trusted = await started
+
+    // when
+    host.projectTrusted = false
+    await f.dispatch(
+      "tool_result",
+      { toolName: "read", toolCallId: "call-1", content: [{ type: "text", text: "replicas: 3" }] },
+      SESSION_A,
+      2,
+    )
+    await withinMs(f.composition.whenIdle(), "the replaced child to end")
+
+    // then
+    expect(trusted.aborts).toBe(1)
+    expect(trusted.disposed).toBe(true)
+  })
 
   test("#given two main sessions bound to one identity #when their hooks fire #then each session owns exactly one resident sidecar and the identity owns none", async () => {
     const f = await harness()

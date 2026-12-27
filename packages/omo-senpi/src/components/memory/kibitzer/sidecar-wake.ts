@@ -245,12 +245,11 @@ export function createWakeTransitions(
       core.cooldown.charge()
     }
     // A dead child judged nothing it was sent; a live one may have missed steers that landed late.
-    const unread =
-      end.status === "failed"
-        ? turn.envelopes
-        : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
+    // A replaced child is cut off like a failed one: what it was sent goes to its successor.
+    const lost = end.status === "failed" || (end.status === "cancelled" && end.cause === "replaced")
+    const unread = lost ? turn.envelopes : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
     core.carry.push(...unread.map((envelope) => envelope.payload))
-    if (end.status === "failed") {
+    if (lost) {
       for (const path of turn.envelopes.flatMap((envelope) =>
         envelope.payload.candidates.map((candidate) => candidate.path),
       )) {
@@ -269,8 +268,9 @@ export function createWakeTransitions(
     )
     switch (end.status) {
       case "cancelled":
+        if (end.cause === "replaced") recovery.prepareReseed(turn.wake)
         recovery.disposeChild()
-        core.state = "disposed"
+        core.state = end.cause === "replaced" ? "reseeding" : "disposed"
         return
       case "failed":
         recovery.disposeChild()
@@ -286,7 +286,7 @@ export function createWakeTransitions(
           core.state = "reseeding"
           return
         }
-        if (core.carry.length > 0) {
+        if (core.carry.length > 0 && !core.childStale) {
           await followUp(current, [], turn.maxItems)
           return
         }

@@ -248,7 +248,11 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     const record = sidecarFor(snapshot.id, readBranch)
     if (record === undefined) return
     if (registry !== undefined) record.captured.registry = registry
-    if (projectTrusted !== undefined) record.captured.projectTrusted = projectTrusted
+    if (record.captured.projectTrusted !== projectTrusted) {
+      record.captured.projectTrusted = projectTrusted
+      // A child keeps the trust it started with.
+      track(() => record.sidecar.replaceChild())
+    }
     let extraTexts: readonly string[]
     switch (kind) {
       case "prompt":
@@ -342,10 +346,10 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
   }
 }
 
-function readProjectTrust(eventCtx: unknown): boolean | undefined {
-  if (!isRecord(eventCtx) || typeof eventCtx.isProjectTrusted !== "function") return undefined
-  const trusted: unknown = eventCtx.isProjectTrusted()
-  return typeof trusted === "boolean" ? trusted : undefined
+// Only an explicit yes trusts: a hook that carries no decision revokes an earlier one.
+function readProjectTrust(eventCtx: unknown): boolean {
+  if (!isRecord(eventCtx) || typeof eventCtx.isProjectTrusted !== "function") return false
+  return eventCtx.isProjectTrusted() === true
 }
 
 function promptTexts(payload: unknown): readonly string[] {

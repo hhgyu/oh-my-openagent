@@ -101,6 +101,8 @@ export interface SidecarCore {
   backoffTimer: unknown
   /** Set the instant shutdown is requested, before it reaches the mutex: no wake may start after it. */
   closing: boolean
+  /** Set the instant a replacement is requested: the current child takes no further turn. */
+  childStale: boolean
   /** The lease wait in flight, if any; shutdown aborts it instead of queueing behind it. */
   admission: AbortController | undefined
   pendingReseed: Omit<KibitzerReseedInput, "maxItems" | "toolBudget"> | undefined
@@ -150,6 +152,7 @@ export function createSidecarCore(options: KibitzerSidecarOptions): SidecarCore 
     consecutiveFailures: 0,
     backoffTimer: undefined,
     closing: false,
+    childStale: false,
     admission: undefined,
     pendingReseed: undefined,
     taskSummary: undefined,

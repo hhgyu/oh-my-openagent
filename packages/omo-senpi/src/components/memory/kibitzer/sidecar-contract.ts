@@ -116,6 +116,8 @@ export interface KibitzerSidecar {
   readonly events: Pick<KibitzerEventStream, "onPrompt" | "onToolCall" | "onToolResult" | "size" | "lastCursor">
   /** The trigger: decides, serialized per session, whether this batch wakes the child and how. */
   offer(input: KibitzerOfferInput): Promise<KibitzerOfferResult>
+  /** Ends the resident child, running turn included, so that the next wake starts another one. */
+  replaceChild(): Promise<void>
   /** Session shutdown: aborts a running turn, disposes the child, never recreates. Idempotent. */
   shutdown(): Promise<void>
   /** Resolves once every queued transition has run and the running turn, if any, has settled. */
