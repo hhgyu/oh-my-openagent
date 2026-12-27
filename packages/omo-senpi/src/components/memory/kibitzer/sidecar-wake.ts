@@ -130,6 +130,9 @@ export function createWakeTransitions(
         prompt,
         tools: tools.tools,
         maxItems,
+        replacingChild: () => {
+          core.childStale = false
+        },
       })
     } catch (error) {
       if (turn.abort === "deadline") return abandoned(payload)

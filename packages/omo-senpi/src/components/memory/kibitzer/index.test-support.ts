@@ -127,10 +127,16 @@ export async function harness(
             maxItems: 2,
           })
           children.push(child)
-          for (const waiter of childWaiters.splice(0)) waiter(child)
+          let armed = false
           // The fake handle's methods close over the fake, not `this`, so a wrapped copy is safe.
           return {
             ...child.handle,
+            // The sidecar first waits on a child once its turn is armed; only then can it take tool calls.
+            waitForIdle() {
+              if (!armed) for (const waiter of childWaiters.splice(0)) waiter(child)
+              armed = true
+              return child.handle.waitForIdle()
+            },
             async followUp(text) {
               await child.handle.followUp(text)
               for (const waiter of followUpWaiters.splice(0)) waiter()

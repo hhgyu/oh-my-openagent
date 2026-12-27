@@ -50,6 +50,8 @@ export interface KibitzerSidecarChildInput {
   readonly tools: readonly AnyKibitzerSidecarTool[]
   /** `memory.recall.max_items` at creation; the nudge closure is bound to it for this child. */
   readonly maxItems: number
+  /** Called when the factory drops an unprompted child and builds its replacement itself. */
+  readonly replacingChild?: () => void
 }
 
 /** The sidecar-owned half of the tool input: live nudge sets and the current wake's budget. */

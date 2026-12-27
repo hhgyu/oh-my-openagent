@@ -39,6 +39,12 @@ import type { AnyKibitzerSidecarTool } from "./tools/result"
 
 export const KIBITZER_SIDECAR_DEFAULT_CATEGORY = "quick"
 
+async function stageChild(runner: InProcessRunnerLike, spec: ChildSpec) {
+  if (runner.startStaged !== undefined) return runner.startStaged(spec)
+  // Without the seam the first prompt is already sent; disposing the child cancels that turn.
+  return { handle: await runner.start(spec), begin: () => {} }
+}
+
 export type KibitzerSidecarModelUnavailableCause =
   "registry_snapshot_unavailable" | "category_unavailable" | "beyond_category"
 
@@ -283,7 +289,9 @@ export function createKibitzerSidecarChildStarter(
     if (runner === undefined)
       throw new KibitzerSidecarStartError("runtime_unavailable", "no in-process runner available")
     let lastError: unknown
-    for (const candidate of kibitzerStartLadder(resolution, refusedModels)) {
+    const startAtCurrentTrust = async (
+      candidate: ReturnType<typeof kibitzerStartLadder>[number],
+    ): Promise<ChildHandle> => {
       // Read after every await above: trust can be revoked while the engine loads.
       const projectTrusted = options.projectTrusted?.()
       const spec = buildKibitzerSidecarSpec({
@@ -304,8 +312,19 @@ export function createKibitzerSidecarChildStarter(
         tools: input.tools,
         prompt: input.prompt,
       })
+      const staged = await stageChild(runner, spec)
+      // Trust can also change while the child is being built: that child is never prompted or used.
+      if ((options.projectTrusted?.() === true) === (projectTrusted === true)) {
+        staged.begin()
+        return staged.handle
+      }
+      await staged.handle.dispose()
+      input.replacingChild?.()
+      return startAtCurrentTrust(candidate)
+    }
+    for (const candidate of kibitzerStartLadder(resolution, refusedModels)) {
       try {
-        return await runner.start(spec)
+        return await startAtCurrentTrust(candidate)
       } catch (error) {
         lastError = error
         if (runtime?.isModelUnavailableStart(error) !== true) break
