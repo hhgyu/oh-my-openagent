@@ -35,7 +35,7 @@ export type IsolationWiring = {
   /** The child's changes are being captured and merged: the task still counts as running then. */
   settling(taskId: string): boolean
   /** The merge of this run may change the checkout, so a cancel waits for it instead. */
-  applying(taskId: string): boolean
+  applying(taskId: string): Promise<void> | undefined
   releaseApply(taskId: string): void
 }
 
@@ -44,7 +44,7 @@ type Binding = { readonly handle: IsolationHandle; readonly baseline: WorktreeBa
 export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWiring {
   const bindings = new Map<string, Binding>()
   const settling = new Set<string>()
-  const applying = new Set<string>()
+  const applying = new Map<string, PromiseWithResolvers<void>>()
 
   const childOwner = (handle: ManagedChildHandle): IsolationOwner["child"] => {
     const hostSession = handle.hostSession
@@ -94,8 +94,11 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
     },
 
     settling: (taskId) => settling.has(taskId),
-    applying: (taskId) => applying.has(taskId),
-    releaseApply: (taskId) => applying.delete(taskId),
+    applying: (taskId) => applying.get(taskId)?.promise,
+    releaseApply: (taskId) => {
+      applying.get(taskId)?.resolve()
+      applying.delete(taskId)
+    },
 
     async settle(taskId, merge) {
       const runtime = ports.runtime
@@ -109,7 +112,7 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
       const claimApply = (): boolean => {
         const fresh = ports.store.load(taskId)
         if (!ownsRun(launchRunOf(record), fresh) || fresh.cancel_requested !== undefined) return false
-        applying.add(taskId)
+        applying.set(taskId, Promise.withResolvers<void>())
         return true
       }
       settling.add(taskId)

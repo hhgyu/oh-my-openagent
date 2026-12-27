@@ -544,6 +544,38 @@ describe("isolated child spawn", () => {
     })
   }
 
+  test("#given a cancel that waits for a started merge #when the run is let go before its end is recorded #then the cancel returns", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner([{ path: "seed.txt", content: "child edit\n" }])
+    const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner,
+      isolation: {
+        ...runtime,
+        async merge(options) {
+          const result = await runtime.merge(options)
+          entered.resolve()
+          await resume.promise
+          return result
+        },
+      },
+    })
+    const { task_id } = await startAndSettle(manager)
+    runner.settle(task_id, { status: "completed", finalResponse: "done" })
+    await entered.promise
+
+    try {
+      const cancellation = manager.cancelTask(task_id)
+      manager.forget(task_id, { path: "park" })
+      expect((await cancellation).kind).toBe("cancelled")
+    } finally {
+      resume.resolve()
+    }
+  })
+
   test("#given an isolated child that errors #when it settles #then the delta is retained and never merged", async () => {
     const fixture = tempGitRepo()
     const runner = new WritingRunner([{ path: "a.txt", content: "half done\n" }])

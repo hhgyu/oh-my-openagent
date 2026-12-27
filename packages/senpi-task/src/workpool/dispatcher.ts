@@ -299,5 +299,7 @@ export function createWorkpoolDispatcher(ports: {
     completions.clear()
     credentials.clear()
   }
-  return { schedule, attach, cancel, stopScheduling }
+  /** Whether the end of this turn will still be reported. */
+  const observes = (taskId: string, epoch: number): boolean => completions.has(`${taskId}:${epoch}`)
+  return { schedule, attach, cancel, observes, stopScheduling }
 }

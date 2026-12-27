@@ -64,4 +64,16 @@ describe("event-bridge session_hold_changed", () => {
     // then
     expect(changed).toEqual([holdChange])
   })
+
+  it("#given a captured live ctx #when a retired ctx is captured #then the live one stays in use", () => {
+    // given
+    const runtime = new TaskRuntimeContext("/repo")
+    runtime.captureFrom({ cwd: "/repo", model: "anthropic/live" } as Parameters<TaskRuntimeContext["captureFrom"]>[0])
+
+    // when
+    expect(() => runtime.captureFrom(staleContext() as Parameters<TaskRuntimeContext["captureFrom"]>[0])).toThrow()
+
+    // then
+    expect(runtime.parentModel()).toBe("anthropic/live")
+  })
 })

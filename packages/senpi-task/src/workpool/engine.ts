@@ -43,9 +43,9 @@ export function createWorkpoolEngine(
   const awaitingAck = new Set<string>()
   const emit = (event: WorkpoolEvent): void => {
     for (const listener of listeners) listener(event)
-    // A rejected item has no worker to signal idle. Uncertain delivery still awaits reconciliation.
-    const rejected =
-      event.kind === "admission_failed" && event.item_id !== undefined && event.error?.code !== "delivery_uncertain"
+    // A rejected item, or a turn nobody observes any more, has no worker to signal idle. Uncertain delivery still
+    // awaits reconciliation.
+    const rejected = event.kind === "admission_failed" && event.error?.code !== "delivery_uncertain"
     if (event.kind === "item_result" || event.kind === "worker_idle" || event.kind === "cancelled" || rejected)
       flushAggregate(event.pool_id)
   }
@@ -87,6 +87,7 @@ export function createWorkpoolEngine(
         if (
           worker?.status === "busy" &&
           worker.run_epoch === binding.run_epoch &&
+          dispatcher.observes(worker.task_id, worker.run_epoch) &&
           admission.get(binding.task_id)?.notification.run_epoch === binding.run_epoch
         )
           return

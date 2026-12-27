@@ -878,18 +878,22 @@ class TaskManagerImpl implements TaskManager {
   async cancelTask(idOrName: string, reason?: string, options?: CancelOptions): Promise<CancelOutcome> {
     const record =
       this.#tryLoad(idOrName) ?? this.#options.store.list().records.find((entry) => entry.name === idOrName)
-    // Once merge can change the checkout, join that run. Steering again after the wait could stop a newer run.
+    const merging = record === undefined ? undefined : this.#isolation.applying(record.task_id)
+    // Once merge can change the checkout, wait for that run's end. Steering a newer run after the wait would be wrong.
     if (
       record !== undefined &&
-      this.#isolation.applying(record.task_id) &&
+      merging !== undefined &&
       (options?.expectedRunEpoch === undefined || fenceRun(record, options.expectedRunEpoch) === "live")
     ) {
-      const terminal = await this.waitFor(record.task_id)
-      return {
-        kind: "noop",
-        task_id: record.task_id,
-        status: terminal.status,
-        reason: `Task ${record.task_id} had already started merging isolated changes.`,
+      await merging
+      const ended = this.#tryLoad(record.task_id) ?? record
+      if (isTerminalRecord(ended) || ended.notification.run_epoch !== record.notification.run_epoch) {
+        return {
+          kind: "noop",
+          task_id: record.task_id,
+          status: ended.status,
+          reason: `Task ${record.task_id} had already started merging isolated changes.`,
+        }
       }
     }
     const outcome = await this.#steering.cancelTask(idOrName, reason, options)
@@ -1157,6 +1161,7 @@ class TaskManagerImpl implements TaskManager {
     // never reaches its own release: free its lane now or every suspension leaks a slot (#8973).
     this.#releaseSlotForTask(taskId)
     this.#outcome.release(taskId)
+    this.#isolation.releaseApply(taskId)
     this.#runPause.forget(taskId)
     this.#heldAdmissions.forget(taskId)
     this.#live.get(taskId)?.unsubscribe()
