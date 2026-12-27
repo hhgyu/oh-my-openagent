@@ -1,7 +1,7 @@
 import { dirname } from "node:path"
 
 import type { TaskRecord } from "../state"
-import { settleIsolation } from "./settle"
+import { isWorkSaved, settleIsolation } from "./settle"
 import type { IsolationRuntime, OwnerProbe, SweepResult } from "./runtime"
 
 export type SalvagePorts = {
@@ -47,5 +47,10 @@ export function sweepIsolations(
   records: readonly TaskRecord[],
   probe: OwnerProbe,
 ): Promise<SweepResult> {
-  return runtime.sweep(sweepRootsFor(runtime, records), probe)
+  const saved = new Set(
+    records.flatMap(({ isolation }) =>
+      isolation !== undefined && isWorkSaved(isolation.merge_result) ? [isolation.base_dir] : [],
+    ),
+  )
+  return runtime.sweep(sweepRootsFor(runtime, records), probe, saved)
 }

@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import type { OwnerProbe, OwnerStatus } from "@oh-my-opencode/isolation-core"
 
-import { createIsolationRuntime } from "../isolation"
+import { createIsolationRuntime, type IsolationRuntime } from "../isolation"
 import type { TaskRecord } from "../state"
 import type { TaskRecordStore } from "../store"
 import { createTaskLifecycle } from "./create"
@@ -40,6 +40,8 @@ function makeLifecycle(
     readonly homeDir: string
     readonly probe: OwnerProbe
     readonly alive?: Set<number>
+    readonly isolation?: IsolationRuntime
+    readonly config?: ReturnType<typeof settings>
   },
 ) {
   const alive = options.alive ?? new Set<number>()
@@ -53,12 +55,12 @@ function makeLifecycle(
     hostEndpoint: NO_HOST_ENDPOINT,
     store,
     registry: new FakeRegistry(),
-    config: settings(),
+    config: options.config ?? settings(),
     hostPid,
     now,
     signaller,
     orphanKillDelayMs: 0,
-    isolation: createIsolationRuntime({ homeDir: options.homeDir }),
+    isolation: options.isolation ?? createIsolationRuntime({ homeDir: options.homeDir }),
     isolationProbe: options.probe,
     respawn: async () => ({ ok: false, disposition: "unrecoverable", code: "spawn_spec_unavailable", reason: "never" }),
     reattach: async () => ({ ok: true }),
@@ -70,6 +72,7 @@ function seedClone(root: string, name: string, marker: Record<string, unknown> |
   mkdirSync(join(path, "m"), { recursive: true })
   writeFileSync(join(path, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
   if (marker !== null) writeFileSync(join(path, ".omo-isolation-owner.json"), JSON.stringify(marker))
+  writeFileSync(join(path, ".omo-isolation-saved"), "")
   return path
 }
 
@@ -186,5 +189,208 @@ describe("startup isolation reclamation", () => {
     expect(existsSync(patchPath)).toBe(true)
     expect(readFileSync(patchPath, "utf8")).toContain("crashed.txt")
     expect(existsSync(join(fixture.repoRoot, "crashed.txt"))).toBe(false)
+  })
+})
+
+function failingCapture(homeDir: string): IsolationRuntime {
+  return {
+    ...createIsolationRuntime({ homeDir }),
+    captureDelta: async () => {
+      throw new Error("capture broke")
+    },
+  }
+}
+
+/** A record whose isolated child ran under a host that is gone, with work only the clone holds. */
+async function seedCrashedRun(
+  fixture: ReturnType<typeof tempGitRepo>,
+  store: TaskRecordStore,
+  overrides: { readonly updated_at?: string; readonly childPid?: number } = {},
+): Promise<string> {
+  const id = "st_40000001"
+  const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
+  const baseline = await runtime.captureBaseline(fixture.repoRoot)
+  const handle = await runtime.ensure({
+    repoRoot: fixture.repoRoot,
+    id,
+    preferred: "auto",
+    owner: {
+      host: { pid: 9999 },
+      ...(overrides.childPid === undefined ? {} : { child: { kind: "process" as const, pid: overrides.childPid } }),
+    },
+  })
+  writeFileSync(join(handle.mergedDir, "only-copy.txt"), "work\n")
+  const baselineDir = join(store.stateDir, "isolation", id)
+  mkdirSync(baselineDir, { recursive: true })
+  writeFileSync(join(baselineDir, "baseline.json"), JSON.stringify(baseline))
+  const seeded = seedRecord(store, {
+    task_id: id,
+    status: "lost",
+    residency_state: "persisted_only",
+    ...(overrides.updated_at === undefined ? {} : { updated_at: overrides.updated_at }),
+  })
+  store.replace({
+    ...seeded,
+    isolation: {
+      backend: handle.backend,
+      merged_dir: handle.mergedDir,
+      base_dir: handle.baseDir,
+      mode: "patch",
+      apply: true,
+    },
+  })
+  return handle.baseDir
+}
+
+describe("an isolated clone that is the only copy of the work", () => {
+  test("#given the work could not be captured #when later sessions of this and another project start #then the clone stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    const options = { homeDir: fixture.homeDir, probe: fakeProbe({}) }
+    await makeLifecycle(store, { ...options, isolation: failingCapture(fixture.homeDir) }).reconcileOnSessionStart("s1")
+
+    // when
+    await makeLifecycle(store, options).reconcileOnSessionStart("s2")
+    await makeLifecycle(tempStore(), options).reconcileOnSessionStart("other-project")
+
+    // then
+    expect(store.load("st_40000001")?.isolation?.merge_result?.error).toBe("capture broke")
+    expect(readFileSync(join(clone, "m", "only-copy.txt"), "utf8")).toBe("work\n")
+  })
+
+  test("#given a clone whose record has not been judged #when another project's session starts #then the clone stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const clone = await seedCrashedRun(fixture, tempStore())
+
+    // when
+    await makeLifecycle(tempStore(), { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart(
+      "other",
+    )
+
+    // then
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given the child of a stopped task still runs #when a session starts #then its work is not captured yet", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store, { childPid: 777 })
+
+    // when
+    const probe = fakeProbe({ pids: new Map<number, OwnerStatus>([[777, "alive"]]) })
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(store.load("st_40000001")?.isolation?.merge_result).toBeUndefined()
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given the records prove an unmarked clone's work was saved #when a session starts #then the clone is removed", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    const record = store.load("st_40000001")
+    if (record?.isolation === undefined) throw new Error("record was not seeded")
+    store.replace({
+      ...record,
+      isolation: {
+        ...record.isolation,
+        merge_result: {
+          kind: "retained",
+          changesApplied: false,
+          duration_ms: 1,
+          patchPath: join(store.stateDir, "isolation", "st_40000001", "root.patch"),
+        },
+      },
+    })
+
+    // when
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(existsSync(clone)).toBe(false)
+  })
+
+  test("#given a repository the child made #when the crashed run is salvaged #then the clone stays and the record names it", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    Bun.spawnSync(["git", "init", join(clone, "m", "made-here")])
+    const options = { homeDir: fixture.homeDir, probe: fakeProbe({}) }
+
+    // when
+    await makeLifecycle(store, options).reconcileOnSessionStart("s1")
+    await makeLifecycle(store, options).reconcileOnSessionStart("s2")
+
+    // then
+    expect(store.load("st_40000001")?.isolation?.merge_result?.error).toContain("made-here")
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given an expired record whose work was never captured #when expiry runs #then the record and clone stay", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store, { updated_at: "1970-01-01T00:00:00.000Z" })
+    const lifecycle = makeLifecycle(store, {
+      homeDir: fixture.homeDir,
+      probe: fakeProbe({}),
+      config: settings({ ttl_ms: 1000 }),
+    })
+
+    // when
+    const result = await lifecycle.cleanupExpiredRecords()
+
+    // then
+    expect(result.deleted).toEqual([])
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given an expiry another process began and died in #when the next sweep takes it over #then the only copy stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store, { updated_at: "1970-01-01T00:00:00.000Z" })
+    store.tombstoneIfExpired("st_40000001", () => false, { pid: 31337, token: "dead-sweep" })
+    const lifecycle = makeLifecycle(store, {
+      homeDir: fixture.homeDir,
+      probe: fakeProbe({}),
+      config: settings({ ttl_ms: 1000 }),
+    })
+
+    // when
+    const result = await lifecycle.cleanupExpiredRecords()
+
+    // then
+    expect(result.deleted).toEqual([])
+    expect(store.load("st_40000001")?.isolation?.base_dir).toBe(clone)
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given a clone kept after a failed capture #when its record expires #then the clone goes with it", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store, { updated_at: "1970-01-01T00:00:00.000Z" })
+    const lifecycle = makeLifecycle(store, {
+      homeDir: fixture.homeDir,
+      probe: fakeProbe({}),
+      isolation: failingCapture(fixture.homeDir),
+      config: settings({ ttl_ms: 1000 }),
+    })
+    await lifecycle.reconcileOnSessionStart("s1")
+
+    // when
+    const result = await lifecycle.cleanupExpiredRecords()
+
+    // then
+    expect(result.deleted).toEqual(["st_40000001"])
+    expect(existsSync(clone)).toBe(false)
   })
 })

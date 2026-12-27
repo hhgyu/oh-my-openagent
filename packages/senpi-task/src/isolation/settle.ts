@@ -4,6 +4,12 @@ import type { CoreMergeResult, IsolationHandle, IsolationRuntime, WorktreeBaseli
 
 const RETAINING_KINDS = new Set(["not-applied", "branch-merge-failed"])
 
+/** Whether a settled result proves the child's work exists outside its clone. */
+export function isWorkSaved(result: IsolationMergeResult | undefined): boolean {
+  if (result === undefined || result.patchPath === undefined || result.error !== undefined) return false
+  return !RETAINING_KINDS.has(result.kind)
+}
+
 export type SettleIsolationInput = {
   readonly runtime: IsolationRuntime
   readonly stateDir: string
@@ -30,8 +36,10 @@ export async function settleIsolation(input: SettleIsolationInput): Promise<Isol
   }
 
   let core: CoreMergeResult
+  let uncaptured: readonly string[]
   try {
     const delta = await input.runtime.captureDelta(input.isolation.merged_dir, baseline)
+    uncaptured = delta.uncapturedRepos
     core = await input.runtime.merge({
       mode: input.isolation.mode,
       apply: input.isolation.apply && input.claimApply?.() === true,
@@ -52,9 +60,13 @@ export async function settleIsolation(input: SettleIsolationInput): Promise<Isol
     }
   }
 
-  const result = project(core, Date.now() - started, input.reason)
+  const merged = project(core, Date.now() - started, input.reason)
+  const notice = `Work in these repositories is not in the patch, so the isolated copy is kept at ${input.isolation.merged_dir}: ${uncaptured.join(", ")}`
+  const result =
+    uncaptured.length === 0 ? merged : { ...merged, error: merged.error ? `${merged.error}\n${notice}` : notice }
   try {
-    await disposeWorkspace(input, result)
+    if (isWorkSaved(result)) await input.runtime.markSaved(input.isolation.base_dir)
+    await disposeWorkspace(input, result, uncaptured.length > 0)
   } catch (error) {
     // The merge already finished. A busy workspace cannot undo changes in the parent.
     const message = error instanceof Error ? error.message : String(error)
@@ -85,13 +97,17 @@ function project(core: CoreMergeResult, durationMs: number, reason: string | und
 /**
  * A clone whose changes could not land is the user's only copy of that work, so it is renamed aside
  * instead of deleted. Without a handle (a crash salvaged by a later process) nothing is touched: the
- * startup sweep owns reclamation once the dead owner is proven.
+ * startup sweep reclaims it once the owner is gone and the work is proven saved.
  */
-async function disposeWorkspace(input: SettleIsolationInput, result: IsolationMergeResult): Promise<void> {
+async function disposeWorkspace(
+  input: SettleIsolationInput,
+  result: IsolationMergeResult,
+  uncaptured: boolean,
+): Promise<void> {
   const handle = input.handle
   if (handle === undefined) return
-  if (RETAINING_KINDS.has(result.kind)) {
-    await input.runtime.retain(handle, result.kind)
+  if (uncaptured || RETAINING_KINDS.has(result.kind)) {
+    await input.runtime.retain(handle, uncaptured ? "uncaptured-repositories" : result.kind)
     return
   }
   await input.runtime.cleanup(handle)

@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { RcopyBackend } from "../backends/rcopy"
+import { cleanupIsolation, ensureIsolation } from "../ensure"
+import { captureBaseline } from "./baseline"
+import { runGit } from "./command"
+import { captureDeltaPatch } from "./delta"
+
+const roots: string[] = []
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+})
+
+async function initRepo(path: string): Promise<void> {
+  await mkdir(path, { recursive: true })
+  await runGit(["init", "--initial-branch=main"], { cwd: path })
+  await runGit(["config", "user.email", "fixture@example.com"], { cwd: path })
+  await runGit(["config", "user.name", "Fixture"], { cwd: path })
+  await runGit(["config", "core.autocrlf", "false"], { cwd: path })
+  await writeFile(join(path, "seed.txt"), "seed\n")
+  await runGit(["add", "."], { cwd: path })
+  await runGit(["commit", "-m", "seed"], { cwd: path })
+}
+
+async function fixture(): Promise<{ root: string; repo: string }> {
+  const root = await mkdtemp(join(tmpdir(), "isolation-nested-"))
+  roots.push(root)
+  const repo = join(root, "repo")
+  await initRepo(repo)
+  return { root, repo }
+}
+
+function isolate(repo: string, home: string) {
+  return ensureIsolation({
+    repoRoot: repo,
+    id: "nested",
+    preferred: "rcopy",
+    backends: [new RcopyBackend()],
+    homeDir: home,
+  })
+}
+
+describe("delta capture around nested repositories", () => {
+  test("#given a gitignored repository in the checkout #when the child's work is captured #then the capture succeeds", async () => {
+    // given
+    const { root, repo } = await fixture()
+    await writeFile(join(repo, ".gitignore"), "vendor/\n")
+    await initRepo(join(repo, "vendor", "tool"))
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    await writeFile(join(handle.mergedDir, "work.txt"), "done\n")
+
+    // when
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    // then
+    expect(delta.rootPatch).toContain("work.txt")
+    expect(delta.uncapturedRepos).toEqual([])
+    await cleanupIsolation(handle)
+  })
+
+  test("#given a repository the child made itself #when the work is captured #then that repository is named", async () => {
+    // given
+    const { root, repo } = await fixture()
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    await initRepo(join(handle.mergedDir, "made", "here"))
+
+    // when
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    // then
+    expect(delta.uncapturedRepos).toEqual(["made/here"])
+    await cleanupIsolation(handle)
+  })
+})
+
+describe("delta capture around submodules", () => {
+  async function withSubmodule(): Promise<{ root: string; repo: string }> {
+    const { root, repo } = await fixture()
+    const library = join(root, "library")
+    await initRepo(library)
+    await runGit(["-c", "protocol.file.allow=always", "submodule", "add", library, "lib"], { cwd: repo })
+    await runGit(["commit", "-m", "submodule"], { cwd: repo })
+    return { root, repo }
+  }
+
+  async function initSubmodule(dir: string): Promise<void> {
+    await runGit(["-c", "protocol.file.allow=always", "submodule", "update", "--init"], { cwd: dir })
+  }
+
+  test("#given a submodule the child only checked out #when the work is captured #then nothing is reported", async () => {
+    const { root, repo } = await withSubmodule()
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    await initSubmodule(handle.mergedDir)
+
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    expect(delta.uncapturedRepos).toEqual([])
+    await cleanupIsolation(handle)
+  })
+
+  test("#given a submodule the child edited #when the work is captured #then the submodule is named", async () => {
+    const { root, repo } = await withSubmodule()
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    await initSubmodule(handle.mergedDir)
+    await writeFile(join(handle.mergedDir, "lib", "seed.txt"), "edited\n")
+
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    expect(delta.uncapturedRepos).toEqual(["lib"])
+    await cleanupIsolation(handle)
+  })
+})
+
+describe("running git in a folder that is gone", () => {
+  test("#given a missing working folder #when git runs #then the folder is reported, not a missing git", async () => {
+    const { root } = await fixture()
+    const gone = join(root, "gone")
+
+    await expect(runGit(["status"], { cwd: gone })).rejects.toThrow(`missing folder: ${gone}`)
+  })
+})

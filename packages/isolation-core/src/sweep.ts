@@ -1,13 +1,55 @@
-import { readdir, readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { isBackendKind, type IsolationBackend } from "./backend"
 import { readOwnerLiveness, type OwnerProbe } from "./owner"
 import { processOwnerProbe } from "./process-identity"
+import { exists } from "./git/command"
+
+const SAVED_FILE = ".omo-isolation-saved"
+
+/** Records that the clone's work exists outside it, which is what lets a sweep remove it. */
+export async function markIsolationSaved(baseDir: string): Promise<void> {
+  try {
+    await writeFile(join(baseDir, SAVED_FILE), "")
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+  }
+}
+
+async function removeSandbox(path: string, backends: readonly IsolationBackend[] | undefined): Promise<string | null> {
+  const record: unknown = JSON.parse(await readFile(join(path, ".omo-isolation-backend.json"), "utf8"))
+  if (typeof record !== "object" || record === null || !("backend" in record) || !isBackendKind(record.backend))
+    return "invalid backend marker"
+  const backend = backends?.find((entry) => entry.kind === record.backend)
+  if (!backend) return `No implementation for ${record.backend}`
+  await backend.stop(join(path, "m"))
+  await rm(path, { recursive: true, force: true })
+  return null
+}
+
+/** The clone at `baseDir` and every copy of it that was renamed aside. */
+export async function findIsolationCopies(baseDir: string): Promise<string[]> {
+  if (!(await exists(dirname(baseDir)))) return []
+  const name = basename(baseDir)
+  return (await readdir(dirname(baseDir)))
+    .filter((entry) => entry === name || entry.startsWith(`${name}.retained-`))
+    .map((entry) => join(dirname(baseDir), entry))
+}
+
+/** Removes every copy of a clone, saved or not. Only for a record that is being deleted. */
+export async function removeIsolation(baseDir: string, backends: readonly IsolationBackend[]): Promise<void> {
+  for (const path of await findIsolationCopies(baseDir)) {
+    const problem = await removeSandbox(path, backends)
+    if (problem !== null) throw new Error(`${problem}: ${path}`)
+  }
+}
 
 export interface SweepOptions {
   readonly backends?: readonly IsolationBackend[]
   readonly probe?: OwnerProbe
   readonly now?: number
+  /** Clones the caller's own records prove saved, beside the ones marked so on disk. */
+  readonly saved?: ReadonlySet<string>
 }
 export interface SweepResult {
   readonly reclaimed: string[]
@@ -42,18 +84,18 @@ export async function sweepStaleIsolations(
           result.kept.push(path)
           continue
         }
-        const record: unknown = JSON.parse(await readFile(join(path, ".omo-isolation-backend.json"), "utf8"))
-        if (typeof record !== "object" || record === null || !("backend" in record) || !isBackendKind(record.backend)) {
-          result.skipped.push({ path, reason: "invalid backend marker" })
+        // Clones of every project share this folder, so only proof of saved work removes one.
+        // A half-created clone never ran a child.
+        const saved = options.saved?.has(path) === true || (await exists(join(path, SAVED_FILE)))
+        if (!entry.name.includes(".creating-") && !saved) {
+          result.kept.push(path)
           continue
         }
-        const backend = options.backends?.find((entry) => entry.kind === record.backend)
-        if (!backend) {
-          result.skipped.push({ path, reason: `No implementation for ${record.backend}` })
+        const problem = await removeSandbox(path, options.backends)
+        if (problem !== null) {
+          result.skipped.push({ path, reason: problem })
           continue
         }
-        await backend.stop(join(path, "m"))
-        await rm(path, { recursive: true, force: true })
         result.reclaimed.push(path)
       } catch (error) {
         result.skipped.push({ path, reason: error instanceof Error ? error.message : String(error) })

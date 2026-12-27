@@ -29,6 +29,8 @@ export interface RepoBaseline {
 export interface WorktreeBaseline {
   root: RepoBaseline
   nested: { relativePath: string; baseline: RepoBaseline }[]
+  /** Submodules that already held changes; absent on baselines written before this was recorded. */
+  submodules?: { relativePath: string; state: string }[]
 }
 export interface BaselineReadRetryDetails {
   readonly args: readonly string[]
@@ -86,7 +88,38 @@ export async function discoverNestedRepos(repoRoot: string): Promise<string[]> {
     }
   }
   await walk(repoRoot)
-  return result.sort()
+  // Ignored content is not part of the work, and a worktree copy does not even contain it.
+  if (result.length === 0) return result
+  const ignored = await runBaselineRead(
+    ["check-ignore", "-z", "--stdin"],
+    { cwd: repoRoot, input: result.join("\0"), allowedExitCodes: [0, 1] },
+    {},
+  )
+  const skipped = new Set(ignored.stdout.toString().split("\0"))
+  return result.filter((path) => !skipped.has(path)).sort()
+}
+
+/** Submodules whose checkout differs from the commit `headCommit` pins. Their content is in no delta patch. */
+export async function changedSubmodules(
+  repoRoot: string,
+  headCommit: string,
+): Promise<{ relativePath: string; state: string }[]> {
+  if (!headCommit) return []
+  const read = async (cwd: string, args: string[]) => (await runBaselineRead(args, { cwd }, {})).stdout.toString()
+  const changed: { relativePath: string; state: string }[] = []
+  for (const entry of (await read(repoRoot, ["ls-tree", "-r", "-z", headCommit])).split("\0")) {
+    const match = /^160000 commit ([0-9a-f]+)\t(.+)$/s.exec(entry)
+    const [, pinned, relativePath] = match ?? []
+    if (pinned === undefined || relativePath === undefined) continue
+    const dir = join(repoRoot, relativePath)
+    if (!(await exists(join(dir, ".git")))) continue
+    const head = (await read(dir, ["rev-parse", "HEAD"])).trim()
+    const status = await read(dir, ["status", "--porcelain", "--untracked-files=all"])
+    if (head === pinned && !status) continue
+    const diff = await read(dir, ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv"])
+    changed.push({ relativePath, state: [head, status, diff].join("\n") })
+  }
+  return changed
 }
 
 export async function captureRepoBaseline(
@@ -159,5 +192,6 @@ export async function captureBaseline(
   for (const relativePath of await discoverNestedRepos(repoRoot)) {
     nested.push({ relativePath, baseline: await captureRepoBaseline(join(repoRoot, relativePath), budgetBytes) })
   }
-  return { root, nested }
+  const submodules = await changedSubmodules(repoRoot, root.headCommit)
+  return { root, nested, ...(submodules.length ? { submodules } : {}) }
 }

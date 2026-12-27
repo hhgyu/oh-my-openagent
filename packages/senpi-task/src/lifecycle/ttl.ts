@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 
 import { log } from "@oh-my-opencode/utils"
 
+import { isWorkSaved } from "../isolation"
 import type { TaskRecord } from "../state"
 import { releaseDeletedTaskName } from "../manager/names"
 import type { ExpungeOwner } from "../store"
@@ -71,9 +73,16 @@ async function sweepExpired(
     if (previous !== undefined && isLiveAttempt(context, previous)) continue
     if (!context.store.takeOverExpunging(taskId, previous, owner)) continue
     handled.add(taskId)
+    const pending = loadTombstone(context, taskId)
+    // The sweep that died may never have judged the child's work: the record goes back, and this
+    // process's own rules decide about it in a later sweep.
+    if (pending !== null && (await holdsUnsavedClone(context, pending))) {
+      context.store.restoreExpunging(taskId, owner)
+      retained.push(taskId)
+      continue
+    }
     // Only a daemon session is safely identifiable after a crash: a process pid in an arbitrarily old
     // tombstone may have been reused, and the sweep that wrote it already ended its process.
-    const pending = loadTombstone(context, taskId)
     const ended =
       pending !== null && isHostSessionRecord(pending) ? await endOwnedChild(context, taskId, pending, owner) : true
     await finishExpunge(context, taskId, ended, owner, { deleted, retained })
@@ -146,7 +155,7 @@ async function finishExpunge(
   if (ended === true) {
     // Phase 2: children dir, spill, log, then drop the tombstone. An expunged record can never be
     // revived, so its runtime parent kernel-tool binding goes with it.
-    if (completeExpiredRecord(context, taskId, owner)) {
+    if (await completeExpiredRecord(context, taskId, owner)) {
       result.deleted.push(taskId)
     } else {
       result.retained.push(taskId)
@@ -179,7 +188,7 @@ async function settleDeferred(
       context.store.restoreExpunging(taskId, owner)
       return
     }
-    completeExpiredRecord(context, taskId, owner)
+    await completeExpiredRecord(context, taskId, owner)
   } catch (error) {
     log("senpi-task TTL expunge could not settle after a late close; the next sweep retries", {
       taskId,
@@ -190,8 +199,24 @@ async function settleDeferred(
   }
 }
 
-function completeExpiredRecord(context: LifecycleContext, taskId: string, owner: ExpungeOwner): boolean {
+async function holdsUnsavedClone(context: LifecycleContext, record: TaskRecord): Promise<boolean> {
+  const isolation = record.isolation
+  if (isolation === undefined || context.isolation === undefined || isWorkSaved(isolation.merge_result)) return false
+  return context.isolation.exists(isolation.base_dir)
+}
+
+// The record's clone goes with it. A clone that cannot be removed keeps the record for the next sweep.
+async function completeExpiredRecord(context: LifecycleContext, taskId: string, owner: ExpungeOwner): Promise<boolean> {
   const record = loadTombstone(context, taskId)
+  if (record?.isolation !== undefined && context.isolation !== undefined) {
+    try {
+      await context.isolation.remove(record.isolation.base_dir)
+    } catch (error) {
+      log("senpi-task could not remove an expired task's isolated clone", { taskId, error: String(error) })
+      context.store.restoreExpunging(taskId, owner)
+      return false
+    }
+  }
   if (!context.store.completeExpunge(taskId, owner)) return false
   context.kernelToolBindings?.release(taskId)
   if (record !== null) releaseDeletedTaskName(context.store, record)
@@ -259,11 +284,19 @@ function shouldRetain(context: LifecycleContext, record: TaskRecord, cutoff: num
   const retainedAt = record.terminal_at ?? record.updated_at
   if (Date.parse(retainedAt) > cutoff) return true
   if (!expiringQueue && hasUndeliveredTerminalNotification(record)) return true
+  // Work nobody has captured yet exists only in the clone; a later session start captures it first.
+  if (!expiringQueue && isUnjudgedClone(context, record)) return true
   if (record.status === "lost" && record.execution_mode === "process") {
     // The lost-record pid-dead proof rule: breadcrumbs are kept until the process is proven dead.
     return record.pid === undefined || context.signaller.isAlive(record.pid)
   }
   return false
+}
+
+function isUnjudgedClone(context: LifecycleContext, record: TaskRecord): boolean {
+  const isolation = record.isolation
+  if (isolation === undefined || context.isolation === undefined || isolation.merge_result !== undefined) return false
+  return existsSync(isolation.base_dir)
 }
 
 // A resident record whose claiming host process is alive is that host's revivable handle. This

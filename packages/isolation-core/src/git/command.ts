@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import type { Readable } from "node:stream"
+import { existsSync } from "node:fs"
 import { lstat } from "node:fs/promises"
 import { IsolationUnavailableError } from "../backend"
 
@@ -36,6 +37,11 @@ export class GitCommandTimeoutError extends GitCommandError {
     this.name = "GitCommandTimeoutError"
   }
 }
+// A missing working folder fails the spawn with the same code as a missing executable.
+function spawnFailure(cwd: string): IsolationUnavailableError {
+  return new IsolationUnavailableError(existsSync(cwd) ? "git not on PATH" : `missing folder: ${cwd}`)
+}
+
 export interface GitOptions {
   cwd: string
   env?: Record<string, string | undefined>
@@ -121,8 +127,7 @@ export async function runGit(
       child.stdin.end(typeof options.input === "string" ? options.input : new Uint8Array(options.input))
     }
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      throw new IsolationUnavailableError("git not on PATH")
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") throw spawnFailure(options.cwd)
     throw error
   }
   // A child that dies mid-write must surface as a failure, not an EPIPE crash.
@@ -163,8 +168,7 @@ export async function runGit(
     // Node reports a missing executable through the async "error" event, so the
     // spawn try/catch above cannot see it; classify it here.
     child.once("error", (error) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        return reject(new IsolationUnavailableError("git not on PATH"))
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return reject(spawnFailure(options.cwd))
       reject(error)
     })
     // "close" waits for every stdio pipe to close, and git's "!" alias shells

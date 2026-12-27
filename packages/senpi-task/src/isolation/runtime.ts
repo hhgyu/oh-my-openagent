@@ -13,7 +13,10 @@ import {
   captureDeltaPatch,
   cleanupIsolation,
   ensureIsolation,
+  findIsolationCopies,
+  markIsolationSaved,
   mergeIsolatedChanges,
+  removeIsolation,
   retainIsolation,
   runGit,
   sweepStaleIsolations,
@@ -53,9 +56,15 @@ export type IsolationRuntime = {
   merge(options: IsolationMergeOptions): Promise<CoreMergeResult>
   cleanup(handle: IsolationHandle): Promise<void>
   retain(handle: IsolationHandle, reason: string): Promise<string>
+  /** The work of this clone now exists outside it, so a sweep may remove it. */
+  markSaved(baseDir: string): Promise<void>
+  /** Whether the clone, or a renamed copy of it, is still on disk. */
+  exists(baseDir: string): Promise<boolean>
+  /** Delete the clone of a record that is being expunged. */
+  remove(baseDir: string): Promise<void>
   /** Re-stamp ownership once the child's identity (pid or host session) is known. */
   writeOwner(baseDir: string, id: string, owner: IsolationOwner): Promise<void>
-  sweep(roots: readonly string[], probe: OwnerProbe): Promise<SweepResult>
+  sweep(roots: readonly string[], probe: OwnerProbe, saved: ReadonlySet<string>): Promise<SweepResult>
   /** Where THIS runtime places clones; the startup sweep scans these plus any root seen on a record. */
   readonly sweepRoots: readonly string[]
 }
@@ -100,8 +109,11 @@ export function createIsolationRuntime(options: { readonly homeDir?: string } = 
     merge: (mergeOptions) => mergeIsolatedChanges(mergeOptions),
     cleanup: (handle) => cleanupIsolation(handle),
     retain: (handle, reason) => retainIsolation(handle, reason),
+    markSaved: (baseDir) => markIsolationSaved(baseDir),
+    exists: async (baseDir) => (await findIsolationCopies(baseDir)).length > 0,
+    remove: (baseDir) => removeIsolation(baseDir, backends),
     writeOwner: (baseDir, id, owner) => writeOwnerMarker(baseDir, id, owner),
-    sweep: (roots, probe) => sweepStaleIsolations(roots, { backends, probe }),
+    sweep: (roots, probe, saved) => sweepStaleIsolations(roots, { backends, probe, saved }),
     sweepRoots: [join(homeDir, ".omo", "wt")],
   }
 }

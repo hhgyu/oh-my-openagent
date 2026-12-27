@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { access, mkdir, symlink, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
-import { sweepStaleIsolations } from "./sweep"
+import { markIsolationSaved, sweepStaleIsolations } from "./sweep"
 import { backend, fixture } from "./test-fixture"
 
 test("sweep stops dead backends, retains live/foreign/unknown/retained and skips symlinks", async () => {
@@ -24,6 +24,7 @@ test("sweep stops dead backends, retains live/foreign/unknown/retained and skips
       }),
     )
     await writeFile(join(base, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
+    await markIsolationSaved(base)
   }
   await symlink(repoRoot, join(sweepRoot, "t9999999999"), "dir")
   const stopped: string[] = []
@@ -58,6 +59,7 @@ test("sweep keeps dead trees when backend teardown fails", async () => {
     }),
   )
   await writeFile(join(base, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
+  await markIsolationSaved(base)
   const result = await sweepStaleIsolations([root], {
     probe: { pidAlive: () => "dead" },
     backends: [
@@ -71,6 +73,32 @@ test("sweep keeps dead trees when backend teardown fails", async () => {
   expect(result.reclaimed).toEqual([])
   expect(result.skipped.some((entry) => entry.path === base && entry.reason.includes("unmount denied"))).toBe(true)
   await access(base)
+})
+
+test("sweep removes a dead clone only with proof that its work was saved", async () => {
+  const { root } = await fixture()
+  const names = ["t0000000001", "t0000000002", "t0000000003"]
+  const [unproven, marked, recorded] = names.map((name) => join(root, name))
+  if (unproven === undefined || marked === undefined || recorded === undefined) throw new Error("no clones")
+  for (const base of [unproven, marked, recorded]) {
+    await mkdir(join(base, "m"), { recursive: true })
+    await writeFile(
+      join(base, ".omo-isolation-owner.json"),
+      JSON.stringify({ id: "dead", hostname: hostname(), created_at: 0, host: { pid: 1, start_identity: null } }),
+    )
+    await writeFile(join(base, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
+  }
+  await markIsolationSaved(marked)
+
+  const result = await sweepStaleIsolations([root], {
+    probe: { pidAlive: () => "dead" },
+    backends: [backend({ stop: async () => {} })],
+    saved: new Set([recorded]),
+  })
+
+  expect(result.reclaimed.toSorted()).toEqual([marked, recorded])
+  expect(result.kept).toEqual([unproven])
+  await access(unproven)
 })
 
 test("sweep reports nothing for a root that does not exist", async () => {

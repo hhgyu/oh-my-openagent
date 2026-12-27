@@ -101,19 +101,42 @@ function isOwnerMarker(value: unknown): value is OwnerMarker {
   }
 }
 
+async function readMarker(baseDir: string): Promise<{ readonly marker: unknown } | "denied"> {
+  try {
+    const marker: unknown = JSON.parse(await readFile(join(baseDir, OWNER_FILE), "utf8"))
+    return { marker }
+  } catch (error) {
+    if (error instanceof SyntaxError) return { marker: null }
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { marker: null }
+    if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM"))
+      return "denied"
+    throw error
+  }
+}
+
+/**
+ * Whether the child working in this clone has ended. A child without an identity of its own runs
+ * inside its host, and `ownPid` (the asking process) is past that run when it is the host.
+ */
+export async function readChildStatus(baseDir: string, probe: OwnerProbe, ownPid: number): Promise<OwnerStatus> {
+  const read = await readMarker(baseDir)
+  if (read === "denied") return "unknown"
+  const { marker } = read
+  if (!isOwnerMarker(marker)) return "dead"
+  if (marker.hostname !== hostname()) return "unknown"
+  if (marker.child?.kind === "host-session")
+    return (await probe.hostSessionAlive?.(marker.child.socket, marker.child.session_path)) ?? "unknown"
+  if (marker.child === undefined && marker.host.pid === ownPid) return "dead"
+  const running = marker.child ?? marker.host
+  return probe.pidAlive(running.pid, running.start_identity)
+}
+
 export async function readOwnerLiveness(baseDir: string, probe: OwnerProbe, now = Date.now()): Promise<OwnerLiveness> {
   const name = basename(baseDir)
   if (name.includes(".retained-")) return "retained"
-  let marker: unknown
-  try {
-    marker = JSON.parse(await readFile(join(baseDir, OWNER_FILE), "utf8"))
-  } catch (error) {
-    if (error instanceof SyntaxError) marker = null
-    else if (error instanceof Error && "code" in error && error.code === "ENOENT") marker = null
-    else if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM"))
-      return "unknown"
-    else throw error
-  }
+  const read = await readMarker(baseDir)
+  if (read === "denied") return "unknown"
+  const { marker } = read
   if (
     typeof marker === "object" &&
     marker !== null &&

@@ -432,6 +432,23 @@ describe("isolated child spawn", () => {
     expect(siblings.some((entry) => entry.startsWith(`${basename(base)}.retained-`))).toBe(true)
   })
 
+  test("#given a child that made its own repository #when it completes #then the workspace is retained and the record names it", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner()
+    const { manager } = makeIsolationManager({ fixture, runner })
+    const started = await startAndSettle(manager)
+    Bun.spawnSync(["git", "init", join(runner.startedSpecs[0]?.cwd ?? "", "made-here")])
+
+    const terminal = manager.waitFor(started.task_id)
+    runner.settle(started.task_id, { status: "completed", finalResponse: "done" })
+    const record = await terminal
+
+    expect(record.isolation?.merge_result?.error).toContain("made-here")
+    const base = record.isolation?.base_dir ?? ""
+    const siblings = readdirSync(dirname(base))
+    expect(siblings.some((entry) => entry.startsWith(`${basename(base)}.retained-`))).toBe(true)
+  })
+
   test("#given an isolated child that is cancelled #when it settles #then the delta is retained as artifacts and nothing is merged", async () => {
     const fixture = tempGitRepo()
     const runner = new WritingRunner([{ path: "a.txt", content: "abandoned\n" }])

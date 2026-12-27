@@ -1,5 +1,11 @@
 import { join } from "node:path"
-import { captureRepoBaseline, type RepoBaseline, type WorktreeBaseline } from "./baseline"
+import {
+  captureRepoBaseline,
+  changedSubmodules,
+  discoverNestedRepos,
+  type RepoBaseline,
+  type WorktreeBaseline,
+} from "./baseline"
 import { nestedPath } from "../merge/shared"
 import { exists, runGit } from "./command"
 import { writeSyntheticTree } from "./synthetic-tree"
@@ -7,6 +13,29 @@ import { writeSyntheticTree } from "./synthetic-tree"
 export interface DeltaPatchResult {
   rootPatch: string
   nestedPatches: { relativePath: string; patch: string }[]
+  /** Repositories holding work no patch carries, so the isolated tree stays the only copy of it. */
+  uncapturedRepos: string[]
+}
+/** Repositories the child made, added as submodules, or changed inside an existing submodule. */
+async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBaseline): Promise<string[]> {
+  const head = baseline.root.headCommit
+  const gitlinks = async (args: string[]) =>
+    (await runGit(args, { cwd: isolationDir })).stdout
+      .toString()
+      .split("\0")
+      .filter((entry) => entry.startsWith("160000 "))
+      .map((entry) => entry.slice(entry.indexOf("\t") + 1))
+  const committed = new Set(head ? await gitlinks(["ls-tree", "-r", "-z", head]) : [])
+  const known = new Set(baseline.nested.map((entry) => entry.relativePath))
+  const before = new Map((baseline.submodules ?? []).map((entry) => [entry.relativePath, entry.state]))
+  const found = [
+    ...(await discoverNestedRepos(isolationDir)).filter((path) => !known.has(path)),
+    ...(await gitlinks(["ls-files", "--stage", "-z"])).filter((path) => !committed.has(path) && !known.has(path)),
+    ...(await changedSubmodules(isolationDir, head))
+      .filter((entry) => before.get(entry.relativePath) !== entry.state)
+      .map((entry) => entry.relativePath),
+  ]
+  return [...new Set(found)].sort()
 }
 async function diffTrees(repoRoot: string, base: string, head: string): Promise<string> {
   return (
@@ -53,5 +82,5 @@ export async function captureDeltaPatch(isolationDir: string, baseline: Worktree
     const patch = await captureRepoDeltaPatch(dir, nested)
     if (patch.trim()) nestedPatches.push({ relativePath, patch })
   }
-  return { rootPatch, nestedPatches }
+  return { rootPatch, nestedPatches, uncapturedRepos: await findUncapturedRepos(isolationDir, baseline) }
 }
