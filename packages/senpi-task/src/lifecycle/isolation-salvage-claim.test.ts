@@ -6,6 +6,7 @@ import { createIsolationRuntime, type IsolationRuntime } from "../isolation"
 import { cleanupIsolationProjects, tempGitRepo } from "../manager/__fixtures__/isolation-fakes"
 import type { TaskRecordStore } from "../store"
 import { cleanupProjects, FakeRegistry, seedRecord, settings, tempStore } from "./__fixtures__/lifecycle-fakes"
+import { resolveContext } from "./context"
 import { createTaskLifecycle } from "./create"
 import { NO_HOST_ENDPOINT } from "./host-session"
 
@@ -43,17 +44,40 @@ async function seedCrashedRun(fixture: ReturnType<typeof tempGitRepo>, store: Ta
   })
 }
 
-function lifecycle(store: TaskRecordStore, isolation: IsolationRuntime, hostPid: number, alive: readonly number[]) {
-  return createTaskLifecycle({
+function dependencies(store: TaskRecordStore, isolation: IsolationRuntime, hostPid: number, alive: readonly number[]) {
+  return {
     hostEndpoint: NO_HOST_ENDPOINT,
     store,
     registry: new FakeRegistry(),
     config: settings(),
     hostPid,
-    signaller: { isAlive: (pid) => alive.includes(pid), signal: () => {} },
+    signaller: { isAlive: (pid: number) => alive.includes(pid), signal: () => {} },
     isolation,
-    isolationProbe: { pidAlive: () => "dead", hostSessionAlive: async () => "dead" },
-  })
+    isolationProbe: { pidAlive: () => "dead" as const, hostSessionAlive: async () => "dead" as const },
+  }
+}
+
+function lifecycle(store: TaskRecordStore, isolation: IsolationRuntime, hostPid: number, alive: readonly number[]) {
+  return createTaskLifecycle(dependencies(store, isolation, hostPid, alive))
+}
+
+/** Holds the first capture open until `release` is called, and counts every capture. */
+function holdFirstCapture(runtime: IsolationRuntime) {
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let captures = 0
+  const isolation: IsolationRuntime = {
+    ...runtime,
+    captureDelta: async (...args) => {
+      captures += 1
+      if (captures === 1) {
+        started.resolve()
+        await gate.promise
+      }
+      return runtime.captureDelta(...args)
+    },
+  }
+  return { isolation, started: started.promise, release: () => gate.resolve(), captures: () => captures }
 }
 
 describe("one capture for one crashed run", () => {
@@ -66,34 +90,42 @@ describe("one capture for one crashed run", () => {
       const fixture = tempGitRepo()
       const store = tempStore()
       await seedCrashedRun(fixture, store)
-      const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
-      const started = Promise.withResolvers<void>()
-      const gate = Promise.withResolvers<void>()
-      let captures = 0
-      const isolation: IsolationRuntime = {
-        ...runtime,
-        captureDelta: async (...args) => {
-          captures += 1
-          if (captures === 1) {
-            started.resolve()
-            await gate.promise
-          }
-          return runtime.captureDelta(...args)
-        },
-      }
-      const first = lifecycle(store, isolation, 1001, [1001, 2002]).reconcileOnSessionStart("s1")
-      await started.promise
+      const held = holdFirstCapture(createIsolationRuntime({ homeDir: fixture.homeDir }))
+      const first = lifecycle(store, held.isolation, 1001, [1001, 2002]).reconcileOnSessionStart("s1")
+      await held.started
 
       // when
-      await lifecycle(store, isolation, secondHostPid, [1001, 2002]).reconcileOnSessionStart("s2")
-      gate.resolve()
+      await lifecycle(store, held.isolation, secondHostPid, [1001, 2002]).reconcileOnSessionStart("s2")
+      held.release()
       await first
 
       // then
-      expect(captures).toBe(1)
+      expect(held.captures()).toBe(1)
       expect(store.load(TASK_ID)?.isolation?.merge_result?.kind).toBe("retained")
       expect(store.load(TASK_ID)?.host_pid).toBeUndefined()
       expect(store.load(TASK_ID)?.residency_claim).toBeUndefined()
     })
   }
+
+  test("#given a capture in progress #when another worker of the same process looks #then it does not capture again", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    await seedCrashedRun(fixture, store)
+    const held = holdFirstCapture(createIsolationRuntime({ homeDir: fixture.homeDir }))
+    // A query string gives a second instance of the module, as another worker's heap would have.
+    const specifier = "./reclaim-isolations?another-worker"
+    const otherWorker: typeof import("./reclaim-isolations") = await import(specifier)
+    const first = lifecycle(store, held.isolation, 1001, [1001]).reconcileOnSessionStart("s1")
+    await held.started
+
+    // when
+    await otherWorker.reclaimIsolations(resolveContext(dependencies(store, held.isolation, 1001, [1001])))
+    held.release()
+    await first
+
+    // then
+    expect(held.captures()).toBe(1)
+    expect(store.load(TASK_ID)?.residency_claim).toBeUndefined()
+  })
 })

@@ -27,16 +27,26 @@ async function childEnded(context: LifecycleContext, record: TaskRecord, probe: 
 
 const terminal = (record: TaskRecord) => TERMINAL_STATUSES.has(record.status)
 
-// The claim on a record cannot tell two sessions of one process apart.
+// Workers of one process share its PID but not this module, so the claim names the instance that made it.
+const SALVAGE_CLAIM = "salvage:"
+const OWN_SALVAGE_CLAIM = `${SALVAGE_CLAIM}${randomUUID()}:`
+
+/** Another worker's claim lasts as long as this process: nothing tells whether that worker still runs. */
+function claimedElsewhere(context: LifecycleContext, { host_pid: owner, residency_claim: claim }: TaskRecord): boolean {
+  if (owner === undefined) return false
+  if (owner !== context.hostPid) return context.signaller.isAlive(owner)
+  return claim !== undefined && claim.startsWith(SALVAGE_CLAIM) && !claim.startsWith(OWN_SALVAGE_CLAIM)
+}
+
+// Sessions that share this module instance share its claim.
 const capturing = new Set<string>()
 
 /** Takes the record's takeover claim, so only one of two sessions starting together captures. */
 function claimSalvage(context: LifecycleContext, observed: TaskRecord): TaskRecord | undefined {
-  const claim = randomUUID()
+  const claim = `${OWN_SALVAGE_CLAIM}${randomUUID()}`
   const record = context.store.mutate(observed.task_id, (fresh) => {
-    const owner = fresh.host_pid
     if (fresh.residency_claim !== observed.residency_claim || !needsCrashSalvage(fresh, terminal)) return fresh
-    if (owner !== undefined && owner !== context.hostPid && context.signaller.isAlive(owner)) return fresh
+    if (claimedElsewhere(context, fresh)) return fresh
     return { ...fresh, host_pid: context.hostPid, residency_claim: claim }
   })
   return record?.residency_claim === claim ? record : undefined
