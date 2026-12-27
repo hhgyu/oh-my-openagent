@@ -2,7 +2,7 @@ import { join } from "node:path"
 import {
   captureRepoBaseline,
   changedSubmodules,
-  discoverNestedRepos,
+  findNestedRepos,
   type RepoBaseline,
   type WorktreeBaseline,
 } from "./baseline"
@@ -16,6 +16,22 @@ export interface DeltaPatchResult {
   /** Repositories holding work no patch carries, so the isolated tree stays the only copy of it. */
   uncapturedRepos: string[]
 }
+/** Whether a branch or checkout of `repoDir` holds an object the repository at `sourceDir` does not. */
+async function holdsOwnCommits(repoDir: string, sourceDir: string): Promise<boolean> {
+  const tips = async (args: string[]) =>
+    (await runGit(args, { cwd: repoDir, allowedExitCodes: [0, 1, 128] })).stdout.toString().split("\n").filter(Boolean)
+  const found = new Set([
+    ...(await tips(["rev-parse", "--verify", "-q", "HEAD"])),
+    ...(await tips(["for-each-ref", "--format=%(objectname)"])),
+  ])
+  if (found.size === 0) return false
+  if (!(await exists(join(sourceDir, ".git")))) return true
+  for (const oid of found) {
+    const has = await runGit(["cat-file", "-e", oid], { cwd: sourceDir, allowedExitCodes: [0, 1, 128] })
+    if (has.code !== 0) return true
+  }
+  return false
+}
 /** Repositories the child made, added as submodules, or changed inside an existing submodule. */
 async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBaseline): Promise<string[]> {
   const head = baseline.root.headCommit
@@ -28,8 +44,16 @@ async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBasel
   const committed = new Set(head ? await gitlinks(["ls-tree", "-r", "-z", head]) : [])
   const known = new Set(baseline.nested.map((entry) => entry.relativePath))
   const before = new Map((baseline.submodules ?? []).map((entry) => [entry.relativePath, entry.state]))
+  const repos = await findNestedRepos(isolationDir)
+  // Ignored content is not part of the work, but commits found nowhere else would be lost with the copy.
+  const committedOnlyHere: string[] = []
+  for (const path of repos.ignored) {
+    if (await holdsOwnCommits(join(isolationDir, path), join(baseline.root.repoRoot, path)))
+      committedOnlyHere.push(path)
+  }
   const found = [
-    ...(await discoverNestedRepos(isolationDir)).filter((path) => !known.has(path)),
+    ...committedOnlyHere,
+    ...repos.included.filter((path) => !known.has(path)),
     ...(await gitlinks(["ls-files", "--stage", "-z"])).filter((path) => !committed.has(path) && !known.has(path)),
     ...(await changedSubmodules(isolationDir, head))
       .filter((entry) => before.get(entry.relativePath) !== entry.state)

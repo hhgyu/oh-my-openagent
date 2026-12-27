@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -75,6 +75,33 @@ describe("delta capture around nested repositories", () => {
 
     // then
     expect(delta.uncapturedRepos).toEqual(["made/here"])
+    await cleanupIsolation(handle)
+  })
+
+  test("#given commits that exist only in repositories under an ignored folder #when the work is captured #then those repositories are named", async () => {
+    // given
+    const { root, repo } = await fixture()
+    await writeFile(join(repo, ".gitignore"), "vendor/\n")
+    await initRepo(join(repo, "vendor", "tool"))
+    await initRepo(join(repo, "vendor", "untouched"))
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    await initRepo(join(handle.mergedDir, "vendor", "made"))
+    // Cloning backends carry ignored folders into the copy; rcopy does not, so place them by hand.
+    for (const name of ["tool", "untouched"])
+      await cp(join(repo, "vendor", name), join(handle.mergedDir, "vendor", name), { recursive: true })
+    const tool = join(handle.mergedDir, "vendor", "tool")
+    await runGit(["switch", "-c", "side"], { cwd: tool })
+    await writeFile(join(tool, "work.txt"), "work\n")
+    await runGit(["add", "."], { cwd: tool })
+    await runGit(["commit", "-m", "work"], { cwd: tool })
+    await runGit(["switch", "main"], { cwd: tool })
+
+    // when
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    // then
+    expect(delta.uncapturedRepos).toEqual(["vendor/made", "vendor/tool"])
     await cleanupIsolation(handle)
   })
 })

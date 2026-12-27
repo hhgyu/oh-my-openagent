@@ -69,6 +69,11 @@ async function runBaselineRead(
 }
 
 export async function discoverNestedRepos(repoRoot: string): Promise<string[]> {
+  return (await findNestedRepos(repoRoot)).included
+}
+
+/** Repositories inside `repoRoot` that are not submodules, split by whether the outer one ignores them. */
+export async function findNestedRepos(repoRoot: string): Promise<{ included: string[]; ignored: string[] }> {
   const status = (await runBaselineRead(["submodule", "status"], { cwd: repoRoot })).stdout.toString()
   const submodules = new Set(
     status
@@ -89,14 +94,17 @@ export async function discoverNestedRepos(repoRoot: string): Promise<string[]> {
   }
   await walk(repoRoot)
   // Ignored content is not part of the work, and a worktree copy does not even contain it.
-  if (result.length === 0) return result
+  if (result.length === 0) return { included: [], ignored: [] }
   const ignored = await runBaselineRead(
     ["check-ignore", "-z", "--stdin"],
     { cwd: repoRoot, input: result.join("\0"), allowedExitCodes: [0, 1] },
     {},
   )
   const skipped = new Set(ignored.stdout.toString().split("\0"))
-  return result.filter((path) => !skipped.has(path)).sort()
+  return {
+    included: result.filter((path) => !skipped.has(path)).sort(),
+    ignored: result.filter((path) => skipped.has(path)).sort(),
+  }
 }
 
 /** Submodules whose checkout differs from the commit `headCommit` pins. Their content is in no delta patch. */
