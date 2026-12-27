@@ -2,6 +2,7 @@ import { join } from "node:path"
 
 import { readdir, rm } from "@oh-my-opencode/memory-core/fs"
 import {
+  StrandedGitLockError,
   GitMemoryRepo,
   getPidLiveness,
   getProcessStartIdentity,
@@ -67,6 +68,11 @@ export async function reconcileAppliedFactsBatches(options: {
       }
       outcome = applied.outcome
     } catch (error) {
+      if (error instanceof StrandedGitLockError) {
+        options.logger?.warn("facts applied batch recovery remains pending", { batchId: name, error: describe(error) })
+        active = true
+        continue
+      }
       outcome = `failed: ${describe(error)}`
     }
     if (outcome !== "committed")

@@ -17,6 +17,7 @@ import {
 
 import { createMemoryIdentityContext } from "./context"
 import { applyMemoryFacts } from "./facts-apply-runtime"
+import { reconcileAppliedFactsBatches } from "./facts-applied-reconcile"
 import { applyFactsWithRetriesUnderLock, withFactsWriterLock } from "./facts-batch-apply"
 import { remainingTestTime, useTestTimeout } from "../../../../../test-support/test-deadline"
 
@@ -148,6 +149,31 @@ describe("facts/applied recovery envelopes", () => {
 
     const run = await runChild(root)
     expect(run).toEqual({ code: 0, output: "" })
+    expect(await batchCommits(repo, batchId)).toBe(1)
+    expect(existsSync(envelope)).toBe(false)
+  }, 60_000)
+
+  test("#given a kept envelope #when reconcile finds another process holding the index lock #then the envelope survives and a later reconcile commits it", async () => {
+    useTestTimeout(60_000)
+    const { root, identity, repo } = await memory()
+    const preCommit = await installRejectingHook(repo.dir)
+    const batchId = randomUUID()
+    await expect(
+      applyFactsWithRetriesUnderLock({ identity, batchId, records: [PROJECT], people: PEOPLE }),
+    ).rejects.toThrow()
+    await rm(preCommit)
+    const lock = join(repo.dir, ".git", "index.lock")
+    await writeFile(lock, "")
+    const envelope = join(identity.paths.facts, "applied", batchId)
+
+    const active = await reconcileAppliedFactsBatches({ identity, withWriterLock: (operation) => operation() })
+
+    expect(active).toBe(true)
+    const ledger = JSON.parse(await readFile(join(envelope, "ledger.json"), "utf8")) as { applyRecovery?: unknown }
+    expect(ledger.applyRecovery).toBeDefined()
+
+    await rm(lock)
+    expect(await runChild(root)).toEqual({ code: 0, output: "" })
     expect(await batchCommits(repo, batchId)).toBe(1)
     expect(existsSync(envelope)).toBe(false)
   }, 60_000)

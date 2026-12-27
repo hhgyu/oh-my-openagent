@@ -25,6 +25,8 @@ export async function applyFactsRecovery(
   author: GitCommitAuthor,
   agreementInput?: AgreementRecoveryInput,
 ): Promise<FactsRecoveryResult> {
+  // A locked index means this batch waits. Left to the writes below it reads as foreign state, which drops the plan.
+  await repo.reclaimIndexLock()
   const observed = await captureOwnedFactsState(repo, recovery)
   if (observed === undefined) return { outcome: "parent_dirty" }
   const boundary = await captureOwnedFactsState(repo, recovery)

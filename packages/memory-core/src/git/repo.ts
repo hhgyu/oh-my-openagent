@@ -1,9 +1,9 @@
 import { existsSync } from "../fs/resilient"
 import { mkdir, readFileSync, rm, writeFile } from "../fs/resilient"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { withGitLockRetry, withSerializedGitConfigMutation } from "./config-lock"
 import { NO_AUTO_MAINTENANCE } from "./no-auto-maintenance"
-import { withStrandedGitLockRecovery } from "./repo-lock-sweep"
+import { StrandedGitLockError, sweepStrandedGitLockFiles, withStrandedGitLockRecovery } from "./repo-lock-sweep"
 import { DirtyRepoError, NoEffectiveChangesError } from "./errors"
 import { commitJudgedByOutcome } from "./commit-outcome"
 import { createNodeGitExec, type GitExec, type GitExecResult } from "./exec"
@@ -211,6 +211,13 @@ export class GitMemoryRepo {
   async settledStatus(): Promise<string> {
     const porcelain = await this.status()
     return (await settleStrandedWorktreeSwaps(this.dir, porcelain)) ? this.status() : porcelain
+  }
+
+  /** Removes a dead writer's index lock, or throws StrandedGitLockError while it may still be in use. */
+  async reclaimIndexLock(): Promise<void> {
+    const { kept } = await sweepStrandedGitLockFiles(this.dir)
+    const blocking = kept.filter((lock) => basename(lock.path) === "index.lock")
+    if (blocking.length > 0) throw new StrandedGitLockError(blocking)
   }
 
   /** Projection may opt in to distinguishing a Git failure from a legitimately unborn branch. */

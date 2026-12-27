@@ -377,6 +377,32 @@ describe("quick-pinned facts launch", () => {
     expect(JSON.parse(await readFile(join(runDir, "final.json"), "utf8"))).toMatchObject({ outcome: "committed" })
   }, 30_000)
 
+  test("#given another process holds the index lock #when the run is finalized #then it stays pending and a later reconcile commits it", async () => {
+    // given
+    const { root, identity, queue } = await fixture()
+    const lock = join(identity.paths.repo, ".git", "index.lock")
+    const first = new FactsExtractorRunner(
+      runnerOptions(root, identity, queue, "fact", {
+        withWriterLock: async (operation) => {
+          await writeFile(lock, "")
+          return operation()
+        },
+      }),
+    )
+
+    // when
+    await expect(first.launchPending()).rejects.toThrow("Stranded git lock")
+
+    // then
+    const runDir = await onlyRunDir(identity)
+    expect(await readFile(join(runDir, "final.json"), "utf8").catch(() => undefined)).toBeUndefined()
+    expect(JSON.parse(await readFile(join(runDir, "ledger.json"), "utf8")).applyRecovery).toBeDefined()
+    await rm(lock)
+    await new FactsExtractorRunner(runnerOptions(root, identity, queue, "fact")).reconcilePending()
+    expect(JSON.parse(await readFile(join(runDir, "final.json"), "utf8"))).toMatchObject({ outcome: "committed" })
+    expect(await queue.listPending()).toHaveLength(0)
+  }, 30_000)
+
   test("#given a legacy dirty run without an envelope #when retried after cleanup #then it fails closed, retains queue watermarks, and later commits", async () => {
     const { root, identity, queue } = await fixture()
     const paths = factsQueuePaths(identity.paths)

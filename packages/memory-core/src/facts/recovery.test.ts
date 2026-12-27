@@ -63,6 +63,19 @@ describe("facts path-state recovery ownership", () => {
     expect((await repo.log()).filter((commit) => commit.trailers["Omo-Facts-Batch"] === next.batchId)).toHaveLength(0)
   }, 30_000)
 
+  test("#given another git process holds the index lock #when the recovery is applied #then it waits instead of reporting foreign state", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const recovery = await planFactsMutation(repo, batch(), undefined)
+    const lock = join(dir, ".git", "index.lock")
+    await writeFile(lock, "")
+
+    // when / then
+    await expect(applyFactsRecovery(repo, recovery, 1, AUTHOR)).rejects.toThrow("Stranded git lock")
+    await rm(lock)
+    expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
+  }, 30_000)
+
   test("rejects tracked worktree drift without changing index or worktree bytes", async () => {
     const { dir, repo } = await fixture()
     await applyFactsBatch(repo, batch(), AUTHOR)
