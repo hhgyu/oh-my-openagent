@@ -104,7 +104,10 @@ const acquireRun = {
 }
 
 // Plays the rpc client: sends one prompt, answers (or not) the confirm, resolves on agent_end.
-function runScenario({ name, answer, senpiArgs = [] }) {
+// senpi starts with full access unless told otherwise, and full access grants without asking.
+const ASKS_FOR_CONTROL = ["--permission-preset", "workspace", "--permission", "computer=allow"]
+
+function runScenario({ name, answer, senpiArgs = ASKS_FOR_CONTROL }) {
   const sandbox = createSandbox()
   seedSandbox(sandbox)
   mkdirSync(join(sandbox.cwd, ".omo"), { recursive: true })
@@ -202,7 +205,7 @@ function runScenario({ name, answer, senpiArgs = [] }) {
         if (event.type === "extension_ui_request" && event.method === "notify") notes.push(event.message)
         if (event.type === "agent_end" && !ended) {
           ended = true
-          if (answer !== true && senpiArgs.length === 0) {
+          if (answer !== true && senpiArgs === ASKS_FOR_CONTROL) {
             finish("agent_end")
             continue
           }
