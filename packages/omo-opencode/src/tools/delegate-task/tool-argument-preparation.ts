@@ -84,7 +84,12 @@ export async function prepareDelegateTaskArgs(
     ? loadSkills.filter((value): value is string => typeof value === "string")
     : []
 
-  const taskID = typeof args.task_id === "string" ? args.task_id : undefined
+  let taskID = typeof args.task_id === "string" ? args.task_id : undefined
+  // Models invent slugs here when they mean a new delegation; the session API would reject every retry.
+  if (taskID && !taskID.startsWith("ses_")) {
+    log("[task] task_id is not a session id; starting a new delegation", { task_id: taskID })
+    taskID = undefined
+  }
   const command = typeof args.command === "string" ? args.command : undefined
 
   return {

@@ -2,6 +2,8 @@ import type { FallbackEntry } from "../../shared/model-requirements"
 import type { DelegatedModelConfig } from "../../shared/model-resolution-types"
 import type { SessionPermissionRule } from "../../shared/question-denied-session-permission"
 
+import type { RunOutputBaseline } from "./run-output-baseline"
+
 export type BackgroundTaskStatus = "pending" | "running" | "completed" | "error" | "cancelled" | "interrupt"
 
 export interface ToolCallWindow {
@@ -51,6 +53,8 @@ export interface BackgroundTask {
   queuedAt?: Date
   pendingResume?: object
   startedAt?: Date
+  /** Set by a resume: only output that follows the resume prompt belongs to the current run. */
+  runBaseline?: RunOutputBaseline
   completedAt?: Date
   result?: string
   error?: string

@@ -355,5 +355,39 @@ describe("handleSessionIdleBackgroundEvent", () => {
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(tryCompleteTask).not.toHaveBeenCalled()
     })
+
+    it.each([{ read: "output" }, { read: "todo" }])(
+      "#when the task starts a new run during the $read read #then should not complete the new run",
+      async ({ read }) => {
+        //#given
+        const task = createRunningTask()
+        const tryCompleteTask = mock(() => Promise.resolve(true))
+        const startNewRun = (during: string) => {
+          if (during === read) task.startedAt = new Date()
+        }
+
+        //#when
+        handleSessionIdleBackgroundEvent({
+          properties: { sessionID: task.sessionId },
+          findBySession: () => task,
+          idleDeferralTimers: new Map(),
+          validateSessionHasOutput: async () => {
+            startNewRun("output")
+            return true
+          },
+          checkSessionTodos: async () => {
+            startNewRun("todo")
+            return false
+          },
+          tryCompleteTask,
+          emitIdleEvent: () => {},
+        })
+        // every read above resolves at once, so one turn of the event loop drains the handler
+        await new Promise((resolve) => setImmediate(resolve))
+
+        //#then
+        expect(tryCompleteTask).not.toHaveBeenCalled()
+      },
+    )
   })
 })

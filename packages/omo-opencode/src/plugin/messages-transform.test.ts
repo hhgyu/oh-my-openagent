@@ -19,7 +19,7 @@ type TestPart = {
   content?: string
   text?: string
   synthetic?: boolean
-  metadata?: { compaction_continue?: boolean }
+  metadata?: { compaction_continue?: boolean; providerExecuted?: boolean }
 }
 
 type TestMessage = {
@@ -33,6 +33,7 @@ type TestMessage = {
     tools?: Record<string, boolean>
     providerID?: string
     modelID?: string
+    error?: { name: string }
   }
   parts: TestPart[]
 }
@@ -861,3 +862,153 @@ function readToolStatus(message: TestMessage | undefined): string | undefined {
   const state = message?.parts.find((part) => part.type === "tool")?.state
   return typeof state?.status === "string" ? state.status : undefined
 }
+
+describe("createMessagesTransformHandler assistant tail ending on a tool result", () => {
+  function prefillRejectingHistory(tailParts: TestPart[], error?: { name: string }): TestMessage[] {
+    const model = { providerID: "anthropic", modelID: "claude-opus-4-7" }
+    return [
+      { info: { role: "user", id: "msg_u", sessionID: "ses_tail", model }, parts: [{ type: "text", text: "go" }] },
+      { info: { role: "assistant", id: "msg_a", sessionID: "ses_tail", ...model, error }, parts: tailParts },
+    ]
+  }
+
+  it.each(["completed", "error", "pending", "running"])(
+    "#given the assistant tail ends on a %s tool call #when messages transform runs #then no recovery turn is added",
+    async (status) => {
+      //#given
+      const messages = prefillRejectingHistory([
+        { type: "step-start" },
+        { type: "text", text: "reading" },
+        { type: "tool", tool: "read", callID: "call_1", state: { status } },
+        { type: "step-finish" },
+      ])
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(2)
+    },
+  )
+
+  const textAfterTool: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "read", callID: "call_1", state: { status: "completed" } },
+    { type: "step-start" },
+    { type: "text", text: "done" },
+  ]
+  const providerExecutedTool: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "web_search", callID: "call_2", metadata: { providerExecuted: true } },
+  ]
+
+  it.each([
+    { tail: "a text step after an earlier tool step", parts: textAfterTool },
+    { tail: "a provider-executed tool call", parts: providerExecutedTool },
+  ])(
+    "#given the assistant tail ends on $tail #when messages transform runs #then the recovery turn is added",
+    async ({ parts }) => {
+      //#given
+      const messages = prefillRejectingHistory(parts)
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(3)
+      expect(messages[2]?.info.role).toBe("user")
+    },
+  )
+
+  const toolRound: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "read", callID: "call_3", state: { status: "completed" } },
+  ]
+  const textRound: TestPart[] = [{ type: "step-start" }, { type: "text", text: "done" }]
+
+  function assistantTurn(id: string, parts: TestPart[], error?: { name: string }): TestMessage {
+    return { info: { role: "assistant", id, sessionID: "ses_tail", error }, parts }
+  }
+
+  // The host leaves empty turns and errored ones out of the request, except aborts that hold real content.
+  it.each([
+    {
+      tail: "an errored round after a tool round",
+      before: toolRound,
+      parts: toolRound,
+      errorName: "APIError",
+      added: 0,
+    },
+    {
+      tail: "an errored round after a text round",
+      before: textRound,
+      parts: toolRound,
+      errorName: "APIError",
+      added: 1,
+    },
+    { tail: "an aborted tool round", before: textRound, parts: toolRound, errorName: "MessageAbortedError", added: 0 },
+    {
+      tail: "an aborted round with reasoning only, after a tool round",
+      before: toolRound,
+      parts: [{ type: "step-start" }, { type: "reasoning", text: "hm" }],
+      errorName: "MessageAbortedError",
+      added: 0,
+    },
+    { tail: "an empty round after a tool round", before: toolRound, parts: [], added: 0 },
+    {
+      tail: "a step that sent nothing after a tool round",
+      before: toolRound,
+      parts: [{ type: "step-start" }],
+      added: 0,
+    },
+  ])(
+    "#given the history ends with $tail #when messages transform runs #then $added recovery turns are added",
+    async ({ before, parts, errorName, added }) => {
+      //#given
+      const messages = [
+        ...prefillRejectingHistory(before),
+        assistantTurn("msg_b", parts, errorName ? { name: errorName } : undefined),
+      ]
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(3 + added)
+    },
+  )
+
+  // The host also leaves out a user turn that has no text of its own to send.
+  it.each([
+    { turn: "only ignored text", part: { type: "text", text: "note", ignored: true }, added: 1 },
+    { turn: "only empty text", part: { type: "text", text: "" }, added: 1 },
+    { turn: "an image", part: { type: "file", mime: "image/png", url: "data:image/png;base64,AA==" }, added: 0 },
+  ])(
+    "#given a user turn with $turn precedes an errored round #when messages transform runs #then $added recovery turns are added",
+    async ({ part, added }) => {
+      //#given
+      const messages: TestMessage[] = [
+        ...prefillRejectingHistory(textRound),
+        { info: { role: "user", id: "msg_u2", sessionID: "ses_tail" }, parts: [part] },
+        assistantTurn("msg_b", toolRound, { name: "APIError" }),
+      ]
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(4 + added)
+    },
+  )
+
+  it("#given only the user prompt survives an errored round #when messages transform runs #then no recovery turn is added", async () => {
+    //#given
+    const messages = prefillRejectingHistory(toolRound, { name: "APIError" })
+
+    //#when
+    await runHandler(makeHooks({}), messages)
+
+    //#then
+    expect(messages).toHaveLength(2)
+  })
+})

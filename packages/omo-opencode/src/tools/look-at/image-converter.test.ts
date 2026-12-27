@@ -176,6 +176,24 @@ describe("image-converter command execution safety", () => {
     rmSync(testDir, { recursive: true, force: true })
   })
 
+  test("hides the console window of every conversion command on Windows", async () => {
+    await withMockPlatform("darwin", async () => {
+      const testDir = mkdtempSync(join(tmpdir(), "img-converter-window-test-"))
+      const inputPath = join(testDir, "photo.heic")
+      writeFileSync(inputPath, "fake-heic-data")
+      const { convertImageToJpeg } = await loadImageConverter()
+
+      expect(() => convertImageToJpeg(inputPath, "image/heic")).toThrow("No image conversion tool available")
+
+      const options = execFileSyncSpy.mock.calls.map((call) => call[2])
+      expect(options).toEqual([
+        expect.objectContaining({ windowsHide: true }),
+        expect.objectContaining({ windowsHide: true }),
+      ])
+      rmSync(testDir, { recursive: true, force: true })
+    })
+  })
+
   test("attaches temporary output path to conversion errors", async () => {
     await withMockPlatform("linux", async () => {
       const testDir = mkdtempSync(join(tmpdir(), "img-converter-failure-test-"))

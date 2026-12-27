@@ -83,6 +83,7 @@ export function listWorktrees(directory: string): WorktreeEntry[] {
       cwd: directory,
       encoding: "utf-8",
       timeout: 5000,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     })
     return parseWorktreeListPorcelain(output)
@@ -100,6 +101,7 @@ export function detectWorktreePath(directory: string): string | null {
       cwd: directory,
       encoding: "utf-8",
       timeout: 5000,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     }).trim()
     return normalizePath(worktreePath)

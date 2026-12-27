@@ -8,6 +8,7 @@ import {
   applyPrepend,
   applyReplaceLines,
   applySetLine,
+  type ReplacedAnchor,
 } from "./edit-operation-primitives"
 import { validateLineRefs } from "./validation"
 
@@ -46,6 +47,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   let noopEdits = 0
 
   let lines = content.length === 0 ? [] : content.split("\n")
+  const replacedAnchors = new Map<number, ReplacedAnchor>()
 
   const refs = collectLineRefs(sortedEdits)
   validateLineRefs(lines, refs)
@@ -63,12 +65,18 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
           noopEdits += 1
           break
         }
+        const line = getEditLineNumber(edit)
+        const lineDelta = (replacedAnchors.get(line)?.lineDelta ?? 0) + next.length - lines.length
+        replacedAnchors.set(line, { lineDelta, anchorLine: next[line - 1] })
         lines = next
         break
       }
       case "append": {
         const next = edit.pos
-          ? applyInsertAfter(lines, edit.pos, edit.lines, { skipValidation: true })
+          ? applyInsertAfter(lines, edit.pos, edit.lines, {
+              skipValidation: true,
+              replaced: replacedAnchors.get(getEditLineNumber(edit)),
+            })
           : applyAppend(lines, edit.lines)
         if (arraysEqual(next, lines)) {
           noopEdits += 1

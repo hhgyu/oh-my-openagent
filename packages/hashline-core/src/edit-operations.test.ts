@@ -111,6 +111,124 @@ describe("hashline edit operations", () => {
     expect(result).toEqual("line 1\nbefore line 2\nmodified line 2\nline 3")
   })
 
+  it("appends where a deleted last line was", () => {
+    // given
+    const lines = ["first", "last"]
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), lines: [] },
+      { op: "append", pos: anchorFor(lines, 2), lines: "after" },
+    ])
+
+    // then
+    expect(result).toBe("first\nafter")
+  })
+
+  // Survivors follow the echo check against the line at the anchor after the replace; only the position moves.
+  it.each<{ shape: string; replaced: number; replacement: string | string[]; appended: string[]; expected: string }>([
+    { shape: "one line", replaced: 1, replacement: "A", appended: ["A", "after"], expected: "one\nA\nafter\nnext" },
+    { shape: "one line", replaced: 1, replacement: "A", appended: ["old"], expected: "one\nA\nold\nnext" },
+    {
+      shape: "one line",
+      replaced: 1,
+      replacement: "A",
+      appended: ["old", "after"],
+      expected: "one\nA\nold\nafter\nnext",
+    },
+    {
+      shape: "one line",
+      replaced: 1,
+      replacement: "A",
+      appended: ["next", "after"],
+      expected: "one\nA\nnext\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["A", "after"],
+      expected: "one\nA\nB\nafter\nnext",
+    },
+    { shape: "multi-line", replaced: 1, replacement: ["A", "B"], appended: ["B"], expected: "one\nA\nB\nB\nnext" },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["B", "after"],
+      expected: "one\nA\nB\nB\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["old", "after"],
+      expected: "one\nA\nB\nold\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["next", "after"],
+      expected: "one\nA\nB\nnext\nafter\nnext",
+    },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["A", "after"], expected: "one\nA\nA\nafter\nnext" },
+    {
+      shape: "shortened",
+      replaced: 2,
+      replacement: "A",
+      appended: ["old 2", "after"],
+      expected: "one\nA\nold 2\nafter\nnext",
+    },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["next"], expected: "one\nA\nnext\nnext" },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["next", "after"], expected: "one\nA\nafter\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["old", "after"], expected: "one\nold\nafter\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["next"], expected: "one\nnext\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["next", "after"], expected: "one\nafter\nnext" },
+  ])("appends $appended after a $shape replacement of its anchor", ({ replaced, replacement, appended, expected }) => {
+    // given
+    const lines = replaced === 1 ? ["one", "old", "next"] : ["one", "old 1", "old 2", "next"]
+    const anchor = anchorFor(lines, replaced + 1)
+    const end = replaced === 1 ? {} : { end: anchor }
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), ...end, lines: replacement },
+      { op: "append", pos: anchor, lines: appended },
+    ])
+
+    // then
+    expect(result).toBe(expected)
+  })
+
+  it("keeps an append after the whole replacement of its anchor line", () => {
+    //#given
+    const lines = ["line 1", "line 2", "line 3"]
+
+    //#when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), lines: ["2a", "2b"] },
+      { op: "append", pos: anchorFor(lines, 2), lines: "after" },
+    ])
+
+    //#then
+    expect(result).toEqual("line 1\n2a\n2b\nafter\nline 3")
+  })
+
+  it("strips the echoed following line of a range that also has an append", () => {
+    //#given
+    const lines = ["line 1", "line 2", "line 3", "line 4"]
+
+    //#when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 3), lines: ["a", "b", "c", "line 4"] },
+      { op: "append", pos: anchorFor(lines, 3), lines: "after" },
+    ])
+
+    //#then
+    expect(result).toEqual("line 1\na\nb\nc\nafter\nline 4")
+  })
+
   it("deduplicates identical insert edits in one pass", () => {
     //#given
     const content = "line 1\nline 2"
