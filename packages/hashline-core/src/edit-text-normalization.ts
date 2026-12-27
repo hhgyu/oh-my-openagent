@@ -90,6 +90,7 @@ export function stripRangeBoundaryEcho(
   startLine: number,
   endLine: number,
   newLines: string[],
+  appendedAfterRange = 0,
 ): string[] {
   const replacedCount = endLine - startLine + 1
   if (newLines.length <= 1 || newLines.length <= replacedCount) {
@@ -102,7 +103,7 @@ export function stripRangeBoundaryEcho(
     out = out.slice(1)
   }
 
-  const afterIdx = endLine
+  const afterIdx = endLine + appendedAfterRange
   if (afterIdx < lines.length && out.length > 0 && out[out.length - 1] === lines[afterIdx]) {
     out = out.slice(0, -1)
   }

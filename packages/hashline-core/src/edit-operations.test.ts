@@ -111,6 +111,34 @@ describe("hashline edit operations", () => {
     expect(result).toEqual("line 1\nbefore line 2\nmodified line 2\nline 3")
   })
 
+  it("keeps an append after the whole replacement of its anchor line", () => {
+    //#given
+    const lines = ["line 1", "line 2", "line 3"]
+
+    //#when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), lines: ["2a", "2b"] },
+      { op: "append", pos: anchorFor(lines, 2), lines: "after" },
+    ])
+
+    //#then
+    expect(result).toEqual("line 1\n2a\n2b\nafter\nline 3")
+  })
+
+  it("strips the echoed following line of a range that also has an append", () => {
+    //#given
+    const lines = ["line 1", "line 2", "line 3", "line 4"]
+
+    //#when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 3), lines: ["a", "b", "c", "line 4"] },
+      { op: "append", pos: anchorFor(lines, 3), lines: "after" },
+    ])
+
+    //#then
+    expect(result).toEqual("line 1\na\nb\nc\nafter\nline 4")
+  })
+
   it("deduplicates identical insert edits in one pass", () => {
     //#given
     const content = "line 1\nline 2"

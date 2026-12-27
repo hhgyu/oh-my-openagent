@@ -35,7 +35,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   }
 
   const dedupeResult = dedupeEdits(edits)
-  const EDIT_PRECEDENCE: Record<string, number> = { replace: 0, append: 1, prepend: 2 }
+  const EDIT_PRECEDENCE: Record<string, number> = { append: 0, replace: 1, prepend: 2 }
   const sortedEdits = [...dedupeResult.edits].sort((a, b) => {
     const lineA = getEditLineNumber(a)
     const lineB = getEditLineNumber(b)
@@ -46,6 +46,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   let noopEdits = 0
 
   let lines = content.length === 0 ? [] : content.split("\n")
+  const appendedAfter = new Map<number, number>()
 
   const refs = collectLineRefs(sortedEdits)
   validateLineRefs(lines, refs)
@@ -57,7 +58,10 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
     switch (edit.op) {
       case "replace": {
         const next = edit.end
-          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true })
+          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, {
+              skipValidation: true,
+              appendedAfterRange: appendedAfter.get(getEditLineNumber(edit)),
+            })
           : applySetLine(lines, edit.pos, edit.lines, { skipValidation: true })
         if (arraysEqual(next, lines)) {
           noopEdits += 1
@@ -73,6 +77,10 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
         if (arraysEqual(next, lines)) {
           noopEdits += 1
           break
+        }
+        if (edit.pos) {
+          const line = getEditLineNumber(edit)
+          appendedAfter.set(line, (appendedAfter.get(line) ?? 0) + next.length - lines.length)
         }
         lines = next
         break

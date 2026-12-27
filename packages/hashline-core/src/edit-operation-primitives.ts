@@ -10,6 +10,8 @@ import { parseLineRef, validateLineRef } from "./validation"
 
 interface EditApplyOptions {
   skipValidation?: boolean
+  /** Lines already appended right after the range; the boundary echo check looks past them. */
+  appendedAfterRange?: number
 }
 
 function shouldValidate(options?: EditApplyOptions): boolean {
@@ -56,7 +58,7 @@ export function applyReplaceLines(
 
   const result = [...lines]
   const originalRange = lines.slice(startLine - 1, endLine)
-  const stripped = stripRangeBoundaryEcho(lines, startLine, endLine, toNewLines(newText))
+  const stripped = stripRangeBoundaryEcho(lines, startLine, endLine, toNewLines(newText), options?.appendedAfterRange)
   const corrected = autocorrectReplacementLines(originalRange, stripped)
   const restored = corrected.map((entry, idx) => {
     if (idx !== 0) return entry
