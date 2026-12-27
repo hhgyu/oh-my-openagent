@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { spawnSync } from "node:child_process"
+import * as crypto from "node:crypto"
 import { createHash, randomUUID } from "node:crypto"
 import * as fsPromises from "node:fs/promises"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -362,5 +363,50 @@ describe("stranded worktree swaps", () => {
     expect(status.trim().split("\n").sort()).toEqual(
       ["?? notes/note.omo-recovered-draft.md", `?? notes/${kept}.md`].sort(),
     )
+  })
+
+  test("#given a kept save beside a note with glob characters #when the user copies it elsewhere #then only the kept file is ignored", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const note = "notes/[초안] 회의 note.md"
+    const source = join(dir, "notes/source.md")
+    await writeFile(source, "displaced\n")
+
+    // when
+    const kept = basename(await keepBesideNote(dir, source, note))
+    await mkdir(join(dir, "other"), { recursive: true })
+    await writeFile(join(dir, "other", kept), "copied\n")
+    const status = spawnSync("git", ["-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all"], {
+      cwd: dir,
+      encoding: "utf8",
+    }).stdout
+
+    // then
+    expect(await readFile(join(dir, "notes", kept), "utf8")).toBe("displaced\n")
+    expect(status.trim().split("\n")).toEqual([`?? "other/${kept}"`])
+    expect(await repo.status()).not.toContain("notes/")
+  })
+
+  test("#given a kept name already ignored #when the same file is kept again #then its line is not added twice", async () => {
+    // given
+    const { dir } = await fixture()
+    const source = join(dir, "notes/source.md")
+    const fixed = spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000000")
+
+    // when
+    try {
+      for (const text of ["first\n", "second\n"]) {
+        await writeFile(source, text)
+        await keepBesideNote(dir, source, NOTE)
+      }
+    } finally {
+      fixed.mockRestore()
+    }
+
+    // then
+    const lines = (await readFile(join(dir, ".git", "info", "exclude"), "utf8")).split("\n")
+    expect(lines.filter((line) => line.includes("omo-recovered"))).toEqual([
+      "/notes/swap.md.omo-recovered-00000000-0000-4000-8000-000000000000",
+    ])
   })
 })

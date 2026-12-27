@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 
 import { appendFile, lstat, mkdir, readFile, readdir, rename } from "../fs/resilient"
 import { GitBusyError, GitError } from "./errors"
@@ -177,18 +177,20 @@ async function moveUnderGitDir(root: string, path: string): Promise<string | und
   return destination
 }
 
-// Exactly the names keepBesideNote creates, so no file of the user's is ever hidden.
-const KEPT_PATTERN = `*.omo-recovered-${[8, 4, 4, 4, 12].map((length) => "[0-9a-f]".repeat(length)).join("-")}`
-
 /** Puts a file next to its note under a name git ignores, so the user sees it and no write commits it. */
 export async function keepBesideNote(root: string, file: string, path: string): Promise<string> {
-  await ignoreKeptFiles(root)
   const destination = `${join(root, path)}.omo-recovered-${randomUUID()}`
+  await ignoreExactPath(root, destination)
   await rename(file, destination)
   return destination
 }
 
-async function ignoreKeptFiles(root: string): Promise<void> {
+// Anchored and literal: a copy the user makes anywhere else stays visible.
+async function ignoreExactPath(root: string, file: string): Promise<void> {
+  const line = `/${relative(root, file)
+    .split(sep)
+    .join("/")
+    .replace(/[\\*?[]/g, "\\$&")}`
   const exclude = join(resolveCommonGitDir(root), "info", "exclude")
   let current = ""
   try {
@@ -196,7 +198,7 @@ async function ignoreKeptFiles(root: string): Promise<void> {
   } catch (error) {
     if (errorCode(error) !== "ENOENT") throw error
   }
-  if (current.split(/\r?\n/).includes(KEPT_PATTERN)) return
+  if (current.split(/\r?\n/).includes(line)) return
   await mkdir(dirname(exclude), { recursive: true })
-  await appendFile(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${KEPT_PATTERN}\n`)
+  await appendFile(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${line}\n`)
 }
