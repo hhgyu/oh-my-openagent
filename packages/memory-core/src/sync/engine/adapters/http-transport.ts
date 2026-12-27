@@ -167,7 +167,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         while (isActive() && current === connection) {
           try {
             const { head } = await readState()
-            if (isActive() && Number.isSafeInteger(head.seq) && head.seq > 0) handlers.onAdvanced(head.seq)
+            if (current === connection && Number.isSafeInteger(head.seq) && head.seq > 0) guarded.onAdvanced(head.seq)
             return
           } catch (error) {
             // Nothing else would announce the missed batch while the stream stays quiet, so read the state again.

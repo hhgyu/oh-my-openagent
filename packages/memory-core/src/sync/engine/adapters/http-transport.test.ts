@@ -189,6 +189,48 @@ test("#given a first state read that fails when the stream opens #when it is rea
   }
 })
 
+test("#given a state read that outlives its connection #when the next connection has reported its head #then the late answer is dropped", async () => {
+  const late = Promise.withResolvers<Response>()
+  const answered = Promise.withResolvers<void>()
+  let reads = 0
+  const state = (seq: number) => Response.json({ head: { seq }, oldest_retained_seq: 1, snapshot: null })
+  const twoConnections: typeof fetch = Object.assign(
+    async (...args: Parameters<typeof fetch>) => {
+      if (!String(args[0]).endsWith("/v1/sync/state")) {
+        return new Response(
+          new ReadableStream({ start: (controller) => (reads === 0 ? controller.close() : undefined) }),
+        )
+      }
+      reads += 1
+      return reads === 1 ? late.promise : state(3)
+    },
+    { preconnect: fetch.preconnect },
+  )
+  const transport = createHttpTransport({
+    baseUrl: "http://sync.invalid",
+    token: () => "tok",
+    fetch: twoConnections,
+    streamRetryMs: 1,
+  })
+  const heads: number[] = []
+  const stop = transport.subscribe({
+    onAdvanced: (head) => {
+      heads.push(head)
+      answered.resolve()
+    },
+    onConnected: () => undefined,
+    onStateChanged: () => undefined,
+  })
+  try {
+    await awaitWithinTestBudget(answered.promise, "the head of the second connection")
+    late.resolve(state(9))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(heads).toEqual([3])
+  } finally {
+    stop()
+  }
+})
+
 test("#given two events in one chunk #when the first one unsubscribes #then no further callback arrives", async () => {
   const frames = [1, 2].map(
     (head) => `event: sync.advanced\ndata: ${JSON.stringify({ type: "sync.advanced", head: { seq: head } })}\n\n`,
