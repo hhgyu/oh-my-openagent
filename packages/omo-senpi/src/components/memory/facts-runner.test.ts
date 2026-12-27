@@ -9,6 +9,7 @@ import {
   buildDefaultSeedFiles,
   factsQueuePaths,
 } from "@oh-my-opencode/memory-core"
+import { formatFactsStatus, readFactsOverview } from "@oh-my-opencode/memory-core/commands/facts-status"
 import type { ChildHandle, ChildSpec, InProcessRunnerLike, SenpiModelPort } from "@oh-my-opencode/senpi-task"
 import { FactsExtractorRunner } from "./facts-runner"
 import { createFactsRecordTool } from "./facts-record-tool"
@@ -397,10 +398,42 @@ describe("quick-pinned facts launch", () => {
     const runDir = await onlyRunDir(identity)
     expect(await readFile(join(runDir, "final.json"), "utf8").catch(() => undefined)).toBeUndefined()
     expect(JSON.parse(await readFile(join(runDir, "ledger.json"), "utf8")).applyRecovery).toBeDefined()
+    expect(await queue.listPending()).toHaveLength(1)
     await rm(lock)
     await new FactsExtractorRunner(runnerOptions(root, identity, queue, "fact")).reconcilePending()
     expect(JSON.parse(await readFile(join(runDir, "final.json"), "utf8"))).toMatchObject({ outcome: "committed" })
     expect(await queue.listPending()).toHaveLength(0)
+  })
+
+  test("#given a batch that stays unapplied #when a reconcile fails on it again #then /facts names the error until it commits", async () => {
+    // given
+    const { root, identity, queue } = await fixture()
+    let held = true
+    const runner = new FactsExtractorRunner(
+      runnerOptions(root, identity, queue, "fact", {
+        withWriterLock: async (operation) => {
+          if (held) throw Object.assign(new Error("Memory files are in use: EPERM notes.md"), { gitBusy: true })
+          return operation()
+        },
+      }),
+    )
+    const overview = () => readFactsOverview({ identityPaths: identity.paths, now: new Date() })
+    await expect(runner.launchPending()).rejects.toThrow("Memory files are in use")
+
+    // when
+    await runner.reconcilePending()
+
+    // then
+    const stalled = await overview()
+    expect(stalled.stalled).toEqual({ count: 1, lastError: expect.stringContaining("EPERM notes.md") })
+    expect(formatFactsStatus("agent", stalled)).toContain("EPERM notes.md")
+
+    // when: the file is free again
+    held = false
+    await runner.reconcilePending()
+
+    // then
+    expect((await overview()).stalled).toBeUndefined()
   })
 
   test("#given the busy error comes from another bundled copy of memory-core #when the run is finalized #then it stays pending", async () => {

@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { readdir, rm } from "@oh-my-opencode/memory-core/fs"
 import {
   isGitBusyError,
+  noteFactsStall,
   GitMemoryRepo,
   getPidLiveness,
   getProcessStartIdentity,
@@ -70,6 +71,9 @@ export async function reconcileAppliedFactsBatches(options: {
     } catch (error) {
       if (isGitBusyError(error)) {
         options.logger?.warn("facts applied batch recovery remains pending", { batchId: name, error: describe(error) })
+        await noteFactsStall(runDir, describe(error)).catch((noteError: unknown) =>
+          options.logger?.warn("facts stall note could not be written", { batchId: name, error: describe(noteError) }),
+        )
         active = true
         continue
       }

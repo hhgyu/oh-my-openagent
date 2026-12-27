@@ -14,6 +14,7 @@ import {
   type FactsPeopleRouting,
   type MemoryIdentity,
 } from "@oh-my-opencode/memory-core"
+import { readFactsOverview } from "@oh-my-opencode/memory-core/commands/facts-status"
 
 import { createMemoryIdentityContext } from "./context"
 import { applyMemoryFacts } from "./facts-apply-runtime"
@@ -153,7 +154,7 @@ describe("facts/applied recovery envelopes", () => {
     expect(existsSync(envelope)).toBe(false)
   }, 60_000)
 
-  test("#given a kept envelope #when reconcile finds another process holding the index lock #then the envelope survives and a later reconcile commits it", async () => {
+  test("#given a kept envelope #when reconcile finds a stranded index lock #then the envelope survives and a later reconcile commits it", async () => {
     useTestTimeout(60_000)
     const { root, identity, repo } = await memory()
     const preCommit = await installRejectingHook(repo.dir)
@@ -171,6 +172,8 @@ describe("facts/applied recovery envelopes", () => {
     expect(active).toBe(true)
     const ledger = JSON.parse(await readFile(join(envelope, "ledger.json"), "utf8")) as { applyRecovery?: unknown }
     expect(ledger.applyRecovery).toBeDefined()
+    const overview = await readFactsOverview({ identityPaths: identity.paths, now: new Date() })
+    expect(overview.stalled).toEqual({ count: 1, lastError: expect.stringContaining("Stranded git lock") })
 
     await rm(lock)
     expect(await runChild(root)).toEqual({ code: 0, output: "" })

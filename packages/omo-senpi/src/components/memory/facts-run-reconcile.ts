@@ -1,3 +1,4 @@
+import { noteFactsStall } from "@oh-my-opencode/memory-core"
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { readdir } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
@@ -44,6 +45,12 @@ export async function reconcileFactsRuns(options: {
             runId: ledger.runId,
             error: describe(error),
           })
+          await noteFactsStall(runDir, describe(error)).catch((noteError: unknown) =>
+            options.warn?.("facts stall note could not be written", {
+              runId: ledger.runId,
+              error: describe(noteError),
+            }),
+          )
           active = true
         }
         continue

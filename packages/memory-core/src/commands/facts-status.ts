@@ -8,7 +8,9 @@ import {
   FactsFailureStore,
   LockContentionError,
   factsQueuePaths,
+  readFactsStalls,
   type FactsFailureRecord,
+  type FactsStalls,
   type MemoryIdentityPaths,
 } from "../index"
 import { isQueueEntryFileName } from "../facts/queue-scan"
@@ -24,6 +26,8 @@ const HOUR_MS = 60 * MINUTE_MS
 
 export interface FactsOverview {
   readonly pending: number
+  /** Batches whose apply keeps failing, which no failure record counts. */
+  readonly stalled?: FactsStalls
   readonly records: readonly FactsFailureRecord[]
   readonly now: Date
   /** The identity's facts dir; parked rows resolve their run log path under it. */
@@ -100,6 +104,10 @@ export function factsRemediationHint(state: FactsOverview): string | undefined {
 /** The full read-only `/facts` view. Never enters model context; callers notify + return it. */
 export function formatFactsStatus(identity: string, state: FactsOverview): string {
   const lines = [`# Facts pipeline: ${identity}`, "", `queued: ${state.pending} pending`]
+  if (state.stalled !== undefined)
+    lines.push(
+      `not applied yet: ${state.stalled.count} (retried automatically); last error: ${state.stalled.lastError}`,
+    )
   if (state.busy === true) {
     lines.push(
       "",
@@ -166,17 +174,18 @@ export interface ReadFactsOverviewInput {
 export async function readFactsOverview(input: ReadFactsOverviewInput): Promise<FactsOverview> {
   const layout = factsQueuePaths(input.identityPaths)
   const pending = await countPending(layout.queueDir)
+  const stalled = await readFactsStalls(input.identityPaths.facts)
+  const found = { pending, now: input.now, factsDir: input.identityPaths.facts, ...(stalled && { stalled }) }
   const store = new FactsFailureStore({ identityPaths: input.identityPaths, now: () => input.now })
   try {
     const failures = await store.readFailures()
-    return { pending, records: failures.entries, now: input.now, factsDir: input.identityPaths.facts }
+    return { ...found, records: failures.entries }
   } catch (error) {
-    if (error instanceof LockContentionError)
-      return { pending, records: [], now: input.now, factsDir: input.identityPaths.facts, busy: true }
+    if (error instanceof LockContentionError) return { ...found, records: [], busy: true }
     const corrupt =
       error instanceof FactsFailuresCorruptError
         ? error.message
         : `failure ledger unreadable: ${error instanceof Error ? error.message : String(error)}`
-    return { pending, records: [], now: input.now, factsDir: input.identityPaths.facts, corrupt }
+    return { ...found, records: [], corrupt }
   }
 }
