@@ -68,6 +68,15 @@ export class GitPathStateStore {
     const normalized = normalizeGitPath(path)
     return this.hashBlob([...(write ? ["-w"] : []), `--path=${normalized}`, "--stdin"], content)
   }
+  /** Whether git already holds these exact bytes for the path, in the index or in HEAD. */
+  async holdsBytes(path: string, content: Buffer): Promise<boolean> {
+    const normalized = normalizeGitPath(path)
+    const oid = await this.hashWorktreeBlob(content)
+    if ((await this.captureIndex(normalized))?.oid === oid) return true
+    const head = await this.git(["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", normalized])
+    return head.stdout.split(/\s/)[2] === oid
+  }
+
   async readBlob(oid: string): Promise<string> {
     assertOid(oid)
     return (await this.git(["cat-file", "blob", oid])).stdout

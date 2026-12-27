@@ -1,25 +1,32 @@
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 
-import { appendFile, link, lstat, mkdir, readFile, readdir, rename, rmdir, unlink } from "../fs/resilient"
-import { GitBusyError } from "./errors"
+import { appendFile, lstat, mkdir, readFile, readdir, rename } from "../fs/resilient"
+import { GitBusyError, GitError } from "./errors"
 import { resolveCommonGitDir } from "./git-dir"
+import type { GitPathStateStore } from "./path-state"
 import { errorCode, restoreMovedWorktreeFile } from "./path-state-files"
 import { parsePorcelainPath } from "./porcelain"
+import { retryableWhenHeld } from "./retryable"
 import { isSwapOwnerGone, parseSwapName, type SwapName } from "./swap-names"
 
 // A process that dies inside a worktree swap leaves path-state-files' private names behind, which
-// keeps the repository dirty and so refuses every later write. A note returns to its missing target
-// and other private names move under .git/omo-swap-recovered. A path that someone else may have
-// taken is only ever removed by calls that fail on anything but our reservation.
+// keeps the repository dirty and so refuses every later write. A note returns to its missing target.
+// What leaves the worktree moves under .git/omo-swap-recovered and is never deleted; bytes found
+// nowhere else stay where the user sees them.
 
 const RESERVATION_MARKER = ".omo-reservation"
-const MARKER_NAME = /^\.omo-reservation(\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 // A writer that died while creating its marker leaves it empty.
 const MARKER_CONTENT = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 
 export interface SettleHooks {
   readonly beforeRemoveReservation?: (target: string) => Promise<void>
+  readonly afterClaimReservation?: (claimed: string) => Promise<void>
+}
+
+export interface SwapRepo {
+  readonly dir: string
+  readonly pathState: Pick<GitPathStateStore, "holdsBytes">
 }
 
 interface SwapEntry extends SwapName {
@@ -31,19 +38,21 @@ interface SwapEntry extends SwapName {
  * Callers hold the memory-write lock. Returns whether any leftover was settled; one that is left stays
  * in the status, so the write that asked is refused with its path.
  */
-export async function settleStrandedWorktreeSwaps(
-  root: string,
+export function settleStrandedWorktreeSwaps(
+  repo: SwapRepo,
   porcelain: string,
   hooks: SettleHooks = {},
 ): Promise<boolean> {
-  let settled = false
-  for (const entries of swapsByTarget(porcelain).values()) {
-    // A name belongs to the process it carries; while that one may be running it is in use.
-    const gone = await Promise.all(entries.map(isSwapOwnerGone))
-    if (gone.includes(false)) continue
-    if (await settleTarget(root, entries, hooks)) settled = true
-  }
-  return settled
+  return retryableWhenHeld(async () => {
+    let settled = false
+    for (const entries of swapsByTarget(porcelain).values()) {
+      // A name belongs to the process it carries; while that one may be running it is in use.
+      const gone = await Promise.all(entries.map(isSwapOwnerGone))
+      if (gone.includes(false)) continue
+      if (await settleTarget(repo, entries, hooks)) settled = true
+    }
+    return settled
+  })
 }
 
 /** A swap still running dirties the status only until it ends, so it must not read as foreign state. */
@@ -74,125 +83,98 @@ function swapsByTarget(porcelain: string): Map<string, SwapEntry[]> {
   return targets
 }
 
-async function settleTarget(root: string, entries: readonly SwapEntry[], hooks: SettleHooks): Promise<boolean> {
-  // A claimed file was put at the target after the move, so it is newer than the moved one.
-  const claimed = entries.filter((entry) => entry.kind === "reserved-")
-  const moved = entries.filter((entry) => entry.kind === "moved-")
-  const [first] = [...claimed, ...moved]
-  if (first !== undefined && !(await clearTarget(join(root, first.target), hooks))) return false
+async function settleTarget(repo: SwapRepo, entries: readonly SwapEntry[], hooks: SettleHooks): Promise<boolean> {
+  const files: SwapEntry[] = []
+  const reservations: SwapEntry[] = []
+  // A claimed file was put at the target after the move, so it is newer and returns first.
+  for (const kind of ["reserved-", "moved-"] as const) {
+    for (const entry of entries) {
+      if (entry.kind !== kind) continue
+      const found = await inspect(join(repo.dir, entry.path))
+      if (found === "file") files.push(entry)
+      if (found === "reservation") reservations.push(entry)
+    }
+  }
+  const [first] = files
+  if (first !== undefined && !(await clearTarget(repo.dir, first.target, hooks))) return false
   let settled = false
-  for (const entry of [...claimed, ...moved]) {
-    if (await restore(root, entry)) settled = true
-    else if (await settleUnrestored(root, entry)) settled = true
+  for (const entry of files) {
+    if (await restoreMovedWorktreeFile(repo.dir, entry.target, join(repo.dir, entry.path))) settled = true
+    else if (await isHeldElsewhere(repo, entry)) {
+      await moveUnderGitDir(repo.dir, entry.path)
+      settled = true
+    }
+  }
+  for (const entry of reservations) {
+    if (await retireReservation(repo.dir, entry.path, hooks)) settled = true
   }
   for (const entry of entries) {
     if (entry.kind !== "temporary") continue
-    await preserve(root, entry.path)
+    await moveUnderGitDir(repo.dir, entry.path)
     settled = true
   }
   return settled
 }
 
-/** False when something other than a removable reservation is at the target and must be left alone. */
-async function clearTarget(target: string, hooks: SettleHooks): Promise<boolean> {
+/** False when something other than our reservation or a file is at the target and must be left alone. */
+async function clearTarget(root: string, path: string, hooks: SettleHooks): Promise<boolean> {
+  const target = join(root, path)
   const found = await inspect(target)
   if (found === "missing" || found === "file") return true
   if (found === "folder") return false
   await hooks.beforeRemoveReservation?.(target)
-  return await removeReservation(target)
+  return await retireReservation(root, path, hooks)
 }
 
-// A folder found under a private name is a reservation or someone's folder claimed from the target.
-async function settleUnrestored(root: string, entry: SwapEntry): Promise<boolean> {
-  const path = join(root, entry.path)
-  const found = await inspect(path)
-  if (found === "reservation") return await removeReservation(path)
-  if (found !== "file") return false
-  await preserve(root, entry.path)
-  return true
-}
-
-async function restore(root: string, entry: SwapEntry): Promise<boolean> {
-  try {
-    if (!(await lstat(join(root, entry.path))).isFile()) return false
-    return await restoreMovedWorktreeFile(root, entry.target, join(root, entry.path))
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return false
-    throw error
-  }
+/** Moving such a copy hides nothing: the target, the index or HEAD still has the same bytes. */
+async function isHeldElsewhere(repo: SwapRepo, entry: SwapEntry): Promise<boolean> {
+  const content = await readFile(join(repo.dir, entry.path))
+  const target = join(repo.dir, entry.target)
+  if ((await inspect(target)) === "file" && content.equals(await readFile(target))) return true
+  return await repo.pathState.holdsBytes(entry.target, content)
 }
 
 async function inspect(path: string): Promise<"missing" | "file" | "reservation" | "folder"> {
   try {
     if (!(await lstat(path)).isDirectory()) return "file"
-    return (await readdir(path)).every((name) => MARKER_NAME.test(name)) ? "reservation" : "folder"
+    const names = await readdir(path)
+    if (names.length === 0) return "reservation"
+    if (names.length > 1 || names[0] !== RESERVATION_MARKER) return "folder"
+    const marker = join(path, RESERVATION_MARKER)
+    if (!(await lstat(marker)).isFile()) return "folder"
+    return MARKER_CONTENT.test(await readFile(marker, "utf8")) ? "reservation" : "folder"
   } catch (error) {
     if (errorCode(error) === "ENOENT") return "missing"
     throw error
   }
 }
 
-// A marker is judged only under a name nobody else can write to, and rmdir takes only an empty
-// folder, so neither can take a file that appeared here since the folder was inspected.
-async function removeReservation(path: string): Promise<boolean> {
-  try {
-    for (const name of await readdir(path)) {
-      if (!MARKER_NAME.test(name) || !(await removeMarker(path, name))) return false
-    }
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") return refused(error)
+// The whole folder is moved first and judged under a name nobody else writes to. One that turns out
+// to hold anything else goes back, unless its name was taken meanwhile.
+async function retireReservation(root: string, path: string, hooks: SettleHooks): Promise<boolean> {
+  const claimed = await moveUnderGitDir(root, path)
+  if (claimed === undefined) return true
+  await hooks.afterClaimReservation?.(claimed)
+  const found = await inspect(claimed)
+  if (found === "reservation") return true
+  if (found === "file" && (await restoreMovedWorktreeFile(root, path, claimed))) return false
+  if (found === "folder" && (await inspect(join(root, path))) === "missing") {
+    await rename(claimed, join(root, path))
+    return false
   }
-  try {
-    await rmdir(path)
-    return true
-  } catch (error) {
-    // Windows answers ENOENT for rmdir of a file.
-    if (errorCode(error) === "ENOENT") return (await inspect(path)) === "missing"
-    return refused(error)
-  }
+  throw new GitError(`${path} was taken again while an interrupted write was cleared; kept ${claimed}`)
 }
 
-async function removeMarker(folder: string, name: string): Promise<boolean> {
-  const original = join(folder, name)
-  const aside = join(folder, `${RESERVATION_MARKER}.${randomUUID()}`)
-  await rename(original, aside)
-  const stat = await lstat(aside)
-  if (stat.isFile() && MARKER_CONTENT.test(await readFile(aside, "utf8"))) {
-    await unlink(aside)
-    return true
-  }
-  await putBack(aside, original, stat.isFile())
-  return false
-}
-
-/** Never overwrites: when the name was taken again, what was moved stays under its aside name. */
-async function putBack(aside: string, original: string, isFile: boolean): Promise<void> {
-  if (!isFile) {
-    if ((await inspect(original)) === "missing") await rename(aside, original)
-    return
-  }
-  try {
-    await link(aside, original)
-  } catch (error) {
-    if (errorCode(error) === "EEXIST") return
-    throw error
-  }
-  await unlink(aside)
-}
-
-function refused(error: unknown): false {
-  if (["ENOTDIR", "ENOTEMPTY", "EEXIST", "EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) return false
-  throw error
-}
-
-async function preserve(root: string, path: string): Promise<void> {
+async function moveUnderGitDir(root: string, path: string): Promise<string | undefined> {
   const destination = join(resolveCommonGitDir(root), "omo-swap-recovered", randomUUID(), path)
   await mkdir(dirname(destination), { recursive: true })
   try {
     await rename(join(root, path), destination)
   } catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error
+    if (errorCode(error) === "ENOENT") return undefined
+    throw error
   }
+  return destination
 }
 
 const KEPT_PATTERN = "*.omo-recovered-*"

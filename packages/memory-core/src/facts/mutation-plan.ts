@@ -19,7 +19,7 @@ import {
 } from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
 import { stampReceipt } from "../tools/claim-frontmatter"
-import { retryableWhenHeld } from "./retryable"
+import { retryableWhenHeld } from "../git/retryable"
 import { assertNoLiveWorktreeSwap } from "../git/worktree-swap-debris"
 import {
   factsRoutingPaths,

@@ -1,7 +1,7 @@
 import { fsErrorCode } from "../fs/retry"
-import { GitBusyError } from "../git/errors"
+import { GitBusyError } from "./errors"
 
-/** A file another process holds is not a defect of the batch: its plan stays and the caller comes back. */
+/** A file another process holds is not a defect of the work: the caller keeps it and comes back. */
 export async function retryableWhenHeld<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()

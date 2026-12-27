@@ -210,7 +210,7 @@ export class GitMemoryRepo {
   /** `status()` for a writer holding the memory-write lock: a dead writer's swap leftovers are settled first. */
   async settledStatus(): Promise<string> {
     const porcelain = await this.status()
-    return (await settleStrandedWorktreeSwaps(this.dir, porcelain)) ? this.status() : porcelain
+    return (await settleStrandedWorktreeSwaps(this, porcelain)) ? this.status() : porcelain
   }
 
   /** Removes a dead writer's index lock, or throws StrandedGitLockError while it may still be in use. */

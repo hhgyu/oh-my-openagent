@@ -8,7 +8,7 @@ import { PROVENANCE_STRIPPED_TRAILER, strippedLegacyUserHeader } from "../tools/
 import type { FactsApplyRecovery } from "./mutation-plan"
 import { FactsMutationTransaction, FactsOwnershipLostError } from "./recovery-mutation"
 import { captureOwnedFactsState, sameFactsOwnedState } from "./recovery-ownership"
-import { retryableWhenHeld } from "./retryable"
+import { retryableWhenHeld } from "../git/retryable"
 import { upgradeAgreementRecovery, type AgreementRecoveryInput } from "./agreement-recovery"
 
 export type FactsRecoveryResult =
