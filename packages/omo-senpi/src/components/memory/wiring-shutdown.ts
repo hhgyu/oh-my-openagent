@@ -11,7 +11,7 @@ interface Settles {
 export interface MemorySessionShutdownParts {
   readonly shutdownDrain: ShutdownDrain
   readonly maintenance: Settles & { dispose(): void }
-  readonly reflectionLive: Settles & { shutdown(identity: string | undefined): void }
+  readonly reflectionLive: Settles & { shutdown(identity: string | undefined, endedSession?: string): void }
   readonly corpusCache: Settles
   readonly promptCache: Settles
   readonly launches: Settles
@@ -43,7 +43,11 @@ export async function runMemorySessionShutdown(
   // A recall ranking saves the repository's terms into its `.git` after the prompt; let that write finish.
   await drain.raceDetached(input, "recall-store-settle", () => parts.corpusCache.settled())
   await drain.raceDetached(input, "memory-block-settle", () => parts.promptCache.settled())
-  parts.reflectionLive.shutdown(parts.sessions.get(input.sessionId)?.context?.identity)
+  parts.reflectionLive.shutdown(
+    parts.sessions.get(input.sessionId)?.context?.identity,
+    // A reload keeps the session and its client's subscription.
+    input.reason === "reload" ? undefined : input.sessionId,
+  )
   // senpi bounds this handler with its own warn threshold, per-handler timeout and quit budget
   // (defaults 2 s / 10 s / 2 s, all user-tunable), so neither cleanup may be awaited past the drain
   // deadline: both are started and raced against it, and whichever loses keeps running detached (the

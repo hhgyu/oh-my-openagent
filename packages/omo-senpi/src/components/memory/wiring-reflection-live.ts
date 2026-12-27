@@ -46,7 +46,7 @@ export interface MemoryReflectionLiveWiring {
   onSettled(sessionId: string, eventCtx: unknown, signal?: AbortSignal): Promise<void>
   syncRpc(): Promise<void>
   syncJournal(sessionId: string, entries: readonly TranscriptProjection[]): Promise<void>
-  shutdown(identity?: string): void
+  shutdown(identity?: string, endedSession?: string): void
   /** Resolves once every status refresh started by bind or settle has finished (each one runs git in the identity dir). */
   settled(): Promise<void>
   clearStatus(eventCtx: unknown): void
@@ -194,10 +194,10 @@ export function createMemoryReflectionLiveWiring(
     async syncJournal(sessionId, entries): Promise<void> {
       if (activeSession.current === sessionId) await rpcBridge.current?.syncJournal(entries)
     },
-    shutdown(identity): void {
+    shutdown(identity, endedSession): void {
       if (identity !== undefined) activeRuns.clear(identity)
       footerLive.dispose()
-      rpcBridge.current?.detach()
+      rpcBridge.current?.detach(endedSession)
     },
     async settled(): Promise<void> {
       while (statusRefreshes.size > 0) await Promise.all([...statusRefreshes])

@@ -117,7 +117,8 @@ export interface MemoryRpcBridge {
   /** Publishes in journal-request order, without waiting for full builds, git or the journal writer lock. */
   syncJournal(entries: readonly TranscriptProjection[]): Promise<void>
   /** Unbinds the session so later syncs publish nothing. */
-  detach(): void
+  /** `ended` names a session that is over, so its subscription is forgotten. A reload passes none. */
+  detach(ended?: string): void
   /** Retires the bridge; every later call is a no-op. */
   dispose(): void
 }
@@ -149,10 +150,13 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
   let observedSteps = new Set<string>()
   const shared = globalThis as { [subscribedSessions]?: Set<string> }
   const subscribed = (shared[subscribedSessions] ??= new Set())
-  let clientSubscribed = false
+  // An announcement made before any session is bound belongs to the first one that binds.
+  let unclaimedSubscription = false
   const unsubscribe = pi.events?.on(RPC_SUBSCRIBED_CHANNEL, () => {
-    clientSubscribed = true
-    if (sessionId === undefined) return
+    if (sessionId === undefined) {
+      unclaimedSubscription = true
+      return
+    }
     subscribed.add(sessionId)
     lastSnapshot = undefined
     void syncFullSnapshot().catch((error: unknown) => {
@@ -304,7 +308,8 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
     attach(nextSessionId) {
       if (disposed) return
       sessionId = nextSessionId
-      if (clientSubscribed) subscribed.add(nextSessionId)
+      if (unclaimedSubscription) subscribed.add(nextSessionId)
+      unclaimedSubscription = false
       bindingGeneration++
       lastSnapshot = undefined
       lastPublished = undefined
@@ -324,7 +329,8 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
       return publishSnapshot(buildJournalSnapshot, bindingGeneration, undefined, true)
     },
 
-    detach() {
+    detach(ended) {
+      if (ended !== undefined) subscribed.delete(ended)
       bindingGeneration++
       sessionId = undefined
       lastSnapshot = undefined
