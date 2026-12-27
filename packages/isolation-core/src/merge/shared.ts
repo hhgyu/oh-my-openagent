@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { acquireLock, releaseLock } from "../../../memory-core/src/locks/acquire"
 import { createLockRecord } from "../../../memory-core/src/locks/lock-record"
 import { writeFileAtomic } from "../atomic-write"
+import type { SavedPatch } from "../saved-mark"
 import { GitCommandError, runGit } from "../git/command"
 import type { DeltaPatchResult } from "../git/delta"
 import { parseDiffGitLinePaths } from "../git/synthetic-tree"
@@ -21,6 +22,8 @@ export interface MergeState {
 }
 export interface IsolationMergeResult extends MergeState {
   patch_path?: string
+  /** Every patch this capture wrote. */
+  patches?: readonly SavedPatch[]
   nested_patch_paths?: string[]
   summary_path: string
   files_changed: number
@@ -107,14 +110,19 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
   await assertNoSymlinkComponents(dir, options.artifactsDir)
   await mkdir(dir, { recursive: true })
   const patch_path = join(dir, "root.patch")
-  await writeFileOwned(patch_path, delta.rootPatch)
+  const patches: SavedPatch[] = []
+  const write = async (path: string, data: string) => {
+    await writeFileOwned(path, data)
+    patches.push({ path, size: Buffer.byteLength(data) })
+  }
+  await write(patch_path, delta.rootPatch)
   const nested_patch_paths: string[] = []
   const nestedRoot = join(dir, "nested")
   await mkdir(nestedRoot, { recursive: true })
   for (const nested of delta.nestedPatches) {
     const path = await nestedPath(nestedRoot, `${nested.relativePath}.patch`)
     await mkdir(dirname(path), { recursive: true })
-    await writeFileOwned(path, nested.patch)
+    await write(path, nested.patch)
     nested_patch_paths.push(path)
   }
   const files = new Set(delta.rootPatch.split("\n").flatMap(parseDiffGitLinePaths))
@@ -122,7 +130,8 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
     for (const path of nested.patch.split("\n").flatMap(parseDiffGitLinePaths))
       files.add(`${nested.relativePath}/${path}`)
   }
-  return { patch_path, nested_patch_paths, summary_path: join(dir, "isolation-summary.md"), files_changed: files.size }
+  const summary_path = join(dir, "isolation-summary.md")
+  return { patch_path, nested_patch_paths, patches, summary_path, files_changed: files.size }
 }
 /** A pre-existing symlink on the owned artifact path would redirect every write.
  * Only components at or below the caller's artifacts directory are ours to judge:

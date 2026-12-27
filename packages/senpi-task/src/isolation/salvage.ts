@@ -2,7 +2,7 @@ import { dirname } from "node:path"
 
 import type { TaskRecord } from "../state"
 import { parseMergeResult } from "../store/record-blocks-parse"
-import { isProvenSaved, settleIsolation } from "./settle"
+import { settleIsolation } from "./settle"
 import type { IsolationRuntime, OwnerProbe, SweepResult } from "./runtime"
 
 export type SalvagePorts = {
@@ -26,7 +26,7 @@ export async function salvageCrashedIsolation(ports: SalvagePorts, record: TaskR
   // A capture that was marked before the host died is complete: record it, do not take it again.
   const mark = await ports.runtime.readSaved(isolation.base_dir)
   const merge_result =
-    mark.state === "saved" && mark.result !== undefined
+    mark !== null && mark.result !== undefined
       ? parseMergeResult(mark.result)
       : await settleIsolation({
           runtime: ports.runtime,
@@ -53,10 +53,5 @@ export function sweepIsolations(
   records: readonly TaskRecord[],
   probe: OwnerProbe,
 ): Promise<SweepResult> {
-  const saved = new Set(
-    records.flatMap(({ isolation }) =>
-      isolation !== undefined && isProvenSaved(isolation.merge_result) ? [isolation.base_dir] : [],
-    ),
-  )
-  return runtime.sweep(sweepRootsFor(runtime, records), probe, saved)
+  return runtime.sweep(sweepRootsFor(runtime, records), probe)
 }

@@ -76,12 +76,13 @@ test("sweep keeps dead trees when backend teardown fails", async () => {
   await access(base)
 })
 
-test("sweep removes a dead clone only with proof that its work was saved", async () => {
+test("sweep removes a dead clone only when the clone itself says its work was saved", async () => {
+  // given
   const { root } = await fixture()
-  const names = ["t0000000001", "t0000000002", "t0000000003"]
-  const [unproven, marked, recorded] = names.map((name) => join(root, name))
-  if (unproven === undefined || marked === undefined || recorded === undefined) throw new Error("no clones")
-  for (const base of [unproven, marked, recorded]) {
+  const unmarked = join(root, "t0000000001")
+  const marked = join(root, "t0000000002")
+  const cutShort = join(root, "t0000000003")
+  for (const base of [unmarked, marked, cutShort]) {
     await mkdir(join(base, "m"), { recursive: true })
     await writeFile(
       join(base, ".omo-isolation-owner.json"),
@@ -89,41 +90,20 @@ test("sweep removes a dead clone only with proof that its work was saved", async
     )
     await writeFile(join(base, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
   }
-  await markIsolationSaved(marked, [])
-
-  const result = await sweepStaleIsolations([root], {
-    probe: { pidAlive: () => "dead" },
-    backends: [backend({ stop: async () => {} })],
-    saved: new Set([recorded]),
-  })
-
-  expect(result.reclaimed.toSorted()).toEqual([marked, recorded])
-  expect(result.kept).toEqual([unproven])
-  await access(unproven)
-})
-
-test("sweep keeps a dead clone whose saved mark no longer matches its patch, whatever the caller's records say", async () => {
-  const { root } = await fixture()
-  const base = join(root, "t0000000001")
-  await mkdir(join(base, "m"), { recursive: true })
-  await writeFile(join(base, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
-  await writeFile(
-    join(base, ".omo-isolation-owner.json"),
-    JSON.stringify({ id: "dead", hostname: hostname(), created_at: 0, host: { pid: 1, start_identity: null } }),
-  )
   const patch = join(root, "root.patch")
   await writeFile(patch, "whole patch")
-  await markIsolationSaved(base, [patch])
-  await writeFile(patch, "whole")
+  await markIsolationSaved(marked, [])
+  await markIsolationSaved(cutShort, [{ path: patch, size: "whole patch".length + 1 }])
 
+  // when
   const result = await sweepStaleIsolations([root], {
     probe: { pidAlive: () => "dead" },
     backends: [backend({ stop: async () => {} })],
-    saved: new Set([base]),
   })
 
-  expect(result.reclaimed).toEqual([])
-  expect(result.kept).toEqual([base])
+  // then
+  expect(result.reclaimed).toEqual([marked])
+  expect(result.kept.toSorted()).toEqual([unmarked, cutShort])
 })
 
 test("sweep reports nothing for a root that does not exist", async () => {

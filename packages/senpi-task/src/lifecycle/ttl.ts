@@ -3,7 +3,6 @@ import { existsSync } from "node:fs"
 
 import { log } from "@oh-my-opencode/utils"
 
-import { isProvenSaved } from "../isolation"
 import type { TaskRecord } from "../state"
 import { releaseDeletedTaskName } from "../manager/names"
 import type { ExpungeOwner } from "../store"
@@ -74,13 +73,6 @@ async function sweepExpired(
     if (!context.store.takeOverExpunging(taskId, previous, owner)) continue
     handled.add(taskId)
     const pending = loadTombstone(context, taskId)
-    // The sweep that died may never have judged the child's work: the record goes back, and this
-    // process's own rules decide about it in a later sweep.
-    if (pending !== null && (await holdsUnsavedClone(context, pending))) {
-      context.store.restoreExpunging(taskId, owner)
-      retained.push(taskId)
-      continue
-    }
     // Only a daemon session is safely identifiable after a crash: a process pid in an arbitrarily old
     // tombstone may have been reused, and the sweep that wrote it already ended its process.
     const ended =
@@ -155,7 +147,7 @@ async function finishExpunge(
   if (ended === true) {
     // Phase 2: children dir, spill, log, then drop the tombstone. An expunged record can never be
     // revived, so its runtime parent kernel-tool binding goes with it.
-    if (await completeExpiredRecord(context, taskId, owner)) {
+    if (completeExpiredRecord(context, taskId, owner)) {
       result.deleted.push(taskId)
     } else {
       result.retained.push(taskId)
@@ -188,7 +180,7 @@ async function settleDeferred(
       context.store.restoreExpunging(taskId, owner)
       return
     }
-    await completeExpiredRecord(context, taskId, owner)
+    completeExpiredRecord(context, taskId, owner)
   } catch (error) {
     log("senpi-task TTL expunge could not settle after a late close; the next sweep retries", {
       taskId,
@@ -199,29 +191,8 @@ async function settleDeferred(
   }
 }
 
-async function holdsUnsavedClone(context: LifecycleContext, record: TaskRecord): Promise<boolean> {
-  const isolation = record.isolation
-  if (isolation === undefined || context.isolation === undefined) return false
-  return context.isolation.hasUnsavedCopy(isolation.base_dir, isProvenSaved(isolation.merge_result))
-}
-
-// The record's clone goes with it once its work is proven elsewhere. A clone that is the only copy, or
-// cannot be removed, keeps the record for the next sweep.
-async function completeExpiredRecord(context: LifecycleContext, taskId: string, owner: ExpungeOwner): Promise<boolean> {
+function completeExpiredRecord(context: LifecycleContext, taskId: string, owner: ExpungeOwner): boolean {
   const record = loadTombstone(context, taskId)
-  if (record?.isolation !== undefined && context.isolation !== undefined) {
-    try {
-      if (await holdsUnsavedClone(context, record)) {
-        context.store.restoreExpunging(taskId, owner)
-        return false
-      }
-      await context.isolation.remove(record.isolation.base_dir)
-    } catch (error) {
-      log("senpi-task could not remove an expired task's isolated clone", { taskId, error: String(error) })
-      context.store.restoreExpunging(taskId, owner)
-      return false
-    }
-  }
   if (!context.store.completeExpunge(taskId, owner)) return false
   context.kernelToolBindings?.release(taskId)
   if (record !== null) releaseDeletedTaskName(context.store, record)

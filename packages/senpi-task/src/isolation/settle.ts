@@ -1,25 +1,13 @@
-import { existsSync } from "node:fs"
-
 import type { IsolationMergeResult, TaskIsolationSpec } from "../state"
 import { readBaseline } from "./baseline-store"
 import type { CoreMergeResult, IsolationHandle, IsolationRuntime, WorktreeBaseline } from "./runtime"
 
 const RETAINING_KINDS = new Set(["not-applied", "branch-merge-failed"])
 
-/** Whether a settled result proves the child's work exists outside its clone. */
-export function isWorkSaved(result: IsolationMergeResult | undefined): boolean {
-  if (result === undefined || result.patchPath === undefined || result.error !== undefined) return false
+/** Every change the child made was applied or written as a patch, and nothing was left behind. */
+function isCompleteCapture(result: IsolationMergeResult): boolean {
+  if (result.patchPath === undefined || result.error !== undefined || result.partial === true) return false
   return !RETAINING_KINDS.has(result.kind)
-}
-
-function patchesOf(result: IsolationMergeResult): readonly string[] {
-  return [...(result.patchPath === undefined ? [] : [result.patchPath]), ...(result.nestedPatchPaths ?? [])]
-}
-
-/** What the record alone proves: the work reached the checkout, or every patch it names is on disk. */
-export function isProvenSaved(result: IsolationMergeResult | undefined): boolean {
-  if (result === undefined || !isWorkSaved(result)) return false
-  return result.changesApplied || patchesOf(result).every((path) => existsSync(path))
 }
 
 export type SettleIsolationInput = {
@@ -77,7 +65,9 @@ export async function settleIsolation(input: SettleIsolationInput): Promise<Isol
   const result =
     uncaptured.length === 0 ? merged : { ...merged, error: merged.error ? `${merged.error}\n${notice}` : notice }
   try {
-    if (isWorkSaved(result)) await input.runtime.markSaved(input.isolation.base_dir, patchesOf(result), result)
+    if (core.patches !== undefined && isCompleteCapture(result)) {
+      await input.runtime.markSaved(input.isolation.base_dir, core.patches, result)
+    }
     await disposeWorkspace(input, result, uncaptured.length > 0)
   } catch (error) {
     // The merge already finished. A busy workspace cannot undo changes in the parent.
@@ -109,7 +99,7 @@ function project(core: CoreMergeResult, durationMs: number, reason: string | und
 /**
  * A clone whose changes could not land is the user's only copy of that work, so it is renamed aside
  * instead of deleted. Without a handle (a crash salvaged by a later process) nothing is touched: the
- * startup sweep reclaims it once the owner is gone and the work is proven saved.
+ * startup sweep reclaims it once the owner is gone and the clone is marked saved.
  */
 async function disposeWorkspace(
   input: SettleIsolationInput,

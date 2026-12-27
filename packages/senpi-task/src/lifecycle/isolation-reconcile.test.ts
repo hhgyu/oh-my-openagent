@@ -72,7 +72,7 @@ function seedClone(root: string, name: string, marker: Record<string, unknown> |
   mkdirSync(join(path, "m"), { recursive: true })
   writeFileSync(join(path, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
   if (marker !== null) writeFileSync(join(path, ".omo-isolation-owner.json"), JSON.stringify(marker))
-  writeFileSync(join(path, ".omo-isolation-saved"), JSON.stringify({ artifacts: [] }))
+  writeFileSync(join(path, ".omo-isolation-saved"), JSON.stringify({ patches: [] }))
   return path
 }
 
@@ -329,19 +329,33 @@ describe("an isolated clone that is the only copy of the work", () => {
     expect(existsSync(clone)).toBe(true)
   })
 
-  test("#given the records prove an unmarked clone's work was saved #when a session starts #then the clone is removed", async () => {
+  test("#given an unmarked clone whose record says its work was saved #when a session starts #then the clone stays and is listed", async () => {
     // given
     const fixture = tempGitRepo()
     const store = tempStore()
     const clone = await seedCrashedRun(fixture, store)
     writeFileSync(rootPatchOf(store), "captured work\n")
     recordCapture(store, rootPatchOf(store))
+    const isolation = createIsolationRuntime({ homeDir: fixture.homeDir })
+    const listed: string[] = []
 
     // when
-    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+    await makeLifecycle(store, {
+      homeDir: fixture.homeDir,
+      probe: fakeProbe({}),
+      isolation: {
+        ...isolation,
+        sweep: async (...args) => {
+          const swept = await isolation.sweep(...args)
+          listed.push(...swept.kept)
+          return swept
+        },
+      },
+    }).reconcileOnSessionStart("s1")
 
     // then
-    expect(existsSync(clone)).toBe(false)
+    expect(listed).toContain(clone)
+    expect(existsSync(clone)).toBe(true)
   })
 
   test("#given the record names a patch that is not there #when a session starts #then the clone stays", async () => {
@@ -364,7 +378,7 @@ describe("an isolated clone that is the only copy of the work", () => {
     const store = tempStore()
     const clone = await seedCrashedRun(fixture, store)
     writeFileSync(rootPatchOf(store), "captured work\n")
-    await markIsolationSaved(clone, [rootPatchOf(store)])
+    await markIsolationSaved(clone, [{ path: rootPatchOf(store), size: "captured work\n".length }])
     writeFileSync(rootPatchOf(store), "captured")
     recordCapture(store, rootPatchOf(store))
 
@@ -382,7 +396,7 @@ describe("an isolated clone that is the only copy of the work", () => {
     const clone = await seedCrashedRun(fixture, store)
     writeFileSync(rootPatchOf(store), "first capture\n")
     const captured = { kind: "retained", changesApplied: false, duration_ms: 1, patchPath: rootPatchOf(store) }
-    await markIsolationSaved(clone, [rootPatchOf(store)], captured)
+    await markIsolationSaved(clone, [{ path: rootPatchOf(store), size: "first capture\n".length }], captured)
 
     // when
     await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
@@ -428,7 +442,7 @@ describe("an isolated clone that is the only copy of the work", () => {
     expect(existsSync(clone)).toBe(true)
   })
 
-  test("#given an expiry another process began and died in #when the next sweep takes it over #then the only copy stays", async () => {
+  test("#given an expiry another process began and died in #when the next sweep takes it over #then the clone stays", async () => {
     // given
     const fixture = tempGitRepo()
     const store = tempStore()
@@ -444,12 +458,11 @@ describe("an isolated clone that is the only copy of the work", () => {
     const result = await lifecycle.cleanupExpiredRecords()
 
     // then
-    expect(result.deleted).toEqual([])
-    expect(store.load("st_40000001")?.isolation?.base_dir).toBe(clone)
+    expect(result.deleted).toEqual(["st_40000001"])
     expect(existsSync(clone)).toBe(true)
   })
 
-  test("#given a clone kept after a failed capture #when its record expires #then the record and clone stay", async () => {
+  test("#given a clone kept after a failed capture #when its record expires #then the clone stays", async () => {
     // given
     const fixture = tempGitRepo()
     const store = tempStore()
@@ -466,12 +479,11 @@ describe("an isolated clone that is the only copy of the work", () => {
     const result = await lifecycle.cleanupExpiredRecords()
 
     // then
-    expect(result.deleted).toEqual([])
-    expect(store.load("st_40000001")?.isolation?.base_dir).toBe(clone)
+    expect(result.deleted).toEqual(["st_40000001"])
     expect(readFileSync(join(clone, "m", "only-copy.txt"), "utf8")).toBe("work\n")
   })
 
-  test("#given an expired record whose patch is on disk #when expiry runs #then the record and clone go", async () => {
+  test("#given an expired record whose patch is on disk #when expiry runs #then only the record goes", async () => {
     // given
     const fixture = tempGitRepo()
     const store = tempStore()
@@ -489,6 +501,7 @@ describe("an isolated clone that is the only copy of the work", () => {
 
     // then
     expect(result.deleted).toEqual(["st_40000001"])
-    expect(existsSync(clone)).toBe(false)
+    expect(existsSync(clone)).toBe(true)
+    expect(existsSync(rootPatchOf(store))).toBe(true)
   })
 })
