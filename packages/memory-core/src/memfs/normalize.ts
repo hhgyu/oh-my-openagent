@@ -60,7 +60,7 @@ export async function normalizeMemoryFrontmatter(
   const checkedSha = readMarker(markerPath)
   if (checkedSha === head) return { status: "clean", examined: 0, rewritten: [], skipped: [] }
 
-  if ((await repo.status()).trim().length > 0) {
+  if ((await repo.settledStatus()).trim().length > 0) {
     return {
       status: "skipped",
       detail: "memory repository working tree is dirty; frontmatter normalization deferred to the next clean session",
