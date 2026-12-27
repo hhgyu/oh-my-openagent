@@ -14,6 +14,7 @@ import { createRpcManagedRunner } from "../../../manager/runner"
 import type { StartResult } from "../../../manager/types"
 import type { TaskRecord } from "../../../state"
 import { createTaskRecordStore, type TaskRecordStore } from "../../../store"
+import type { ParentPermissionMode } from "../../parent-link"
 import { RpcHostRunner } from "../../rpc-host"
 import type { RpcRunnerSpec } from "../../types"
 import { closeHostSession } from "../close"
@@ -60,6 +61,8 @@ export interface ParentOptions {
   readonly hostCloseTimeoutMs?: number
   /** Observe every child's transport recoveries, as the parent's crash notice does. */
   readonly shardEvents?: HostShardEvents
+  /** The parent's approval source, as its live session wires it into the runner. */
+  readonly parentPermission?: ParentPermissionMode
 }
 
 export interface ParentSession {
@@ -192,6 +195,7 @@ function connectParent(input: ConnectParentInput): ParentSession {
         ports: { probeProtocolInfo: () => probeFakeHost(socket) },
       }),
     modelAdmission: () => Promise.resolve(),
+    ...(input.options.parentPermission === undefined ? {} : { parentPermission: input.options.parentPermission }),
     heartbeatIntervalMs: 60_000,
     closeGraceMs: 50,
     ...(input.options.reattachDelaysMs === undefined ? {} : { reattachDelaysMs: input.options.reattachDelaysMs }),

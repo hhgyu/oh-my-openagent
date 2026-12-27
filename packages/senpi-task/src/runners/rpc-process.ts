@@ -146,6 +146,8 @@ export class RpcProcessRunner {
       if (resume !== undefined) await resume
       await applyProcessModelScope(client, spec)
       if (resume === undefined) {
+        // Throws once the parent has shut down: its revival sends this prompt, so this launch must not.
+        this.options.parentPermission?.current()
         await handle.startInitialPrompt(spec.prompt)
       } else {
         await handle.reconcileInputs?.()

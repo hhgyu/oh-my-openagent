@@ -1,12 +1,12 @@
 import type { ChildProcess } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
 import type { ChildDialogForwarder } from "./child-dialogs/forwarder"
 import type { ForwardableDialog } from "./child-dialogs/forwardable-dialog"
-import type { ParentPermissionMode } from "./parent-link"
+import { isParentRetired, ParentRetiredError, type ParentPermissionMode } from "./parent-link"
 import { spawnFakeChild } from "./rpc/__fixtures__/spawn-fake"
 import { stopFakeChild } from "./rpc/__fixtures__/stop-fake-child"
 import type { RpcSpawnDescriptor } from "./rpc/spawn"
@@ -105,6 +105,31 @@ describe("RpcProcessRunner with a parent session", () => {
       "--permission-preset",
       "ask",
     ])
+  })
+
+  test("#given a parent that shuts down while the child is starting #when the child is ready #then it is never sent its prompt", async () => {
+    // given: the launch reads the mode once, and the parent has quit by the next read
+    let reads = 0
+    const launched = startChild({
+      mode: {
+        current: () => {
+          if (reads++ > 0) throw new ParentRetiredError()
+          return undefined
+        },
+        onChange: () => () => {},
+      },
+    })
+
+    // when
+    const refused = await launched.started.then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+    // then
+    expect(isParentRetired(refused)).toBe(true)
+    const sent = existsSync(launched.commandLog) ? readFileSync(launched.commandLog, "utf8") : ""
+    expect(sent).not.toContain('"type":"prompt"')
   })
 
   test("#given a parent with no permission system #when a child launches #then no mode is named", async () => {

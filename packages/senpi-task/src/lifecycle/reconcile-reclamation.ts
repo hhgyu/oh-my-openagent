@@ -24,6 +24,7 @@ import {
 } from "./revive-rollback"
 import type { ReconcileOutcome } from "./types"
 import { suspendHandle } from "./shutdown"
+import { isUnpromptedTranscript } from "./session-path"
 
 export { deferred } from "./revive-rollback"
 export type { SuspendedResidency } from "./revive-rollback"
@@ -135,7 +136,15 @@ export async function reviveClaimed(
   // A daemon-hosted child resumes its RECORDED session path: the daemon, not the disk, owns the
   // live transcript, so a directory scan can name the wrong file (or nothing at all). A fallback
   // handoff resumes nothing: its newest transcript is the failed rung's, so it launches fresh.
-  const resumePath = isFallbackHandoff(fresh) ? undefined : (hostSessionResumePath(fresh) ?? sessionPath)
+  // A launch parked before its admission never started; resuming the unprompted session its open may have
+  // left would never send the prompt, so it launches fresh.
+  const unprompted =
+    fresh?.started_at === undefined &&
+    fresh?.child_session_id === undefined &&
+    fresh?.host_session === undefined &&
+    sessionPath !== undefined &&
+    isUnpromptedTranscript(sessionPath)
+  const resumePath = isFallbackHandoff(fresh) || unprompted ? undefined : (hostSessionResumePath(fresh) ?? sessionPath)
   if (
     !isClaimHeld(context, fresh, claimed.parent_session_id) ||
     fresh.killed === true ||

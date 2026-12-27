@@ -3,6 +3,7 @@ import { dirname } from "node:path"
 import { log } from "@oh-my-opencode/utils"
 
 import { RunnerError } from "../in-process/runner-error"
+import type { ParentPermissionMode } from "../parent-link"
 import type { CreateHostSessionChannel } from "../rpc-host"
 import type { RpcChildHandle, RpcRunnerSpec, RpcSwitchSessionResult } from "../types"
 import { openHostSessionWithAdmission } from "./admission"
@@ -32,6 +33,7 @@ export interface HostSessionOpenerInput {
   readonly admissionWaitMs: number
   readonly sleep: (ms: number) => Promise<void>
   readonly onWarning: (message: string) => void | (() => void)
+  readonly parentPermission?: ParentPermissionMode
 }
 
 export interface HostSessionOpener {
@@ -57,6 +59,8 @@ export function createHostSessionOpener(input: HostSessionOpenerInput): HostSess
 
   const startTurn = async (handle: ReturnType<typeof createHostSessionHandle>, spec: RpcRunnerSpec): Promise<void> => {
     try {
+      // Throws once the parent has shut down: its revival sends this prompt, so this launch must not.
+      input.parentPermission?.current()
       await handle.startInitialPrompt(spec.prompt)
     } catch (error) {
       if (error instanceof InputUncertainError) error = error.cause

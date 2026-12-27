@@ -1,8 +1,17 @@
-import { readdirSync, statSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 import { resolveChildSessionDir } from "../runners/rpc/spawn"
 import type { LifecycleContext } from "./context"
+
+/** Whether a transcript is what a session opened and never prompted leaves: nothing, or a header with no turn. */
+export function isUnpromptedTranscript(sessionPath: string): boolean {
+  const text = readFileSync(sessionPath, "utf8").trim()
+  return (
+    text === "" ||
+    (text.startsWith('{"type":"session"') && !/^\{"type":"message".*"role":"(user|assistant)"/m.test(text))
+  )
+}
 
 export function newestSessionPath(context: Pick<LifecycleContext, "store">, taskId: string): string | undefined {
   const sessionDir = resolveChildSessionDir(join(context.store.stateDir, "children", taskId), taskId)
