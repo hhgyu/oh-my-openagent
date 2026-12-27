@@ -8,6 +8,7 @@ import { PROVENANCE_STRIPPED_TRAILER, strippedLegacyUserHeader } from "../tools/
 import type { FactsApplyRecovery } from "./mutation-plan"
 import { FactsMutationTransaction, FactsOwnershipLostError } from "./recovery-mutation"
 import { captureOwnedFactsState, sameFactsOwnedState } from "./recovery-ownership"
+import { retryableWhenHeld } from "./retryable"
 import { upgradeAgreementRecovery, type AgreementRecoveryInput } from "./agreement-recovery"
 
 export type FactsRecoveryResult =
@@ -18,12 +19,22 @@ export async function findFactsBatchReceipt(repo: GitMemoryRepo, batchId: string
   return (await repo.log()).find((commit) => commit.trailers["Omo-Facts-Batch"] === batchId)
 }
 
-export async function applyFactsRecovery(
+export function applyFactsRecovery(
   repo: GitMemoryRepo,
   recovery: FactsApplyRecovery,
   recordCount: number,
   author: GitCommitAuthor,
   agreementInput?: AgreementRecoveryInput,
+): Promise<FactsRecoveryResult> {
+  return retryableWhenHeld(() => applyOwnedRecovery(repo, recovery, recordCount, author, agreementInput))
+}
+
+async function applyOwnedRecovery(
+  repo: GitMemoryRepo,
+  recovery: FactsApplyRecovery,
+  recordCount: number,
+  author: GitCommitAuthor,
+  agreementInput: AgreementRecoveryInput | undefined,
 ): Promise<FactsRecoveryResult> {
   // A locked index means this batch waits. Left to the writes below it reads as foreign state, which drops the plan.
   await repo.reclaimIndexLock()

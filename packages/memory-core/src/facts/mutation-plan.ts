@@ -19,6 +19,7 @@ import {
 } from "../git"
 import { parseMemoryFile, renderMemoryFile } from "../memfs"
 import { stampReceipt } from "../tools/claim-frontmatter"
+import { retryableWhenHeld } from "./retryable"
 import { assertNoLiveWorktreeSwap } from "../git/worktree-swap-debris"
 import {
   factsRoutingPaths,
@@ -54,13 +55,24 @@ export interface FactsApplyRecovery {
   readonly paths: readonly FactsRecoveryPath[]
 }
 
-export async function planFactsMutation(
+export function planFactsMutation(
   repo: GitMemoryRepo,
   batch: FactsBatch,
   people: FactsPeopleRouting | undefined,
   onAliasTie?: (tie: FactsAliasTie) => void,
   agreements: AgreementsPolicy = DEFAULT_AGREEMENTS_POLICY,
   onAgreementEvent?: (event: AgreementEvent) => void,
+): Promise<FactsApplyRecovery> {
+  return retryableWhenHeld(() => planMutation(repo, batch, people, onAliasTie, agreements, onAgreementEvent))
+}
+
+async function planMutation(
+  repo: GitMemoryRepo,
+  batch: FactsBatch,
+  people: FactsPeopleRouting | undefined,
+  onAliasTie: ((tie: FactsAliasTie) => void) | undefined,
+  agreements: AgreementsPolicy,
+  onAgreementEvent: ((event: AgreementEvent) => void) | undefined,
 ): Promise<FactsApplyRecovery> {
   const headBeforeApply = await repo.head()
   if (headBeforeApply === null) throw new Error("facts repository has no HEAD")

@@ -2,7 +2,7 @@ import { join } from "node:path"
 
 import { readdir, rm } from "@oh-my-opencode/memory-core/fs"
 import {
-  GitBusyError,
+  isGitBusyError,
   GitMemoryRepo,
   getPidLiveness,
   getProcessStartIdentity,
@@ -68,7 +68,7 @@ export async function reconcileAppliedFactsBatches(options: {
       }
       outcome = applied.outcome
     } catch (error) {
-      if (error instanceof GitBusyError) {
+      if (isGitBusyError(error)) {
         options.logger?.warn("facts applied batch recovery remains pending", { batchId: name, error: describe(error) })
         active = true
         continue

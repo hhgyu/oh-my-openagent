@@ -15,7 +15,7 @@ import {
   memoryWriterLockPath,
   MemorySecretError,
   parseFactsExtractionJsonl,
-  GitBusyError,
+  isGitBusyError,
   validateFactsRecovery,
   withLock,
   type ApplyFactsBatchResult,
@@ -94,7 +94,7 @@ export async function finalizeFactsRun(deps: FactsFinalizeDeps, runDir: string):
     applied = await applyWithRetries(deps, runDir, batch)
   } catch (error) {
     // No terminal: the run stays pending with its plan and the next reconcile retries it.
-    if (error instanceof GitBusyError) throw error
+    if (isGitBusyError(error)) throw error
     await deps.terminal.fail(
       runDir,
       ledger,

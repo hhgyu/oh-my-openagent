@@ -8,7 +8,14 @@ export class GitError extends Error {
 }
 
 /** Something else holds the repository or one of its files; the same work succeeds once it lets go. */
-export class GitBusyError extends GitError {}
+export class GitBusyError extends GitError {
+  readonly gitBusy = true
+}
+
+// By marker, not class: a host may bundle more than one copy of this module.
+export function isGitBusyError(error: unknown): error is Error {
+  return error instanceof Error && "gitBusy" in error && error.gitBusy === true
+}
 
 export class GitCommandError extends GitError {
   readonly detail: string

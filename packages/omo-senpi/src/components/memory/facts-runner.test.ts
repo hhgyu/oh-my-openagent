@@ -403,6 +403,25 @@ describe("quick-pinned facts launch", () => {
     expect(await queue.listPending()).toHaveLength(0)
   })
 
+  test("#given the busy error comes from another bundled copy of memory-core #when the run is finalized #then it stays pending", async () => {
+    // given: the sidecar bundle has its own classes, so only the marker survives the boundary
+    const { root, identity, queue } = await fixture()
+    const runner = new FactsExtractorRunner(
+      runnerOptions(root, identity, queue, "fact", {
+        withWriterLock: async () => {
+          throw Object.assign(new Error("Memory files are in use"), { gitBusy: true })
+        },
+      }),
+    )
+
+    // when
+    await expect(runner.launchPending()).rejects.toThrow("Memory files are in use")
+
+    // then
+    const runDir = await onlyRunDir(identity)
+    expect(await readFile(join(runDir, "final.json"), "utf8").catch(() => undefined)).toBeUndefined()
+  })
+
   test("#given a legacy dirty run without an envelope #when retried after cleanup #then it fails closed, retains queue watermarks, and later commits", async () => {
     const { root, identity, queue } = await fixture()
     const paths = factsQueuePaths(identity.paths)

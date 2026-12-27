@@ -1,6 +1,5 @@
 import type { AgreementExtractionRecord, AgreementsPolicy, FactsKnownAgreement } from "../agreements/types"
-import { fsErrorCode } from "../fs/retry"
-import { GitBusyError, type GitCommitAuthor, type GitMemoryRepo } from "../git"
+import type { GitCommitAuthor, GitMemoryRepo } from "../git"
 import { parseClaimReceipt, type ClaimReceipt } from "../provenance"
 import { applyFactsRecovery } from "./recovery"
 import {
@@ -95,24 +94,15 @@ export async function applyFactsBatch(
     const recovery = await planFactsMutation(repo, batch, options.people, options.onAliasTie, options.agreements)
     if (recovery.paths.length === 0) return { outcome: "no_facts", affectedPaths: [] }
     await options.publishRecovery?.(recovery)
-    return await applyFactsRecovery(repo, recovery, count, author, {
+    return applyFactsRecovery(repo, recovery, count, author, {
       batch,
       agreementsPolicy: options.agreements,
       publishRecovery: options.publishRecovery,
     })
   } catch (error) {
     if (error instanceof FactsPlanParentDirtyError) return { outcome: "parent_dirty" }
-    if (isHeldByAnotherProcess(error))
-      throw new GitBusyError(`Memory files are in use: ${error.message}`, { cause: error })
     throw error
   }
-}
-
-// Windows answers EPERM or EACCES for a file another process holds; elsewhere those are permanent.
-function isHeldByAnotherProcess(error: unknown): error is Error {
-  const code = fsErrorCode(error)
-  if (!(error instanceof Error) || code === undefined) return false
-  return code === "EBUSY" || (process.platform === "win32" && (code === "EPERM" || code === "EACCES"))
 }
 
 export function validateFactsRecovery(recovery: FactsApplyRecovery, batch: FactsBatch): void {

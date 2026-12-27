@@ -118,6 +118,32 @@ describe("facts path-state recovery ownership", () => {
     expect((await applyFactsBatch(repo, batch(), AUTHOR)).outcome).toBe("committed")
   })
 
+  test("#given a file is held by another process #when a saved plan is applied #then it says to try again and later commits", async () => {
+    // given
+    const { repo } = await fixture()
+    const recovery = await planFactsMutation(repo, batch(), undefined)
+    const originalCaptureAll = repo.pathState.captureAll.bind(repo.pathState)
+    repo.pathState.captureAll = async () => {
+      repo.pathState.captureAll = originalCaptureAll
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" })
+    }
+
+    // when / then
+    await expect(applyFactsRecovery(repo, recovery, 1, AUTHOR)).rejects.toBeInstanceOf(GitBusyError)
+    expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
+  })
+
+  test("#given a file is held by another process #when a batch is planned #then the failure says to try again", async () => {
+    // given
+    const { repo } = await fixture()
+    repo.settledStatus = async () => {
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" })
+    }
+
+    // when / then
+    await expect(planFactsMutation(repo, batch(), undefined)).rejects.toBeInstanceOf(GitBusyError)
+  })
+
   test("rejects tracked worktree drift without changing index or worktree bytes", async () => {
     const { dir, repo } = await fixture()
     await applyFactsBatch(repo, batch(), AUTHOR)
