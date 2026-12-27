@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { matchScore, matchScoreNormalized, normalizeText, parseQuery } from "../search"
+import { buildExcerpt } from "./excerpt"
 import type { RecallDocument } from "./provider"
 import { selectRecallCandidates, type RecallCandidate } from "./select"
 
@@ -231,6 +232,30 @@ describe("selectRecallCandidates", () => {
     const excerpt = candidates[0]?.excerpt ?? ""
     expect(excerpt).toContain("first kubernetes")
     expect(excerpt).not.toContain("second")
+  })
+
+  it("#given a long match covering a nested term #when the excerpt is built #then the terms before the long match still count", () => {
+    // given
+    const long = `slipway kiln ${"plank ".repeat(25)}drydock`
+    const body = `first harbor ${"filler ".repeat(60)}second harbor ${"rope ".repeat(20)}${long} ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["harbor", long, "kiln"])
+
+    // then
+    expect(excerpt).toContain("second harbor")
+    expect(excerpt).toContain("kiln")
+  })
+
+  it("#given characters that grow when lower-cased #when the excerpt is built #then the window still lands on the match", () => {
+    // given
+    const body = `${"\u0130 ".repeat(300)}${"filler ".repeat(40)}the \u0130stanbul rollout ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["\u0130stanbul"])
+
+    // then
+    expect(excerpt).toContain("\u0130stanbul rollout")
   })
 
   it("#given astral characters at both window edges #when the excerpt is built #then no surrogate pair is split", () => {

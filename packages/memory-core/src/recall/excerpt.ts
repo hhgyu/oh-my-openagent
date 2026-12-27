@@ -26,9 +26,10 @@ export function buildExcerpt(
   const normalized = body.replace(/\s+/g, " ").trim()
   if (normalized === "") return ""
 
-  const lowered = normalized.toLowerCase()
+  // U+0130 is the one character that grows when lower-cased; folding it keeps offsets valid in both.
+  const lowered = normalized.replaceAll("\u0130", "i").toLowerCase()
   for (const candidates of [terms, ...fallbackTerms]) {
-    const needles = [...new Set(candidates.map(normalizeText))].filter(
+    const needles = [...new Set(candidates.map((term) => normalizeText(term).replaceAll("i\u0307", "i")))].filter(
       (needle) => needle !== "" && lowered.includes(needle),
     )
     if (needles.length > 0) return cut(normalized, matchingWindow(normalized, lowered, needles))
@@ -47,31 +48,26 @@ function matchingWindow(normalized: string, lowered: string, needles: readonly s
   }).length
   let best: Span | undefined
 
-  // Every occurrence in body order, keeping those that fit one window together.
-  const held: { readonly needle: string; readonly at: number }[] = []
-  const counts = new Map<string, number>()
-  let oldest = 0
+  // Occurrences in the order they end, so a match nested in a longer one is seen before the longer
+  // one moves the window past the terms in front of it.
+  const latest = new Map<string, number>()
   while (most < needles.length) {
     let next: (typeof cursors)[number] | undefined
     for (const cursor of cursors) {
-      if (cursor.at >= 0 && (next === undefined || cursor.at < next.at)) next = cursor
+      if (cursor.at >= 0 && (next === undefined || cursor.at + cursor.needle.length < next.at + next.needle.length)) {
+        next = cursor
+      }
     }
     if (next === undefined) break
-    held.push({ needle: next.needle, at: next.at })
-    counts.set(next.needle, (counts.get(next.needle) ?? 0) + 1)
     const end = next.at + next.needle.length
-    for (let left = held[oldest]; left !== undefined && end - left.at > EXCERPT_CHARS; left = held[++oldest]) {
-      const count = (counts.get(left.needle) ?? 0) - 1
-      if (count > 0) counts.set(left.needle, count)
-      else counts.delete(left.needle)
-    }
+    latest.set(next.needle, next.at)
     next.at = lowered.indexOf(next.needle, next.at + 1)
 
-    const start = held[oldest]?.at
-    if (start === undefined || counts.size <= most) continue
-    most = counts.size
-    const spanEnd = Math.max(...held.slice(oldest).map((match) => match.at + match.needle.length))
-    best = windowAround(normalized, start, spanEnd - start)
+    const starts = [...latest.values()].filter((start) => end - start <= EXCERPT_CHARS)
+    if (starts.length <= most) continue
+    most = starts.length
+    const start = Math.min(...starts)
+    best = windowAround(normalized, start, end - start)
   }
   return best ?? firstWindow
 }
