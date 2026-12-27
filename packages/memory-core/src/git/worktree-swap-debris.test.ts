@@ -282,9 +282,9 @@ describe("stranded worktree swaps", () => {
   test("#given a swap name whose pid now belongs to another process #when settled #then the note is restored", async () => {
     // given
     const { dir, repo } = await fixture()
-    const identity = (await getProcessStartIdentity(process.ppid)) ?? ""
+    const identity = (await getProcessStartIdentity(process.pid)) ?? ""
     const earlier = stampOf(`${identity.slice(0, identity.indexOf(":"))}:earlier`)
-    await rename(join(dir, NOTE), swapName(dir, NOTE, "moved-", process.ppid, earlier))
+    await rename(join(dir, NOTE), swapName(dir, NOTE, "moved-", process.pid, earlier))
 
     // when
     await repo.cleanCheck()
@@ -297,8 +297,8 @@ describe("stranded worktree swaps", () => {
   test("#given a swap name whose writer is still the process holding its pid #when settled #then it is left alone", async () => {
     // given
     const { dir, repo } = await fixture()
-    const identity = (await getProcessStartIdentity(process.ppid)) ?? ""
-    const moved = swapName(dir, NOTE, "moved-", process.ppid, stampOf(identity))
+    const identity = (await getProcessStartIdentity(process.pid)) ?? ""
+    const moved = swapName(dir, NOTE, "moved-", process.pid, stampOf(identity))
     await rename(join(dir, NOTE), moved)
 
     // when
