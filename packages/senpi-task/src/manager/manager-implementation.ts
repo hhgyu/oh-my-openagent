@@ -766,7 +766,6 @@ class TaskManagerImpl implements TaskManager {
         spawn_spec: isolation === undefined ? spawnSpec : { ...spawnSpec, isolation: isolation.spec },
       }
       this.#options.store.replace(finalRecord)
-      if (isolation !== undefined) await this.#isolation.occupy(finalRecord.task_id)
       if (spec.run_in_background === true) this.#background.add(finalRecord.task_id)
     } catch (cause) {
       if (isolation !== undefined) await this.#isolation.discard(claimed.task_id)
@@ -1515,6 +1514,7 @@ class TaskManagerImpl implements TaskManager {
       settleWaiters: (taskId, terminal) => this.#settleLaunch(taskId, terminal),
       refusalUnsettled: (context, error, reason) => this.#refuseUnsettledLaunch(context.record, error, reason),
       discardIsolation: (taskId) => this.#isolation.discard(taskId),
+      occupyIsolation: (taskId) => this.#isolation.occupy(taskId),
       dropPending: (taskId, reason) => this.#steering.dropPending(taskId, reason ?? "cancelled"),
       advance: (context, error) => this.#advanceStartFallback(context, error),
       failure: (record, error) => this.#recordStartFailure(record, error),
@@ -2203,6 +2203,7 @@ class TaskManagerImpl implements TaskManager {
 
     let handle: ManagedChildHandle
     try {
+      await this.#isolation.occupy(context.record.task_id)
       handle = await context.runner.start(context.managedSpec)
     } catch (error) {
       const advanced = this.#advanceStartFallback(context, error)

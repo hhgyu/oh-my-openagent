@@ -51,6 +51,41 @@ describe("isolated child spawn", () => {
     expect(JSON.parse(owners[0] ?? "{}")).not.toHaveProperty("unstarted")
   })
 
+  test("#given an isolated spawn waiting for a lane #when the lane is granted #then the clone counts as never run until then", async () => {
+    // given
+    const owners: string[] = []
+    const secondStarted = Promise.withResolvers<void>()
+    class OwnerReadingRunner extends WritingRunner {
+      override start(spec: ManagedStartSpec) {
+        owners.push(readFileSync(join(dirname(spec.cwd), ".omo-isolation-owner.json"), "utf8"))
+        if (owners.length === 2) secondStarted.resolve()
+        return super.start(spec)
+      }
+    }
+    const runner = new OwnerReadingRunner()
+    const config = isolationSettings({ default_concurrency: 1 })
+    const { manager, store } = makeIsolationManager({ fixture: tempGitRepo(), runner, config })
+    const first = await startAndSettle(manager)
+    const second = await startAndSettle(manager)
+    const base = store.load(second.task_id)?.isolation?.base_dir ?? ""
+
+    // when
+    const waiting = readFileSync(join(base, ".omo-isolation-owner.json"), "utf8")
+    const firstDone = manager.waitFor(first.task_id)
+    runner.settle(first.task_id, { status: "completed", finalResponse: "done" })
+    await firstDone
+    await secondStarted.promise
+    const secondDone = manager.waitFor(second.task_id)
+    await flush()
+    runner.settle(second.task_id, { status: "completed", finalResponse: "done" })
+    await secondDone
+
+    // then
+    expect(second.status).toBe("pending")
+    expect(JSON.parse(waiting)).toHaveProperty("unstarted", true)
+    expect(JSON.parse(owners[1] ?? "{}")).not.toHaveProperty("unstarted")
+  })
+
   for (const [end, outcome, merged] of [
     ["finished", { status: "completed", finalResponse: "done" }, "applied"],
     ["failed", { status: "error", failure: { kind: "child_error", message: "boom" } }, "retained"],

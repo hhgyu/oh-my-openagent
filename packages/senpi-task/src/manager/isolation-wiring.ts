@@ -29,7 +29,7 @@ export type IsolationWiring = {
   prepare(spec: ManagerStartSpec, taskId: string): Promise<IsolationPreparation>
   bind(taskId: string, handle: IsolationHandle, baseline: WorktreeBaseline): void
   discard(taskId: string): Promise<void>
-  /** The record now points at the clone: from here a sweep must assume a child ran in it. */
+  /** The child is about to be launched: from here a sweep must assume it ran in the clone. */
   occupy(taskId: string): Promise<void>
   /** Stamp the child's own identity onto the clone so a sweep can tell a live child from a dead host. */
   stamp(taskId: string, handle: ManagedChildHandle): Promise<void>

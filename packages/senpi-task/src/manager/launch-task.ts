@@ -52,6 +52,7 @@ export type LaunchPorts = {
   settleWaiters(taskId: string, terminal?: TaskRecord): void
   refusalUnsettled?(context: LaunchContext, error: unknown, reason: string): void
   discardIsolation?(taskId: string): Promise<void>
+  occupyIsolation?(taskId: string): Promise<void>
   dropPending(taskId: string, reason?: "target_gone"): void
   advance(context: LaunchContext, error: unknown): LaunchAdvance | undefined
   failure(record: TaskRecord, error: unknown): ReturnType<typeof describeStartFailure>
@@ -237,6 +238,7 @@ async function launchAdmitted(initial: LaunchContext, ports: LaunchPorts): Promi
   for (;;) {
     const { record, managedSpec, runner } = context
     try {
+      await ports.occupyIsolation?.(record.task_id)
       managedSpec.admission?.assertOpen()
       managedSpec.admission?.creating()
       guarded =
