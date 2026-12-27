@@ -12,6 +12,7 @@ import {
   resolveKibitzerSidecarModel,
 } from "./sidecar-model"
 import { KIBITZER_SIDECAR_TOOL_NAMES } from "./sidecar-prompt"
+import { candidate, fakeChild, sidecarHarness, withinMs } from "./sidecar.test-support"
 import { createWakeToolBudget } from "./tools/budget"
 import { createKibitzerSidecarNudgeTool } from "./tools/nudge"
 
@@ -355,6 +356,79 @@ describe("createKibitzerSidecarChildStarter", () => {
       selectedModel: "omo-mock/mock-1",
       completion: "turn",
     })
+  })
+
+  test("#given trust revoked while the engine is loading #when the child starts #then its spec carries the revocation", async () => {
+    let trusted = true
+    const specs: ChildSpec[] = []
+    const start = createKibitzerSidecarChildStarter({
+      ...base,
+      projectTrusted: () => trusted,
+      loadTaskRuntime: async () => {
+        trusted = false
+        return {
+          createInProcessJudgeRunner: () => ({
+            start: async (spec: ChildSpec) => (specs.push(spec), {} as ChildHandle),
+          }),
+          findModelReference: () => undefined,
+          isModelUnavailableStart: () => false,
+        } as unknown as Awaited<
+          ReturnType<NonNullable<Parameters<typeof createKibitzerSidecarChildStarter>[0]["loadTaskRuntime"]>>
+        >
+      },
+    })
+
+    await start({ sessionId: "parent-1", generation: 1, prompt: "<kibitzer-seed/>", tools: [nudgeTool()], maxItems: 2 })
+
+    expect(specs[0]?.projectTrusted).toBe(false)
+  })
+
+  test("#given trust revoked while a start is held open #when the child arrives #then it is never prompted and its replacement is kept", async () => {
+    // given
+    let trusted = true
+    const held = Promise.withResolvers<void>()
+    const staging = Promise.withResolvers<void>()
+    const trustedSpecs: (boolean | undefined)[] = []
+    const begun: number[] = []
+    const children: ReturnType<typeof fakeChild>[] = []
+    const startChild = createKibitzerSidecarChildStarter({
+      ...base,
+      projectTrusted: () => trusted,
+      createRunner: () => ({
+        start: async () => {
+          throw new Error("the staged seam must be used")
+        },
+        startStaged: async (spec: ChildSpec) => {
+          const index = trustedSpecs.push(spec.projectTrusted) - 1
+          const child = fakeChild({ sessionId: "parent-1", generation: 1, prompt: spec.prompt, tools: [], maxItems: 2 })
+          children.push(child)
+          if (index === 0) {
+            staging.resolve()
+            await held.promise
+          }
+          return { handle: child.handle, promptText: spec.prompt, begin: () => void begun.push(index) }
+        },
+      }),
+    })
+    const harness = sidecarHarness({ startChild })
+    harness.prompt(1, "how do we handle kubernetes rollouts")
+    const offer = harness.offer([candidate("memory/k8s.md")])
+    await withinMs(staging.promise, "the held start")
+
+    // when
+    trusted = false
+    const replaced = harness.sidecar.replaceChild()
+    held.resolve()
+    const result = await withinMs(offer, "the offer")
+    await withinMs(replaced, "the replacement")
+
+    // then
+    expect(result.action).toBe("seeded")
+    expect(trustedSpecs).toEqual([true, false])
+    expect(begun).toEqual([1])
+    expect(children.map((child) => child.disposed)).toEqual([true, false])
+    expect(harness.sidecar.state()).toBe("turn_running")
+    await withinMs(harness.sidecar.shutdown(), "shutdown")
   })
 
   test("#given an unreadable persona or an unresolvable category #when the starter runs #then it fails typed with the cause and starts nothing", async () => {

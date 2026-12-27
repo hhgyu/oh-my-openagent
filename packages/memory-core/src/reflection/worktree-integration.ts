@@ -105,7 +105,7 @@ export async function integrateValidatedReflection(
       return { outcome: "parent_dirty", detail: "Parent repository contains another interrupted merge" }
     }
 
-    if ((await worktree.parent.status()).trim()) {
+    if ((await worktree.parent.settledStatus()).trim()) {
       return { outcome: "parent_dirty" }
     }
 

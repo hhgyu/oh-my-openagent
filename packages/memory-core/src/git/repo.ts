@@ -3,7 +3,7 @@ import { mkdir, readFileSync, rm, writeFile } from "../fs/resilient"
 import { dirname, join } from "node:path"
 import { withGitLockRetry, withSerializedGitConfigMutation } from "./config-lock"
 import { NO_AUTO_MAINTENANCE } from "./no-auto-maintenance"
-import { withStrandedGitLockRecovery } from "./repo-lock-sweep"
+import { StrandedGitLockError, sweepStrandedGitLockFiles, withStrandedGitLockRecovery } from "./repo-lock-sweep"
 import { DirtyRepoError, NoEffectiveChangesError } from "./errors"
 import { commitJudgedByOutcome } from "./commit-outcome"
 import { createNodeGitExec, type GitExec, type GitExecResult } from "./exec"
@@ -18,6 +18,7 @@ import { PathCommitTimes } from "./repo-commit-times"
 import { GitRevisionReads } from "./repo-revision-reads"
 import { assertNoUnrelatedChanges, porcelainProvesPathChanges } from "./repo-status"
 import { settlePendingRollback } from "./pending-rollback"
+import { settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
 import { assertNoSecretLikeStaging } from "./repo-secret-staging"
 import { withSerializedGitWorktreeMutation } from "./worktree-mutation-queue"
 import type {
@@ -160,7 +161,7 @@ export class GitMemoryRepo {
   async cleanCheck(): Promise<void> {
     await this.hookInstaller(this.dir)
     await settlePendingRollback(this)
-    const porcelain = await this.status()
+    const porcelain = await this.settledStatus()
     if (!porcelain.trim()) return
     throw new DirtyRepoError(porcelain, describeDirtyMarkdownEncodingIssues(this.dir, porcelain))
   }
@@ -171,7 +172,7 @@ export class GitMemoryRepo {
     if (normalized.length === 0) throw new NoEffectiveChangesError(normalized)
 
     await settlePendingRollback(this)
-    const porcelain = await this.status()
+    const porcelain = await this.settledStatus()
     await assertNoUnrelatedChanges(this.dir, normalized, () => Promise.resolve(porcelain))
     await this.stage(normalized)
     this.listings.set(normalized, porcelain)
@@ -190,7 +191,7 @@ export class GitMemoryRepo {
     const normalized = normalizePathspecs(paths)
     if (normalized.length === 0) throw new NoEffectiveChangesError(normalized)
     const porcelain = (await settlePendingRollback(this)) ? undefined : listingBeforeStaging
-    if (porcelain === undefined) await assertNoUnrelatedChanges(this.dir, normalized, () => this.status())
+    if (porcelain === undefined) await assertNoUnrelatedChanges(this.dir, normalized, () => this.settledStatus())
     const changed =
       (porcelain !== undefined && porcelainProvesPathChanges(porcelain, normalized)) ||
       (await this.hasPathChanges(normalized))
@@ -204,6 +205,20 @@ export class GitMemoryRepo {
     const suffix = normalized.length > 0 ? ["--", ...normalized] : []
     return (await this.git(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", ...suffix]))
       .stdout
+  }
+
+  /** `status()` for a writer holding the memory-write lock: a dead writer's swap leftovers are settled first. */
+  async settledStatus(): Promise<string> {
+    const porcelain = await this.status()
+    return (await settleStrandedWorktreeSwaps(this, porcelain)) ? this.status() : porcelain
+  }
+
+  /** Removes a dead writer's index lock, or throws StrandedGitLockError while it may still be in use. */
+  async reclaimIndexLock(): Promise<void> {
+    const { kept } = await sweepStrandedGitLockFiles(this.dir)
+    const indexLock = join(this.dir, ".git", "index.lock")
+    const blocking = kept.filter((lock) => lock.path === indexLock)
+    if (blocking.length > 0) throw new StrandedGitLockError(blocking)
   }
 
   /** Projection may opt in to distinguishing a Git failure from a legitimately unborn branch. */

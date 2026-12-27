@@ -14,9 +14,11 @@ import {
   type FactsPeopleRouting,
   type MemoryIdentity,
 } from "@oh-my-opencode/memory-core"
+import { readFactsOverview } from "@oh-my-opencode/memory-core/commands/facts-status"
 
 import { createMemoryIdentityContext } from "./context"
 import { applyMemoryFacts } from "./facts-apply-runtime"
+import { reconcileAppliedFactsBatches } from "./facts-applied-reconcile"
 import { applyFactsWithRetriesUnderLock, withFactsWriterLock } from "./facts-batch-apply"
 import { remainingTestTime, useTestTimeout } from "../../../../../test-support/test-deadline"
 
@@ -151,6 +153,33 @@ describe("facts/applied recovery envelopes", () => {
     expect(await batchCommits(repo, batchId)).toBe(1)
     expect(existsSync(envelope)).toBe(false)
   }, 60_000)
+
+  test("#given a kept envelope #when reconcile finds a stranded index lock #then the envelope survives and a later reconcile commits it", async () => {
+    useTestTimeout(60_000)
+    const { root, identity, repo } = await memory()
+    const preCommit = await installRejectingHook(repo.dir)
+    const batchId = randomUUID()
+    await expect(
+      applyFactsWithRetriesUnderLock({ identity, batchId, records: [PROJECT], people: PEOPLE }),
+    ).rejects.toThrow()
+    await rm(preCommit)
+    const lock = join(repo.dir, ".git", "index.lock")
+    await writeFile(lock, "")
+    const envelope = join(identity.paths.facts, "applied", batchId)
+
+    const active = await reconcileAppliedFactsBatches({ identity, withWriterLock: (operation) => operation() })
+
+    expect(active).toBe(true)
+    const ledger = JSON.parse(await readFile(join(envelope, "ledger.json"), "utf8")) as { applyRecovery?: unknown }
+    expect(ledger.applyRecovery).toBeDefined()
+    const overview = await readFactsOverview({ identityPaths: identity.paths, now: new Date() })
+    expect(overview.stalled).toEqual({ count: 1, lastError: expect.stringContaining("Stranded git lock") })
+
+    await rm(lock)
+    expect(await runChild(root)).toEqual({ code: 0, output: "" })
+    expect(await batchCommits(repo, batchId)).toBe(1)
+    expect(existsSync(envelope)).toBe(false)
+  })
 
   test("#given a client batchId #when the same request is applied twice #then it commits once and the retry is answered from the receipt", async () => {
     const { identity, repo } = await memory()

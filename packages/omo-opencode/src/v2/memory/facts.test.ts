@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { scheduler } from "node:timers/promises"
 import {
@@ -12,8 +12,11 @@ import {
   TranscriptJournal,
   type MemoryIdentityPaths,
 } from "@oh-my-opencode/memory-core"
+import { readFactsOverview } from "@oh-my-opencode/memory-core/commands/facts-status"
 import { OmoConfigSchema, OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import { FACTS_AGENT_ID, FACTS_PERMISSIONS } from "./facts-agent"
+import { finalizeFactsRun } from "./facts-finalize"
+import { recoverFactsRuns } from "./facts-recovery"
 import { retireFactsOwner } from "./facts-owners"
 import { FACTS_RECORD_TOOL_NAME } from "./facts-record-tool"
 import { catalogModel, conversation, createScriptedFactsPorts, filesContaining, until } from "./facts.test-support"
@@ -636,6 +639,67 @@ describe("facts reload recovery", () => {
     expect(await factsCommits(paths)).toBe(1)
     expect(filesContaining(paths.repo, "Recovered after reload").length).toBeGreaterThan(0)
     expect(await new FactsQueue({ identityPaths: paths }).listPending()).toHaveLength(0)
+  })
+
+  test("#given another process holds the index lock #when a stranded run is finalized #then no terminal is written and the next pass commits it", async () => {
+    // given
+    const f = fixture()
+    f.addSession("root")
+    const { paths, runDir } = await strandedRun(f)
+    writeFileSync(
+      join(runDir, "outcome.json"),
+      JSON.stringify({ version: 1, runId: "x", status: "completed", finishedAt: new Date().toISOString() }),
+    )
+    const lock = join(paths.repo, ".git", "index.lock")
+    writeFileSync(lock, "")
+    const decided: string[] = []
+    const deps = {
+      repo: new GitMemoryRepo({ dir: paths.repo, agentId: "facts" }),
+      identity: "facts",
+      locksDir: paths.locks,
+      people: { enabled: false, maxEntries: 40, maxEntryChars: 200 },
+      terminal: {
+        succeed: async (_runDir: string, _ledger: unknown, _entries: unknown, outcome: string) => {
+          decided.push(outcome)
+        },
+        fail: async (_runDir: string, _ledger: unknown, reason: string) => {
+          decided.push(reason)
+        },
+        abandon: async () => {
+          decided.push("abandoned")
+        },
+      },
+    }
+    // when
+    await expect(finalizeFactsRun(deps, runDir)).rejects.toThrow("Stranded git lock")
+    // then
+    expect(decided).toEqual([])
+    rmSync(lock)
+    expect(await finalizeFactsRun(deps, runDir)).toBe("committed")
+  })
+
+  test("#given a stranded run that fails to finalize #when recovery runs #then the facts overview names the error", async () => {
+    // given
+    const f = fixture()
+    f.addSession("root")
+    const { paths } = await strandedRun(f)
+
+    // when
+    await recoverFactsRuns({
+      factsDir: paths.facts,
+      queue: new FactsQueue({ identityPaths: paths }),
+      terminal: {} as never,
+      warn: () => {},
+      isOwnRun: () => false,
+      isForeignLive: () => false,
+      finalize: async () => {
+        throw new Error("Memory files are in use: EPERM notes.md")
+      },
+    })
+
+    // then
+    const overview = await readFactsOverview({ identityPaths: paths, now: new Date() })
+    expect(overview.stalled).toEqual({ count: 1, lastError: expect.stringContaining("EPERM notes.md") })
   })
 
   test("#given a run whose child never settled before a crash #when the session binds again #then the run is abandoned with a backoff and its batch stays queued", async () => {

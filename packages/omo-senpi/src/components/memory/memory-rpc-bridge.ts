@@ -17,6 +17,10 @@ import { buildMemorySnapshot, createMemoryRpcGitRepo, type MemoryTreeStats } fro
 
 /** Push channel: RPC clients receive `{type:"extension_event", name, data}` frames under this name. */
 export const MEMORY_UPDATED_RPC_EVENT = "omo.memory.updated"
+/** The engine emits this on the extension bus when an RPC client subscribes to extension events. */
+const RPC_SUBSCRIBED_CHANNEL = "senpi:extension-rpc-subscribed"
+// A reload replaces the extension but keeps the client's subscription, which is not announced again.
+const subscribedSessions = Symbol.for("omo.memory.rpc-subscribed-sessions")
 /** Pull channel: clients request the current snapshot with an `extension_request` for this method. */
 export const MEMORY_STATUS_RPC_METHOD = "omo.memory.status"
 export interface MemoryRpcGitRepo {
@@ -102,6 +106,7 @@ export interface MemoryRpcBridgeDeps {
   readonly applyFacts?: MemoryFactsApplier
   /** The repository's sync status for the snapshot's `sync` field; absent omits the field. */
   readonly syncStatus?: SyncStatusReader
+  readonly logger?: { warn(message: string, details?: unknown): void }
 }
 
 export interface MemoryRpcBridge {
@@ -111,8 +116,11 @@ export interface MemoryRpcBridge {
   sync(signal?: AbortSignal): Promise<void>
   /** Publishes in journal-request order, without waiting for full builds, git or the journal writer lock. */
   syncJournal(entries: readonly TranscriptProjection[]): Promise<void>
-  /** Unbinds the session so later syncs publish nothing. */
-  detach(): void
+  /**
+   * Unbinds the session so later syncs publish nothing. `ended` names a session that is over, so its
+   * subscription is forgotten; a reload passes none.
+   */
+  detach(ended?: string): void
   /** Retires the bridge; every later call is a no-op. */
   dispose(): void
 }
@@ -142,6 +150,26 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
   let fullBuilds = Promise.resolve()
   let journalRevision = 0
   let observedSteps = new Set<string>()
+  const shared = globalThis as { [subscribedSessions]?: Set<string> }
+  const subscribed = (shared[subscribedSessions] ??= new Set())
+  // An announcement made before any session is bound belongs to the first one that binds.
+  let unclaimedSubscription = false
+  const unsubscribe = pi.events?.on(RPC_SUBSCRIBED_CHANNEL, () => {
+    if (sessionId === undefined) {
+      unclaimedSubscription = true
+      return
+    }
+    subscribed.add(sessionId)
+    lastSnapshot = undefined
+    void syncFullSnapshot().catch((error: unknown) => {
+      deps.logger?.warn("memory snapshot push to a new RPC subscriber failed", { error: String(error) })
+    })
+  })
+
+  /** A host without the extension bus cannot report subscriptions, so it keeps receiving pushes. */
+  function hasSubscriber(): boolean {
+    return pi.events === undefined || (sessionId !== undefined && subscribed.has(sessionId))
+  }
 
   function repoFor(context: MemoryIdentityContext): MemoryRpcGitRepo {
     const cached = repos.get(context.identityPaths.repo)
@@ -229,6 +257,7 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
   ): Promise<void> {
     const current = publication.then(async () => {
       if (disposed || signal?.aborted || generation !== bindingGeneration || pi.rpc?.emit === undefined) return
+      if (!hasSubscriber()) return
       const built = await build()
       if (built === undefined || signal?.aborted || disposed || generation !== bindingGeneration) return
       const { snapshot } = built
@@ -248,6 +277,7 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
     const generation = bindingGeneration
     const current = fullBuilds.then(async () => {
       if (disposed || signal?.aborted || generation !== bindingGeneration || pi.rpc?.emit === undefined) return
+      if (!hasSubscriber()) return
       const revision = journalRevision
       const snapshot = await buildSnapshot()
       if (snapshot === undefined) return
@@ -280,6 +310,8 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
     attach(nextSessionId) {
       if (disposed) return
       sessionId = nextSessionId
+      if (unclaimedSubscription) subscribed.add(nextSessionId)
+      unclaimedSubscription = false
       bindingGeneration++
       lastSnapshot = undefined
       lastPublished = undefined
@@ -299,7 +331,8 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
       return publishSnapshot(buildJournalSnapshot, bindingGeneration, undefined, true)
     },
 
-    detach() {
+    detach(ended) {
+      if (ended !== undefined) subscribed.delete(ended)
       bindingGeneration++
       sessionId = undefined
       lastSnapshot = undefined
@@ -313,6 +346,7 @@ export function createMemoryRpcBridge(pi: SenpiExtensionAPI, deps: MemoryRpcBrid
     dispose() {
       bindingGeneration++
       disposed = true
+      unsubscribe?.()
       sessionId = undefined
       lastSnapshot = undefined
       lastPublished = undefined

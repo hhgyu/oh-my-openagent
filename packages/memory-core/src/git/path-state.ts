@@ -16,6 +16,7 @@ import {
   writeWorktreeFile,
   type WorktreeDeletionReservation,
 } from "./path-state-files"
+import { keepBesideNote } from "./worktree-swap-debris"
 const GIT_TIMEOUT_MS = 30_000
 const INDEX_MODES = new Set<GitIndexMode>(["100644", "100755"])
 
@@ -67,6 +68,15 @@ export class GitPathStateStore {
     const normalized = normalizeGitPath(path)
     return this.hashBlob([...(write ? ["-w"] : []), `--path=${normalized}`, "--stdin"], content)
   }
+  /** Whether git already holds these exact bytes for the path, in the index or in HEAD. */
+  async holdsBytes(path: string, content: Buffer): Promise<boolean> {
+    const normalized = normalizeGitPath(path)
+    const oid = await this.hashWorktreeBlob(content)
+    if ((await this.captureIndex(normalized))?.oid === oid) return true
+    const head = await this.git(["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", normalized])
+    return head.stdout.split(/\s/)[2] === oid
+  }
+
   async readBlob(oid: string): Promise<string> {
     assertOid(oid)
     return (await this.git(["cat-file", "blob", oid])).stdout
@@ -119,7 +129,7 @@ export class GitPathStateStore {
     try {
       const current = await this.captureMovedWorktree(moved)
       if (!sameIdentity(current, expected)) {
-        if (!(await restoreMovedWorktreeFile(this.dir, normalized, moved))) await discardMovedWorktreeFile(moved)
+        await this.returnMovedWorktree(normalized, moved)
         return false
       }
       if (next.kind === "missing") {
@@ -143,9 +153,14 @@ export class GitPathStateStore {
       await discardMovedWorktreeFile(moved)
       return published
     } catch (error) {
-      if (!(await restoreMovedWorktreeFile(this.dir, normalized, moved))) await discardMovedWorktreeFile(moved)
+      await this.returnMovedWorktree(normalized, moved)
       throw error
     }
+  }
+  // The moved bytes may be a save nobody else holds, so a taken target keeps them aside.
+  private async returnMovedWorktree(path: string, moved: string): Promise<void> {
+    if (await restoreMovedWorktreeFile(this.dir, path, moved)) return
+    this.ownershipLossRecoveryPath = await keepBesideNote(this.dir, moved, path)
   }
   consumeOwnershipLossRecoveryPath(): string | undefined {
     const path = this.ownershipLossRecoveryPath

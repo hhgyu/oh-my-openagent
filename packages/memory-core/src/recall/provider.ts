@@ -18,7 +18,7 @@ import { recallDocumentTerms } from "./bm25"
 import { encodeRecallDocument, onRecallDocumentsEncoded, recallTermAccess, recallTermFigures } from "./bm25-index"
 import type { RecallTermIndex, RecallTermPersistence } from "./bm25-persist"
 import { headSignature } from "./head-signature"
-import { RecallNote } from "./note"
+import { ownedString, RecallNote } from "./note"
 import type { LoadedBlob, LoadedBlobs, NoteTexts } from "./note-load"
 import { LARGE_CORPUS_MIN_DOCUMENTS } from "./strategy"
 
@@ -95,7 +95,8 @@ function requireBlob(blobs: ReadonlyMap<string, string>, oid: string, path: stri
 function parseRecallDocument(path: string, content: string): RecallDocument | undefined {
   try {
     const parsed = parseMemoryFile(content)
-    return { path, description: parsed.frontmatter.description, body: parsed.body }
+    // The path is a slice of the tree listing, which the document would otherwise keep as long as it lives.
+    return { path: ownedString(path), description: parsed.frontmatter.description, body: parsed.body }
   } catch {
     // Fail-closed: files without valid frontmatter are silently skipped.
     return undefined

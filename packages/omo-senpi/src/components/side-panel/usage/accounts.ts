@@ -3,15 +3,17 @@ import { asArray, asRecord, finiteNumber, nonEmptyString } from "../guards"
 import type { PanelAccountState } from "./types"
 
 /**
- * The account a usage request speaks for: its token, its name, and how healthy it is.
+ * The account a usage record speaks for: its token when auth.json holds one, its name, and how
+ * healthy it is.
  *
  * These three answers are produced together on purpose. Deriving the label from the credential
- * pool while taking the token from "pinned if live" lets the panel print one account's name
+ * pool while picking the account as "pinned if live" lets the panel print one account's name
  * over another account's quota - the numbers and the name they sit under must come from one
  * decision, and that decision is this function.
  */
 export interface PanelUsageCredential {
-  readonly access: string
+  /** Absent for a claude CLI account: the CLI keeps that token in its own store. */
+  readonly access?: string
   readonly account?: string
   /** The account the user pinned, when the healthy one doing the work is a different slot. */
   readonly pinnedAccount?: string
@@ -98,20 +100,19 @@ function resolveOne(
   if (accounts.length > 0) {
     const pinnedName = nonEmptyString(node["pinned"])
     const pinned = accounts.find((account) => nonEmptyString(account["name"]) === pinnedName) ?? accounts[0]
-    const healthy = accounts.find((account) => health(account) === "ok" && usableToken(account["access"]))
+    const healthy = accounts.find((account) => health(account) === "ok" && canServe(account))
     // A stale OAuth token still serves: the endpoint's 401 is what lets the column say
     // "auth stale - run /login". A cooldown is different - the pool has explicitly stopped
     // serving that account, so offering it would bypass the engine's failover decision.
-    const pinnedServes = pinned !== undefined && health(pinned) === "ok" && usableToken(pinned["access"])
-    const stalePinned =
-      pinned !== undefined && health(pinned) === "stale" && usableToken(pinned["access"]) ? pinned : undefined
+    const pinnedServes = pinned !== undefined && health(pinned) === "ok" && canServe(pinned)
+    const stalePinned = pinned !== undefined && health(pinned) === "stale" && canServe(pinned) ? pinned : undefined
     const serving = pinnedServes ? pinned : (healthy ?? stalePinned)
-    const access = serving === undefined ? undefined : nonEmptyString(serving["access"])
-    if (serving !== undefined && access !== undefined && usableToken(access)) {
+    if (serving !== undefined) {
+      const access = nonEmptyString(serving["access"])
       const name = nonEmptyString(serving["name"])
       const pinnedLabel = pinned === undefined ? undefined : nonEmptyString(pinned["name"])
       return {
-        access,
+        ...(access !== undefined && usableToken(access) ? { access } : {}),
         state: health(serving),
         ...(name === undefined ? {} : { account: name }),
         ...(pinnedLabel === undefined || pinnedLabel === name ? {} : { pinnedAccount: pinnedLabel }),
@@ -119,8 +120,8 @@ function resolveOne(
     }
   }
 
-  // Subscription usage requires an OAuth access token. Senpi stores that token under `access`;
-  // API-key and well-known `key` / `token` credential shapes cannot call these endpoints.
+  // A single-account subscription login stores its OAuth token under `access`; API-key and
+  // well-known `key` / `token` credential shapes are not subscription accounts.
   const flat = nonEmptyString(node["access"])
   if (flat !== undefined && usableToken(flat)) {
     const expires = node["expires"]
@@ -152,6 +153,17 @@ function collectSlots(slots: Record<PropertyKey, unknown>, parsed: Record<string
       ...(typeof cooldownUntil === "number" ? { cooldownUntil } : {}),
     }
   }
+}
+
+/** Senpi's account directory id; it refuses to open a claude CLI account stored under any other. */
+const CLAUDE_CLI_DIR_ID = /^[0-9a-f]{32}$/
+
+function canServe(account: Record<string, unknown>): boolean {
+  if (account["store"] === "claude-cli") {
+    const dirId = account["dirId"]
+    return account["signInRequired"] === undefined && typeof dirId === "string" && CLAUDE_CLI_DIR_ID.test(dirId)
+  }
+  return usableToken(account["access"])
 }
 
 function usableToken(value: unknown): boolean {

@@ -5,6 +5,7 @@ import type { GitExec, GitExecResult } from "./exec"
 import type { GitIndexIdentity } from "./path-state"
 import { errorCode } from "./path-state-files"
 import { commandError } from "./repo-arguments"
+import { StrandedGitLockError } from "./repo-lock-sweep"
 
 const GIT_TIMEOUT_MS = 30_000
 
@@ -24,7 +25,9 @@ export async function writeIndexIfIdentity(options: {
   try {
     lock = await open(lockPath, "wx")
   } catch (error) {
-    if (errorCode(error) === "EEXIST") return false
+    // A live git command, not foreign state: the caller keeps its plan and comes back.
+    if (errorCode(error) === "EEXIST")
+      throw new StrandedGitLockError([{ path: lockPath, reason: "owner-not-proven-dead" }])
     throw error
   }
   let published = false

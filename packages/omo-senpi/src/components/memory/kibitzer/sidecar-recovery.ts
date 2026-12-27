@@ -1,6 +1,8 @@
 // How the sidecar lets go of a child and prepares the next one: the reseed state a replacement
 // child inherits at the context budget, the jittered backoff after a failure, and disposal.
 
+import type { ChildHandle } from "@oh-my-opencode/senpi-task"
+
 import { KIBITZER_REJECTED_AFTER_WAKES } from "./sidecar-contract"
 import { describe } from "./describe-error"
 import type { SidecarCore } from "./sidecar-core"
@@ -16,8 +18,12 @@ export interface SidecarRecovery {
   /** Exponential backoff with jitter; the timer returns the sidecar to `idle`, nothing is recreated. */
   enterBackoff(): void
   clearBackoff(): void
-  /** Unsubscribes and disposes the current child, if any; a dispose failure is logged, never thrown. */
+  /** A dispose that throws or rejects is logged, never thrown. */
+  disposeHandle(handle: ChildHandle, generation: number): void
+  /** Unsubscribes and disposes the current child, if any. */
   disposeChild(): void
+  /** Drops the idle child; the next wake seeds its replacement. */
+  reseed(): void
 }
 
 export function createRecovery(core: SidecarCore): SidecarRecovery {
@@ -55,17 +61,26 @@ export function createRecovery(core: SidecarCore): SidecarRecovery {
     core.backoffTimer = undefined
   }
 
+  function disposeHandle(handle: ChildHandle, generation: number): void {
+    // The executor runs dispose() now and turns a synchronous throw into the same rejection.
+    void new Promise<void>((resolve) => resolve(handle.dispose())).catch((error: unknown) => {
+      core.warn("omo-senpi kibitzer sidecar dispose failed", { generation, error: describe(error) })
+    })
+  }
+
   function disposeChild(): void {
     const current = core.child
     if (current === undefined) return
     core.child = undefined
     current.unsubscribe()
-    try {
-      current.handle.dispose()
-    } catch (error) {
-      core.warn("omo-senpi kibitzer sidecar dispose failed", { generation: current.generation, error: describe(error) })
-    }
+    disposeHandle(current.handle, current.generation)
   }
 
-  return { prepareReseed, enterBackoff, clearBackoff, disposeChild }
+  function reseed(): void {
+    prepareReseed(core.wakeSeq)
+    disposeChild()
+    core.state = "reseeding"
+  }
+
+  return { prepareReseed, enterBackoff, clearBackoff, disposeHandle, disposeChild, reseed }
 }

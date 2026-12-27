@@ -73,9 +73,32 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
   const admission = createAdmission(core, turns, recovery)
   const wake = createWakeTransitions(core, turns, admission, recovery)
 
+  /** Runs under the mutex. */
+  async function endStaleChild(): Promise<void> {
+    if (!core.childStale) return
+    core.childStale = false
+    const current = core.child
+    if (current === undefined) return
+    const turn = core.activeTurn
+    if (turn !== undefined) {
+      turn.abort = "replaced"
+      turns.clearDeadline(turn)
+      await turns.abortHandle(current.handle, "replaced")
+      await wake.settle(turn, { status: "cancelled" })
+      return
+    }
+    recovery.reseed()
+  }
+
+  function replaceChild(): Promise<void> {
+    core.childStale = true
+    return core.serialized(endStaleChild)
+  }
+
   function offer(input: KibitzerOfferInput): Promise<KibitzerOfferResult> {
     return core.serialized(async () => {
       if (core.closing || core.state === "disposed") return { action: "buffered", reason: "disposed" }
+      await endStaleChild()
       for (const path of input.surfaced) core.surfaced.add(path)
       if (core.state === "backoff") return { action: "buffered", reason: "backoff" }
       const decision = decideWake({
@@ -159,6 +182,7 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
       lastCursor: () => core.stream.lastCursor(),
     },
     offer,
+    replaceChild,
     shutdown,
     whenIdle: core.whenIdle,
   }

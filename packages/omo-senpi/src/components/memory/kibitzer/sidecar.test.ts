@@ -21,6 +21,7 @@ import {
   withinMs,
   type FakeChild,
   type SidecarHarness,
+  type FakeWakeSlot,
 } from "./sidecar.test-support"
 
 const K8S = "reference/kubernetes-rollouts.md"
@@ -51,6 +52,19 @@ function cursorsOf(envelope: string): number[] {
 
 function candidatePathsOf(envelope: string): string[] {
   return [...envelope.matchAll(/<candidate path="([^"]+)"/g)].map((match) => match[1] ?? "")
+}
+
+/** Resolves once the next wake has asked the slot for a lease, which parks it when the slot is parked. */
+function nextAcquisition(slot: FakeWakeSlot): Promise<void> {
+  const acquire = slot.acquire
+  return new Promise((resolve) => {
+    slot.acquire = (signal) => {
+      slot.acquire = acquire
+      const admission = acquire(signal)
+      resolve()
+      return admission
+    }
+  })
 }
 
 describe("KibitzerSidecar lifecycle", () => {
@@ -178,6 +192,37 @@ describe("KibitzerSidecar lifecycle", () => {
     const second = await harness.nextWake()
     expect(second).toMatchObject({ wake: 2, status: "completed", steered: 0 })
     expect(harness.sidecar.state()).toBe("idle")
+  })
+
+  test("#given a child whose dispose rejects #when the sidecar lets it go #then the rejection is logged", async () => {
+    const logged: Array<{ message: string; details: unknown }> = []
+    let report = (): void => {}
+    const reported = new Promise<void>((resolve) => {
+      report = resolve
+    })
+    const harness = sidecarHarness({
+      logger: {
+        info: () => {},
+        warn: (message, details) => {
+          logged.push({ message, details })
+          report()
+        },
+        error: () => {},
+      },
+    })
+    const child = await seeded(harness)
+    child.handle.dispose = () => Promise.reject(new Error("dispose refused"))
+
+    child.settle(rateLimited)
+    await harness.nextWake()
+    await withinMs(reported, "the dispose warning")
+
+    expect(logged).toEqual([
+      {
+        message: "omo-senpi kibitzer sidecar dispose failed",
+        details: { sessionId: "parent-session-1", generation: 1, error: "dispose refused" },
+      },
+    ])
   })
 
   test("#given a provider 429 #when the turn fails #then the sidecar backs off with jitter, disposes the child, and the buffered events survive into the next seed", async () => {
@@ -581,6 +626,50 @@ describe("KibitzerSidecar wake governance", () => {
     expect(harness.slot.acquisitions).toBe(0)
     expect(harness.slot.held()).toBe(0)
     expect(harness.outcomes).toEqual([])
+  })
+
+  test("#given a follow-up parked on the machine-wide lease #when the child is replaced meanwhile #then the old child is never run again", async () => {
+    const harness = sidecarHarness()
+    harness.prompt(1, "how do we handle kubernetes rollouts")
+    await harness.offer([candidate(K8S)])
+    const old = harness.children[0]
+    if (old === undefined) throw new Error("no child was started")
+    const settled = harness.nextWake()
+    old.settle(completed)
+    await settled
+    harness.slot.parked = true
+    const parked = nextAcquisition(harness.slot)
+    const offer = harness.offer([candidate("memory/other.md")])
+    await withinMs(parked, "the parked wake")
+
+    const replaced = harness.sidecar.replaceChild()
+    harness.slot.admit()
+
+    expect((await withinMs(offer, "the admitted offer")).action).toBe("seeded")
+    await withinMs(replaced, "the replacement")
+    expect(old.followUps).toHaveLength(0)
+    expect(old.disposed).toBe(true)
+    expect(harness.children).toHaveLength(2)
+    expect(harness.children[1]?.disposed).toBe(false)
+    expect(harness.slot.held()).toBe(1)
+  })
+
+  test("#given a first child parked on the machine-wide lease #when a replacement is asked for meanwhile #then the child that then starts is kept", async () => {
+    const harness = sidecarHarness()
+    harness.slot.parked = true
+    harness.prompt(1, "how do we handle kubernetes rollouts")
+    const parked = nextAcquisition(harness.slot)
+    const offer = harness.offer([candidate(K8S)])
+    await withinMs(parked, "the parked wake")
+
+    const replaced = harness.sidecar.replaceChild()
+    harness.slot.admit()
+    await withinMs(offer, "the admitted offer")
+    await withinMs(replaced, "the replacement")
+
+    expect(harness.children).toHaveLength(1)
+    expect(harness.children[0]?.aborts).toBe(0)
+    expect(harness.children[0]?.disposed).toBe(false)
   })
 
   test("#given a lease that cannot be taken at all #when a wake is attempted #then it is a start failure with bounded backoff, never a spin", async () => {

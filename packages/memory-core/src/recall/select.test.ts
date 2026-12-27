@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { matchScore, matchScoreNormalized, normalizeText, parseQuery } from "../search"
+import { buildExcerpt } from "./excerpt"
 import type { RecallDocument } from "./provider"
 import { selectRecallCandidates, type RecallCandidate } from "./select"
 
@@ -200,6 +201,89 @@ describe("selectRecallCandidates", () => {
     // then
     expect(candidates[0]?.excerpt).not.toContain("\n")
     expect(candidates[0]?.excerpt).toContain("mentions kubernetes")
+  })
+
+  it("#given a later passage holding more query terms #when the excerpt is built #then that passage is shown", () => {
+    // given
+    const body = `kubernetes is mentioned once. ${"filler word ".repeat(40)}the kubernetes rollout of the ingress gateway failed. ${"trailing word ".repeat(40)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes rollout ingress"], {
+      ...BASE_OPTS,
+      strategy: "bm25",
+    })
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("kubernetes rollout of the ingress gateway")
+    expect(excerpt.length).toBeLessThanOrEqual(200)
+  })
+
+  it("#given a later passage holding as many query terms #when the excerpt is built #then the first match keeps the window", () => {
+    // given
+    const body = `first kubernetes rollout. ${"filler word ".repeat(40)}second kubernetes rollout. ${"trailing word ".repeat(40)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes rollout"], { ...BASE_OPTS, strategy: "bm25" })
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("first kubernetes")
+    expect(excerpt).not.toContain("second")
+  })
+
+  it("#given a long match covering a nested term #when the excerpt is built #then the terms before the long match still count", () => {
+    // given
+    const long = `slipway kiln ${"plank ".repeat(25)}drydock`
+    const body = `first harbor ${"filler ".repeat(60)}second harbor ${"rope ".repeat(20)}${long} ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["harbor", long, "kiln"])
+
+    // then
+    expect(excerpt).toContain("second harbor")
+    expect(excerpt).toContain("kiln")
+  })
+
+  it("#given characters that grow when lower-cased #when the excerpt is built #then the window still lands on the match", () => {
+    // given
+    const body = `${"\u0130 ".repeat(300)}${"filler ".repeat(40)}the \u0130stanbul rollout ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["\u0130stanbul"])
+
+    // then
+    expect(excerpt).toContain("\u0130stanbul rollout")
+  })
+
+  it("#given i plus a combining dot late in the body #when the excerpt is built for the same spelling #then the window lands on it", () => {
+    // given: the dots before the match would shift a window that ignored them
+    const body = `${"i\u0307 ".repeat(300)}${"filler ".repeat(40)}the i\u0307stanbul rollout ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["i\u0307stanbul"])
+
+    // then
+    expect(excerpt).toContain("the i\u0307stanbul rollout")
+    expect(excerpt.indexOf("rollout")).toBeGreaterThan(60)
+    expect(excerpt.indexOf("rollout")).toBeLessThan(140)
+  })
+
+  it("#given astral characters at both window edges #when the excerpt is built #then no surrogate pair is split", () => {
+    // given
+    const body = `${"\u{1F600}".repeat(150)}x kubernetes rollout ${"\u{1F600}".repeat(150)}`
+    const documents = [doc("reference/a.md", "Deploy", body)]
+
+    // when
+    const candidates = selectRecallCandidates(documents, ["kubernetes"], BASE_OPTS)
+
+    // then
+    const excerpt = candidates[0]?.excerpt ?? ""
+    expect(excerpt).toContain("kubernetes")
+    expect(excerpt.isWellFormed()).toBe(true)
+    expect(excerpt.length).toBeLessThanOrEqual(200)
   })
 
   it("#given the same document objects #when selection repeats #then the normalized haystack is composed once", () => {

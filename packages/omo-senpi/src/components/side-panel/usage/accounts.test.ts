@@ -228,3 +228,72 @@ describe("the provider ids senpi renamed", () => {
     expect(resolveUsageCredentialFrom({ "some-other-provider": node([]) }, undefined, IDS, NOW)).toBeUndefined()
   })
 })
+
+describe("resolveUsageCredential with claude CLI accounts", () => {
+  // auth.json holds no token for these: the CLI keeps the login in its own store.
+  const cli = (name: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    name,
+    source: "login",
+    store: "claude-cli",
+    dirId: "0".repeat(32),
+    ...extra,
+  })
+  const file = (accounts: readonly Record<string, unknown>[], pinned: string): Record<string, unknown> => ({
+    [PROVIDER]: { type: "oauth", access: "claude-sdk-oauth-managed", accounts, pinned },
+  })
+
+  test("#given a healthy pinned CLI account #when resolved #then it is named", () => {
+    // given
+    const auth = file([cli("work"), cli("personal")], "personal")
+
+    // when
+    const credential = resolveUsageCredential(auth, undefined, PROVIDER, NOW)
+
+    // then
+    expect(credential).toEqual({ state: "ok", account: "personal" })
+  })
+
+  test("#given the pinned CLI account is on cooldown #when resolved #then the healthy one is named as serving", () => {
+    // given
+    const auth = file([cli("work"), cli("personal")], "work")
+
+    // when
+    const credential = resolveUsageCredential(auth, pool({ work: { blockedUntil: NOW + 60_000 } }), PROVIDER, NOW)
+
+    // then
+    expect(credential).toEqual({ state: "ok", account: "personal", pinnedAccount: "work" })
+  })
+
+  test("#given a CLI account whose directory id the engine refuses #when resolved #then it never serves", () => {
+    // given: the engine only opens a 32 hex digit account directory
+    const auth = file([cli("work", { dirId: "../work" }), cli("personal")], "work")
+
+    // when
+    const credential = resolveUsageCredential(auth, undefined, PROVIDER, NOW)
+
+    // then
+    expect(credential).toEqual({ state: "ok", account: "personal", pinnedAccount: "work" })
+    for (const dirId of [undefined, "", "0".repeat(31), "A".repeat(32)]) {
+      expect(resolveUsageCredential(file([cli("work", { dirId })], "work"), undefined, PROVIDER, NOW)).toBeUndefined()
+    }
+  })
+
+  test("#given the pinned CLI account must sign in again #when resolved #then it never serves", () => {
+    // given
+    const auth = file([cli("work", { signInRequired: "login_expired" }), cli("personal")], "work")
+
+    // when
+    const credential = resolveUsageCredential(auth, undefined, PROVIDER, NOW)
+
+    // then
+    expect(credential).toEqual({ state: "ok", account: "personal", pinnedAccount: "work" })
+    expect(
+      resolveUsageCredential(
+        file([cli("work", { signInRequired: "login_expired" })], "work"),
+        undefined,
+        PROVIDER,
+        NOW,
+      ),
+    ).toBeUndefined()
+  })
+})

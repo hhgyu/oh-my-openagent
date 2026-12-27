@@ -7,7 +7,7 @@
 import type { RecallCandidate, RecallNudge } from "@oh-my-opencode/memory-core"
 import type { ChildHandle, RunnerOutcome } from "@oh-my-opencode/senpi-task"
 
-import type { SidecarAdmission } from "./sidecar-admission"
+import type { Admission, SidecarAdmission } from "./sidecar-admission"
 import type { KibitzerOfferResult } from "./sidecar-contract"
 import { describe } from "./describe-error"
 import type { Child, Envelope, Payload, SidecarCore, Turn } from "./sidecar-core"
@@ -57,14 +57,6 @@ export function createWakeTransitions(
     return { action: "buffered", reason: "backoff" }
   }
 
-  function disposeHandle(handle: ChildHandle, generation: number): void {
-    try {
-      handle.dispose()
-    } catch (error) {
-      core.warn("omo-senpi kibitzer sidecar dispose failed", { generation, error: describe(error) })
-    }
-  }
-
   function beginTurn(current: Child, turn: Turn, envelope: Envelope): void {
     turn.envelopes.push(envelope)
     current.charsSent += envelope.text.length
@@ -88,8 +80,12 @@ export function createWakeTransitions(
       )
   }
 
-  async function seed(fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult> {
-    const admitted = await admission.admit()
+  async function seed(
+    fresh: readonly RecallCandidate[],
+    maxItems: number,
+    held?: Extract<Admission, { status: "acquired" }>,
+  ): Promise<KibitzerOfferResult> {
+    const admitted = held ?? (await admission.admit())
     if (admitted.status !== "acquired") return admission.refused(admitted, core.generations + 1, maxItems, fresh.length)
     // Cut the payload here, as followUp does: a hook captured while the child is starting opens the
     // next batch instead of being drained unread once the child exists.
@@ -117,6 +113,8 @@ export function createWakeTransitions(
       void abandonPendingStart(turn)
     })
     let handle: ChildHandle
+    // This start reads the current trust, so an earlier replacement request is already met.
+    core.childStale = false
     try {
       handle = await core.options.startChild({
         sessionId: core.sessionId,
@@ -124,6 +122,9 @@ export function createWakeTransitions(
         prompt,
         tools: tools.tools,
         maxItems,
+        replacingChild: () => {
+          core.childStale = false
+        },
       })
     } catch (error) {
       if (turn.abort === "deadline") return abandoned(payload)
@@ -141,7 +142,7 @@ export function createWakeTransitions(
     if (turn.abort === "deadline") {
       // The wake is already settled and reported: the child that finally arrived begins no turn.
       await turns.abortHandle(handle, "deadline")
-      disposeHandle(handle, generation)
+      recovery.disposeHandle(handle, generation)
       return abandoned(payload)
     }
     core.generations = generation
@@ -167,6 +168,11 @@ export function createWakeTransitions(
   ): Promise<KibitzerOfferResult> {
     const admitted = await admission.admit()
     if (admitted.status !== "acquired") return admission.refused(admitted, current.generation, maxItems, fresh.length)
+    if (core.childStale) {
+      // Replaced while this wake waited for the slot: the old child must not run it.
+      recovery.reseed()
+      return seed(fresh, maxItems, admitted)
+    }
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
     core.carry = []
     const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false))
@@ -245,12 +251,11 @@ export function createWakeTransitions(
       core.cooldown.charge()
     }
     // A dead child judged nothing it was sent; a live one may have missed steers that landed late.
-    const unread =
-      end.status === "failed"
-        ? turn.envelopes
-        : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
+    // A replaced child is cut off like a failed one: what it was sent goes to its successor.
+    const lost = end.status === "failed" || (end.status === "cancelled" && end.cause === "replaced")
+    const unread = lost ? turn.envelopes : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
     core.carry.push(...unread.map((envelope) => envelope.payload))
-    if (end.status === "failed") {
+    if (lost) {
       for (const path of turn.envelopes.flatMap((envelope) =>
         envelope.payload.candidates.map((candidate) => candidate.path),
       )) {
@@ -269,8 +274,9 @@ export function createWakeTransitions(
     )
     switch (end.status) {
       case "cancelled":
+        if (end.cause === "replaced") recovery.prepareReseed(turn.wake)
         recovery.disposeChild()
-        core.state = "disposed"
+        core.state = end.cause === "replaced" ? "reseeding" : "disposed"
         return
       case "failed":
         recovery.disposeChild()
@@ -286,7 +292,7 @@ export function createWakeTransitions(
           core.state = "reseeding"
           return
         }
-        if (core.carry.length > 0) {
+        if (core.carry.length > 0 && !core.childStale) {
           await followUp(current, [], turn.maxItems)
           return
         }
