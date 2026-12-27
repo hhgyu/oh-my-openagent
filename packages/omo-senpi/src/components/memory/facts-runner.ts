@@ -250,6 +250,7 @@ export class FactsExtractorRunner {
       const cancelled = await launchFactsInProcess({
         runId,
         runDir,
+        childWorkDir: this.options.identity.paths.childWork,
         payload,
         oversized: capped.selected.length === 0,
         resolution,
