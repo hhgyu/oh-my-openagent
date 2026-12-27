@@ -28,19 +28,6 @@ is_test_file() {
     return 1
 }
 
-is_generated_file() {
-    local file="$1"
-    case "$file" in
-        *.pb.go|*.connect.go|*.gen.go) return 0 ;;
-        *_string.go) return 0 ;;
-    esac
-    # First-line check for "Code generated ... DO NOT EDIT." (the official marker)
-    if [ -f "$file" ]; then
-        head -n 5 "$file" 2>/dev/null | grep -qE $'^// Code generated .* DO NOT EDIT\\.\r?$' && return 0
-    fi
-    return 1
-}
-
 # Prints either the code without comments (string, rune and raw string literals stay)
 # or the comment text of the first 10 lines. A block comment leaves a space in the code.
 scan_source() {
@@ -87,6 +74,21 @@ has_size_exception() {
     grep -qE $'SIZE_OK[[:space:]]*([-:]|\xe2\x80\x94)[[:space:]]*[^[:space:]]' <<<"$comments"
 }
 
+is_generated_file() {
+    local file="$1"
+    case "$file" in
+        *.pb.go|*.connect.go|*.gen.go) return 0 ;;
+        *_string.go) return 0 ;;
+    esac
+    # The official marker may follow a licence header, but must precede the first code line.
+    if [ -f "$file" ]; then
+        local first_code
+        first_code=$(scan_source code "$file" | awk '/[^[:space:]]/ && !line { line = NR } END { print line + 0 }')
+        head -n "$first_code" "$file" 2>/dev/null | grep -qE $'^// Code generated .* DO NOT EDIT\\.\r?$' && return 0
+    fi
+    return 1
+}
+
 for file in "$@"; do
     [ -f "$file" ] || continue
     case "$file" in
@@ -100,8 +102,13 @@ for file in "$@"; do
 
     code=$(scan_source code "$file")
     code=${code#$'\xef\xbb\xbf'}
-    package_name=$(sed -nE 's/^[[:space:]]*package[[:space:]]+([^[:space:];]+).*/\1/p' <<<"$code")
-    package_name=${package_name%%$'\n'*}
+    # The name is the token after `package`, which may sit on a later line.
+    package_name=$(awk '{
+        for (i = 1; i <= NF && !done; i++) {
+            if (seen) { sub(/;.*/, "", $i); print $i; done = 1 }
+            else if ($i == "package") seen = 1
+        }
+    }' <<<"$code")
 
     if ! has_size_exception "$file"; then
         pure_loc=$(grep -c '[^[:space:]]' <<<"$code" || true)
@@ -115,14 +122,16 @@ for file in "$@"; do
         in_test=1
     fi
 
+    code_lines=()
+    while IFS= read -r code_line; do code_lines+=("$code_line"); done <<<"$code"
+
     line_no=0
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
         line_no=$((line_no + 1))
         line="${raw_line%$'\r'}"
 
-        # Strip line comments before pattern checks
-        # (block comments are not handled - keep the rules robust to that limitation).
-        code_only="${line%%//*}"
+        # Pattern checks read the line without comments; marker checks read the raw line.
+        code_only="${code_lines[$((line_no - 1))]-}"
 
         # ── Exemption marker: // no-excuse-ok: <reason> ──────────────────
         if [[ "$line" =~ //[[:space:]]*no-excuse-ok:[[:space:]]*.+ ]]; then
