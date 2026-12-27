@@ -95,6 +95,19 @@ describe("facts path-state recovery ownership", () => {
     expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
   })
 
+  test("#given a lock left on a branch named index #when the recovery is applied #then it commits", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const recovery = await planFactsMutation(repo, batch(), undefined)
+    await writeFile(join(dir, ".git", "refs", "heads", "index.lock"), "")
+
+    // when
+    const result = await applyFactsRecovery(repo, recovery, 1, AUTHOR)
+
+    // then
+    expect(result.outcome).toBe("committed")
+  })
+
   test("#given a file is held by another process #when the batch is applied #then the failure says to try again", async () => {
     // given
     const { repo } = await fixture()

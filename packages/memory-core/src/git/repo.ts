@@ -1,6 +1,6 @@
 import { existsSync } from "../fs/resilient"
 import { mkdir, readFileSync, rm, writeFile } from "../fs/resilient"
-import { basename, dirname, join } from "node:path"
+import { dirname, join } from "node:path"
 import { withGitLockRetry, withSerializedGitConfigMutation } from "./config-lock"
 import { NO_AUTO_MAINTENANCE } from "./no-auto-maintenance"
 import { StrandedGitLockError, sweepStrandedGitLockFiles, withStrandedGitLockRecovery } from "./repo-lock-sweep"
@@ -216,7 +216,8 @@ export class GitMemoryRepo {
   /** Removes a dead writer's index lock, or throws StrandedGitLockError while it may still be in use. */
   async reclaimIndexLock(): Promise<void> {
     const { kept } = await sweepStrandedGitLockFiles(this.dir)
-    const blocking = kept.filter((lock) => basename(lock.path) === "index.lock")
+    const indexLock = join(this.dir, ".git", "index.lock")
+    const blocking = kept.filter((lock) => lock.path === indexLock)
     if (blocking.length > 0) throw new StrandedGitLockError(blocking)
   }
 
