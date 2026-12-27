@@ -73,7 +73,7 @@ SOCKET_OPTIONS: list[tuple[int, int, int]] = [
 
 ## 3. Factory functions — the ONE correct way to create clients
 
-Copy this into your project. This is the canonical pattern.
+Copy this into your project as `http_factory.py`. This is the canonical pattern. Pass `follow_redirects=False` when a request carries a credential and the caller does not fully control the path.
 
 ```python
 """httpx2 client factory. Always use create_client() / create_async_client()."""
@@ -111,6 +111,7 @@ def create_async_client(
     limits: httpx2.Limits = _LIMITS,
     timeout: httpx2.Timeout = _TIMEOUT,
     headers: dict[str, str] | None = None,
+    follow_redirects: bool = True,
     event_hooks: dict[str, list[typing.Callable[..., typing.Any]]] | None = None,
     **kwargs: typing.Any,
 ) -> httpx2.AsyncClient:
@@ -126,7 +127,7 @@ def create_async_client(
         base_url=base_url,
         headers=headers or {},
         event_hooks=event_hooks or {},
-        follow_redirects=True,
+        follow_redirects=follow_redirects,
         **kwargs,
     )
 
@@ -139,6 +140,7 @@ def create_client(
     limits: httpx2.Limits = _LIMITS,
     timeout: httpx2.Timeout = _TIMEOUT,
     headers: dict[str, str] | None = None,
+    follow_redirects: bool = True,
     event_hooks: dict[str, list[typing.Callable[..., typing.Any]]] | None = None,
     **kwargs: typing.Any,
 ) -> httpx2.Client:
@@ -154,7 +156,7 @@ def create_client(
         base_url=base_url,
         headers=headers or {},
         event_hooks=event_hooks or {},
-        follow_redirects=True,
+        follow_redirects=follow_redirects,
         **kwargs,
     )
 ```

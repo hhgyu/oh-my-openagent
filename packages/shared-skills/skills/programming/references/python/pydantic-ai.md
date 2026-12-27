@@ -230,34 +230,27 @@ async with agent.run_stream_events('Summarize today') as events:
 
 ## 7. Dependencies
 
-Use a `@dataclass` container, pass the **type** to `deps_type`, and pass an **instance** to `deps` at run time.
+Use a frozen, slotted `@dataclass` container, pass the **type** to `deps_type`, and pass an **instance** to `deps` at run time.
 
 The model chooses tool arguments, so it must never choose where a credential is sent: pin the base URL, accept only a plain relative path, and do not follow redirects.
 
-```python
-# http_factory.py: the minimum this example needs. The tuned factory is in httpx2-optimization.md.
-import httpx2
-
-API_BASE_URL = 'https://api.example.com'
-
-def create_api_client(base_url: str = API_BASE_URL) -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(base_url=base_url, timeout=30.0, follow_redirects=False)
-```
+The example imports `http_factory.py`, the factory from [`httpx2-optimization.md`](httpx2-optimization.md) section 3, and needs `uv add 'pydantic-ai-slim[openai]' 'httpx2[http2,brotli,zstd]'`.
 
 ```python
 # agent.py
-import asyncio
 import re
 from dataclasses import dataclass
 
+import anyio
 import httpx2
 from pydantic_ai import Agent, ModelRetry, RunContext
 
-from http_factory import create_api_client
+from http_factory import create_async_client
 
+API_BASE_URL = 'https://api.example.com'
 API_PATH = re.compile(r'(/[A-Za-z0-9_-]+)+')
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Deps:
     api_key: str
     http_client: httpx2.AsyncClient
@@ -278,13 +271,13 @@ async def fetch_data(ctx: RunContext[Deps], path: str) -> str:
     return r.text
 
 async def main() -> None:
-    async with create_api_client() as client:
+    async with create_async_client(base_url=API_BASE_URL, follow_redirects=False) as client:
         deps = Deps(api_key='sk-...', http_client=client)
         result = await agent.run('Get /users', deps=deps)
         print(result.output)
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    anyio.run(main)
 ```
 
 ---
