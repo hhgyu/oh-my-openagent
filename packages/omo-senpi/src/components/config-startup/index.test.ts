@@ -61,6 +61,9 @@ function memoryFileSystem() {
       files.delete(key(path))
       return true
     },
+    linkSync(from, to) {
+      this.writeFileExclusiveSync(to, this.readFileSync(from, "utf-8"))
+    },
     renameSync(from, to) {
       const content = this.readFileSync(from, "utf-8")
       files.set(key(to), content)
