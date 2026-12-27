@@ -10,6 +10,7 @@ function fileExistsError(path: string): Error {
 
 class ReleaseContentionFileSystem extends MemoryMigrationFileSystem {
   guardWriteAttempts = 0
+  blockGuardWrites = false
 
   constructor(private readonly releaseGuardAfterRead: boolean) {
     super()
@@ -26,7 +27,7 @@ class ReleaseContentionFileSystem extends MemoryMigrationFileSystem {
   override writeFileExclusiveSync(path: string, content: string): void {
     if (path.endsWith(".migration.lock.guard")) {
       this.guardWriteAttempts += 1
-      if (!this.releaseGuardAfterRead || this.guardWriteAttempts === 1) {
+      if (this.blockGuardWrites || (this.releaseGuardAfterRead && this.guardWriteAttempts === 1)) {
         this.files.set(path, `${JSON.stringify({ leaseExpiresAt: 1_000, pid: 99 })}\n`)
         throw fileExistsError(path)
       }
@@ -143,25 +144,32 @@ describe("acquireMigrationLock", () => {
     expect(fileSystem.existsSync(path)).toBe(false)
   })
 
-  test("#given persistent mutation guard contention #when release retries are exhausted #then the ownership-matched fallback removes the lock", () => {
-    // given
-    const fileSystem = new ReleaseContentionFileSystem(false)
-    const path = migrationLockPath(migrationFixture.env)
-    const lock = acquireMigrationLock({
-      clock: { now: () => 10 },
-      env: migrationFixture.env,
-      fileSystem,
-      process: { isAlive: (pid) => pid === 99, pid: 100 },
+  for (const { holder, isRemoved } of [
+    { holder: "the owner", isRemoved: true },
+    { holder: "a successor", isRemoved: false },
+  ]) {
+    test(`#given persistent mutation guard contention and a lock of ${holder} #when release retries are exhausted #then it is ${isRemoved ? "removed" : "kept"}`, () => {
+      // given
+      const fileSystem = new ReleaseContentionFileSystem(false)
+      const path = migrationLockPath(migrationFixture.env)
+      const lock = acquireMigrationLock({
+        clock: { now: () => 10 },
+        env: migrationFixture.env,
+        fileSystem,
+        process: { isAlive: (pid) => pid === 99, pid: 100 },
+      })
+      if (lock === null) throw new Error("Expected migration lock")
+      if (!isRemoved) fileSystem.files.set(path, `${JSON.stringify({ leaseExpiresAt: 90_000, pid: 99 })}\n`)
+
+      // when
+      fileSystem.blockGuardWrites = true
+      lock.release()
+
+      // then
+      expect(fileSystem.guardWriteAttempts).toBe(7)
+      expect(fileSystem.existsSync(path)).toBe(!isRemoved)
     })
-    if (lock === null) throw new Error("Expected migration lock")
-
-    // when
-    lock.release()
-
-    // then
-    expect(fileSystem.guardWriteAttempts).toBe(6)
-    expect(fileSystem.existsSync(path)).toBe(false)
-  })
+  }
 
   test("#given a stale mutation guard owned by a live process #when taking over and releasing #then the guard cannot wedge either mutation", () => {
     // given
