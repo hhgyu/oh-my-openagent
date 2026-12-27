@@ -180,6 +180,49 @@ describe("parent wake active defer ceiling", () => {
     }
   })
 
+  test("#given an admitted wake and safe history while the live turn runs #then it replies only after idle", async () => {
+    // given
+    const originalDateNow = Date.now
+    let now = 100_000
+    Date.now = () => now
+    const sessionStatuses: Record<string, { type: string }> = { "parent-1": { type: "busy" } }
+    let messages = BLOCKED_MESSAGES
+    const { notifier, promptAsyncCalls } = createNotifier({ sessionStatuses, messagesProvider: () => messages })
+    notifier.queuePendingParentWake("parent-1", FINAL_WAKE, { agent: "sisyphus" }, true)
+    const flushAfterHold = async () => {
+      releaseParentWakeHold("parent-1")
+      notifier.clearPendingParentWakeTimer("parent-1")
+      await notifier.flushPendingParentWake("parent-1")
+    }
+
+    try {
+      now = 170_000
+      await notifier.flushPendingParentWake("parent-1")
+      expect(promptAsyncCalls.map((call) => call.body.noReply)).toEqual([true])
+
+      // when
+      now = 240_000
+      messages = SAFE_MESSAGES
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(1)
+      expect(notifier.getPendingParentWakeTimers().has("parent-1")).toBe(true)
+
+      // when
+      sessionStatuses["parent-1"] = { type: "idle" }
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(2)
+      expect(promptAsyncCalls[1]?.body.noReply).not.toBe(true)
+      expect(notifier.getPendingParentWakes().has("parent-1")).toBe(false)
+    } finally {
+      Date.now = originalDateNow
+      notifier.shutdown()
+    }
+  })
+
   test("#given retained noReply wake and fresh activity exceed active ceiling #then it dispatches once safe", async () => {
     // given
     const originalDateNow = Date.now
@@ -202,6 +245,12 @@ describe("parent wake active defer ceiling", () => {
       releaseParentWakeHold("parent-1")
       notifier.clearPendingParentWakeTimer("parent-1")
       notifier.recordParentSessionActivity("parent-1")
+      await notifier.flushPendingParentWake("parent-1")
+      expect(promptAsyncCalls).toHaveLength(1)
+      now = 500_000
+      sessionStatuses["parent-1"] = { type: "idle" }
+      releaseParentWakeHold("parent-1")
+      notifier.clearPendingParentWakeTimer("parent-1")
       await notifier.flushPendingParentWake("parent-1")
 
       // then
