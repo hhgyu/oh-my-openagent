@@ -167,10 +167,11 @@ function dominantFingerprint(fingerprints: readonly string[]): string {
   return [...counts].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0]?.[0] ?? ""
 }
 
-type ParsedRecords = Map<string, { readonly version: string; readonly record: CompletionRecord | undefined }>
+type ParsedRecords = Map<string, { readonly version: string; readonly record: Promise<CompletionRecord | undefined> }>
 
 // Every answer reads these several times and retention keeps them for 30 days, so a file is parsed
-// again only after it changes. Writers move a new file into place, which changes its identity.
+// again only after it changes, and callers that arrive during a read wait for it. Writers move a new
+// file into place, which changes its identity.
 const parsedByDirectory = new Map<string, ParsedRecords>()
 
 /** The parsed records in a completions directory, or undefined when it cannot be listed. */
@@ -184,23 +185,29 @@ export async function readCompletionRecords(
   } catch {
     return undefined
   }
-  const previous = parsedByDirectory.get(completionsDir)
-  const next: ParsedRecords = new Map()
+  const parsed: ParsedRecords = parsedByDirectory.get(completionsDir) ?? new Map()
+  parsedByDirectory.set(completionsDir, parsed)
+  for (const name of parsed.keys()) {
+    if (!names.includes(name)) parsed.delete(name)
+  }
   const records: CompletionRecord[] = []
   for (const name of names) {
     const path = join(completionsDir, name)
     try {
       const { ino, size, mtimeMs, ctimeMs } = await stat(path)
       const version = `${ino}:${size}:${mtimeMs}:${ctimeMs}`
-      const cached = previous?.get(name)
-      const entry = cached?.version === version ? cached : { version, record: parseCompletionRecord(await read(path)) }
-      next.set(name, entry)
-      if (entry.record !== undefined) records.push(entry.record)
+      let entry = parsed.get(name)
+      if (entry?.version !== version) {
+        entry = { version, record: read(path).then(parseCompletionRecord) }
+        parsed.set(name, entry)
+      }
+      const record = await entry.record
+      if (record !== undefined) records.push(record)
     } catch {
       // Gone or unreadable just now: nothing is remembered, so the next call tries again.
+      parsed.delete(name)
     }
   }
-  parsedByDirectory.set(completionsDir, next)
   return records
 }
 

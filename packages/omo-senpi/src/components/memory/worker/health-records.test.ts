@@ -66,4 +66,25 @@ describe("readCompletionRecords", () => {
     // then
     expect(records?.map((record) => record.runId)).toEqual(["a"])
   })
+
+  test("#given a directory nobody has read #when two readers start together #then each file is read once and both get it", async () => {
+    // given
+    const dir = await mkdtemp(join(tmpdir(), "completion-records-"))
+    dirs.push(dir)
+    await publish(dir, "a.json", "a", "failed")
+    await publish(dir, "b.json", "b", "merged")
+    const reads: string[] = []
+    const read = async (path: string): Promise<string> => {
+      reads.push(basename(path))
+      return readFile(path, "utf8")
+    }
+
+    // when
+    const [first, second] = await Promise.all([readCompletionRecords(dir, read), readCompletionRecords(dir, read)])
+
+    // then
+    expect(reads.sort()).toEqual(["a.json", "b.json"])
+    expect(first?.map((record) => record.runId).sort()).toEqual(["a", "b"])
+    expect(second).toEqual(first)
+  })
 })
