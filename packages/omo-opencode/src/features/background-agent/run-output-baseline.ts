@@ -1,26 +1,27 @@
-import { messagesInDirectory, normalizeSDKResponse } from "../../shared"
-import type { OpencodeClient } from "./constants"
+/** Identifies the prompt of a resume, so its output can be told from other turns of the same session. */
+export type RunOutputBaseline = { readonly sessionID: string; readonly promptTag: string }
 
-/** Message ids the session held when a resume was admitted; unset until that read finished. */
-export type RunOutputBaseline = { messageIds?: ReadonlySet<string> }
-
-type HistoryMessage = { info?: { id?: string; role?: string } }
-
-export async function readRunOutputBaseline(
-  client: OpencodeClient,
-  sessionID: string,
-  directory: string,
-): Promise<ReadonlySet<string>> {
-  const response = await messagesInDirectory(client, { path: { id: sessionID } }, directory)
-  const history = normalizeSDKResponse(response, [] as HistoryMessage[], { preferResponseOnMissingData: true })
-  if (!Array.isArray(history)) throw new Error(`Cannot read the history of session ${sessionID} to resume it`)
-  return new Set(history.flatMap((message) => message.info?.id ?? []))
+type HistoryMessage = {
+  info?: { id?: string; role?: string; parentID?: string }
+  parts?: ReadonlyArray<{ metadata?: Record<string, unknown> }>
 }
 
-/** Output counts only after the run's own prompt, so a turn still finishing when it was queued does not. */
+const RUN_PROMPT_TAG_KEY = "omoResumeRun"
+
+/** The host stores part metadata with the prompt and never sends a user part's metadata to the model. */
+export function runPromptMetadata(baseline: RunOutputBaseline): Record<string, string> {
+  return { [RUN_PROMPT_TAG_KEY]: baseline.promptTag }
+}
+
+/** The run's own prompt and what followed it, without answers to prompts recorded before it. */
 export function messagesOfRun<T extends HistoryMessage>(history: readonly T[], baseline: RunOutputBaseline): T[] {
-  const { messageIds } = baseline
-  if (!messageIds) return []
-  const prompt = history.findIndex((message) => message.info?.role === "user" && !messageIds.has(message.info.id ?? ""))
-  return prompt === -1 ? [] : history.slice(prompt + 1)
+  const start = history.findIndex(
+    (message) =>
+      message.info?.role === "user" &&
+      message.parts?.some((part) => part.metadata?.[RUN_PROMPT_TAG_KEY] === baseline.promptTag),
+  )
+  if (start === -1) return []
+  const run = history.slice(start)
+  const promptIds = new Set(run.flatMap((message) => (message.info?.role === "user" ? (message.info.id ?? []) : [])))
+  return run.filter((message) => message.info?.role !== "assistant" || promptIds.has(message.info.parentID ?? ""))
 }
