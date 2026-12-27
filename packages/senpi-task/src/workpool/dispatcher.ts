@@ -1,3 +1,4 @@
+import { log } from "@oh-my-opencode/utils"
 import type { WorkpoolAdmission } from "./ports"
 import type { ResumeCredential } from "../pause/admission-barrier"
 import { reconcileWorkerTurn, reconcileWorkpool, uncertainItem } from "./reconcile"
@@ -252,7 +253,12 @@ export function createWorkpoolDispatcher(ports: {
         if (controller.signal.aborted) return
         // A result the worker recorded before it was lost from view still counts.
         const turn = { pool_id: pool.pool_id, generation: pool.generation, task_id: taskId, run_epoch: epoch }
-        reconcileWorkerTurn(stores, turn, "yields")
+        try {
+          reconcileWorkerTurn(stores, turn, "yields")
+        } catch (cause) {
+          // The parent still hears that the worker was lost; a later attach reads the log again.
+          log("senpi-task workpool yield recovery failed", { ...turn, error: String(cause) })
+        }
         emit({
           kind: "admission_failed",
           pool_id: pool.pool_id,

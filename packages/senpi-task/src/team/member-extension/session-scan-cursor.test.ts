@@ -110,15 +110,22 @@ describe("createSessionJsonlScanner", () => {
     expect(await scanner.contains(messageId)).toBe(false)
   })
 
-  test("#given a session file rewritten in place to at least its old size #when rescanned #then an id written before the old end is found", async () => {
-    const root = tempDir()
-    const path = join(root, "session.jsonl")
-    writeFileSync(path, `${envelopeLine("scanner-old-1")}${ordinaryLine(0)}`, "utf8")
-    const scanner = createSessionJsonlScanner(root)
-    expect(await scanner.contains("scanner-old-1")).toBe(true)
+  for (const { name, rewritten } of [
+    { name: "with another ending", rewritten: `${envelopeLine("scanner-new-1")}${ordinaryLine(1)}${ordinaryLine(2)}` },
+    { name: "with the same ending", rewritten: `${envelopeLine("scanner-new-1")}${ordinaryLine(0)}` },
+  ])
+    test(`#given a session file rewritten in place ${name} #when a full scan is due #then an id written before the old end is found`, async () => {
+      const root = tempDir()
+      const path = join(root, "session.jsonl")
+      writeFileSync(path, `${envelopeLine("scanner-old-1")}${ordinaryLine(0)}`, "utf8")
+      let now = 0
+      const scanner = createSessionJsonlScanner(root, { now: () => now, fullScanIntervalMs: 30_000 })
+      expect(await scanner.contains("scanner-old-1")).toBe(true)
 
-    writeFileSync(path, `${envelopeLine("scanner-new-1")}${ordinaryLine(1)}${ordinaryLine(2)}`, "utf8")
+      writeFileSync(path, rewritten, "utf8")
+      now = 30_000
 
-    expect(await scanner.contains("scanner-new-1")).toBe(true)
-  })
+      expect(await scanner.contains("scanner-new-1")).toBe(true)
+      expect(await scanner.contains("scanner-old-1")).toBe(true)
+    })
 })

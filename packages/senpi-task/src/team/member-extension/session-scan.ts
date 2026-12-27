@@ -3,7 +3,8 @@ import { open, readdir, stat, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 
 const READ_CHUNK_BYTES = 64 * 1024
-const TAIL_BYTES = 256
+/** How often a changed file is read from the start again while an id is missing: a rewrite in place can hide it. */
+const FULL_SCAN_INTERVAL_MS = 30_000
 const ENVELOPE_MARKER = "<peer_message "
 const ENVELOPE_MARKER_BYTES = new TextEncoder().encode(ENVELOPE_MARKER)
 const MESSAGE_ID_PREFIX = 'messageId="'
@@ -14,10 +15,13 @@ const UNICODE_ESCAPE_BYTE = 0x75
 type FileCursor = {
   readonly ino: bigint
   verifiedOffset: number
-  /** The bytes before `verifiedOffset` and the file time they were read at: a rewrite in place changes them. */
-  tail: Uint8Array
-  mtimeNs: bigint
+  fullScan: { readonly at: number; readonly mtimeNs: bigint }
   readonly knownMessageIds: Set<string>
+}
+
+type SessionJsonlScannerOptions = {
+  readonly now?: () => number
+  readonly fullScanIntervalMs?: number
 }
 
 export type SessionJsonlScanner = {
@@ -34,22 +38,29 @@ export async function sessionJsonlContainsMessage(sessionDir: string, messageId:
 // Keeps one cursor per session file: the inode, the last verified newline-terminated byte offset and
 // the envelope messageId values already seen. Unchanged history is never re-read; appended bytes
 // are matched for every pending messageId in a single pass.
-export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScanner {
+export function createSessionJsonlScanner(
+  sessionDir: string,
+  { now = () => performance.now(), fullScanIntervalMs = FULL_SCAN_INTERVAL_MS }: SessionJsonlScannerOptions = {},
+): SessionJsonlScanner {
   const cursors = new Map<string, FileCursor>()
   const decoder = new TextDecoder("utf-8")
   const readBuffer = new Uint8Array(READ_CHUNK_BYTES)
 
-  const resetCursor = (name: string, ino: bigint): FileCursor => {
+  const resetCursor = (name: string, { ino, mtimeNs }: BigIntStats): FileCursor => {
     const cursor: FileCursor = {
       ino,
       verifiedOffset: 0,
-      tail: new Uint8Array(0),
-      mtimeNs: 0n,
+      fullScan: { at: now(), mtimeNs },
       knownMessageIds: new Set(),
     }
     cursors.set(name, cursor)
     return cursor
   }
+
+  const isFullScanDue = (cursor: FileCursor, file: BigIntStats, wanted: ReadonlySet<string>): boolean =>
+    file.mtimeNs !== cursor.fullScan.mtimeNs &&
+    now() - cursor.fullScan.at >= fullScanIntervalMs &&
+    [...wanted].some((messageId) => !cursor.knownMessageIds.has(messageId))
 
   const inspectLine = (line: Uint8Array, knownMessageIds: Set<string>): void => {
     if (!lineMayContainEnvelope(line)) return
@@ -96,12 +107,6 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
     }
   }
 
-  const readTail = async (handle: FileHandle, end: number): Promise<Uint8Array> => {
-    const tail = new Uint8Array(Math.min(TAIL_BYTES, end))
-    const { bytesRead } = await handle.read(tail, 0, tail.byteLength, end - tail.byteLength)
-    return tail.subarray(0, bytesRead)
-  }
-
   const scanFile = async (name: string, wanted: ReadonlySet<string>, found: Set<string>): Promise<void> => {
     const path = join(sessionDir, name)
     let info: BigIntStats
@@ -116,9 +121,9 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
     }
     let cursor = cursors.get(name)
     if (cursor === undefined || cursor.ino !== info.ino || info.size < BigInt(cursor.verifiedOffset)) {
-      cursor = resetCursor(name, info.ino)
+      cursor = resetCursor(name, info)
     }
-    if (Number(info.size) > cursor.verifiedOffset || info.mtimeNs !== cursor.mtimeNs) {
+    if (Number(info.size) > cursor.verifiedOffset || isFullScanDue(cursor, info, wanted)) {
       let handle: FileHandle
       try {
         handle = await open(path, "r")
@@ -132,14 +137,16 @@ export function createSessionJsonlScanner(sessionDir: string): SessionJsonlScann
       try {
         const opened = await handle.stat({ bigint: true })
         if (opened.ino !== cursor.ino || opened.size < BigInt(cursor.verifiedOffset)) {
-          cursor = resetCursor(name, opened.ino)
+          cursor = resetCursor(name, opened)
         }
-        // Rewritten in place: read it again. Ids seen before stay known, since they prove a past delivery.
-        if (Buffer.compare(await readTail(handle, cursor.verifiedOffset), cursor.tail) !== 0) cursor.verifiedOffset = 0
         const size = Number(opened.size)
         if (size > cursor.verifiedOffset) await readNewLines(handle, size, cursor)
-        cursor.tail = await readTail(handle, cursor.verifiedOffset)
-        cursor.mtimeNs = opened.mtimeNs
+        if (isFullScanDue(cursor, opened, wanted)) {
+          // Ids seen before stay known, since they prove a past delivery.
+          cursor.verifiedOffset = 0
+          cursor.fullScan = { at: now(), mtimeNs: opened.mtimeNs }
+          await readNewLines(handle, size, cursor)
+        }
       } finally {
         await handle.close()
       }

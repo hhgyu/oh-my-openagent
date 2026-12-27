@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
+import { mkdirSync, rmSync } from "node:fs"
 import type { WorkpoolAggregateMessage } from "../aggregate"
 import { deliveryFixture } from "./delivery"
 import { createWorkpoolStore } from "../store"
+import { taskEventLogPath } from "../../store/event-log"
 import { createWorkpoolYieldCapability } from "../worker-capability"
 import { appendAssignedMessages } from "../worker-turn"
 import { reconcileWorkpool } from "../reconcile"
@@ -286,6 +288,33 @@ export function runRecoveryCases(): void {
     await lost
     // then
     expect(messages.map((message) => message.results[1])).toEqual([{ key: "yielded", data: 42 }])
+  })
+
+  test("#given a yield log that cannot be read #when the closing pool's worker can no longer be observed #then the parent still gets the final result", async () => {
+    // given
+    const f = deliveryFixture()
+    const worker = await f.start()
+    await f.settle(worker.taskId)
+    await f.park(worker.taskId)
+    f.followUp(async () => {
+      throw new Error("fixture lost acknowledgment")
+    })
+    const messages = captureAggregates(f)
+    const failed = f.event("admission_failed")
+    f.push("unreadable")
+    f.manager.workpools.close(f.caller, f.pool.pool_id)
+    await failed
+    const log = taskEventLogPath(f.store.stateDir, worker.taskId)
+    rmSync(log)
+    mkdirSync(log)
+    // when
+    const lost = f.event("admission_failed")
+    f.manager.markObservationUncertain(worker.taskId, new ChildObservationUncertain("fixture-lost-observation"))
+    await lost
+    // then
+    expect(messages.map((message) => message.results[1])).toMatchObject([
+      { key: "unreadable", error: { code: "delivery_uncertain" } },
+    ])
   })
 
   test("#given a row-10 running record without delivery metadata #when reloaded #then uncertainty hashes the recorded launch message rather than a fabricated identity", async () => {
