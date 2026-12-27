@@ -2097,9 +2097,6 @@
   "packages/shared-skills/skills/debugging/references/scripts/dap.test.ts": {
     "omo-testing/no-flake-masking": 3
   },
-  "packages/shared-skills/skills/programming/scripts/typescript/check-no-excuse-rules.test.ts": {
-    "omo-testing/no-flake-masking": 3
-  },
   "packages/shared-skills/skills/programming/scripts/typescript/new-project.test.ts": {
     "omo-testing/no-flake-masking": 1
   },

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -17,6 +17,11 @@ let tempRoot = ""
 let cachedScript = ""
 let callerDir = ""
 let callerWithoutTypescriptDir = ""
+let sizeDir = ""
+
+// The first run does a cold TypeScript program load in a spawned subprocess, which can exceed
+// bun test's 5s default. This bounds the subprocess; it does not wait on wall-clock time.
+setDefaultTimeout(60_000)
 
 function runNoExcuse(cwd: string, target: string) {
   return spawnSync(process.execPath, ["--no-install", cachedScript, target], {
@@ -45,16 +50,24 @@ describe("#given the no-excuse script is executed from an installed ~/.codex-sty
     callerWithoutTypescriptDir = join(tempRoot, "caller-without-typescript")
     mkdirSync(callerWithoutTypescriptDir, { recursive: true })
     writeFileSync(join(callerWithoutTypescriptDir, "clean.ts"), "export const answer: number = 42\n")
+
+    sizeDir = join(tempRoot, "size-project")
+    mkdirSync(join(sizeDir, "node_modules"), { recursive: true })
+    symlinkSync(typescriptPackageDir, join(sizeDir, "node_modules", "typescript"), "junction")
+    writeFileSync(
+      join(sizeDir, "250.ts"),
+      Array.from({ length: 250 }, (_, index) => `export const line${index} = ${index}`).join("\n") + "\n",
+    )
+    writeFileSync(
+      join(sizeDir, "251.ts"),
+      Array.from({ length: 251 }, (_, index) => `export const line${index} = ${index}`).join("\n") + "\n",
+    )
   })
 
   afterAll(() => {
     rmSync(tempRoot, { recursive: true, force: true })
   })
 
-  // A generous timeout: the first run does a cold TypeScript program load in a
-  // spawned subprocess, which can exceed bun test's 5s default on a cold cache
-  // (matches the 60s spawnSync ceiling). This bounds the subprocess, it does not
-  // wait on wall-clock time as behavior.
   test("#when the caller project provides typescript #then it resolves the caller's typescript and exits 0", () => {
     // when no-excuse runs from the cache copy against the caller project
     const result = runNoExcuse(callerDir, "clean.ts")
@@ -63,7 +76,7 @@ describe("#given the no-excuse script is executed from an installed ~/.codex-sty
     expect(result.error).toBeUndefined()
     expect(result.status).toBe(0)
     expect(result.stdout).toContain("No violations in 1 file(s).")
-  }, 60_000)
+  })
 
   test("#when a checked file violates the rules #then violations are still reported with exit 1", () => {
     // when no-excuse runs against a file containing `as any`
@@ -73,7 +86,7 @@ describe("#given the no-excuse script is executed from an installed ~/.codex-sty
     expect(result.error).toBeUndefined()
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("[no-any-assertion]")
-  }, 60_000)
+  })
 
   test("#when the caller project genuinely lacks typescript #then it fails with a clear error and exit 2", () => {
     // when no-excuse runs from a caller project with no local typescript
@@ -83,5 +96,98 @@ describe("#given the no-excuse script is executed from an installed ~/.codex-sty
     expect(result.error).toBeUndefined()
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('cannot resolve "typescript" from the caller project')
-  }, 60_000)
+  })
+
+  test("#when pure LOC is at the ceiling #then 250 passes and 251 reports oversized-file", () => {
+    const passing = runNoExcuse(sizeDir, "250.ts")
+    expect(passing.status).toBe(0)
+    expect(passing.stdout).toContain("No violations in 1 file(s).")
+
+    const failing = runNoExcuse(sizeDir, "251.ts")
+    expect(failing.status).toBe(1)
+    expect(failing.stderr).toContain("[oversized-file]")
+  })
+
+  const exports251 = Array.from({ length: 251 }, (_, index) => `export const line${index} = ${index}`).join("\n")
+
+  function checkSize(name: string, header: string) {
+    writeFileSync(join(sizeDir, name), `${header}\n${exports251}\n`)
+    return runNoExcuse(sizeDir, name)
+  }
+
+  test("#when literals hold comment openers #then the following lines still count", () => {
+    const result = checkSize("openers.ts", 'export const a = "/*"\nexport const b = `${a} /*`\nexport const c = /[/*]/')
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK has no reason #then it does not exempt the file", () => {
+    const result = checkSize("reasonless.ts", "// allow: SIZE_OK")
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK sits inside a string #then it does not exempt the file", () => {
+    const result = checkSize("in-string.ts", 'export const note = "// allow: SIZE_OK - not a marker"')
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test.each([
+    ["CR", "\r"],
+    ["U+2028", "\u2028"],
+    ["U+2029", "\u2029"],
+  ])("#when lines end in %s #then every line counts and ends a comment", (label, terminator) => {
+    const name = `terminator-${label}.ts`
+    writeFileSync(
+      join(sizeDir, name),
+      ["// header", "/* block", "*/", exports251.replaceAll("\n", terminator)].join(terminator),
+    )
+
+    const result = runNoExcuse(sizeDir, name)
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK carries a reason #then it exempts the file", () => {
+    const result = checkSize("reasoned.ts", "// allow: SIZE_OK \u2014 generated table")
+
+    expect(result.status).toBe(0)
+  })
+
+  test("#when the caller's typescript exports the 7.1 layout #then it resolves and checks", () => {
+    // given a caller whose typescript exposes ./async and ./ast instead of ./unstable/*
+    const layoutDir = join(tempRoot, "layout-71-project")
+    const packageDir = join(layoutDir, "node_modules", "typescript")
+    mkdirSync(packageDir, { recursive: true })
+    writeFileSync(
+      join(packageDir, "package.json"),
+      JSON.stringify({ name: "typescript", exports: { "./async": "./async.cjs", "./ast": "./ast.cjs" } }),
+    )
+    // 7.1 also replaced the public API.updateSnapshot with API.createSnapshot
+    const installed = (subpath: string) => JSON.stringify(repoRequire.resolve(`typescript/unstable/${subpath}`))
+    writeFileSync(join(packageDir, "ast.cjs"), `module.exports = require(${installed("ast")})\n`)
+    writeFileSync(
+      join(packageDir, "async.cjs"),
+      [
+        `const { API } = require(${installed("async")})`,
+        "module.exports.API = class {",
+        "  constructor(options) { this.api = new API(options) }",
+        "  createSnapshot(params) { return this.api.updateSnapshot(params) }",
+        "  close() { return this.api.close() }",
+        "}",
+        "",
+      ].join("\n"),
+    )
+    writeFileSync(join(layoutDir, "violating.ts"), "const x = foo as any\nexport default x\n")
+
+    const result = runNoExcuse(layoutDir, "violating.ts")
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[no-any-assertion]")
+  })
 })

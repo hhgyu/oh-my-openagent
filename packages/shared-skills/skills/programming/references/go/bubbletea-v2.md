@@ -1,6 +1,6 @@
 # Bubbletea v2 — TUI with First-Class CJK / IME Support
 
-The TUI stack for 2026. Use **v2 RC**, not v1. If your users include Korean, Japanese, or Chinese speakers, v1 is broken — IME composition lands in the wrong cells. v2 fixes this. This document is the canonical setup.
+The TUI stack for 2026. Use **v2**, stable since 2026, not v1. If your users include Korean, Japanese, or Chinese speakers, v1 is broken because IME composition lands in the wrong cells. v2 fixes this. This document is the canonical setup.
 
 The reference implementation this document is distilled from: [`code-yeongyu/bubbletea-wm`](https://github.com/code-yeongyu/bubbletea-wm) — a floating window manager built specifically to nail down v2 + IME.
 
@@ -32,17 +32,17 @@ Together: IME popups appear where the user is typing. As they should.
 ```go
 module github.com/your-org/mytui
 
-go 1.23
+go 1.26.0
 
 require (
-    charm.land/bubbletea/v2 v2.0.0-rc.2
-    charm.land/bubbles/v2   v2.0.0-rc.1
-    charm.land/lipgloss/v2  v2.0.0-beta.3
-    github.com/mattn/go-runewidth v0.0.19
+    charm.land/bubbletea/v2 v2.4.1
+    charm.land/bubbles/v2   v2.2.2
+    charm.land/lipgloss/v2  v2.1.1
+    github.com/mattn/go-runewidth v0.0.31
 )
 ```
 
-The packages live under `charm.land/` (NOT `github.com/charmbracelet/...`) for v2. This is the Charm team's deliberate import-path break to keep v2 separate from v1 until stable.
+The packages live under `charm.land/` (NOT `github.com/charmbracelet/...`) for v2. This is the Charm team's deliberate import-path break to keep v2 separate from v1.
 
 ---
 
@@ -103,7 +103,7 @@ func (m model) View() tea.View {
 }
 
 func main() {
-    if _, err := tea.NewProgram(initial(), tea.WithAltScreen()).Run(); err != nil {
+    if _, err := tea.NewProgram(initial()).Run(); err != nil {
         log.Fatal(err)
     }
     fmt.Println("bye")
@@ -295,26 +295,38 @@ internal/ui/
 ## Testing TUI code — `teatest`
 
 ```go
-import "charm.land/bubbletea/v2/teatest"
+// main_test.go, next to the minimal app above
+package main
 
-func TestModel_typing_cjk_keeps_cursor_in_position(t *testing.T) {
-    // Given
-    m := initial()
-    tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
+import (
+	"testing"
+	"time"
 
-    // When — simulate typing two CJK wide characters
-    tm.Send(tea.KeyPressMsg{Code: '\u4e2d'})
-    tm.Send(tea.KeyPressMsg{Code: '\u6587'})
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/exp/teatest/v2"
+	"github.com/stretchr/testify/require"
+)
 
-    // Then
-    out := tm.FinalOutput(t)
-    require.Contains(t, string(out), "\u4e2d\u6587")
-    // Cursor should be at column 4 (two wide chars = 4 cells)
-    // ...
+func TestModel_typing_cjk_moves_real_cursor_by_cells(t *testing.T) {
+	// Given
+	start := initial().View().Cursor
+	require.NotNil(t, start, "virtual cursor must be off")
+	tm := teatest.NewTestModel(t, initial(), teatest.WithInitialTermSize(80, 24))
+
+	// When: type two wide characters, then quit so the program finishes
+	tm.Type("\u4e2d\u6587")
+	tm.Send(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	final := tm.FinalModel(t, teatest.WithFinalTimeout(3*time.Second)).(model)
+
+	// Then: two wide characters move the cursor four cells
+	require.Equal(t, "\u4e2d\u6587", final.ta.Value())
+	cursor := final.View().Cursor
+	require.NotNil(t, cursor)
+	require.Equal(t, start.X+4, cursor.X)
 }
 ```
 
-`teatest` lets you drive the model through synthetic messages and inspect the rendered output. Pair with `autogold` snapshots for full-view regression tests.
+`teatest` drives the model through synthetic messages. The module declares itself as `github.com/charmbracelet/x/exp/teatest/v2`, so import that path, not a `charm.land` one. A test must send something that quits the program, or `FinalModel` and `FinalOutput` time out. `tm.FinalOutput(t)` returns an `io.Reader`; read it with `io.ReadAll` and pair it with `autogold` snapshots for full-view regression tests.
 
 ---
 
@@ -351,9 +363,9 @@ func TestModel_typing_cjk_keeps_cursor_in_position(t *testing.T) {
 
 ## Sources
 
-- bubbletea v2 RC: https://github.com/charmbracelet/bubbletea/tree/v2
-- bubbles v2: https://github.com/charmbracelet/bubbles/tree/v2
-- lipgloss v2: https://github.com/charmbracelet/lipgloss/tree/v2
+- bubbletea v2: https://github.com/charmbracelet/bubbletea
+- bubbles v2: https://github.com/charmbracelet/bubbles
+- lipgloss v2: https://github.com/charmbracelet/lipgloss
 - bubbletea-wm (IME reference): https://github.com/code-yeongyu/bubbletea-wm
 - crush CLI (production IME impl): https://github.com/charmbracelet/crush
 - go-runewidth: https://github.com/mattn/go-runewidth
