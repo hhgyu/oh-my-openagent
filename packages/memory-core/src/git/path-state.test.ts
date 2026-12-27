@@ -233,7 +233,7 @@ describe("GitPathStateStore", () => {
     // when
     const writing = repo.pathState.writeWorktreeIfIdentity("tracked.md", before.worktree, {
       kind: "file",
-      mode: "100644",
+      mode: 0o644,
       oid: next,
     })
 
