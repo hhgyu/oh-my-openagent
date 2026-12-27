@@ -19,10 +19,10 @@ mkdirSync(emptyBin)
 
 afterAll(() => rmSync(runRoot, { recursive: true, force: true }))
 
-async function scaffold(script: string, args: readonly string[]) {
+async function scaffold(script: string, args: readonly string[], env: Record<string, string> = {}) {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, script), ...args], {
     cwd: runRoot,
-    env: { ...process.env, PATH: emptyBin },
+    env: { ...process.env, PATH: emptyBin, ...env },
     stdout: "ignore",
     stderr: "pipe",
   })
@@ -73,7 +73,7 @@ describe("#given the Bun scaffolders run offline", () => {
     ])
 
     expect(result.code).toBe(0)
-    expect(readFileSync(join(project, "go.mod"), "utf8")).toBe("module example.com/acme/svc\n\ngo 1.23\n")
+    expect(readFileSync(join(project, "go.mod"), "utf8")).toBe("module example.com/acme/svc\n\ngo 1.26.0\n")
     expect(readFileSync(join(project, "cmd", "server", "main.go"), "utf8")).toContain(
       '"example.com/acme/svc/internal/cmd"',
     )
@@ -82,6 +82,26 @@ describe("#given the Bun scaffolders run offline", () => {
     expect(agents).not.toMatch(/\$\{?[_a-z]/i)
     expect(readFileSync(join(project, "README.md"), "utf8").split("\n")[0]).toBe("# svc")
   })
+
+  // The fake `go` is a shell script, which Windows cannot spawn as `go`.
+  test.skipIf(process.platform === "win32")(
+    "#when go is available #then go new-project pins go 1.26 and fetches the config dependency",
+    async () => {
+      const fakeBin = join(runRoot, "fake-go-bin")
+      const log = join(runRoot, "go-calls.log")
+      mkdirSync(fakeBin)
+      writeFileSync(join(fakeBin, "go"), '#!/bin/sh\necho "$@" >> "$GO_LOG"\n', { mode: 0o755 })
+
+      const result = await scaffold("go/new-project.ts", ["withgo", "--path", runRoot], { PATH: fakeBin, GO_LOG: log })
+
+      expect(result.code).toBe(0)
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+        "mod init withgo",
+        "mod edit -go=1.26.0",
+        "get github.com/caarlos0/env/v11",
+      ])
+    },
+  )
 
   test("#when the go templates were checked out with CRLF #then every generated file is LF", async () => {
     // A CRLF checkout (git autocrlf) must not leak into the scaffolded project: its own .editorconfig says end_of_line = lf.
