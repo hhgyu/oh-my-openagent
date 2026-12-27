@@ -106,6 +106,34 @@ describe("delta capture around nested repositories", () => {
   })
 })
 
+describe("delta capture around ignored repositories the child made", () => {
+  async function childMakes(make: (dir: string) => Promise<void>): Promise<readonly string[]> {
+    const { root, repo } = await fixture()
+    await writeFile(join(repo, ".gitignore"), "vendor/\n")
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    const outer = join(handle.mergedDir, "vendor", "outer")
+    await mkdir(outer, { recursive: true })
+    await runGit(["init", "--initial-branch=main"], { cwd: outer })
+    await make(outer)
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+    await cleanupIsolation(handle)
+    return delta.uncapturedRepos
+  }
+
+  test("#given commits only in a repository inside an unborn one #when the work is captured #then the outer one is named", async () => {
+    expect(await childMakes((outer) => initRepo(join(outer, "inner")))).toEqual(["vendor/outer"])
+  })
+
+  test("#given an unborn repository holding a file #when the work is captured #then it is named", async () => {
+    expect(await childMakes((outer) => writeFile(join(outer, "draft.txt"), "draft\n"))).toEqual(["vendor/outer"])
+  })
+
+  test("#given an empty new repository #when the work is captured #then nothing is reported", async () => {
+    expect(await childMakes(async () => {})).toEqual([])
+  })
+})
+
 describe("delta capture around submodules", () => {
   async function withSubmodule(): Promise<{ root: string; repo: string }> {
     const { root, repo } = await fixture()

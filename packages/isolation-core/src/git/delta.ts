@@ -3,6 +3,7 @@ import {
   captureRepoBaseline,
   changedSubmodules,
   findNestedRepos,
+  runBaselineRead,
   type RepoBaseline,
   type WorktreeBaseline,
 } from "./baseline"
@@ -32,6 +33,15 @@ async function holdsOwnCommits(repoDir: string, sourceDir: string): Promise<bool
   }
   return false
 }
+/**
+ * Whether `repoDir` is a repository the source lacks and its status shows anything. That covers one
+ * with commits inside it, which discovery does not walk into; one that `repoDir` ignores stays unseen.
+ */
+async function isNewWithContent(repoDir: string, sourceDir: string): Promise<boolean> {
+  if (await exists(join(sourceDir, ".git"))) return false
+  const status = await runBaselineRead(["status", "--porcelain", "--untracked-files=all"], { cwd: repoDir }, {})
+  return status.stdout.length > 0
+}
 /** Repositories the child made, added as submodules, or changed inside an existing submodule. */
 async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBaseline): Promise<string[]> {
   const head = baseline.root.headCommit
@@ -45,14 +55,15 @@ async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBasel
   const known = new Set(baseline.nested.map((entry) => entry.relativePath))
   const before = new Map((baseline.submodules ?? []).map((entry) => [entry.relativePath, entry.state]))
   const repos = await findNestedRepos(isolationDir)
-  // Ignored content is not part of the work, but commits found nowhere else would be lost with the copy.
-  const committedOnlyHere: string[] = []
+  // Ignored content is not part of the work, but work found nowhere else would be lost with the copy.
+  const onlyHere: string[] = []
   for (const path of repos.ignored) {
-    if (await holdsOwnCommits(join(isolationDir, path), join(baseline.root.repoRoot, path)))
-      committedOnlyHere.push(path)
+    const dir = join(isolationDir, path)
+    const source = join(baseline.root.repoRoot, path)
+    if ((await holdsOwnCommits(dir, source)) || (await isNewWithContent(dir, source))) onlyHere.push(path)
   }
   const found = [
-    ...committedOnlyHere,
+    ...onlyHere,
     ...repos.included.filter((path) => !known.has(path)),
     ...(await gitlinks(["ls-files", "--stage", "-z"])).filter((path) => !committed.has(path) && !known.has(path)),
     ...(await changedSubmodules(isolationDir, head))

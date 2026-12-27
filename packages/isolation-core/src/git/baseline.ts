@@ -45,7 +45,7 @@ export interface BaselineCaptureOptions {
 const logBaselineReadRetry = (details: BaselineReadRetryDetails): void => {
   console.warn("[isolation-core] retrying timed-out read-only Git command", details)
 }
-async function runBaselineRead(
+export async function runBaselineRead(
   args: string[],
   gitOptions: GitOptions,
   captureOptions: BaselineCaptureOptions = {},
