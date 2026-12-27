@@ -10,7 +10,7 @@ import {
   applySetLine,
   type ReplacedAnchor,
 } from "./edit-operation-primitives"
-import { validateLineRefs } from "./validation"
+import { parseLineRef, validateLineRefs } from "./validation"
 
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false
@@ -67,7 +67,10 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
         }
         const line = getEditLineNumber(edit)
         const lineDelta = (replacedAnchors.get(line)?.lineDelta ?? 0) + next.length - lines.length
-        replacedAnchors.set(line, { lineDelta, anchorLine: next[line - 1] })
+        // An append follows the replacement's last line; an empty replacement leaves it no line to echo.
+        const replacementLength = line - parseLineRef(edit.pos).line + 1 + lineDelta
+        const anchorLine = replacementLength > 0 ? next[line + lineDelta - 1] : undefined
+        replacedAnchors.set(line, { lineDelta, anchorLine })
         lines = next
         break
       }

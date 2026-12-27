@@ -83,7 +83,7 @@ export function applyInsertAfter(
   const result = [...lines]
   const anchorLine = options?.replaced ? options.replaced.anchorLine : lines[line - 1]
   const added = toNewLines(text)
-  // A deletion at the end of the file leaves no line that the text could echo.
+  // A deleted anchor line leaves nothing that the text could echo.
   const newLines = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
   if (newLines.length === 0) {
     throw new Error(`append (anchored) requires non-empty text for ${anchor}`)
