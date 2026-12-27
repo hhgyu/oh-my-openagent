@@ -132,8 +132,18 @@ Claude Fable 5.2 leads, with Fable 5.1 right behind it at the same effort, in `p
     "plan-consultant": { "model": "anthropic/claude-fable-5-2", "reasoning": "high" }
   },
   "categories": {
-    "visual-engineering": { "model": "anthropic/claude-opus-5-6", "reasoning": "max" },
-    "artistry": { "model": "anthropic/claude-opus-5-6", "reasoning": "max" }
+    "visual-engineering": {
+      "models": [
+        { "model": "anthropic/claude-opus-5-6", "reasoning": "max" },
+        { "model": "anthropic/claude-opus-5-5", "reasoning": "max" }
+      ]
+    },
+    "artistry": {
+      "models": [
+        { "model": "anthropic/claude-opus-5-6", "reasoning": "max" },
+        { "model": "anthropic/claude-opus-5-5", "reasoning": "max" }
+      ]
+    }
   }
 }
 ```
@@ -188,7 +198,12 @@ Override any category or curated agent in `omo.json`. `model` sets one model; `m
     "visual-engineering": { "model": "anthropic/claude-fable-5-2", "reasoning": "max" },
     "deep-high": { "model": "openai/gpt-6.2-astra", "reasoning": "high" },
     "ultrabrain": { "model": "openai/gpt-6.2-astra", "reasoning": "max" },
-    "unspecified-high": { "model": "anthropic/claude-opus-5-6", "reasoning": "medium" }
+    "unspecified-high": {
+      "models": [
+        { "model": "anthropic/claude-opus-5-6", "reasoning": "medium" },
+        { "model": "anthropic/claude-opus-5-5", "reasoning": "medium" }
+      ]
+    }
   }
 }
 ```

@@ -272,7 +272,7 @@ Team mode is for overlapping lanes that need to exchange discoveries mid-flight.
       "models": ["anthropic/claude-haiku-5-5"]
     },
     "writing": {
-      "models": ["anthropic/claude-opus-5-6"]
+      "models": ["anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"]
     }
   }
 }

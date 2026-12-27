@@ -143,10 +143,20 @@ Here's a practical starting `~/.omo/omo.jsonc`. OpenCode plugin settings live in
       "unspecified-low": { "model": "anthropic/claude-sonnet-5-5", "reasoning": "medium" },
 
       // unspecified-high - complex work
-      "unspecified-high": { "model": "anthropic/claude-opus-5-6", "reasoning": "medium" },
+      "unspecified-high": {
+        "models": [
+          { "model": "anthropic/claude-opus-5-6", "reasoning": "medium" },
+          { "model": "anthropic/claude-opus-5-5", "reasoning": "medium" }
+        ]
+      },
 
       // writing - docs/prose
-      "writing": { "model": "anthropic/claude-opus-5-6", "reasoning": "low" },
+      "writing": {
+        "models": [
+          { "model": "anthropic/claude-opus-5-6", "reasoning": "low" },
+          { "model": "anthropic/claude-opus-5-5", "reasoning": "low" }
+        ]
+      },
 
       // visual-engineering - Argon low, then Fable 5.2 max, Fable 5.1 max, Opus 5.6 max and Kimi K3.1 Pro max
       "visual-engineering": {
