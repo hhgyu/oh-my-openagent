@@ -33,6 +33,7 @@ type TestMessage = {
     tools?: Record<string, boolean>
     providerID?: string
     modelID?: string
+    error?: { name: string }
   }
   parts: TestPart[]
 }
@@ -863,11 +864,11 @@ function readToolStatus(message: TestMessage | undefined): string | undefined {
 }
 
 describe("createMessagesTransformHandler assistant tail ending on a tool result", () => {
-  function prefillRejectingHistory(tailParts: TestPart[]): TestMessage[] {
+  function prefillRejectingHistory(tailParts: TestPart[], error?: { name: string }): TestMessage[] {
     const model = { providerID: "anthropic", modelID: "claude-opus-4-7" }
     return [
       { info: { role: "user", id: "msg_u", sessionID: "ses_tail", model }, parts: [{ type: "text", text: "go" }] },
-      { info: { role: "assistant", id: "msg_a", sessionID: "ses_tail", ...model }, parts: tailParts },
+      { info: { role: "assistant", id: "msg_a", sessionID: "ses_tail", ...model, error }, parts: tailParts },
     ]
   }
 
@@ -916,6 +917,27 @@ describe("createMessagesTransformHandler assistant tail ending on a tool result"
       //#then
       expect(messages).toHaveLength(3)
       expect(messages[2]?.info.role).toBe("user")
+    },
+  )
+
+  // The host drops an errored turn from the request unless the error is an abort, tool results included.
+  it.each([
+    { errorName: "APIError", added: 1 },
+    { errorName: "MessageAbortedError", added: 0 },
+  ])(
+    "#given a tool round failed with $errorName #when messages transform runs #then $added recovery turns are added",
+    async ({ errorName, added }) => {
+      //#given
+      const messages = prefillRejectingHistory(
+        [{ type: "step-start" }, { type: "tool", tool: "read", callID: "call_3", state: { status: "completed" } }],
+        { name: errorName },
+      )
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(2 + added)
     },
   )
 })

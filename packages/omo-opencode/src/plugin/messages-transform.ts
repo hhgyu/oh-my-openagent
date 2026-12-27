@@ -202,9 +202,16 @@ function createAssistantPrefillRecoveryMessage(
   }
 }
 
+// OpenCode leaves such a turn out of the request, so nothing it holds can end the request.
+function isDroppedByHost(message: MessageWithParts): boolean {
+  return message.info.role === "assistant" && !!message.info.error && message.info.error.name !== "MessageAbortedError"
+}
+
 // OpenCode splits an assistant message into steps at step-start and sends every client-executed tool part
 // as a tool result, so such a last step already ends the request on the user side.
 function endsOnToolResult(message: MessageWithParts): boolean {
+  if (isDroppedByHost(message)) return false
+
   let lastStep: Part[] = []
   let step: Part[] = []
   for (const part of message.parts) {
