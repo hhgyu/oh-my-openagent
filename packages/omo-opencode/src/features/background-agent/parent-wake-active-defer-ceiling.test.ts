@@ -223,6 +223,49 @@ describe("parent wake active defer ceiling", () => {
     }
   })
 
+  test("#given a completion joins an admitted wake while parent is busy #then it gets its own ceiling", async () => {
+    // given
+    const originalDateNow = Date.now
+    let now = 100_000
+    Date.now = () => now
+    const sessionStatuses: Record<string, { type: string }> = { "parent-1": { type: "idle" } }
+    let messages = BLOCKED_MESSAGES
+    const { notifier, promptAsyncCalls } = createNotifier({ sessionStatuses, messagesProvider: () => messages })
+    notifier.queuePendingParentWake("parent-1", FINAL_WAKE, { agent: "sisyphus" }, true)
+    const flushAfterHold = async () => {
+      releaseParentWakeHold("parent-1")
+      notifier.clearPendingParentWakeTimer("parent-1")
+      await notifier.flushPendingParentWake("parent-1")
+    }
+
+    try {
+      await notifier.flushPendingParentWake("parent-1")
+      expect(promptAsyncCalls.map((call) => call.body.noReply)).toEqual([true])
+
+      // when
+      now = 220_000
+      sessionStatuses["parent-1"] = { type: "busy" }
+      messages = SAFE_MESSAGES
+      notifier.queuePendingParentWake("parent-1", FINAL_WAKE.replace("task-a", "task-b"), { agent: "sisyphus" }, true)
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(1)
+
+      // when
+      now = 290_000
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(2)
+      expect(promptAsyncCalls[1]?.body.noReply).not.toBe(true)
+      expect(JSON.stringify(promptAsyncCalls[1]?.body.parts)).toContain("task-b")
+    } finally {
+      Date.now = originalDateNow
+      notifier.shutdown()
+    }
+  })
+
   test("#given retained noReply wake and fresh activity exceed active ceiling #then it dispatches once safe", async () => {
     // given
     const originalDateNow = Date.now
