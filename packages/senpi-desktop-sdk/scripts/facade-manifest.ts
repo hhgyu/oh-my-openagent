@@ -127,26 +127,6 @@ function methodEntry(owner: string, member: string, doc: DocTags): FacadeMethodE
   }
 }
 
-// `bun fmt` drops member semicolons, so a member also ends at a top-level line break unless the type continues on the
-// next line (a leading `|`/`&`) or the line ends mid-type (a trailing `|`, `&`, `:`, `,` or `=>`).
-function memberEnd(rest: string): number {
-  let depth = 0
-  for (let index = 0; index < rest.length; index += 1) {
-    const char = rest[index] ?? ""
-    if (char === ">" && rest[index - 1] === "=") continue
-    if (OPEN.has(char)) depth += 1
-    else if (CLOSE.has(char)) depth -= 1
-    else if (depth === 0 && char === ";") return index
-    else if (depth === 0 && char === "\n") {
-      const before = rest.slice(0, index).trimEnd()
-      const after = rest.slice(index).trimStart()
-      const continues = /^[|&]/.test(after) || /(?:[|&:,]|=>)$/.test(before)
-      if (!continues) return index
-    }
-  }
-  return rest.length
-}
-
 /** The members of one interface body, each with the doc comment right before it. */
 function members(body: string, owner: string): { readonly text: string; readonly doc: DocTags | undefined }[] {
   const found: { text: string; doc: DocTags | undefined }[] = []
@@ -170,6 +150,32 @@ function members(body: string, owner: string): { readonly text: string; readonly
     doc = undefined
     rest = rest.slice(end + 1)
   }
+}
+
+/** A member that can follow a line break: a doc comment, or a name that opens a method, property or generic. */
+const MEMBER_START = /^(?:\/\*\*|readonly\s|[A-Za-z_$][\w$]*\??\s*[(:<])/
+/** A line that ends with one of these continues the member on the next line (a wrapped union, intersection or type). */
+const CONTINUES = /[|&,:=(<]$/
+
+/**
+ * The index of the separator that ends the first member of `text`: a top-level `;`, or a top-level line break followed
+ * by the next member. The formatter writes interface members without semicolons (#16872), so both forms are accepted.
+ */
+function memberEnd(text: string): number {
+  let depth = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index] ?? ""
+    if (char === ">" && text[index - 1] === "=") continue
+    if (OPEN.has(char)) depth += 1
+    else if (CLOSE.has(char)) depth -= 1
+    else if (depth === 0 && char === ";") return index
+    else if (depth === 0 && char === "\n") {
+      const before = text.slice(0, index).trimEnd()
+      const after = text.slice(index + 1).trimStart()
+      if (before.length > 0 && !CONTINUES.test(before) && (after.length === 0 || MEMBER_START.test(after))) return index
+    }
+  }
+  return text.length
 }
 
 /** Every tagged method of every exported interface in `source`, in source order. */

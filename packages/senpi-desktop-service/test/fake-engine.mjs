@@ -130,6 +130,7 @@ const capabilities = {
   stopReason: null,
   integrityLevel: null,
   screenLocked: false,
+  screenLockState: process.env.FAKE_ENGINE_LOCK_STATE,
 }
 let suspended = false
 // The foreground control grant this fake holds (B5); FAKE_ENGINE_CONTROL_BUSY=1 refuses grants InputBusy.
@@ -176,6 +177,11 @@ function handle(request) {
     case "stopPath.start":
     case "stopPath.status":
       return reply(id, status())
+    case "session.viewerStatus":
+      if (stalled === method) return cancellable.add(id)
+      if (process.env.FAKE_ENGINE_PICTURE_STATE === "unsupported")
+        return fail(id, "Internal", "Method not found", -32601)
+      return reply(id, { ...status(), pictureState: process.env.FAKE_ENGINE_PICTURE_STATE ?? "available" })
     case "stopPath.stop":
       suspended = true
       control = { active: false }

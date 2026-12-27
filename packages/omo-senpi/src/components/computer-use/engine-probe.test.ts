@@ -28,6 +28,16 @@ test("doctor accepts an older engine without cursorOverlay as unsupported", asyn
   if (result.ok) expect(result.value.capabilities.cursorOverlay).toBe(false)
 })
 
+test("doctor reads a lock state of a newer engine it does not know as unknown", async () => {
+  const result = await probeComputerUseEngine(
+    FAKE_ENGINE_PATH,
+    { FAKE_ENGINE_LOCK_STATE: "transitioning" },
+    COMPUTER_USE_DOCTOR_TIMEOUT_MS,
+    (path, args, env) => launchEngineBinary(process.execPath, [path, ...args], env),
+  )
+  expect(result).toMatchObject({ ok: true, value: { capabilities: { screenLockState: "unknown" } } })
+})
+
 test.skipIf(process.platform === "win32")(
   "#given an engine descendant retaining pipes #when the deadline expires #then the probe returns and the descendant is gone",
   async () => {

@@ -47,6 +47,7 @@ const CAPABILITIES: FieldSpec = {
   stopReason: "string?",
   integrityLevel: "string?",
   screenLocked: "boolean",
+  screenLockState: "string?",
 }
 
 const AUDIT_EVENT: FieldSpec = {
@@ -87,14 +88,49 @@ export function isStopPathStatus(value: unknown): value is StopPathStatus {
   return matches(value, STOP_PATH_STATUS) && isMember(value.stopPath, STOP_PATH_KINDS)
 }
 
-export function isDesktopCapabilities(
-  value: unknown,
-): value is Omit<DesktopCapabilities, "cursorOverlay"> & { readonly cursorOverlay?: boolean } {
+/**
+ * Capabilities as they pass the shape check: `cursorOverlay` may be absent, `interventionWatch` and
+ * `screenLockState` are any string.
+ */
+export type ShapedCapabilities = Omit<
+  DesktopCapabilities,
+  "cursorOverlay" | "interventionWatch" | "screenLockState"
+> & {
+  readonly cursorOverlay?: boolean
+  readonly interventionWatch?: string | null
+  readonly screenLockState?: string | null
+}
+
+export function isDesktopCapabilities(value: unknown): value is ShapedCapabilities {
   return (
     matches(value, CAPABILITIES) &&
     isStringArray(value.deliveryModes) &&
     (value.cursorOverlay === undefined || typeof value.cursorOverlay === "boolean")
   )
+}
+
+const INTERVENTION_WATCH_STATES = ["on", "off", "not_started"] as const
+const SCREEN_LOCK_STATES = ["locked", "unlocked", "unknown"] as const
+
+/**
+ * The capabilities the service hands out. The shape check tolerates any `interventionWatch` and
+ * `screenLockState` string so a newer engine still opens; a state this host does not know reads as
+ * `"unknown"` (as `parseAuditEvent` does for an unknown action), so the type never claims a state the
+ * engine did not send (#11731).
+ */
+export function toCapabilities(value: ShapedCapabilities): DesktopCapabilities {
+  const { interventionWatch, screenLockState, ...rest } = value
+  return {
+    ...rest,
+    ...(screenLockState === undefined || screenLockState === null
+      ? {}
+      : { screenLockState: SCREEN_LOCK_STATES.find((state) => state === screenLockState) ?? "unknown" }),
+    cursorOverlay: value.cursorOverlay ?? false,
+    interventionWatch:
+      interventionWatch === undefined || interventionWatch === null
+        ? interventionWatch
+        : (INTERVENTION_WATCH_STATES.find((state) => state === interventionWatch) ?? UNKNOWN_AUDIT_VALUE),
+  }
 }
 
 type AuditEventShape = Omit<AuditEvent, "action" | "code"> & {
@@ -143,7 +179,7 @@ export function parseSessionOpened(value: unknown): SessionOpened | undefined {
     return undefined
   }
   return {
-    capabilities: { ...value.capabilities, cursorOverlay: value.capabilities.cursorOverlay ?? false },
+    capabilities: toCapabilities(value.capabilities),
     resumeToken: value.resumeToken,
   }
 }

@@ -12,13 +12,26 @@ function baseLine(report) {
   return `INFO computer use: enabled=${report.enabled} supported=${report.supported} host=${report.host}`
 }
 
+function resolveScreenLock({ screenLockState, screenLocked, backend, capturePermission }) {
+  const legacy = screenLocked === true ? "locked" : screenLocked === false ? "unlocked" : "unknown"
+  if (screenLockState !== undefined) return screenLockState === legacy ? legacy : "unknown"
+  // Older Quartz engines defaulted to false even when session state could not be read.
+  if (backend === "unavailable" || (backend === "quartz" && capturePermission === "denied" && !screenLocked)) {
+    return "unknown"
+  }
+  return legacy
+}
+
 function readyLines(report) {
   const capabilities = report.capabilities
   const displayServer = capabilities.displayServer ? ` (${capabilities.displayServer})` : ""
   const backendLevel = capabilities.backend === "unavailable" ? "WARN" : "PASS"
   const permissionLevel = capabilities.capture && capabilities.input && capabilities.ax ? "PASS" : "WARN"
   const displayAsleep = capabilities.displayAsleep === true
-  const displayLevel = capabilities.displayCount > 0 && !capabilities.screenLocked && !displayAsleep ? "PASS" : "WARN"
+  const screenLockState = resolveScreenLock(capabilities)
+  const screenLocked = screenLockState === "unknown" ? "unknown" : screenLockState === "locked"
+  const displayLevel =
+    capabilities.displayCount > 0 && screenLockState === "unlocked" && !displayAsleep ? "PASS" : "WARN"
   const stopLevel = capabilities.stopPath === "none" ? "WARN" : "PASS"
   const stopReason = capabilities.stopReason ? ` reason=${capabilities.stopReason}` : ""
   // The engine arms the stop chord only when a session starts input (`stopPath.start`), so a pre-session
@@ -33,7 +46,7 @@ function readyLines(report) {
     ...(report.launchedEnginePath ? [`INFO computer use launched executable: ${report.launchedEnginePath}`] : []),
     `${backendLevel} computer use backend: ${capabilities.backend}${displayServer}`,
     `${permissionLevel} computer use permissions: capture=${capabilities.capturePermission} input=${capabilities.inputPermission} accessibility=${capabilities.axPermission}`,
-    `${displayLevel} computer use display: count=${capabilities.displayCount} screenLocked=${capabilities.screenLocked} displayAsleep=${displayAsleep}`,
+    `${displayLevel} computer use display: count=${capabilities.displayCount} screenLocked=${screenLocked} displayAsleep=${displayAsleep}`,
     stopLine,
     "INFO computer use stop persistence: a stop survives an engine restart only on the macOS XPC agent; a --serve daemon (--oneshot, --mcp) starts unstopped",
   ]
