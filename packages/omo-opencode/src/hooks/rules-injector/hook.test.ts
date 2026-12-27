@@ -20,7 +20,7 @@ describe("rules injector after apply_patch", () => {
     mkdirSync(join(project, ".git"))
     mkdirSync(join(project, ".omo", "rules"), { recursive: true })
     mkdirSync(join(project, "src"))
-    writeFileSync(join(project, ".omo", "rules", "typescript.md"), `---\nglobs: "**/*.ts"\n---\n${RULE_TEXT}\n`)
+    writeFileSync(join(project, ".omo", "rules", "typescript.md"), `---\nglobs: "src/**/*.ts"\n---\n${RULE_TEXT}\n`)
   })
 
   afterEach(() => {
@@ -61,4 +61,28 @@ describe("rules injector after apply_patch", () => {
 
     expect(output).toBe("done")
   })
+
+  it.each([
+    { name: "add without a space", headers: ["*** Add File:src/a.ts"], injections: 1 },
+    { name: "add with two spaces", headers: ["*** Add File:  src/a.ts"], injections: 1 },
+    { name: "update without a space", headers: ["*** Update File:src/a.ts"], injections: 1 },
+    { name: "move onto a matching file", headers: ["*** Update File:notes.md", "*** Move to:src/b.ts"], injections: 1 },
+    {
+      name: "move away from a matching file",
+      headers: ["*** Update File:src/a.ts", "*** Move to:  a.md"],
+      injections: 0,
+    },
+    { name: "delete", headers: ["*** Delete File:src/a.ts"], injections: 0 },
+    { name: "the same file twice", headers: ["*** Update File:src/a.ts", "*** Update File:  src/a.ts"], injections: 1 },
+    { name: "a file outside the project", headers: ["*** Add File:../outside.ts"], injections: 0 },
+  ])(
+    "#given only patch headers for $name #then the rule is injected $injections times",
+    async ({ headers, injections }) => {
+      const patchText = ["*** Begin Patch", ...headers, "*** End Patch"].join("\n")
+
+      const output = await runApplyPatch({}, patchText)
+
+      expect(output.split(RULE_TEXT)).toHaveLength(injections + 1)
+    },
+  )
 })

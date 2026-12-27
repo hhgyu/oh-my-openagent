@@ -20,7 +20,7 @@ export function getRuleInjectionFilePath(output: ToolExecuteOutputShape): string
   return null
 }
 
-const PATCHED_PATH_HEADER = /^\*\*\* (Add File|Update File|Move to): (.+)$/
+const PATCHED_PATH_HEADER = /^\*\*\* (Add File|Update File|Move to):(.*)$/
 
 /** The files an apply_patch call left behind: moves report their target, deletions nothing. */
 export function getPatchedFilePaths(metadata: unknown, args: Record<string, unknown> | undefined): string[] {
@@ -36,10 +36,12 @@ export function getPatchedFilePaths(metadata: unknown, args: Record<string, unkn
   if (typeof patchText !== "string") return []
   const paths: string[] = []
   for (const line of patchText.split("\n")) {
-    const header = PATCHED_PATH_HEADER.exec(line.trimEnd())
-    if (!header) continue
+    const header = PATCHED_PATH_HEADER.exec(line)
+    // OpenCode trims whatever follows the colon, however much space that is.
+    const path = header?.[2].trim()
+    if (!header || !path) continue
     if (header[1] === "Move to") paths.pop()
-    paths.push(header[2])
+    paths.push(path)
   }
   return paths
 }
