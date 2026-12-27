@@ -18,6 +18,8 @@ async function tempRoot(prefix: string): Promise<string> {
   return root
 }
 
+// Timers are counted against those already there, and before anything is awaited: other tests of the process
+// can still start or finish theirs while fake timers are on.
 describe("run completion sentinel", () => {
   test("#given an armed outcome watcher #when its observer cancels #then it releases without a sentinel", async () => {
     const runDir = await tempRoot("run-sentinel-abort-")
@@ -109,6 +111,7 @@ describe("run completion sentinel", () => {
       let clock = 10_000
       let deadline: number | undefined
       let settled: string | undefined
+      const others = jest.getTimerCount()
       const pending = waitForRunCompletion(
         join(runDir, "outcome.json"),
         join(runDir, "launch.json"),
@@ -134,8 +137,8 @@ describe("run completion sentinel", () => {
       jest.advanceTimersByTime(1)
 
       // then
+      expect(jest.getTimerCount()).toBeLessThanOrEqual(others)
       expect(await pending).toBe("timeout")
-      expect(jest.getTimerCount()).toBe(0)
     } finally {
       jest.useRealTimers()
     }
@@ -149,6 +152,7 @@ describe("run completion sentinel", () => {
       const controller = new AbortController()
       const deadline = Date.now() + 60_000
       let deadlineCalls = 0
+      const others = jest.getTimerCount()
       const pending = waitForRunCompletion(
         join(runDir, "outcome.json"),
         join(runDir, "launch.json"),
@@ -161,15 +165,15 @@ describe("run completion sentinel", () => {
         controller.signal,
       )
       jest.advanceTimersByTime(1_000)
-      expect(jest.getTimerCount()).toBeGreaterThan(0)
+      expect(jest.getTimerCount()).toBeGreaterThan(others)
 
       // when
       controller.abort()
 
       // then
+      expect(jest.getTimerCount()).toBeLessThanOrEqual(others)
       expect(await pending).toBe("timeout")
       const callsAtSettlement = deadlineCalls
-      expect(jest.getTimerCount()).toBe(0)
       jest.advanceTimersByTime(60_000)
       expect(deadlineCalls).toBe(callsAtSettlement)
     } finally {
@@ -184,6 +188,7 @@ describe("run completion sentinel", () => {
       const runDir = await tempRoot("run-sentinel-deadline-")
       let clock = 0
       let settled: string | undefined
+      const others = jest.getTimerCount()
       const pending = waitForRunSentinel(join(runDir, "outcome.json"), 10_000, () => clock).then((result) => {
         settled = result
         return result
@@ -197,8 +202,8 @@ describe("run completion sentinel", () => {
       jest.advanceTimersByTime(1)
 
       // then
+      expect(jest.getTimerCount()).toBeLessThanOrEqual(others)
       expect(await pending).toBe("timeout")
-      expect(jest.getTimerCount()).toBe(0)
     } finally {
       jest.useRealTimers()
     }
@@ -255,11 +260,12 @@ describe("run completion sentinel", () => {
       // when
       await mkdir(runDir, { recursive: true })
       await writeRunJsonAtomic(outcomePath, { version: 1, runId: "run-1", attempt: 1 })
+      const withBackstop = jest.getTimerCount()
       jest.advanceTimersByTime(1_000)
 
       // then
+      expect(jest.getTimerCount()).toBeLessThan(withBackstop)
       expect(await pending).toBe("present")
-      expect(jest.getTimerCount()).toBe(0)
     } finally {
       jest.useRealTimers()
     }
