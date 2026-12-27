@@ -75,10 +75,11 @@ describe("rules injector after apply_patch", () => {
     { name: "delete", headers: ["*** Delete File:src/a.ts"], injections: 0 },
     { name: "the same file twice", headers: ["*** Update File:src/a.ts", "*** Update File:  src/a.ts"], injections: 1 },
     { name: "a file outside the project", headers: ["*** Add File:../outside.ts"], injections: 0 },
+    { name: "CRLF line endings", headers: ["*** Add File: src/a.ts"], newline: "\r\n", injections: 1 },
   ])(
     "#given only patch headers for $name #then the rule is injected $injections times",
-    async ({ headers, injections }) => {
-      const patchText = ["*** Begin Patch", ...headers, "*** End Patch"].join("\n")
+    async ({ headers, injections, newline = "\n" }) => {
+      const patchText = ["*** Begin Patch", ...headers, "*** End Patch"].join(newline)
 
       const output = await runApplyPatch({}, patchText)
 

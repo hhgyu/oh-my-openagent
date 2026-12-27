@@ -35,7 +35,7 @@ export function getPatchedFilePaths(metadata: unknown, args: Record<string, unkn
   const patchText = args?.patchText
   if (typeof patchText !== "string") return []
   const paths: string[] = []
-  for (const line of patchText.split("\n")) {
+  for (const line of patchText.split(/\r?\n/)) {
     const header = PATCHED_PATH_HEADER.exec(line)
     // OpenCode trims whatever follows the colon, however much space that is.
     const path = header?.[2].trim()
