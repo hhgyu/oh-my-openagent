@@ -121,7 +121,7 @@ async function clearTarget(root: string, path: string, hooks: SettleHooks): Prom
   const target = join(root, path)
   const found = await inspect(target)
   if (found === "missing" || found === "file") return true
-  if (found === "folder") return false
+  if (found === "folder" || found === "other") return false
   await hooks.beforeRemoveReservation?.(target)
   return await retireReservation(root, path, hooks)
 }
@@ -134,9 +134,11 @@ async function isHeldElsewhere(repo: SwapRepo, entry: SwapEntry): Promise<boolea
   return await repo.pathState.holdsBytes(entry.target, content)
 }
 
-async function inspect(path: string): Promise<"missing" | "file" | "reservation" | "folder"> {
+async function inspect(path: string): Promise<"missing" | "file" | "reservation" | "folder" | "other"> {
   try {
-    if (!(await lstat(path)).isDirectory()) return "file"
+    const status = await lstat(path)
+    // A symlink, FIFO or device is never read: reading a FIFO blocks.
+    if (!status.isDirectory()) return status.isFile() ? "file" : "other"
     const names = await readdir(path)
     if (names.length === 0) return "reservation"
     if (names.length > 1 || names[0] !== RESERVATION_MARKER) return "folder"
@@ -158,7 +160,7 @@ async function retireReservation(root: string, path: string, hooks: SettleHooks)
   const found = await inspect(claimed)
   if (found === "reservation") return true
   if (found === "file" && (await restoreMovedWorktreeFile(root, path, claimed))) return false
-  if (found === "folder" && (await inspect(join(root, path))) === "missing") {
+  if ((found === "folder" || found === "other") && (await inspect(join(root, path))) === "missing") {
     await rename(claimed, join(root, path))
     return false
   }

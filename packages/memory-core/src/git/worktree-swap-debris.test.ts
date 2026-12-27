@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import * as crypto from "node:crypto"
 import { createHash, randomUUID } from "node:crypto"
 import * as fsPromises from "node:fs/promises"
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
@@ -14,7 +14,7 @@ import { landsIn } from "../fs/spy-scope.test-support"
 import { buildDefaultSeedFiles } from "../seeds"
 import { DirtyRepoError, isGitBusyError } from "./errors"
 import { GitMemoryRepo } from "./repo"
-import { keepBesideNote, settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
+import { assertNoLiveWorktreeSwap, keepBesideNote, settleStrandedWorktreeSwaps } from "./worktree-swap-debris"
 
 const AUTHOR = { agentId: "swap-debris", authorName: "Swap Debris" }
 const NOTE = "notes/swap.md"
@@ -345,6 +345,57 @@ describe("stranded worktree swaps", () => {
     await expect(settling).rejects.toThrow("omo-swap-recovered")
     expect(await readFile(join(claimed, "mine.md"), "utf8")).toBe("user note\n")
     expect(await readFile(target, "utf8")).toBe("typed in an editor\n")
+  })
+
+  // Windows cannot hold these names, so the listing git prints for them is given as it is.
+  test.each([
+    ["a double quote", 'notes/.say \\"hi\\".md', 'notes/.say "hi".md'],
+    ["a backslash", "notes/.back\\\\slash.md", "notes/.back\\slash.md"],
+    ["an arrow", "notes/.a -> b.md", "notes/.a -> b.md"],
+    ["a tab", "notes/.a\\tb.md", "notes/.a\tb.md"],
+  ])(
+    "#given a live swap of a name holding %s #when the listing is read #then its path is named",
+    async (_, quoted, name) => {
+      // given
+      const suffix = `.omo-moved-${process.pid}-${randomUUID()}`
+
+      // when
+      const checking = assertNoLiveWorktreeSwap(`?? "${quoted}${suffix}"\n`)
+
+      // then
+      await expect(checking).rejects.toThrow(`${name}${suffix}`)
+    },
+  )
+
+  test("#given a symlink under a swap name #when settled #then it is left alone", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const moved = swapName(dir, NOTE, "moved-", deadPid())
+    await symlink(join(dir, NOTE), moved, "file")
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(repo, await repo.status())
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readlink(moved)).toBe(join(dir, NOTE))
+    expect(await preserved(dir).catch(() => [])).toEqual([])
+  })
+
+  test("#given a symlink at the note's path #when settled #then the moved copy stays beside it", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const moved = swapName(dir, NOTE, "moved-", deadPid())
+    await rename(join(dir, NOTE), moved)
+    await symlink(moved, join(dir, NOTE), "file")
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(repo, await repo.status())
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
+    expect(await readlink(join(dir, NOTE))).toBe(moved)
   })
 
   test("#given a kept save #when the user adds notes with similar names #then only the exact kept name is ignored", async () => {
