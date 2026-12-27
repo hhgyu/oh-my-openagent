@@ -274,7 +274,7 @@ pub fn router(state: AppState) -> Router {
                 )
                 .layer(PropagateRequestIdLayer::x_request_id())
                 .layer(TimeoutLayer::with_status_code(
-                    StatusCode::REQUEST_TIMEOUT,
+                    axum::http::StatusCode::REQUEST_TIMEOUT,
                     Duration::from_secs(30),
                 ))
                 .layer(CompressionLayer::new())

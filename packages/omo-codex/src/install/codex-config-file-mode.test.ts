@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { cleanupCodexConfig } from "./codex-cleanup-config"
-import { ensureMarketplaceBlock } from "./codex-config-marketplaces"
 import { updateCodexConfig } from "./codex-config-toml"
 
 const roots: string[] = []
@@ -345,10 +344,13 @@ describe("config.toml replacement", () => {
     const configPath = join(await codexHome(), "config.toml")
     await update(configPath)
     const windowsText = (await readFile(configPath, "utf8")).replaceAll("\n", "\r\n")
+    await writeFile(configPath, windowsText)
+    const before = await stat(configPath)
 
-    expect(
-      ensureMarketplaceBlock(windowsText, "debug", { sourceType: "local", source: "/repo/packages/omo-codex" }),
-    ).toBe(windowsText)
+    await update(configPath)
+
+    expect(await readFile(configPath, "utf8")).toBe(windowsText)
+    expect((await stat(configPath)).mtimeMs).toBe(before.mtimeMs)
   })
 
   test("#given a backup that disappears during an update #when the config is written #then the update succeeds", async () => {

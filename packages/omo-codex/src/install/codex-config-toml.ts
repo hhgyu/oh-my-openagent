@@ -42,6 +42,9 @@ export async function updateCodexConfig(input: {
     if (!isMissingFileError(error)) throw error
     config = ""
   }
+  // The section editors work on "\n"; a file written with Windows line endings keeps them.
+  const windowsLineEndings = config.includes("\r\n") && !/(^|[^\r])\n/.test(config)
+  if (windowsLineEndings) config = config.replaceAll("\r\n", "\n")
 
   const pluginSet = new Set(input.pluginNames)
   for (const legacyMarketplaceName of legacyMarketplaceNames(input.marketplaceName)) {
@@ -82,7 +85,8 @@ export async function updateCodexConfig(input: {
     config = ensureAgentConfig(config, agentConfig)
   }
 
-  await writeCodexConfig(input.configPath, `${config.trimEnd()}\n`)
+  config = `${config.trimEnd()}\n`
+  await writeCodexConfig(input.configPath, windowsLineEndings ? config.replaceAll("\n", "\r\n") : config)
 }
 
 function isMissingFileError(error: unknown): boolean {

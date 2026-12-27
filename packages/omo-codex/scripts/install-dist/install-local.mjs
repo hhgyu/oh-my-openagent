@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:888fbea05d0e7c3ddbcddb489b1258842eccc22b3ca8474658e388ab3ec02f9d:5cb32b54e517c92ce10487a3f436ab586e04204bdbfab322c2fa6648c0884e7f
+// omo-codex-install:27df27e48937cefb3c39b3d28877bdb4cec00cf6f46844bc934fb1a3a5804bcf:b41cab248f2dba1932395d4e35606dad0f6c808b96e9d79a2b71ff77f3ca2ebc
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -13510,6 +13510,12 @@ async function updateCodexConfig(input) {
       throw error;
     config = "";
   }
+  const windowsLineEndings = config.includes(`\r
+`) && !/(^|[^\r])\n/.test(config);
+  if (windowsLineEndings)
+    config = config.replaceAll(`\r
+`, `
+`);
   const pluginSet = new Set(input.pluginNames);
   for (const legacyMarketplaceName of legacyMarketplaceNames(input.marketplaceName)) {
     config = removeMarketplaceBlock(config, legacyMarketplaceName);
@@ -13543,8 +13549,11 @@ async function updateCodexConfig(input) {
   for (const agentConfig of input.agentConfigs ?? []) {
     config = ensureAgentConfig(config, agentConfig);
   }
-  await writeCodexConfig(input.configPath, `${config.trimEnd()}
-`);
+  config = `${config.trimEnd()}
+`;
+  await writeCodexConfig(input.configPath, windowsLineEndings ? config.replaceAll(`
+`, `\r
+`) : config);
 }
 function isMissingFileError(error) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
