@@ -33,8 +33,9 @@ proptest = "1"
 proptest-derive = "0.5"     # for #[derive(Arbitrary)]
 ```
 
-Override cases with `#[proptest_config(ProptestConfig { cases: N,
-..Default::default() })]` or `PROPTEST_CASES` in CI.
+Override cases with `PROPTEST_CASES` in CI, or with
+`#![proptest_config(ProptestConfig { cases: N, ..Default::default() })]` as the
+first line inside `proptest! { }`.
 
 Commit `proptest-regressions/` files when they reproduce a real failure.
 Every failure is written to a regression file. On the next run, those exact
