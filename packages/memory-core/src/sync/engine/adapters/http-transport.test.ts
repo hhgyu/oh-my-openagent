@@ -154,6 +154,84 @@ test("#given a batch appended after a pull #when a fresh stream opens #then it a
   }
 })
 
+test("#given a first state read that fails when the stream opens #when it is read again #then the missed head is announced without another append", async () => {
+  const { server, a } = await pair()
+  expect(await pushOne(a, new TextEncoder().encode("between"), 0)).toEqual({ ok: true, seq: 1 })
+  let failures = 1
+  const failingOnce: typeof fetch = Object.assign(
+    async (...args: Parameters<typeof fetch>) => {
+      if (String(args[0]).endsWith("/v1/sync/state") && failures > 0) {
+        failures -= 1
+        return new Response("{}", { status: 503 })
+      }
+      return fetch(...args)
+    },
+    { preconnect: fetch.preconnect },
+  )
+  const b = createHttpTransport({
+    baseUrl: server.url,
+    token: () => server.tokenOf("b"),
+    fetch: failingOnce,
+    streamRetryMs: 1,
+  })
+
+  const announced = Promise.withResolvers<number>()
+  const stop = b.subscribe({
+    onAdvanced: announced.resolve,
+    onConnected: () => undefined,
+    onStateChanged: () => undefined,
+  })
+  try {
+    expect(await awaitWithinTestBudget(announced.promise, "the head read after a failed state read")).toBe(1)
+    expect(failures).toBe(0)
+  } finally {
+    stop()
+  }
+})
+
+test("#given two events in one chunk #when the first one unsubscribes #then no further callback arrives", async () => {
+  const frames = [1, 2].map(
+    (head) => `event: sync.advanced\ndata: ${JSON.stringify({ type: "sync.advanced", head: { seq: head } })}\n\n`,
+  )
+  const closed = Promise.withResolvers<void>()
+  const twoFrames: typeof fetch = Object.assign(
+    async (...args: Parameters<typeof fetch>) => {
+      if (String(args[0]).endsWith("/v1/sync/state")) return new Promise<Response>(() => undefined)
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(frames.join("")))
+            controller.close()
+            closed.resolve()
+          },
+        }),
+      )
+    },
+    { preconnect: fetch.preconnect },
+  )
+  const transport = createHttpTransport({
+    baseUrl: "http://sync.invalid",
+    token: () => "tok",
+    fetch: twoFrames,
+    streamRetryMs: 1,
+  })
+  const calls: string[] = []
+  const first = Promise.withResolvers<void>()
+  const stop = transport.subscribe({
+    onAdvanced: (head) => {
+      calls.push(`advanced ${head}`)
+      stop()
+      first.resolve()
+    },
+    onConnected: (up) => calls.push(`connected ${up}`),
+    onStateChanged: () => calls.push("changed"),
+  })
+  await awaitWithinTestBudget(first.promise, "the first event")
+  await closed.promise
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(calls).toEqual(["connected true", "advanced 1"])
+})
+
 test("the event stream delivers sync.advanced heads and reports the connection", async () => {
   const { server, a, b } = await pair()
   const heads: number[] = []

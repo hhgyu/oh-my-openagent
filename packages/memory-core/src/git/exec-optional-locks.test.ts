@@ -29,6 +29,8 @@ function createStatDirtyRepo(): StatDirtyRepo {
     ...process.env,
     GIT_CONFIG_GLOBAL: join(root, "empty-gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
+    // The control must see the refresh even where the developer turned it off.
+    GIT_OPTIONAL_LOCKS: "1",
     GIT_TERMINAL_PROMPT: "0",
   }
   const run = (argv: readonly string[]) => {
