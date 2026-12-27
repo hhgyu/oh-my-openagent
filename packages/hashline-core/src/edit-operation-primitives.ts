@@ -10,8 +10,12 @@ import { parseLineRef, validateLineRef } from "./validation"
 
 interface EditApplyOptions {
   skipValidation?: boolean
-  /** Lines already appended right after the range; the boundary echo check looks past them. */
-  appendedAfterRange?: number
+}
+
+/** What an already applied replacement did to the line an append is anchored to. */
+export interface ReplacedAnchor {
+  lineDelta: number
+  anchorLine: string | undefined
 }
 
 function shouldValidate(options?: EditApplyOptions): boolean {
@@ -58,7 +62,7 @@ export function applyReplaceLines(
 
   const result = [...lines]
   const originalRange = lines.slice(startLine - 1, endLine)
-  const stripped = stripRangeBoundaryEcho(lines, startLine, endLine, toNewLines(newText), options?.appendedAfterRange)
+  const stripped = stripRangeBoundaryEcho(lines, startLine, endLine, toNewLines(newText))
   const corrected = autocorrectReplacementLines(originalRange, stripped)
   const restored = corrected.map((entry, idx) => {
     if (idx !== 0) return entry
@@ -72,16 +76,19 @@ export function applyInsertAfter(
   lines: string[],
   anchor: string,
   text: string | string[],
-  options?: EditApplyOptions,
+  options?: EditApplyOptions & { replaced?: ReplacedAnchor },
 ): string[] {
   if (shouldValidate(options)) validateLineRef(lines, anchor)
   const { line } = parseLineRef(anchor)
   const result = [...lines]
-  const newLines = stripInsertAnchorEcho(lines[line - 1], toNewLines(text))
+  const anchorLine = options?.replaced ? options.replaced.anchorLine : lines[line - 1]
+  const added = toNewLines(text)
+  // A deletion at the end of the file leaves no line that the text could echo.
+  const newLines = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
   if (newLines.length === 0) {
     throw new Error(`append (anchored) requires non-empty text for ${anchor}`)
   }
-  result.splice(line, 0, ...newLines)
+  result.splice(line + (options?.replaced?.lineDelta ?? 0), 0, ...newLines)
   return result
 }
 

@@ -8,6 +8,7 @@ import {
   applyPrepend,
   applyReplaceLines,
   applySetLine,
+  type ReplacedAnchor,
 } from "./edit-operation-primitives"
 import { validateLineRefs } from "./validation"
 
@@ -35,7 +36,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   }
 
   const dedupeResult = dedupeEdits(edits)
-  const EDIT_PRECEDENCE: Record<string, number> = { append: 0, replace: 1, prepend: 2 }
+  const EDIT_PRECEDENCE: Record<string, number> = { replace: 0, append: 1, prepend: 2 }
   const sortedEdits = [...dedupeResult.edits].sort((a, b) => {
     const lineA = getEditLineNumber(a)
     const lineB = getEditLineNumber(b)
@@ -46,7 +47,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   let noopEdits = 0
 
   let lines = content.length === 0 ? [] : content.split("\n")
-  const appendedAfter = new Map<number, number>()
+  const replacedAnchors = new Map<number, ReplacedAnchor>()
 
   const refs = collectLineRefs(sortedEdits)
   validateLineRefs(lines, refs)
@@ -58,29 +59,28 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
     switch (edit.op) {
       case "replace": {
         const next = edit.end
-          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, {
-              skipValidation: true,
-              appendedAfterRange: appendedAfter.get(getEditLineNumber(edit)),
-            })
+          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true })
           : applySetLine(lines, edit.pos, edit.lines, { skipValidation: true })
         if (arraysEqual(next, lines)) {
           noopEdits += 1
           break
         }
+        const line = getEditLineNumber(edit)
+        const lineDelta = (replacedAnchors.get(line)?.lineDelta ?? 0) + next.length - lines.length
+        replacedAnchors.set(line, { lineDelta, anchorLine: next[line - 1] })
         lines = next
         break
       }
       case "append": {
         const next = edit.pos
-          ? applyInsertAfter(lines, edit.pos, edit.lines, { skipValidation: true })
+          ? applyInsertAfter(lines, edit.pos, edit.lines, {
+              skipValidation: true,
+              replaced: replacedAnchors.get(getEditLineNumber(edit)),
+            })
           : applyAppend(lines, edit.lines)
         if (arraysEqual(next, lines)) {
           noopEdits += 1
           break
-        }
-        if (edit.pos) {
-          const line = getEditLineNumber(edit)
-          appendedAfter.set(line, (appendedAfter.get(line) ?? 0) + next.length - lines.length)
         }
         lines = next
         break

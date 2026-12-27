@@ -111,6 +111,38 @@ describe("hashline edit operations", () => {
     expect(result).toEqual("line 1\nbefore line 2\nmodified line 2\nline 3")
   })
 
+  it.each<{ appended: string[]; expected: string }>([
+    { appended: ["old"], expected: "new\nold\nnext" },
+    { appended: ["old", "after"], expected: "new\nold\nafter\nnext" },
+    { appended: ["new", "after"], expected: "new\nafter\nnext" },
+  ])("strips an append echo against the replaced line, not the old one: $appended", ({ appended, expected }) => {
+    // given
+    const lines = ["old", "next"]
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 1), lines: "new" },
+      { op: "append", pos: anchorFor(lines, 1), lines: appended },
+    ])
+
+    // then
+    expect(result).toBe(expected)
+  })
+
+  it("appends where a deleted last line was", () => {
+    // given
+    const lines = ["first", "last"]
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), lines: [] },
+      { op: "append", pos: anchorFor(lines, 2), lines: "after" },
+    ])
+
+    // then
+    expect(result).toBe("first\nafter")
+  })
+
   it("keeps an append after the whole replacement of its anchor line", () => {
     //#given
     const lines = ["line 1", "line 2", "line 3"]
