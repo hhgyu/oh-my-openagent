@@ -36,7 +36,8 @@ export function uncertainItem(item: WorkpoolItem, pool: WorkpoolRecord, task: Ta
   }
 }
 
-export function reconcileWorkerTurn(stores: Stores, turn: WorkerTurn): void {
+/** `yields` only takes over results the worker has already recorded; the rest of the turn stays open. */
+export function reconcileWorkerTurn(stores: Stores, turn: WorkerTurn, scope: "turn" | "yields" = "turn"): void {
   const events = readYieldEvents(stores.tasks, turn)
   const record = stores.tasks.load(turn.task_id)
   if (record?.status === "paused") return
@@ -49,7 +50,7 @@ export function reconcileWorkerTurn(stores: Stores, turn: WorkerTurn): void {
       const authoritative = events.find((event) => event.item_id === item.item_id && event.result.key === item.key)
       if (authoritative !== undefined && yieldDigest(authoritative.result) === authoritative.sha256)
         return applyYield(item, authoritative.result)
-      if (item.status !== "assigned" || item.delivery?.phase === "queued") return item
+      if (scope === "yields" || item.status !== "assigned" || item.delivery?.phase === "queued") return item
       if (terminal && item.delivery?.phase === "acknowledged")
         return {
           ...item,

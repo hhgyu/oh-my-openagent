@@ -81,8 +81,10 @@ export class TaskRuntimeContext {
   }
 
   captureFrom(ctx: LiveTaskContext): void {
+    // A retired context throws on its first read, so nothing of it is kept.
+    const { cwd } = ctx
     this.#modelContext = ctx
-    if (typeof ctx.cwd === "string" && ctx.cwd.length > 0) this.#cwd = ctx.cwd
+    if (typeof cwd === "string" && cwd.length > 0) this.#cwd = cwd
     if (ctx.modelRegistry !== undefined) this.#modelRegistry = ctx.modelRegistry
     if (ctx.loadedExtensionPaths !== undefined) this.#loadedExtensionPaths = ctx.loadedExtensionPaths
     if ("effectiveServiceTier" in ctx || "serviceTier" in ctx) {
