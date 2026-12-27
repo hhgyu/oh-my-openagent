@@ -120,6 +120,7 @@ type ResumeTaskSnapshot = {
   completedAt?: Date
   error?: string
   startedAt?: Date
+  runOutputSince?: Date
   progress?: BackgroundTask["progress"]
   parentSessionId: string
   parentMessageId: string
@@ -507,6 +508,7 @@ export class BackgroundManager {
       completedAt: task.completedAt,
       error: task.error,
       startedAt: task.startedAt,
+      runOutputSince: task.runOutputSince,
       progress: task.progress,
       parentSessionId: task.parentSessionId,
       parentMessageId: task.parentMessageId,
@@ -545,6 +547,7 @@ export class BackgroundManager {
     task.completedAt = snapshot.completedAt
     task.error = snapshot.error
     task.startedAt = snapshot.startedAt
+    task.runOutputSince = snapshot.runOutputSince
     task.progress = snapshot.progress
     task.parentMessageId = snapshot.parentMessageId
     task.parentModel = snapshot.parentModel
@@ -1509,6 +1512,7 @@ The fallback retry session is now created and can be inspected directly.
     // Reset startedAt on resume to prevent immediate completion
     // The MIN_IDLE_TIME_MS check uses startedAt, so resumed tasks need fresh timing
     existingTask.startedAt = new Date()
+    existingTask.runOutputSince = existingTask.startedAt
     this.taskHistory.record(input.parentSessionId, {
       id: existingTask.id,
       sessionID: existingTask.sessionId,
@@ -2478,7 +2482,9 @@ The task was re-queued on a fallback model after a retryable failure.
    * Prevents premature completion when session.idle fires before agent responds.
    */
   private async validateSessionHasOutput(sessionID: string): Promise<boolean> {
-    if (this.observedOutputSessions.has(sessionID)) {
+    // A resumed session still holds its earlier answer, so neither the cache nor old messages prove anything.
+    const outputSince = this.findBySession(sessionID)?.runOutputSince?.getTime()
+    if (outputSince === undefined && this.observedOutputSessions.has(sessionID)) {
       return true
     }
 
@@ -2491,9 +2497,13 @@ The task was re-queued on a fallback model after a retryable failure.
         this.directory,
       )
 
-      const messages = normalizeSDKResponse(response, [] as Array<{ info?: { role?: string } }>, {
-        preferResponseOnMissingData: true,
-      })
+      const history = normalizeSDKResponse(
+        response,
+        [] as Array<{ info?: { role?: string; time?: { created?: number } } }>,
+        { preferResponseOnMissingData: true },
+      )
+      const messages =
+        outputSince === undefined ? history : history.filter((m) => (m.info?.time?.created ?? 0) >= outputSince)
 
       // Check for at least one assistant or tool message
       const hasAssistantOrToolMessage = messages.some(

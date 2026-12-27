@@ -51,6 +51,8 @@ export interface BackgroundTask {
   queuedAt?: Date
   pendingResume?: object
   startedAt?: Date
+  /** Set by a resume: only output created from this time on belongs to the current run. */
+  runOutputSince?: Date
   completedAt?: Date
   result?: string
   error?: string

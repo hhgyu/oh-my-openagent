@@ -478,3 +478,40 @@ describe("BackgroundManager pollRunningTasks", () => {
     })
   })
 })
+
+describe("BackgroundManager polling a resumed task", () => {
+  function assistantAnswer(created: number, text: string) {
+    return { info: { role: "assistant", finish: "end_turn", time: { created } }, parts: [{ type: "text", text }] }
+  }
+
+  describe("#given the child has not started the resumed turn yet", () => {
+    test("#when polled #then only output of the resumed run completes it", async () => {
+      //#given
+      const history = [assistantAnswer(Date.now() - 60_000, "earlier answer")]
+      const manager = createManagerWithClient({
+        status: async () => ({ data: {} }),
+        messages: async () => ({ data: history }),
+      })
+      const task: BackgroundTask = { ...createRunningTask("ses_resumed_window"), status: "completed" }
+      injectTask(manager, task)
+      manager["observedOutputSessions"].add("ses_resumed_window")
+      await manager.resume({
+        sessionId: "ses_resumed_window",
+        prompt: "continue",
+        parentSessionId: "parent-session",
+        parentMessageId: "parent-msg-2",
+      })
+
+      //#when
+      await manager["pollRunningTasks"]()
+      const statusBeforeNewOutput = task.status
+      history.push(assistantAnswer(Date.now(), "resumed answer"))
+      await manager["pollRunningTasks"]()
+      await manager.shutdown()
+
+      //#then
+      expect(statusBeforeNewOutput).toBe("running")
+      expect(task.status).toBe("completed")
+    })
+  })
+})
