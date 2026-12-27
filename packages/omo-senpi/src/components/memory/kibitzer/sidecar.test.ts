@@ -194,6 +194,37 @@ describe("KibitzerSidecar lifecycle", () => {
     expect(harness.sidecar.state()).toBe("idle")
   })
 
+  test("#given a child whose dispose rejects #when the sidecar lets it go #then the rejection is logged", async () => {
+    const logged: Array<{ message: string; details: unknown }> = []
+    let report = (): void => {}
+    const reported = new Promise<void>((resolve) => {
+      report = resolve
+    })
+    const harness = sidecarHarness({
+      logger: {
+        info: () => {},
+        warn: (message, details) => {
+          logged.push({ message, details })
+          report()
+        },
+        error: () => {},
+      },
+    })
+    const child = await seeded(harness)
+    child.handle.dispose = () => Promise.reject(new Error("dispose refused"))
+
+    child.settle(rateLimited)
+    await harness.nextWake()
+    await withinMs(reported, "the dispose warning")
+
+    expect(logged).toEqual([
+      {
+        message: "omo-senpi kibitzer sidecar dispose failed",
+        details: { sessionId: "parent-session-1", generation: 1, error: "dispose refused" },
+      },
+    ])
+  })
+
   test("#given a provider 429 #when the turn fails #then the sidecar backs off with jitter, disposes the child, and the buffered events survive into the next seed", async () => {
     const harness = sidecarHarness()
     const child = await seeded(harness)

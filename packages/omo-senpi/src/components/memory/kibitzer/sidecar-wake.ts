@@ -57,14 +57,6 @@ export function createWakeTransitions(
     return { action: "buffered", reason: "backoff" }
   }
 
-  function disposeHandle(handle: ChildHandle, generation: number): void {
-    try {
-      handle.dispose()
-    } catch (error) {
-      core.warn("omo-senpi kibitzer sidecar dispose failed", { generation, error: describe(error) })
-    }
-  }
-
   function beginTurn(current: Child, turn: Turn, envelope: Envelope): void {
     turn.envelopes.push(envelope)
     current.charsSent += envelope.text.length
@@ -150,7 +142,7 @@ export function createWakeTransitions(
     if (turn.abort === "deadline") {
       // The wake is already settled and reported: the child that finally arrived begins no turn.
       await turns.abortHandle(handle, "deadline")
-      disposeHandle(handle, generation)
+      recovery.disposeHandle(handle, generation)
       return abandoned(payload)
     }
     core.generations = generation
