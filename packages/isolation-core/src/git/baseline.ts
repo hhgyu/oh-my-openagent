@@ -31,6 +31,8 @@ export interface WorktreeBaseline {
   nested: { relativePath: string; baseline: RepoBaseline }[]
   /** Submodules that already held changes; absent on baselines written before this was recorded. */
   submodules?: { relativePath: string; state: string }[]
+  /** Repositories the outer one already ignored; absent when none, and before this was recorded. */
+  ignoredRepos?: string[]
 }
 export interface BaselineReadRetryDetails {
   readonly args: readonly string[]
@@ -197,9 +199,15 @@ export async function captureBaseline(
 ): Promise<WorktreeBaseline> {
   const root = await captureRepoBaseline(repoRoot, budgetBytes)
   const nested: WorktreeBaseline["nested"] = []
-  for (const relativePath of await discoverNestedRepos(repoRoot)) {
+  const { included, ignored: ignoredRepos } = await findNestedRepos(repoRoot)
+  for (const relativePath of included) {
     nested.push({ relativePath, baseline: await captureRepoBaseline(join(repoRoot, relativePath), budgetBytes) })
   }
   const submodules = await changedSubmodules(repoRoot, root.headCommit)
-  return { root, nested, ...(submodules.length ? { submodules } : {}) }
+  return {
+    root,
+    nested,
+    ...(submodules.length ? { submodules } : {}),
+    ...(ignoredRepos.length ? { ignoredRepos } : {}),
+  }
 }

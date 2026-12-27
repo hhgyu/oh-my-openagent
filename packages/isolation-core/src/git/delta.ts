@@ -34,11 +34,10 @@ async function holdsOwnCommits(repoDir: string, sourceDir: string): Promise<bool
   return false
 }
 /**
- * Whether `repoDir` is a repository the source lacks and its status shows anything. That covers one
- * with commits inside it, which discovery does not walk into; one that `repoDir` ignores stays unseen.
+ * Whether the status of `repoDir` shows anything. That covers one with commits inside it, which
+ * discovery does not walk into; one that `repoDir` ignores stays unseen.
  */
-async function isNewWithContent(repoDir: string, sourceDir: string): Promise<boolean> {
-  if (await exists(join(sourceDir, ".git"))) return false
+async function hasContent(repoDir: string): Promise<boolean> {
   const status = await runBaselineRead(["status", "--porcelain", "--untracked-files=all"], { cwd: repoDir }, {})
   return status.stdout.length > 0
 }
@@ -55,12 +54,13 @@ async function findUncapturedRepos(isolationDir: string, baseline: WorktreeBasel
   const known = new Set(baseline.nested.map((entry) => entry.relativePath))
   const before = new Map((baseline.submodules ?? []).map((entry) => [entry.relativePath, entry.state]))
   const repos = await findNestedRepos(isolationDir)
+  const existed = new Set(baseline.ignoredRepos)
   // Ignored content is not part of the work, but work found nowhere else would be lost with the copy.
   const onlyHere: string[] = []
   for (const path of repos.ignored) {
     const dir = join(isolationDir, path)
-    const source = join(baseline.root.repoRoot, path)
-    if ((await holdsOwnCommits(dir, source)) || (await isNewWithContent(dir, source))) onlyHere.push(path)
+    const unsaved = !existed.has(path) && (await hasContent(dir))
+    if (unsaved || (await holdsOwnCommits(dir, join(baseline.root.repoRoot, path)))) onlyHere.push(path)
   }
   const found = [
     ...onlyHere,

@@ -129,6 +129,41 @@ describe("delta capture around ignored repositories the child made", () => {
     expect(await childMakes((outer) => writeFile(join(outer, "draft.txt"), "draft\n"))).toEqual(["vendor/outer"])
   })
 
+  test("#given staged work in a new repository #when the checkout gets an empty one at that path #then it is named", async () => {
+    const { root, repo } = await fixture()
+    await writeFile(join(repo, ".gitignore"), "vendor/\n")
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+    const made = join(handle.mergedDir, "vendor", "new")
+    await mkdir(made, { recursive: true })
+    await runGit(["init", "--initial-branch=main"], { cwd: made })
+    await writeFile(join(made, "draft.txt"), "draft\n")
+    await runGit(["add", "draft.txt"], { cwd: made })
+    const later = join(repo, "vendor", "new")
+    await mkdir(later, { recursive: true })
+    await runGit(["init", "--initial-branch=main"], { cwd: later })
+
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    expect(delta.uncapturedRepos).toEqual(["vendor/new"])
+    await cleanupIsolation(handle)
+  })
+
+  test("#given an ignored repository that was there at launch #when it only has uncommitted content #then nothing is reported", async () => {
+    const { root, repo } = await fixture()
+    await writeFile(join(repo, ".gitignore"), "vendor/\n")
+    const kept = join(repo, "vendor", "kept")
+    await initRepo(kept)
+    await writeFile(join(kept, "notes.txt"), "notes\n")
+    const baseline = await captureBaseline(repo)
+    const handle = await isolate(repo, join(root, "home"))
+
+    const delta = await captureDeltaPatch(handle.mergedDir, baseline)
+
+    expect(delta.uncapturedRepos).toEqual([])
+    await cleanupIsolation(handle)
+  })
+
   test("#given an empty new repository #when the work is captured #then nothing is reported", async () => {
     expect(await childMakes(async () => {})).toEqual([])
   })
