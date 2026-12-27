@@ -3,7 +3,7 @@ import { createDynamicTruncator } from "../../shared/dynamic-truncator"
 import { resolveSessionEventID } from "../../shared/event-session-id"
 import { createSessionCacheStore, createSessionRuleScanCacheStore } from "./cache"
 import { clearParsedRuleCache, createRuleInjectionProcessor } from "./injector"
-import { getRuleInjectionFilePath } from "./output-path"
+import { getPatchedFilePaths, getRuleInjectionFilePath } from "./output-path"
 import { clearProjectRootCache } from "./project-root-finder"
 import { createTranscriptHydrationStore } from "./transcript-hydration"
 
@@ -11,6 +11,7 @@ interface ToolExecuteInput {
   tool: string
   sessionID: string
   callID: string
+  args?: Record<string, unknown>
 }
 
 interface ToolExecuteOutput {
@@ -67,6 +68,12 @@ export function createRulesInjectorHook(
       if (!filePath) return
       await processFilePathForInjection(filePath, input.sessionID, output)
       return
+    }
+
+    if (toolName === "apply_patch") {
+      for (const filePath of getPatchedFilePaths(output.metadata, input.args)) {
+        await processFilePathForInjection(filePath, input.sessionID, output)
+      }
     }
   }
 
