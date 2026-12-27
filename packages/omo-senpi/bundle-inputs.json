@@ -276,6 +276,7 @@
     "packages/memory-core/src/facts/recovery.ts",
     "packages/memory-core/src/facts/run-prune.ts",
     "packages/memory-core/src/facts/schema.ts",
+    "packages/memory-core/src/facts/stalled-runs.ts",
     "packages/memory-core/src/fs/remove-tree.ts",
     "packages/memory-core/src/fs/rename-contention.ts",
     "packages/memory-core/src/fs/resilient.ts",
