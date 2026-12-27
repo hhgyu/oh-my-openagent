@@ -17,6 +17,7 @@ import { deferredCode, isSuspendingCode } from "./respawn-failure-code"
 import {
   deferred,
   disposeClaimed,
+  failUnconfirmedStart,
   markLost,
   rollbackOrDeferred,
   terminateOldRpc,
@@ -138,12 +139,11 @@ export async function reviveClaimed(
   // handoff resumes nothing: its newest transcript is the failed rung's, so it launches fresh.
   // A launch parked before its admission never started; resuming the unprompted session its open may have
   // left would never send the prompt, so it launches fresh.
-  const unprompted =
-    fresh?.started_at === undefined &&
-    fresh?.child_session_id === undefined &&
-    fresh?.host_session === undefined &&
-    sessionPath !== undefined &&
-    isUnpromptedTranscript(sessionPath)
+  const unadmitted = fresh?.child_session_id === undefined && fresh?.host_session === undefined
+  const emptyTranscript = unadmitted && sessionPath !== undefined && isUnpromptedTranscript(sessionPath)
+  // Every input's id is stored before it is written, so one from this run means its first prompt was on the way.
+  const promptSent = fresh?.last_effect_id?.startsWith(`${fresh.task_id}:${fresh.notification.run_epoch}:`) === true
+  const unprompted = unadmitted && fresh?.started_at === undefined && emptyTranscript && !promptSent
   const resumePath = isFallbackHandoff(fresh) || unprompted ? undefined : (hostSessionResumePath(fresh) ?? sessionPath)
   if (
     !isClaimHeld(context, fresh, claimed.parent_session_id) ||
@@ -182,6 +182,17 @@ export async function reviveClaimed(
     const outcome = rollbackOrDeferred(context, fresh.task_id, rollbackResidency, reached, fresh)
     markSuspensionReason(context, fresh.task_id, parkedReason(reached))
     return outcome
+  }
+  // A transcript without a turn cannot say the sent prompt never arrived, so it is not sent a second time.
+  if (
+    promptSent &&
+    !TERMINAL_STATUSES.has(fresh.status) &&
+    (isFallbackHandoff(fresh) || (unadmitted && sessionPath === undefined) || emptyTranscript)
+  ) {
+    if (context.deferUnresumable)
+      return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, "transcript_unavailable", fresh)
+    await failUnconfirmedStart(context, fresh)
+    return { task_id: fresh.task_id, kind: "lost", reason: "first prompt delivery unconfirmed" }
   }
   if (
     context.deferUnresumable &&

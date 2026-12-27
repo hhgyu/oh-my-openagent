@@ -104,7 +104,61 @@ function sweeperOverDaemon(store: TaskRecordStore) {
   return { channel, lifecycle, dispose }
 }
 
+describe("reconcile of a relaunch whose owner died while its first prompt was in flight", () => {
+  test("#given no transcript and no admitted session #when it is reconciled #then the prompt is not sent again", async () => {
+    // given
+    const store = tempStore()
+    const taskId = "st_0000a010"
+    seedRecord(store, {
+      task_id: taskId,
+      status: "running",
+      execution_mode: "process",
+      host_pid: DEAD_OWNER,
+      spawn_spec: { version: 1, cwd: "/tmp", prompt: "do the original task" },
+    })
+    store.mutate(taskId, (record) => ({
+      ...record,
+      started_at: record.created_at,
+      last_effect_id: `${taskId}:${record.notification.run_epoch}:1`,
+    }))
+    const sweeper = sweeperOverDaemon(store)
+
+    try {
+      // when
+      await sweeper.lifecycle.reconcileOnSessionStart(PARENT)
+
+      // then
+      expect(sweeper.channel.calls).not.toContain("prompt")
+      expect(store.load(taskId)?.status).toBe("error")
+      expect(store.load(taskId)?.error_message).toContain("may or may not have been delivered")
+    } finally {
+      await sweeper.dispose(taskId)
+    }
+  })
+})
+
 describe("reconcile of a runtime-fallback handoff whose owner died", () => {
+  test("#given the next rung's first prompt already sent #when the dead owner's handoff is reconciled #then it is not sent again", async () => {
+    // given
+    const store = tempStore()
+    const taskId = "st_0000a009"
+    seedHandoff(store, taskId)
+    store.mutate(taskId, (record) => ({ ...record, last_effect_id: `${taskId}:1:1` }))
+    const sweeper = sweeperOverDaemon(store)
+
+    try {
+      // when
+      await sweeper.lifecycle.reconcileOnSessionStart(PARENT)
+
+      // then
+      expect(sweeper.channel.calls).not.toContain("prompt")
+      expect(store.load(taskId)?.status).toBe("error")
+      expect(store.load(taskId)?.error_message).toContain("may or may not have been delivered")
+    } finally {
+      await sweeper.dispose(taskId)
+    }
+  })
+
   for (const sweep of ["another session", "the resumed parent session"] as const) {
     test(`#given a dead owner between rungs #when ${sweep} reconciles #then the next model launches fresh and the handoff ends`, async () => {
       // given
