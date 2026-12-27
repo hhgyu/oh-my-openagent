@@ -202,9 +202,26 @@ function createAssistantPrefillRecoveryMessage(
   }
 }
 
+// OpenCode splits an assistant message into steps at step-start and sends every client-executed tool part
+// as a tool result, so such a last step already ends the request on the user side.
+function endsOnToolResult(message: MessageWithParts): boolean {
+  let lastStep: Part[] = []
+  let step: Part[] = []
+  for (const part of message.parts) {
+    if (part.type === "step-start") {
+      step = []
+      continue
+    }
+    step.push(part)
+    lastStep = step
+  }
+
+  return lastStep.some((part) => part.type === "tool" && part.metadata?.["providerExecuted"] !== true)
+}
+
 function ensureUserTurnAfterAssistantTail(output: MessagesTransformOutput): void {
   const lastMessage = output.messages.at(-1)
-  if (!lastMessage || lastMessage.info.role !== "assistant") {
+  if (!lastMessage || lastMessage.info.role !== "assistant" || endsOnToolResult(lastMessage)) {
     return
   }
 

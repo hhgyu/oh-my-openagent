@@ -19,7 +19,7 @@ type TestPart = {
   content?: string
   text?: string
   synthetic?: boolean
-  metadata?: { compaction_continue?: boolean }
+  metadata?: { compaction_continue?: boolean; providerExecuted?: boolean }
 }
 
 type TestMessage = {
@@ -861,3 +861,61 @@ function readToolStatus(message: TestMessage | undefined): string | undefined {
   const state = message?.parts.find((part) => part.type === "tool")?.state
   return typeof state?.status === "string" ? state.status : undefined
 }
+
+describe("createMessagesTransformHandler assistant tail ending on a tool result", () => {
+  function prefillRejectingHistory(tailParts: TestPart[]): TestMessage[] {
+    const model = { providerID: "anthropic", modelID: "claude-opus-4-7" }
+    return [
+      { info: { role: "user", id: "msg_u", sessionID: "ses_tail", model }, parts: [{ type: "text", text: "go" }] },
+      { info: { role: "assistant", id: "msg_a", sessionID: "ses_tail", ...model }, parts: tailParts },
+    ]
+  }
+
+  it.each(["completed", "error", "pending", "running"])(
+    "#given the assistant tail ends on a %s tool call #when messages transform runs #then no recovery turn is added",
+    async (status) => {
+      //#given
+      const messages = prefillRejectingHistory([
+        { type: "step-start" },
+        { type: "text", text: "reading" },
+        { type: "tool", tool: "read", callID: "call_1", state: { status } },
+        { type: "step-finish" },
+      ])
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(2)
+    },
+  )
+
+  const textAfterTool: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "read", callID: "call_1", state: { status: "completed" } },
+    { type: "step-start" },
+    { type: "text", text: "done" },
+  ]
+  const providerExecutedTool: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "web_search", callID: "call_2", metadata: { providerExecuted: true } },
+  ]
+
+  it.each([
+    { tail: "a text step after an earlier tool step", parts: textAfterTool },
+    { tail: "a provider-executed tool call", parts: providerExecutedTool },
+  ])(
+    "#given the assistant tail ends on $tail #when messages transform runs #then the recovery turn is added",
+    async ({ parts }) => {
+      //#given
+      const messages = prefillRejectingHistory(parts)
+
+      //#when
+      await runHandler(makeHooks({}), messages)
+
+      //#then
+      expect(messages).toHaveLength(3)
+      expect(messages[2]?.info.role).toBe("user")
+    },
+  )
+})
