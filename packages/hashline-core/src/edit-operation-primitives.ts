@@ -12,7 +12,7 @@ interface EditApplyOptions {
   skipValidation?: boolean
 }
 
-/** What an already applied replacement did to the line an append is anchored to. */
+/** An applied replacement: how far it moved the append, and the line the append's echo is checked against. */
 export interface ReplacedAnchor {
   lineDelta: number
   anchorLine: string | undefined
@@ -83,8 +83,9 @@ export function applyInsertAfter(
   const result = [...lines]
   const anchorLine = options?.replaced ? options.replaced.anchorLine : lines[line - 1]
   const added = toNewLines(text)
-  // A deleted anchor line leaves nothing that the text could echo.
-  const newLines = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
+  const stripped = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
+  // After a shortened replacement the checked line lies beyond it, so it must not consume the whole append.
+  const newLines = stripped.length === 0 && (options?.replaced?.lineDelta ?? 0) < 0 ? added : stripped
   if (newLines.length === 0) {
     throw new Error(`append (anchored) requires non-empty text for ${anchor}`)
   }

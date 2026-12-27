@@ -111,24 +111,6 @@ describe("hashline edit operations", () => {
     expect(result).toEqual("line 1\nbefore line 2\nmodified line 2\nline 3")
   })
 
-  it.each<{ appended: string[]; expected: string }>([
-    { appended: ["old"], expected: "new\nold\nnext" },
-    { appended: ["old", "after"], expected: "new\nold\nafter\nnext" },
-    { appended: ["new", "after"], expected: "new\nafter\nnext" },
-  ])("strips an append echo against the replaced line, not the old one: $appended", ({ appended, expected }) => {
-    // given
-    const lines = ["old", "next"]
-
-    // when
-    const result = applyHashlineEdits(lines.join("\n"), [
-      { op: "replace", pos: anchorFor(lines, 1), lines: "new" },
-      { op: "append", pos: anchorFor(lines, 1), lines: appended },
-    ])
-
-    // then
-    expect(result).toBe(expected)
-  })
-
   it("appends where a deleted last line was", () => {
     // given
     const lines = ["first", "last"]
@@ -143,35 +125,80 @@ describe("hashline edit operations", () => {
     expect(result).toBe("first\nafter")
   })
 
-  it.each<{ appended: string[]; expected: string }>([
-    { appended: ["next"], expected: "one\nnext\nnext" },
-    { appended: ["next", "after"], expected: "one\nnext\nafter\nnext" },
-  ])("does not strip an append against the line following a deletion: $appended", ({ appended, expected }) => {
+  // Survivors follow the echo check against the line at the anchor after the replace; only the position moves.
+  it.each<{ shape: string; replaced: number; replacement: string | string[]; appended: string[]; expected: string }>([
+    { shape: "one line", replaced: 1, replacement: "A", appended: ["A", "after"], expected: "one\nA\nafter\nnext" },
+    { shape: "one line", replaced: 1, replacement: "A", appended: ["old"], expected: "one\nA\nold\nnext" },
+    {
+      shape: "one line",
+      replaced: 1,
+      replacement: "A",
+      appended: ["old", "after"],
+      expected: "one\nA\nold\nafter\nnext",
+    },
+    {
+      shape: "one line",
+      replaced: 1,
+      replacement: "A",
+      appended: ["next", "after"],
+      expected: "one\nA\nnext\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["A", "after"],
+      expected: "one\nA\nB\nafter\nnext",
+    },
+    { shape: "multi-line", replaced: 1, replacement: ["A", "B"], appended: ["B"], expected: "one\nA\nB\nB\nnext" },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["B", "after"],
+      expected: "one\nA\nB\nB\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["old", "after"],
+      expected: "one\nA\nB\nold\nafter\nnext",
+    },
+    {
+      shape: "multi-line",
+      replaced: 1,
+      replacement: ["A", "B"],
+      appended: ["next", "after"],
+      expected: "one\nA\nB\nnext\nafter\nnext",
+    },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["A", "after"], expected: "one\nA\nA\nafter\nnext" },
+    {
+      shape: "shortened",
+      replaced: 2,
+      replacement: "A",
+      appended: ["old 2", "after"],
+      expected: "one\nA\nold 2\nafter\nnext",
+    },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["next"], expected: "one\nA\nnext\nnext" },
+    { shape: "shortened", replaced: 2, replacement: "A", appended: ["next", "after"], expected: "one\nA\nafter\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["old", "after"], expected: "one\nold\nafter\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["next"], expected: "one\nnext\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["next", "after"], expected: "one\nafter\nnext" },
+  ])("appends $appended after a $shape replacement of its anchor", ({ replaced, replacement, appended, expected }) => {
     // given
-    const lines = ["one", "old", "next"]
+    const lines = replaced === 1 ? ["one", "old", "next"] : ["one", "old 1", "old 2", "next"]
+    const anchor = anchorFor(lines, replaced + 1)
+    const end = replaced === 1 ? {} : { end: anchor }
 
     // when
     const result = applyHashlineEdits(lines.join("\n"), [
-      { op: "replace", pos: anchorFor(lines, 2), lines: [] },
-      { op: "append", pos: anchorFor(lines, 2), lines: appended },
+      { op: "replace", pos: anchorFor(lines, 2), ...end, lines: replacement },
+      { op: "append", pos: anchor, lines: appended },
     ])
 
     // then
     expect(result).toBe(expected)
-  })
-
-  it("does not strip an append against the line following a range that shrank", () => {
-    // given
-    const lines = ["one", "old 1", "old 2", "next"]
-
-    // when
-    const result = applyHashlineEdits(lines.join("\n"), [
-      { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 3), lines: "new" },
-      { op: "append", pos: anchorFor(lines, 3), lines: ["next", "after"] },
-    ])
-
-    // then
-    expect(result).toBe("one\nnew\nnext\nafter\nnext")
   })
 
   it("keeps an append after the whole replacement of its anchor line", () => {
