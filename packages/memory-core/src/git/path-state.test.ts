@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { existsSync } from "node:fs"
-import { chmod, lstat, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { GitMemoryRepo, GitPathStateError, GitPathStateStore, createNodeGitExec } from "./index"
+import * as swapNames from "./swap-names"
 
 const AUTHOR = { agentId: "path-state-agent", authorName: "Path State Agent" }
 const tempDirs: string[] = []
@@ -213,6 +214,36 @@ describe("GitPathStateStore", () => {
     await repo.commitWrite(["tracked.md"], "keep the second save", AUTHOR)
     expect(await repo.status()).toBe("")
     expect(await git(dir, ["ls-files"])).toBe("tracked.md")
+  })
+
+  it("#given a folder takes the path while the swap name is computed #when the note is replaced #then the folder is not moved", async () => {
+    // given
+    const { dir, repo } = await fixture([{ relativePath: "tracked.md", content: "base\n" }])
+    const before = await repo.pathState.capture("tracked.md")
+    const next = await repo.pathState.hashWorktreeBlob("next\n", true)
+    const swapPath = swapNames.swapPath
+    const spy = spyOn(swapNames, "swapPath").mockImplementation(async (target, kind) => {
+      if (kind === "moved-") {
+        await rm(join(dir, "tracked.md"))
+        await mkdir(join(dir, "tracked.md"))
+      }
+      return swapPath(target, kind)
+    })
+
+    // when
+    const writing = repo.pathState.writeWorktreeIfIdentity("tracked.md", before.worktree, {
+      kind: "file",
+      mode: "100644",
+      oid: next,
+    })
+
+    // then
+    try {
+      await expect(writing).rejects.toThrow("Unsupported worktree non-file")
+    } finally {
+      spy.mockRestore()
+    }
+    expect((await lstat(join(dir, "tracked.md"))).isDirectory()).toBe(true)
   })
 
   it("rejects unmerged entries", async () => {

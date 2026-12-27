@@ -59,10 +59,11 @@ export async function writeWorktreeFile(
 export async function moveWorktreeFile(root: string, path: string): Promise<string | undefined> {
   const target = join(root, path)
   await assertSafeParents(root, path)
+  // Named before the type check, so nothing is awaited between that check and the rename.
+  const moved = await swapPath(target, "moved-")
   try {
     const stat = await lstat(target)
     if (!stat.isFile()) throw unsupportedWorktree(path, stat.isSymbolicLink() ? "symlink" : "non-file")
-    const moved = await swapPath(target, "moved-")
     await rename(target, moved)
     return moved
   } catch (error) {
