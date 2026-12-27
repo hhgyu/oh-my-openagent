@@ -2,7 +2,7 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { acquireLock, releaseLock } from "../../../memory-core/src/locks/acquire"
 import { createLockRecord } from "../../../memory-core/src/locks/lock-record"
-import { writeFileAtomic } from "../atomic-write"
+import { removeStaleTemporaries, writeFileAtomic } from "../atomic-write"
 import type { SavedPatch } from "../saved-mark"
 import { GitCommandError, runGit } from "../git/command"
 import type { DeltaPatchResult } from "../git/delta"
@@ -109,6 +109,8 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
   const dir = resolve(options.artifactsDir, "isolation", options.id)
   await assertNoSymlinkComponents(dir, options.artifactsDir)
   await mkdir(dir, { recursive: true })
+  // One run has one capturer, and a capture that was killed is always taken again.
+  await removeStaleTemporaries(dir)
   const patch_path = join(dir, "root.patch")
   const patches: SavedPatch[] = []
   const write = async (path: string, data: string) => {
