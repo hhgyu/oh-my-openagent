@@ -128,7 +128,7 @@ export function formatFactsStatus(identity: string, state: FactsOverview): strin
   const parkedRecords = parked(state)
   const backoffRecords = backoff(state)
   if (parkedRecords.length === 0 && backoffRecords.length === 0) {
-    lines.push("no failing batches")
+    if (state.stalled === undefined) lines.push("no failing batches")
     return lines.join("\n")
   }
 

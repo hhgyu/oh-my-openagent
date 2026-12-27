@@ -427,6 +427,7 @@ describe("quick-pinned facts launch", () => {
     const stalled = await overview()
     expect(stalled.stalled).toEqual({ count: 1, lastError: expect.stringContaining("EPERM notes.md") })
     expect(formatFactsStatus("agent", stalled)).toContain("EPERM notes.md")
+    expect(formatFactsStatus("agent", stalled)).not.toContain("no failing batches")
 
     // when: the file is free again
     held = false
