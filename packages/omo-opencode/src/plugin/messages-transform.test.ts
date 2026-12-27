@@ -920,24 +920,72 @@ describe("createMessagesTransformHandler assistant tail ending on a tool result"
     },
   )
 
-  // The host drops an errored turn from the request unless the error is an abort, tool results included.
+  const toolRound: TestPart[] = [
+    { type: "step-start" },
+    { type: "tool", tool: "read", callID: "call_3", state: { status: "completed" } },
+  ]
+  const textRound: TestPart[] = [{ type: "step-start" }, { type: "text", text: "done" }]
+
+  function assistantTurn(id: string, parts: TestPart[], error?: { name: string }): TestMessage {
+    return { info: { role: "assistant", id, sessionID: "ses_tail", error }, parts }
+  }
+
+  // The host leaves empty turns and errored ones out of the request, except aborts that hold real content.
   it.each([
-    { errorName: "APIError", added: 1 },
-    { errorName: "MessageAbortedError", added: 0 },
+    {
+      tail: "an errored round after a tool round",
+      before: toolRound,
+      parts: toolRound,
+      errorName: "APIError",
+      added: 0,
+    },
+    {
+      tail: "an errored round after a text round",
+      before: textRound,
+      parts: toolRound,
+      errorName: "APIError",
+      added: 1,
+    },
+    { tail: "an aborted tool round", before: textRound, parts: toolRound, errorName: "MessageAbortedError", added: 0 },
+    {
+      tail: "an aborted round with reasoning only, after a tool round",
+      before: toolRound,
+      parts: [{ type: "step-start" }, { type: "reasoning", text: "hm" }],
+      errorName: "MessageAbortedError",
+      added: 0,
+    },
+    { tail: "an empty round after a tool round", before: toolRound, parts: [], added: 0 },
+    {
+      tail: "a step that sent nothing after a tool round",
+      before: toolRound,
+      parts: [{ type: "step-start" }],
+      added: 0,
+    },
   ])(
-    "#given a tool round failed with $errorName #when messages transform runs #then $added recovery turns are added",
-    async ({ errorName, added }) => {
+    "#given the history ends with $tail #when messages transform runs #then $added recovery turns are added",
+    async ({ before, parts, errorName, added }) => {
       //#given
-      const messages = prefillRejectingHistory(
-        [{ type: "step-start" }, { type: "tool", tool: "read", callID: "call_3", state: { status: "completed" } }],
-        { name: errorName },
-      )
+      const messages = [
+        ...prefillRejectingHistory(before),
+        assistantTurn("msg_b", parts, errorName ? { name: errorName } : undefined),
+      ]
 
       //#when
       await runHandler(makeHooks({}), messages)
 
       //#then
-      expect(messages).toHaveLength(2 + added)
+      expect(messages).toHaveLength(3 + added)
     },
   )
+
+  it("#given only the user prompt survives an errored round #when messages transform runs #then no recovery turn is added", async () => {
+    //#given
+    const messages = prefillRejectingHistory(toolRound, { name: "APIError" })
+
+    //#when
+    await runHandler(makeHooks({}), messages)
+
+    //#then
+    expect(messages).toHaveLength(2)
+  })
 })

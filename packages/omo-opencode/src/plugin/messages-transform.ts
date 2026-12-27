@@ -202,16 +202,25 @@ function createAssistantPrefillRecoveryMessage(
   }
 }
 
-// OpenCode leaves such a turn out of the request, so nothing it holds can end the request.
-function isDroppedByHost(message: MessageWithParts): boolean {
-  return message.info.role === "assistant" && !!message.info.error && message.info.error.name !== "MessageAbortedError"
+// Only these assistant parts put content into the request.
+function isSentAssistantPart(part: Part): boolean {
+  return part.type === "text" || part.type === "reasoning" || part.type === "tool"
+}
+
+// OpenCode leaves out empty turns, and errored ones unless an abort left more than steps and reasoning.
+function reachesRequest(message: MessageWithParts): boolean {
+  if (message.info.role !== "assistant") return message.parts.length > 0
+
+  const { error } = message.info
+  const abortedWithContent =
+    error?.name === "MessageAbortedError" &&
+    message.parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
+  return (!error || abortedWithContent) && message.parts.some(isSentAssistantPart)
 }
 
 // OpenCode splits an assistant message into steps at step-start and sends every client-executed tool part
 // as a tool result, so such a last step already ends the request on the user side.
 function endsOnToolResult(message: MessageWithParts): boolean {
-  if (isDroppedByHost(message)) return false
-
   let lastStep: Part[] = []
   let step: Part[] = []
   for (const part of message.parts) {
@@ -219,6 +228,7 @@ function endsOnToolResult(message: MessageWithParts): boolean {
       step = []
       continue
     }
+    if (!isSentAssistantPart(part)) continue
     step.push(part)
     lastStep = step
   }
@@ -227,20 +237,20 @@ function endsOnToolResult(message: MessageWithParts): boolean {
 }
 
 function ensureUserTurnAfterAssistantTail(output: MessagesTransformOutput): void {
-  const lastMessage = output.messages.at(-1)
-  if (!lastMessage || lastMessage.info.role !== "assistant" || endsOnToolResult(lastMessage)) {
+  const lastSent = output.messages.findLast(reachesRequest)
+  if (!lastSent || lastSent.info.role !== "assistant" || endsOnToolResult(lastSent)) {
     return
   }
 
   const shouldRepairAssistantTail =
     hasInternalContinuationTrigger(output.messages) ||
     shouldRepairAssistantPrefillForModel(findLastUserModel(output.messages)) ||
-    shouldRepairAssistantPrefillForModel(readModelIdentifier(lastMessage.info))
+    shouldRepairAssistantPrefillForModel(readModelIdentifier(lastSent.info))
   if (!shouldRepairAssistantTail) {
     return
   }
 
-  output.messages.push(createAssistantPrefillRecoveryMessage(lastMessage, output.messages))
+  output.messages.push(createAssistantPrefillRecoveryMessage(lastSent, output.messages))
 }
 
 async function runMessagesTransformHookSafely<I, O>(
