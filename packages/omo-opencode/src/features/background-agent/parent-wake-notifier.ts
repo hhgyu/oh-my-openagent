@@ -36,7 +36,6 @@ export class ParentWakeNotifier {
           wake,
           dispatchedTracker: this.dispatchedTracker,
           sessionInspector: this.sessionInspector,
-          isParentActive: () => this.flushRunner.isSessionActive(sessionID),
           requeueWake: (latestWake) => this.requeueWake(sessionID, latestWake),
           scheduleFlush: () => this.schedulePendingParentWakeFlush(sessionID),
         }).catch((error: unknown) => {
@@ -109,12 +108,6 @@ export class ParentWakeNotifier {
 
   async flushPendingParentWake(sessionID: string): Promise<void> {
     await this.flushRunner.flushPendingParentWake(sessionID)
-  }
-
-  discardParentWake(sessionID: string): void {
-    this.clearPendingParentWakeTimer(sessionID)
-    this.pendingQueue.deleteWake(sessionID)
-    this.dispatchedTracker.clearWake(sessionID)
   }
 
   clearDispatchedParentWake(sessionID: string): void {

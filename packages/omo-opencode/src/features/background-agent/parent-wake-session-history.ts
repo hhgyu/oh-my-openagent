@@ -8,7 +8,6 @@ import {
   latestAssistantTurnHasStaleUnknownSubstantiveOutput,
   latestAssistantTurnHasToolBlock,
   latestAssistantTurnIsCompletedEmptyNoProgress,
-  latestAssistantTurnProducedNothing,
 } from "./parent-wake-history-state"
 import type { PendingParentWake } from "./parent-wake-dedupe"
 import { getParentWakeMessageCreatedAt } from "./parent-wake-message-activity"
@@ -124,17 +123,6 @@ export function getParentWakeSessionHistoryDeferralDecision(input: {
     })
     return { defer: false, skipPromptGateToolStateCheck: true }
   }
-  // An admitted wake is only rechecked here once the parent is idle, so a turn still empty by now has died.
-  if (
-    input.wake.noReplyAdmittedAt !== undefined &&
-    now - input.wake.toolCallDeferralStartedAt >= input.toolCallDeferMaxMs &&
-    latestAssistantTurnProducedNothing(messages)
-  ) {
-    log("[background-agent] Retrying admitted parent wake after its turn produced nothing:", {
-      sessionID: input.sessionID,
-    })
-    return { defer: false, skipPromptGateToolStateCheck: true }
-  }
   log("[background-agent] Deferred parent wake because latest assistant turn blocks internal prompts:", {
     sessionID: input.sessionID,
   })
@@ -178,7 +166,7 @@ export function hasAssistantOutputAfterParentWakeAdmission(input: {
       return false
     }
     const createdAt = getParentWakeMessageCreatedAt(message)
-    return createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageWasConsumedBy(message)
+    return createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageHasOutput(message)
   })
 }
 
@@ -192,13 +180,8 @@ export function hasAssistantOrToolOutputAfterParentWake(input: {
   const dispatchedAt = input.wake.dispatchedAt
   return input.messages.some((message) => {
     const createdAt = getParentWakeMessageCreatedAt(message)
-    return createdAt !== undefined && createdAt >= dispatchedAt && parentWakeMessageWasConsumedBy(message)
+    return createdAt !== undefined && createdAt >= dispatchedAt && parentWakeMessageHasOutput(message)
   })
-}
-
-// The host creates the assistant message with no parts before streaming: the prompt was recorded, not consumed.
-function parentWakeMessageWasConsumedBy(message: ParentWakeSessionMessage): boolean {
-  return (message.parts?.length ?? 0) > 0 && parentWakeMessageHasOutput(message)
 }
 
 function getParentWakeMessageRole(message: ParentWakeSessionMessage): string | undefined {

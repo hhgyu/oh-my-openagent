@@ -61,8 +61,6 @@ export class ParentWakePendingQueue {
       pendingWake.promptContext = resolvedPromptContext
       pendingWake.shouldReply = pendingWake.shouldReply || shouldReply
       if (notificationsChanged) {
-        // The parent never saw the new notification, so it waits its own full ceiling before forcing a reply.
-        if (pendingWake.noReplyAdmittedAt !== undefined) pendingWake.queuedAt = now
         delete pendingWake.noReplyAdmittedAt
         delete pendingWake.noAssistantOutputRetryCount
       }

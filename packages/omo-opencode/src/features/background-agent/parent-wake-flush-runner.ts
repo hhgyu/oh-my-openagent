@@ -255,13 +255,11 @@ export class ParentWakeFlushRunner {
     }
   }
 
-  async isSessionActive(sessionID: string): Promise<boolean> {
+  private async isSessionActive(sessionID: string): Promise<boolean> {
     return isOpenCodeSessionActive(this.deps.notifierDeps.client, sessionID)
   }
 
   private shouldForceDispatchAfterActiveDefer(wake: PendingParentWake): boolean {
-    // An admitted wake is already in the live turn, so forcing a reply would start a second loop beside it.
-    if (wake.noReplyAdmittedAt !== undefined) return false
     return wake.shouldReply && this.getQueuedAgeMs(wake) >= PENDING_PARENT_WAKE_MAX_ACTIVE_DEFER_MS
   }
 

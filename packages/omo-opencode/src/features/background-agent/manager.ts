@@ -2074,10 +2074,6 @@ The fallback retry session is now created and can be inspected directly.
       }
 
       this.pendingNotifications.delete(sessionID)
-      // Queued behind the flushes of this parent, so one already in flight cannot requeue the wake afterwards.
-      void this.enqueueNotificationForParent(sessionID, async () =>
-        this.parentWakeNotifier.discardParentWake(sessionID),
-      )
 
       if (tasksToCancel.size === 0) {
         this.clearTaskHistoryWhenParentTasksGone(sessionID)
@@ -2101,7 +2097,6 @@ The fallback retry session is now created and can be inspected directly.
           void this.cancelTask(task.id, {
             source: "session.deleted",
             reason: "Session deleted",
-            skipNotification: deletedSessionIDs.has(task.parentSessionId),
           })
             .then(() => {
               if (deletedSessionIDs.has(task.parentSessionId)) {

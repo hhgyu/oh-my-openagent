@@ -10,35 +10,21 @@ type ParentWakeWindowRecoveryInput = {
   readonly wake: PendingParentWake
   readonly dispatchedTracker: ParentWakeDispatchedTracker
   readonly sessionInspector: ParentWakeSessionInspector
-  readonly isParentActive: () => Promise<boolean>
   readonly requeueWake: (wake: PendingParentWake) => void
   readonly scheduleFlush: () => void
 }
 
 export async function handleDispatchedParentWakeWindowElapsed(input: ParentWakeWindowRecoveryInput): Promise<void> {
-  const isStillTracked = () =>
-    input.dispatchedTracker.getWake(input.sessionID)?.dispatchedAt === input.wake.dispatchedAt
-  if (!isStillTracked()) {
+  const currentWake = input.dispatchedTracker.getWake(input.sessionID)
+  if (!currentWake || currentWake.dispatchedAt !== input.wake.dispatchedAt) {
     return
   }
 
-  const consumed = await input.sessionInspector.hasAssistantOrToolOutputAfterDispatchedWake(input.sessionID, input.wake)
-  const parentActive = !consumed && (await input.isParentActive())
-  // Events handled during those reads may have cleared or replaced the wake.
-  if (!isStillTracked()) {
-    return
-  }
-
-  if (consumed) {
+  if (await input.sessionInspector.hasAssistantOrToolOutputAfterDispatchedWake(input.sessionID, input.wake)) {
     input.dispatchedTracker.clearWake(input.sessionID)
     log("[background-agent] Cleared dispatched parent wake after observing assistant output:", {
       sessionID: input.sessionID,
     })
-    return
-  }
-
-  if (parentActive) {
-    input.dispatchedTracker.refreshWakeTimer(input.sessionID)
     return
   }
 

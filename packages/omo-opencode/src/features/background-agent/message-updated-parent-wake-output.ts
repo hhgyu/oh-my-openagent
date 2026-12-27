@@ -7,8 +7,7 @@ export function messageUpdatedInfoHasParentWakeOutput(info: Record<string, unkno
   if (role !== "assistant") {
     return false
   }
-  // An update without a finish reason is a turn that has produced nothing yet; its parts report real output.
-  if (info.error || info.finish === undefined) {
+  if (info.error) {
     return false
   }
   return !isEmptyNoProgressAssistantTurnInfo(info)
