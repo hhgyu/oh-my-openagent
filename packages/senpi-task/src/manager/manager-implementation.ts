@@ -22,7 +22,7 @@ import {
 } from "./model-refusals"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
 import { RunnerError } from "../runners/in-process/runner-error"
-import { createTaskRecord, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
+import { createTaskRecord, fenceRun, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
 import { TaskIdSpaceExhaustedError } from "../state/id"
 import { stopOwnerKey } from "../state/run-fence"
 import type {
@@ -422,7 +422,10 @@ class TaskManagerImpl implements TaskManager {
       runStatsSnapshot: (taskId) => this.#runStats.get(taskId)?.snapshot(this.#now()),
       releaseSlot: (taskId, model, epoch) => this.#releaseSlot(taskId, model, epoch),
       forget: (taskId, options) => this.forget(taskId, options),
-      settleWaiters: (taskId, terminal) => this.#settleWaiters(taskId, terminal),
+      settleWaiters: (taskId, terminal) => {
+        this.#isolation.releaseApply(taskId)
+        this.#settleWaiters(taskId, terminal)
+      },
       tryRuntimeFallback: (input) => this.#tryRuntimeFallback(input),
       stopSettlement: (taskId) => this.#stopsPending.settlement(taskId),
       pauseSettlement: (taskId, epoch) => this.#runPause.settlement(taskId, epoch),
@@ -873,6 +876,24 @@ class TaskManagerImpl implements TaskManager {
   }
 
   async cancelTask(idOrName: string, reason?: string, options?: CancelOptions): Promise<CancelOutcome> {
+    const record =
+      this.#tryLoad(idOrName) ?? this.#options.store.list().records.find((entry) => entry.name === idOrName)
+    const merging = record === undefined ? undefined : this.#isolation.applying(record.task_id)
+    // Once merge can change the checkout, wait for that run's end instead of cancelling it.
+    if (
+      record !== undefined &&
+      merging !== undefined &&
+      (options?.expectedRunEpoch === undefined || fenceRun(record, options.expectedRunEpoch) === "live")
+    ) {
+      await merging
+      // Never cancel after the wait, even when the end could not be recorded: the changes may be in the checkout.
+      return {
+        kind: "noop",
+        task_id: record.task_id,
+        status: this.#tryLoad(record.task_id)?.status ?? record.status,
+        reason: `Task ${record.task_id} had already started merging isolated changes.`,
+      }
+    }
     const outcome = await this.#steering.cancelTask(idOrName, reason, options)
     if (outcome.kind === "cancelled") {
       this.#removeCapacityWaiter(outcome.task_id)
@@ -1138,6 +1159,7 @@ class TaskManagerImpl implements TaskManager {
     // never reaches its own release: free its lane now or every suspension leaks a slot (#8973).
     this.#releaseSlotForTask(taskId)
     this.#outcome.release(taskId)
+    this.#isolation.releaseApply(taskId)
     this.#runPause.forget(taskId)
     this.#heldAdmissions.forget(taskId)
     this.#live.get(taskId)?.unsubscribe()

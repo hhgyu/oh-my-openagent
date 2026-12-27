@@ -13,6 +13,7 @@ import {
 import type { TaskRecord } from "../state"
 import type { TaskRecordStore } from "../store"
 import type { ManagedChildHandle } from "./child-handle"
+import { launchRunOf, ownsRun } from "./launch-fence"
 import type { ManagerStartSpec } from "./types"
 
 export type IsolationWiringPorts = {
@@ -33,6 +34,9 @@ export type IsolationWiring = {
   settle(taskId: string, merge: boolean): Promise<void>
   /** The child's changes are being captured and merged: the task still counts as running then. */
   settling(taskId: string): boolean
+  /** The merge of this run may change the checkout, so a cancel waits for it instead. */
+  applying(taskId: string): Promise<void> | undefined
+  releaseApply(taskId: string): void
 }
 
 type Binding = { readonly handle: IsolationHandle; readonly baseline: WorktreeBaseline }
@@ -40,6 +44,7 @@ type Binding = { readonly handle: IsolationHandle; readonly baseline: WorktreeBa
 export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWiring {
   const bindings = new Map<string, Binding>()
   const settling = new Set<string>()
+  const applying = new Map<string, PromiseWithResolvers<void>>()
 
   const childOwner = (handle: ManagedChildHandle): IsolationOwner["child"] => {
     const hostSession = handle.hostSession
@@ -89,6 +94,11 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
     },
 
     settling: (taskId) => settling.has(taskId),
+    applying: (taskId) => applying.get(taskId)?.promise,
+    releaseApply: (taskId) => {
+      applying.get(taskId)?.resolve()
+      applying.delete(taskId)
+    },
 
     async settle(taskId, merge) {
       const runtime = ports.runtime
@@ -98,6 +108,13 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
       if (record === null || isolation === undefined || isolation.merge_result !== undefined) return
       const binding = bindings.get(taskId)
       bindings.delete(taskId)
+      // No await between checking the durable cancel, claiming this run and handing off to merge.
+      const claimApply = (): boolean => {
+        const fresh = ports.store.load(taskId)
+        if (!ownsRun(launchRunOf(record), fresh) || fresh.cancel_requested !== undefined) return false
+        applying.set(taskId, Promise.withResolvers<void>())
+        return true
+      }
       settling.add(taskId)
       try {
         const merge_result = await settleIsolation({
@@ -105,8 +122,7 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
           stateDir: ports.store.stateDir,
           taskId,
           isolation,
-          merge,
-          ...(merge ? {} : { reason: "child did not complete" }),
+          ...(merge ? { claimApply } : { reason: "child did not complete" }),
           ...(binding === undefined ? {} : { baseline: binding.baseline, handle: binding.handle }),
         })
         ports.store.mutate(taskId, (fresh) =>
