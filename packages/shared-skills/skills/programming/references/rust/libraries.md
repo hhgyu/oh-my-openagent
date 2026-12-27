@@ -233,12 +233,17 @@ Avoid `actix-web` (legacy patterns, separate runtime model), `warp` (filter expl
 use sqlx::PgPool;
 
 #[derive(Debug, sqlx::FromRow)]
-pub struct User { pub id: uuid::Uuid, pub email: String, pub created_at: jiff::Timestamp }
+pub struct User {
+    pub id: uuid::Uuid,
+    pub email: String,
+    #[sqlx(try_from = "jiff_sqlx::Timestamp")]
+    pub created_at: jiff::Timestamp,
+}
 
 pub async fn find_user(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as!(
         User,
-        r#"SELECT id, email, created_at as "created_at: jiff::Timestamp"
+        r#"SELECT id, email, created_at as "created_at: jiff_sqlx::Timestamp"
            FROM users WHERE email = $1"#,
         email
     )
@@ -246,6 +251,8 @@ pub async fn find_user(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx:
     .await
 }
 ```
+
+`sqlx` decodes no `jiff` type on its own: add `jiff-sqlx` with the `postgres` feature.
 
 `query_as!` checks the SQL against the live database at compile time. To work without a live DB during builds, generate offline metadata: `cargo sqlx prepare`. Commit the resulting `.sqlx/` directory.
 

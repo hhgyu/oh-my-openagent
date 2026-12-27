@@ -23,8 +23,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 color-eyre = "0.6"
 
 # Database
-sqlx = { version = "0.8", features = [
-    "runtime-tokio-rustls", "postgres", "uuid", "macros",
+sqlx = { version = "0.9", features = [
+    "runtime-tokio", "tls-rustls", "postgres", "uuid", "macros",
     "migrate", "json",
 ] }
 
@@ -35,7 +35,11 @@ validator = { version = "0.18", features = ["derive"] }
 
 # Types
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
-jiff = { version = "0.1", features = ["serde"] }
+jiff = { version = "1", features = ["serde"] }
+jiff-sqlx = { version = "1", features = ["postgres"] }
+
+# HTTP client
+reqwest = "0.13"
 
 # Config
 config = { version = "0.14", features = ["toml", "yaml"] }
@@ -43,8 +47,8 @@ secrecy = { version = "0.10", features = ["serde"] }
 
 # OpenAPI (optional but recommended)
 utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
-utoipa-axum = "0.1"
-utoipa-swagger-ui = { version = "8", features = ["axum"] }
+utoipa-axum = "0.2"
+utoipa-swagger-ui = { version = "9", features = ["axum"] }
 ```
 
 ## Project structure
@@ -126,6 +130,7 @@ Pattern: business errors return `AppResult<T>`; the `IntoResponse` impl translat
 ```rust
 // src/state.rs
 use std::sync::Arc;
+use secrecy::ExposeSecret;
 use sqlx::PgPool;
 
 #[derive(Clone)]
@@ -179,6 +184,7 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    #[sqlx(try_from = "jiff_sqlx::Timestamp")]
     pub created_at: jiff::Timestamp,
 }
 
@@ -194,7 +200,7 @@ pub async fn create_user(
         User,
         r#"INSERT INTO users (id, email, name, created_at)
            VALUES ($1, $2, $3, NOW())
-           RETURNING id, email, name, created_at as "created_at: jiff::Timestamp""#,
+           RETURNING id, email, name, created_at as "created_at: jiff_sqlx::Timestamp""#,
         id, body.email, body.name
     )
     .fetch_one(&state.db)
@@ -215,7 +221,7 @@ pub async fn get_user(
 ) -> AppResult<Json<User>> {
     sqlx::query_as!(
         User,
-        r#"SELECT id, email, name, created_at as "created_at: jiff::Timestamp"
+        r#"SELECT id, email, name, created_at as "created_at: jiff_sqlx::Timestamp"
            FROM users WHERE id = $1"#,
         id
     )
@@ -249,7 +255,7 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::handler))
         .route("/users", post(users::create_user))
-        .route("/users/:id", get(users::get_user))
+        .route("/users/{id}", get(users::get_user))
         .with_state(state);
 
     Router::new()
@@ -267,7 +273,10 @@ pub fn router(state: AppState) -> Router {
                         .on_response(DefaultOnResponse::new().latency_unit(tower_http::LatencyUnit::Millis)),
                 )
                 .layer(PropagateRequestIdLayer::x_request_id())
-                .layer(TimeoutLayer::new(Duration::from_secs(30)))
+                .layer(TimeoutLayer::with_status_code(
+                    StatusCode::REQUEST_TIMEOUT,
+                    Duration::from_secs(30),
+                ))
                 .layer(CompressionLayer::new())
                 .layer(CorsLayer::permissive()), // tighten in production
         )
@@ -376,18 +385,18 @@ async fn creates_user() {
 
 ```rust
 // src/config.rs
-use secrecy::{Secret, ExposeSecret};
+use secrecy::{ExposeSecret, SecretString};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Settings {
     pub bind: String,
     pub db: Database,
-    pub jwt_secret: Secret<String>,
+    pub jwt_secret: SecretString,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Database {
-    pub url: Secret<String>,
+    pub url: SecretString,
     pub max_connections: u32,
 }
 
@@ -405,7 +414,7 @@ impl Settings {
 }
 ```
 
-`Secret<T>` from the `secrecy` crate hides the value in `Debug`/`Display` to prevent accidental log leakage. Access via `.expose_secret()` only where needed.
+`SecretString` from the `secrecy` crate hides the value in `Debug`/`Display` to prevent accidental log leakage. Access via `.expose_secret()` only where needed.
 
 ## OpenAPI (optional)
 

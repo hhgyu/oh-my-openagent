@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Scaffold a new Go project with the canonical strict layout: go.mod (go 1.23),
+ * Scaffold a new Go project with the canonical strict layout: go.mod (go 1.26.0),
  * .golangci.yml (v2 strict bundle), Taskfile.yml, cmd/server/main.go,
  * internal/{cmd,config,api,domain,obs} skeletons, and .github/workflows/ci.yml.
  *
@@ -34,6 +34,8 @@ Options:
 
 const TEMPLATES_DIR = join(import.meta.dir, "templates")
 
+// Full release form: older toolchains cannot download a bare "1.26".
+const GO_VERSION = "1.26.0"
 const LAYOUT = [
   "cmd/server",
   "internal/cmd",
@@ -120,21 +122,41 @@ function substitute(template: string, file: string, values: ReadonlyMap<string, 
   )
 }
 
+/** `go mod init` writes the local toolchain's version; the templates need the pinned one. */
 function initGoModule(projectDir: string, module: string): void {
   const init = runTool("go", ["mod", "init", module], projectDir)
   switch (init.kind) {
     case "ok":
       console.error(`  ran go mod init ${module}`)
+      runGoStep(projectDir, ["mod", "edit", `-go=${GO_VERSION}`])
       return
     case "unavailable":
     case "failed": {
       const detail = init.kind === "unavailable" ? init.reason : `exit ${init.status}: ${init.stderr.trim()}`
       console.error(`  warn go mod init failed (${detail}); writing fallback go.mod`)
-      writeFileSync(join(projectDir, "go.mod"), `module ${module}\n\ngo 1.23\n`)
+      writeFileSync(join(projectDir, "go.mod"), `module ${module}\n\ngo ${GO_VERSION}\n`)
       return
     }
     default:
       return assertNever(init)
+  }
+}
+
+/** Runs a follow-up go command; on failure prints it so the user can run it by hand. */
+function runGoStep(projectDir: string, args: readonly string[]): void {
+  const step = runTool("go", args, projectDir)
+  switch (step.kind) {
+    case "ok":
+      console.error(`  ran go ${args.join(" ")}`)
+      return
+    case "unavailable":
+    case "failed": {
+      const detail = step.kind === "unavailable" ? step.reason : `exit ${step.status}: ${step.stderr.trim()}`
+      console.error(`  warn go ${args.join(" ")} failed (${detail}); run it in the project`)
+      return
+    }
+    default:
+      return assertNever(step)
   }
 }
 
@@ -162,9 +184,9 @@ function scaffold(options: ProjectOptions): void {
   for (const dir of LAYOUT) mkdirSync(join(projectDir, dir), { recursive: true })
   initGoModule(projectDir, options.module)
   writeFiles(projectDir, options)
+  runGoStep(projectDir, ["get", "github.com/caarlos0/env/v11"])
 
   console.error(`\nDone! cd ${projectDir}`)
-  console.error("  go get github.com/caarlos0/env/v11")
   console.error("  task        # fmt + lint + test")
 }
 

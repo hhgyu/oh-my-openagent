@@ -17,6 +17,8 @@
 #   allow-attribute         #[allow(...)] - silence lints with #[expect(lint, reason)]
 #   expect-without-reason   #[expect(...)] with no `reason = "..."`
 #   narrowing-as-cast       possible narrowing numeric `as` cast
+#   oversized-file          more than 250 pure LOC, unless a first-10-line
+#                           SIZE_OK marker gives a reason
 
 set -euo pipefail
 
@@ -38,6 +40,9 @@ is_test_path() {
     return 1
 }
 
+# The separator is a hyphen, a colon, or the em dash (written as bytes).
+size_marker=$'SIZE_OK[[:space:]]*([-:]|\xe2\x80\x94)[[:space:]]*[^[:space:]]'
+
 count_char() {
     local only="${1//[^$2]/}"
     echo "${#only}"
@@ -56,6 +61,67 @@ for file in "$@"; do
     lines=()
     while IFS= read -r raw || [ -n "$raw" ]; do lines+=("$raw"); done < "$file"
     total=${#lines[@]}
+
+    # Pure LOC: lines with code outside comments. Block comments nest, and comment
+    # openers inside string, raw string and char literals are plain text. The scan
+    # prints the comment text of the first 10 lines, then the pure LOC count.
+    scan=$(awk '
+        {
+            sub(/\r$/, "")
+            out = ""
+            note = ""
+            i = 1
+            while (i <= length($0)) {
+                c = substr($0, i, 1)
+                two = substr($0, i, 2)
+                if (depth) {
+                    if (two == "/*") { depth++; i++ }
+                    else if (two == "*/") { depth--; i++ }
+                    else note = note c
+                    i++
+                    continue
+                }
+                if (raw != "") {
+                    if (substr($0, i, length(raw)) == raw) { i += length(raw); raw = "" } else i++
+                    out = out c
+                    continue
+                }
+                if (quoted) {
+                    if (c == "\\") i++
+                    else if (c == "\"") quoted = 0
+                } else {
+                    if (two == "//") { note = note substr($0, i + 2); break }
+                    if (two == "/*") { depth = 1; i += 2; continue }
+                    prefix = substr($0, 1, i - 1)
+                    if (c == "r" && (prefix !~ /[[:alnum:]_]$/ || prefix ~ /(^|[^[:alnum:]_])[bc]$/) && match(substr($0, i), /^r#*"/)) {
+                        raw = "\"" substr($0, i + 1, RLENGTH - 2)
+                        i += RLENGTH
+                        out = out c
+                        continue
+                    }
+                    if (c == "\"") quoted = 1
+                    else if (c == "\047") {
+                        # A char literal closes with a quote; a lifetime does not.
+                        if (substr($0, i + 1, 1) == "\\") i += 2 + index(substr($0, i + 3), "\047")
+                        else if (substr($0, i + 2, 1) == "\047") i += 2
+                    }
+                }
+                out = out c
+                i++
+            }
+            if (out ~ /[^[:space:]]/) count++
+            if (NR <= 10) print note
+        }
+        END { print count + 0 }
+    ' "$file")
+    pure_loc=${scan##*$'\n'}
+    size_ok=0
+    if grep -qE "$size_marker" <<<"${scan%$'\n'*}"; then
+        size_ok=1
+    fi
+    if [ "$pure_loc" -gt 250 ] && [ "$size_ok" -eq 0 ]; then
+        report "$file" 1 "oversized-file" "more than 250 pure LOC ($pure_loc); split the file or add a SIZE_OK marker with a reason in the first 10 lines"
+    fi
 
     # Brace-tracked regions: a region starts at its marker line and ends when the
     # braces opened after the marker are closed again.
