@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -123,6 +123,9 @@ describe("createSessionJsonlScanner", () => {
       expect(await scanner.contains("scanner-old-1")).toBe(true)
 
       writeFileSync(path, rewritten, "utf8")
+      // Two writes in a row can carry the same time, which reads as an unchanged file.
+      const later = new Date(statSync(path).mtimeMs + 1_000)
+      utimesSync(path, later, later)
       now = 30_000
 
       expect(await scanner.contains("scanner-new-1")).toBe(true)
