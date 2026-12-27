@@ -2,6 +2,7 @@ import type { PluginContext, PluginInterface, ToolsRecord } from "./plugin/types
 import type { OhMyOpenCodeConfig } from "./config"
 
 import { applyAgentVariant } from "./shared/agent-variant"
+import { isRecord } from "./shared/record-type-guard"
 import { createChatParamsHandler } from "./plugin/chat-params"
 import { createChatHeadersHandler } from "./plugin/chat-headers"
 import { createChatMessageHandler } from "./plugin/chat-message"
@@ -74,7 +75,7 @@ export function createPluginInterface(args: {
       const chatParamsInput = input as {
         sessionID?: unknown
         agent?: string | { name?: string }
-        model?: { providerID?: unknown; modelID?: unknown; id?: unknown }
+        model?: { providerID?: unknown; modelID?: unknown; id?: unknown; capabilities?: unknown }
         message?: { variant?: string }
       }
       const agentName = typeof chatParamsInput.agent === "string" ? chatParamsInput.agent : chatParamsInput.agent?.name
@@ -91,7 +92,8 @@ export function createPluginInterface(args: {
         assertSessionlessDispatchAllowed()
       }
       if (chatParamsInput.message && typeof providerID === "string" && modelID !== undefined) {
-        applyAgentVariant(pluginConfig, agentName, chatParamsInput.message, { providerID, modelID })
+        const runtimeModel = isRecord(chatParamsInput.model?.capabilities) ? chatParamsInput.model : undefined
+        applyAgentVariant(pluginConfig, agentName, chatParamsInput.message, { providerID, modelID, runtimeModel })
       }
       const handler = createChatParamsHandler({
         client: ctx.client,

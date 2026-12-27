@@ -441,4 +441,41 @@ describe("createPluginInterface - chat.params variant injection", () => {
     // then
     expect(input.message.variant).toBe("high")
   })
+
+  test.each([
+    { source: "agent variant", pluginConfig: { agents: { sisyphus: { variant: "max" } } } },
+    { source: "agent reasoning", pluginConfig: { agents: { sisyphus: { reasoning: "max" } } } },
+    {
+      source: "category variant",
+      pluginConfig: { agents: { sisyphus: { category: "custom" } }, categories: { custom: { variant: "max" } } },
+    },
+  ])("keeps the $source the live model offers although cached data does not know it", async ({ pluginConfig }) => {
+    // given
+    const pluginInterface = createPluginInterface({
+      ctx: { client: {} } as never,
+      pluginConfig: pluginConfig as never,
+      firstMessageVariantGate: {
+        shouldOverride: () => false,
+        markApplied: () => {},
+        markSessionCreated: () => {},
+        clear: () => {},
+      },
+      managers: {} as never,
+      hooks: {} as never,
+      tools: {},
+    })
+    const input = {
+      sessionID: "ses-variant-live",
+      agent: "sisyphus",
+      model: { providerID: "acme", id: "acme-unreleased-1", capabilities: { reasoning: true }, variants: { max: {} } },
+      provider: { id: "acme" },
+      message: {} as { variant?: string },
+    }
+
+    // when
+    await pluginInterface["chat.params"]?.(input as never, { options: {} } as never)
+
+    // then
+    expect(input.message.variant).toBe("max")
+  })
 })
