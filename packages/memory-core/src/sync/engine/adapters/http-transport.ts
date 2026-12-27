@@ -54,6 +54,8 @@ export interface HttpTransportOptions {
   /** The device's bearer token, read per request so a refresh takes effect. */
   readonly token: () => string | Promise<string>
   readonly fetch?: typeof fetch
+  /** The pause before a lost stream or a failed state read is tried again. */
+  readonly streamRetryMs?: number
 }
 
 interface WireRow {
@@ -156,11 +158,46 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
     },
     subscribe(handlers: StreamHandlers) {
       const abort = new AbortController()
-      void streamLoop(options, doFetch, handlers, abort.signal)
+      const isActive = () => !abort.signal.aborted
+      // Counts connections, so a retry that belongs to an earlier one ends.
+      let connection = 0
+      // A fresh stream starts at the current cursor. The state also tells us about batches that landed
+      // between the last pull and the stream opening.
+      const catchUp = async (current: number): Promise<void> => {
+        while (isActive() && current === connection) {
+          try {
+            const { head } = await readState()
+            if (current === connection && Number.isSafeInteger(head.seq) && head.seq > 0) guarded.onAdvanced(head.seq)
+            return
+          } catch (error) {
+            // Nothing else would announce the missed batch while the stream stays quiet, so read the state again.
+            if (!(error instanceof Error)) throw error
+            await pause(options.streamRetryMs)
+          }
+        }
+      }
+      const guarded: StreamHandlers = {
+        onAdvanced: (head) => {
+          if (isActive()) handlers.onAdvanced(head)
+        },
+        onStateChanged: () => {
+          if (isActive()) handlers.onStateChanged()
+        },
+        onConnected: (up) => {
+          if (!isActive()) return
+          connection += 1
+          if (up) void catchUp(connection)
+          handlers.onConnected(up)
+        },
+      }
+      void streamLoop(options, doFetch, guarded, abort.signal)
       return () => abort.abort()
     },
   }
 }
+
+const pause = (milliseconds = STREAM_RETRY_MS): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 async function streamLoop(
   options: HttpTransportOptions,
@@ -197,7 +234,7 @@ async function streamLoop(
     }
     if (up) handlers.onConnected(false)
     if (signal.aborted) return
-    await new Promise((resolve) => setTimeout(resolve, STREAM_RETRY_MS))
+    await pause(options.streamRetryMs)
   }
 }
 
