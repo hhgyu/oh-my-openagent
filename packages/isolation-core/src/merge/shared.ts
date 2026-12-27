@@ -2,6 +2,7 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { acquireLock, releaseLock } from "../../../memory-core/src/locks/acquire"
 import { createLockRecord } from "../../../memory-core/src/locks/lock-record"
+import { writeFileAtomic } from "../atomic-write"
 import { GitCommandError, runGit } from "../git/command"
 import type { DeltaPatchResult } from "../git/delta"
 import { parseDiffGitLinePaths } from "../git/synthetic-tree"
@@ -141,16 +142,14 @@ async function assertNoSymlinkComponents(path: string, base: string): Promise<vo
     if (info.isSymbolicLink()) throw new Error(`Artifact path component is a symlink: ${prefix}`)
   }
 }
-/** Owned outputs are created without following a pre-existing final symlink. */
+/** Owned outputs never follow a pre-existing final symlink, and an earlier complete one stays whole. */
 async function writeFileOwned(path: string, data: string): Promise<void> {
   try {
-    await writeFile(path, data, { flag: "wx" })
+    if (!(await lstat(path)).isFile()) throw new Error(`Artifact path is not a regular file: ${path}`)
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-    const info = await lstat(path)
-    if (!info.isFile()) throw new Error(`Artifact path is not a regular file: ${path}`)
-    await writeFile(path, data)
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
   }
+  await writeFileAtomic(path, data)
 }
 
 export async function summarize(result: IsolationMergeResult): Promise<IsolationMergeResult> {

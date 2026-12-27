@@ -13,8 +13,10 @@ import {
   captureDeltaPatch,
   cleanupIsolation,
   ensureIsolation,
-  findIsolationCopies,
+  hasUnsavedIsolationCopy,
   markIsolationSaved,
+  readIsolationSaved,
+  type IsolationSavedMark,
   mergeIsolatedChanges,
   removeIsolation,
   retainIsolation,
@@ -56,10 +58,11 @@ export type IsolationRuntime = {
   merge(options: IsolationMergeOptions): Promise<CoreMergeResult>
   cleanup(handle: IsolationHandle): Promise<void>
   retain(handle: IsolationHandle, reason: string): Promise<string>
-  /** The work of this clone now exists outside it, so a sweep may remove it. */
-  markSaved(baseDir: string): Promise<void>
-  /** Whether the clone, or a renamed copy of it, is still on disk. */
-  exists(baseDir: string): Promise<boolean>
+  /** The work of this clone now exists in `artifacts`, so a sweep may remove it while they are intact. */
+  markSaved(baseDir: string, artifacts: readonly string[], result: unknown): Promise<void>
+  readSaved(baseDir: string): Promise<IsolationSavedMark>
+  /** Whether the clone, or a renamed copy of it, holds work that nothing proves exists elsewhere. */
+  hasUnsavedCopy(baseDir: string, savedByRecord: boolean): Promise<boolean>
   /** Delete the clone of a record that is being expunged. */
   remove(baseDir: string): Promise<void>
   /** Re-stamp ownership once the child's identity (pid or host session) is known. */
@@ -109,8 +112,9 @@ export function createIsolationRuntime(options: { readonly homeDir?: string } = 
     merge: (mergeOptions) => mergeIsolatedChanges(mergeOptions),
     cleanup: (handle) => cleanupIsolation(handle),
     retain: (handle, reason) => retainIsolation(handle, reason),
-    markSaved: (baseDir) => markIsolationSaved(baseDir),
-    exists: async (baseDir) => (await findIsolationCopies(baseDir)).length > 0,
+    markSaved: (baseDir, artifacts, result) => markIsolationSaved(baseDir, artifacts, result),
+    readSaved: (baseDir) => readIsolationSaved(baseDir),
+    hasUnsavedCopy: (baseDir, savedByRecord) => hasUnsavedIsolationCopy(baseDir, savedByRecord),
     remove: (baseDir) => removeIsolation(baseDir, backends),
     writeOwner: (baseDir, id, owner) => writeOwnerMarker(baseDir, id, owner),
     sweep: (roots, probe, saved) => sweepStaleIsolations(roots, { backends, probe, saved }),

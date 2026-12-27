@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 
 import { log } from "@oh-my-opencode/utils"
 
-import { isWorkSaved } from "../isolation"
+import { isProvenSaved } from "../isolation"
 import type { TaskRecord } from "../state"
 import { releaseDeletedTaskName } from "../manager/names"
 import type { ExpungeOwner } from "../store"
@@ -201,15 +201,20 @@ async function settleDeferred(
 
 async function holdsUnsavedClone(context: LifecycleContext, record: TaskRecord): Promise<boolean> {
   const isolation = record.isolation
-  if (isolation === undefined || context.isolation === undefined || isWorkSaved(isolation.merge_result)) return false
-  return context.isolation.exists(isolation.base_dir)
+  if (isolation === undefined || context.isolation === undefined) return false
+  return context.isolation.hasUnsavedCopy(isolation.base_dir, isProvenSaved(isolation.merge_result))
 }
 
-// The record's clone goes with it. A clone that cannot be removed keeps the record for the next sweep.
+// The record's clone goes with it once its work is proven elsewhere. A clone that is the only copy, or
+// cannot be removed, keeps the record for the next sweep.
 async function completeExpiredRecord(context: LifecycleContext, taskId: string, owner: ExpungeOwner): Promise<boolean> {
   const record = loadTombstone(context, taskId)
   if (record?.isolation !== undefined && context.isolation !== undefined) {
     try {
+      if (await holdsUnsavedClone(context, record)) {
+        context.store.restoreExpunging(taskId, owner)
+        return false
+      }
       await context.isolation.remove(record.isolation.base_dir)
     } catch (error) {
       log("senpi-task could not remove an expired task's isolated clone", { taskId, error: String(error) })

@@ -46,13 +46,7 @@ function parseIsolationSpec(value: unknown): TaskIsolationSpec {
   }
 }
 
-export function parseOptionalIsolation(record: Record<string, unknown>): IsolationRecord | undefined {
-  const value = record["isolation"]
-  if (value === undefined) return undefined
-  const spec = parseIsolationSpec(value)
-  if (!isRecord(value)) throw new Error("isolation is not an object")
-  const mergeResult = value["merge_result"]
-  if (mergeResult === undefined) return spec
+export function parseMergeResult(mergeResult: unknown): IsolationMergeResult {
   if (!isRecord(mergeResult)) throw new Error("isolation.merge_result is not an object")
   const kind = readString(mergeResult, "kind")
   if (
@@ -94,7 +88,17 @@ export function parseOptionalIsolation(record: Record<string, unknown>): Isolati
     ...(conflict === undefined ? {} : { conflict }),
     ...(manualCommand === undefined ? {} : { manualCommand }),
   }
-  return { ...spec, merge_result: parsed }
+  return parsed
+}
+
+export function parseOptionalIsolation(record: Record<string, unknown>): IsolationRecord | undefined {
+  const value = record["isolation"]
+  if (value === undefined) return undefined
+  const spec = parseIsolationSpec(value)
+  if (!isRecord(value)) throw new Error("isolation is not an object")
+  const mergeResult = value["merge_result"]
+  if (mergeResult === undefined) return spec
+  return { ...spec, merge_result: parseMergeResult(mergeResult) }
 }
 
 // Parsers for the nested blocks of a persisted task record: ownership, spawn spec, prelaunch

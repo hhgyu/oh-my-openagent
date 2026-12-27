@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
 
-import type { OwnerProbe, OwnerStatus } from "@oh-my-opencode/isolation-core"
+import { markIsolationSaved, type OwnerProbe, type OwnerStatus } from "@oh-my-opencode/isolation-core"
 
 import { createIsolationRuntime, type IsolationRuntime } from "../isolation"
 import type { TaskRecord } from "../state"
@@ -72,7 +72,7 @@ function seedClone(root: string, name: string, marker: Record<string, unknown> |
   mkdirSync(join(path, "m"), { recursive: true })
   writeFileSync(join(path, ".omo-isolation-backend.json"), JSON.stringify({ backend: "rcopy" }))
   if (marker !== null) writeFileSync(join(path, ".omo-isolation-owner.json"), JSON.stringify(marker))
-  writeFileSync(join(path, ".omo-isolation-saved"), "")
+  writeFileSync(join(path, ".omo-isolation-saved"), JSON.stringify({ artifacts: [] }))
   return path
 }
 
@@ -242,6 +242,23 @@ async function seedCrashedRun(
   return handle.baseDir
 }
 
+function rootPatchOf(store: TaskRecordStore): string {
+  return join(store.stateDir, "isolation", "st_40000001", "root.patch")
+}
+
+/** The record of a capture that landed as a patch and was never applied. */
+function recordCapture(store: TaskRecordStore, patchPath: string): void {
+  const record = store.load("st_40000001")
+  if (record?.isolation === undefined) throw new Error("record was not seeded")
+  store.replace({
+    ...record,
+    isolation: {
+      ...record.isolation,
+      merge_result: { kind: "retained", changesApplied: false, duration_ms: 1, patchPath },
+    },
+  })
+}
+
 describe("an isolated clone that is the only copy of the work", () => {
   test("#given the work could not be captured #when later sessions of this and another project start #then the clone stays", async () => {
     // given
@@ -294,26 +311,62 @@ describe("an isolated clone that is the only copy of the work", () => {
     const fixture = tempGitRepo()
     const store = tempStore()
     const clone = await seedCrashedRun(fixture, store)
-    const record = store.load("st_40000001")
-    if (record?.isolation === undefined) throw new Error("record was not seeded")
-    store.replace({
-      ...record,
-      isolation: {
-        ...record.isolation,
-        merge_result: {
-          kind: "retained",
-          changesApplied: false,
-          duration_ms: 1,
-          patchPath: join(store.stateDir, "isolation", "st_40000001", "root.patch"),
-        },
-      },
-    })
+    writeFileSync(rootPatchOf(store), "captured work\n")
+    recordCapture(store, rootPatchOf(store))
 
     // when
     await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
 
     // then
     expect(existsSync(clone)).toBe(false)
+  })
+
+  test("#given the record names a patch that is not there #when a session starts #then the clone stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    recordCapture(store, rootPatchOf(store))
+
+    // when
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given a saved mark whose patch was cut short #when a session starts #then the clone stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    writeFileSync(rootPatchOf(store), "captured work\n")
+    await markIsolationSaved(clone, [rootPatchOf(store)])
+    writeFileSync(rootPatchOf(store), "captured")
+    recordCapture(store, rootPatchOf(store))
+
+    // when
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test("#given a host died after marking the capture and before recording it #when a session starts #then the capture is recorded and not taken again", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store)
+    writeFileSync(rootPatchOf(store), "first capture\n")
+    const captured = { kind: "retained", changesApplied: false, duration_ms: 1, patchPath: rootPatchOf(store) }
+    await markIsolationSaved(clone, [rootPatchOf(store)], captured)
+
+    // when
+    await makeLifecycle(store, { homeDir: fixture.homeDir, probe: fakeProbe({}) }).reconcileOnSessionStart("s1")
+
+    // then
+    expect(readFileSync(rootPatchOf(store), "utf8")).toBe("first capture\n")
+    expect(store.load("st_40000001")?.isolation?.merge_result).toMatchObject(captured)
   })
 
   test("#given a repository the child made #when the crashed run is salvaged #then the clone stays and the record names it", async () => {
@@ -373,7 +426,7 @@ describe("an isolated clone that is the only copy of the work", () => {
     expect(existsSync(clone)).toBe(true)
   })
 
-  test("#given a clone kept after a failed capture #when its record expires #then the clone goes with it", async () => {
+  test("#given a clone kept after a failed capture #when its record expires #then the record and clone stay", async () => {
     // given
     const fixture = tempGitRepo()
     const store = tempStore()
@@ -385,6 +438,28 @@ describe("an isolated clone that is the only copy of the work", () => {
       config: settings({ ttl_ms: 1000 }),
     })
     await lifecycle.reconcileOnSessionStart("s1")
+
+    // when
+    const result = await lifecycle.cleanupExpiredRecords()
+
+    // then
+    expect(result.deleted).toEqual([])
+    expect(store.load("st_40000001")?.isolation?.base_dir).toBe(clone)
+    expect(readFileSync(join(clone, "m", "only-copy.txt"), "utf8")).toBe("work\n")
+  })
+
+  test("#given an expired record whose patch is on disk #when expiry runs #then the record and clone go", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const store = tempStore()
+    const clone = await seedCrashedRun(fixture, store, { updated_at: "1970-01-01T00:00:00.000Z" })
+    writeFileSync(rootPatchOf(store), "captured work\n")
+    recordCapture(store, rootPatchOf(store))
+    const lifecycle = makeLifecycle(store, {
+      homeDir: fixture.homeDir,
+      probe: fakeProbe({}),
+      config: settings({ ttl_ms: 1000 }),
+    })
 
     // when
     const result = await lifecycle.cleanupExpiredRecords()

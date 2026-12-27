@@ -1,20 +1,10 @@
-import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { readdir, readFile, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { isBackendKind, type IsolationBackend } from "./backend"
 import { readOwnerLiveness, type OwnerProbe } from "./owner"
 import { processOwnerProbe } from "./process-identity"
 import { exists } from "./git/command"
-
-const SAVED_FILE = ".omo-isolation-saved"
-
-/** Records that the clone's work exists outside it, which is what lets a sweep remove it. */
-export async function markIsolationSaved(baseDir: string): Promise<void> {
-  try {
-    await writeFile(join(baseDir, SAVED_FILE), "")
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
-  }
-}
+import { readIsolationSaved } from "./saved-mark"
 
 async function removeSandbox(path: string, backends: readonly IsolationBackend[] | undefined): Promise<string | null> {
   const record: unknown = JSON.parse(await readFile(join(path, ".omo-isolation-backend.json"), "utf8"))
@@ -34,6 +24,20 @@ export async function findIsolationCopies(baseDir: string): Promise<string[]> {
   return (await readdir(dirname(baseDir)))
     .filter((entry) => entry === name || entry.startsWith(`${name}.retained-`))
     .map((entry) => join(dirname(baseDir), entry))
+}
+
+/** A mark on disk decides; without one, only the caller's own record can prove the work saved. */
+async function isCopySaved(path: string, savedByCaller: boolean): Promise<boolean> {
+  const mark = await readIsolationSaved(path)
+  return mark.state === "saved" || (mark.state === "absent" && savedByCaller)
+}
+
+/** Whether any copy of the clone on disk still holds work that nothing proves exists elsewhere. */
+export async function hasUnsavedIsolationCopy(baseDir: string, savedByCaller: boolean): Promise<boolean> {
+  for (const path of await findIsolationCopies(baseDir)) {
+    if (!(await isCopySaved(path, savedByCaller))) return true
+  }
+  return false
 }
 
 /** Removes every copy of a clone, saved or not. Only for a record that is being deleted. */
@@ -86,8 +90,7 @@ export async function sweepStaleIsolations(
         }
         // Clones of every project share this folder, so only proof of saved work removes one.
         // A half-created clone never ran a child.
-        const saved = options.saved?.has(path) === true || (await exists(join(path, SAVED_FILE)))
-        if (!entry.name.includes(".creating-") && !saved) {
+        if (!entry.name.includes(".creating-") && !(await isCopySaved(path, options.saved?.has(path) === true))) {
           result.kept.push(path)
           continue
         }

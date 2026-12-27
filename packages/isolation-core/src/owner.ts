@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { readFile, rename, stat, writeFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { hostname } from "node:os"
 import { basename, join } from "node:path"
+import { writeFileAtomic } from "./atomic-write"
 import { getProcessStartIdentity } from "./process-identity"
 
 export const OWNER_FILE = ".omo-isolation-owner.json"
@@ -51,9 +51,7 @@ export async function writeOwnerMarker(
     host,
     ...(child ? { child } : {}),
   }
-  const temporary = join(baseDir, `${OWNER_FILE}.${randomUUID()}.tmp`)
-  await writeFile(temporary, JSON.stringify(marker), { mode: 0o600, flag: "wx" })
-  await rename(temporary, join(baseDir, OWNER_FILE))
+  await writeFileAtomic(join(baseDir, OWNER_FILE), JSON.stringify(marker), 0o600)
 }
 
 function isProcessOwner(value: unknown): value is ProcessOwner {
