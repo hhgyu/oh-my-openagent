@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test"
+import { existsSync } from "node:fs"
 import { chmod, lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { GitMemoryRepo, GitPathStateError, createNodeGitExec } from "./index"
+import { GitMemoryRepo, GitPathStateError, GitPathStateStore, createNodeGitExec } from "./index"
 
 const AUTHOR = { agentId: "path-state-agent", authorName: "Path State Agent" }
 const tempDirs: string[] = []
@@ -181,6 +182,32 @@ describe("GitPathStateStore", () => {
 
     await git(dir, ["add", "--", "link.md"])
     expect(await rejectedError(repo.pathState.capture("link.md"))).toBeInstanceOf(GitPathStateError)
+  })
+
+  it("#given the note is saved twice around a swap #when the conditional write gives up #then the first save is kept", async () => {
+    // given
+    const { dir, repo } = await fixture([{ relativePath: "tracked.md", content: "base\n" }])
+    const expected = (await repo.pathState.capture("tracked.md")).worktree
+    const target = join(dir, "tracked.md")
+    await writeFile(target, "first save\n")
+    const node = createNodeGitExec()
+    const store = new GitPathStateStore(dir, {
+      run: async (argv, options) => {
+        // The moved file is being hashed: the note's own path is free for another save.
+        if (argv[0] === "hash-object" && !existsSync(target)) await writeFile(target, "second save\n")
+        return node.run(argv, options)
+      },
+    })
+
+    // when
+    const written = await store.writeWorktreeIfIdentity("tracked.md", expected, { kind: "missing" })
+
+    // then
+    expect(written).toBe(false)
+    expect(await readFile(target, "utf8")).toBe("second save\n")
+    const kept = store.consumeOwnershipLossRecoveryPath()
+    expect(kept === undefined ? undefined : await readFile(kept, "utf8")).toBe("first save\n")
+    expect(await repo.status()).not.toContain(".omo-")
   })
 
   it("rejects unmerged entries", async () => {

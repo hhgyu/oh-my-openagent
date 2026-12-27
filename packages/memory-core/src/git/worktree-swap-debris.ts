@@ -152,12 +152,14 @@ function refused(error: unknown): false {
   throw error
 }
 
-async function preserve(root: string, path: string): Promise<void> {
-  const destination = join(resolveCommonGitDir(root), "omo-swap-recovered", randomUUID(), path)
+export async function preserve(root: string, path: string, keptAs: string = path): Promise<string | undefined> {
+  const destination = join(resolveCommonGitDir(root), "omo-swap-recovered", randomUUID(), keptAs)
   await mkdir(dirname(destination), { recursive: true })
   try {
     await rename(join(root, path), destination)
+    return destination
   } catch (error) {
     if (errorCode(error) !== "ENOENT") throw error
+    return undefined
   }
 }

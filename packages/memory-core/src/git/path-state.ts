@@ -1,5 +1,5 @@
 import { lstat, readFile } from "../fs/resilient"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import type { GitExec, GitExecResult } from "./exec"
 import { commandError } from "./repo-arguments"
 import { writeIndexIfIdentity as writeIndexConditionally } from "./path-state-index"
@@ -16,6 +16,7 @@ import {
   writeWorktreeFile,
   type WorktreeDeletionReservation,
 } from "./path-state-files"
+import { preserve } from "./worktree-swap-debris"
 const GIT_TIMEOUT_MS = 30_000
 const INDEX_MODES = new Set<GitIndexMode>(["100644", "100755"])
 
@@ -119,7 +120,7 @@ export class GitPathStateStore {
     try {
       const current = await this.captureMovedWorktree(moved)
       if (!sameIdentity(current, expected)) {
-        if (!(await restoreMovedWorktreeFile(this.dir, normalized, moved))) await discardMovedWorktreeFile(moved)
+        await this.returnMovedWorktree(normalized, moved)
         return false
       }
       if (next.kind === "missing") {
@@ -143,9 +144,14 @@ export class GitPathStateStore {
       await discardMovedWorktreeFile(moved)
       return published
     } catch (error) {
-      if (!(await restoreMovedWorktreeFile(this.dir, normalized, moved))) await discardMovedWorktreeFile(moved)
+      await this.returnMovedWorktree(normalized, moved)
       throw error
     }
+  }
+  // The moved bytes may be a save nobody else holds, so a taken target keeps them aside.
+  private async returnMovedWorktree(path: string, moved: string): Promise<void> {
+    if (await restoreMovedWorktreeFile(this.dir, path, moved)) return
+    this.ownershipLossRecoveryPath = await preserve(this.dir, relative(this.dir, moved), path)
   }
   consumeOwnershipLossRecoveryPath(): string | undefined {
     const path = this.ownershipLossRecoveryPath
