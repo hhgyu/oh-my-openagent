@@ -51,12 +51,20 @@ const API_LAYOUTS = [
   ["typescript/unstable/async", "typescript/unstable/ast"],
 ] as const
 
+// Without a node_modules folder Bun installs a required package from the registry, and that copy
+// cannot find the TypeScript 7 platform binary. So only require a typescript that is installed.
+function hasInstalledTypescript(directory: string): boolean {
+  if (fs.existsSync(path.join(directory, "node_modules", "typescript", "package.json"))) return true
+  const parent = path.dirname(directory)
+  return parent !== directory && hasInstalledTypescript(parent)
+}
+
 function loadTypescriptFromCaller(): TsModule {
   // A static import resolves from this script's installed skill-cache path
   // instead of the caller project. Resolve each TypeScript 7 API subpath from
   // the caller so the script uses the project it audits.
   const callerRequire = createRequire(path.join(process.cwd(), "no-excuse-anchor.cjs"))
-  for (const [apiPath, astPath] of API_LAYOUTS) {
+  for (const [apiPath, astPath] of hasInstalledTypescript(process.cwd()) ? API_LAYOUTS : []) {
     try {
       const api: Partial<TsApiModule> = callerRequire(apiPath)
       const ast: Partial<TsAstModule> = callerRequire(astPath)
