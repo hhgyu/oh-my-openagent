@@ -143,7 +143,8 @@ async function loadNotes(
       if (parsed?.description !== undefined) {
         const from = text ?? (parsed.body as string)
         if (known instanceof Note) known.moveTo(from)
-        document = known ?? new Note(path, parsed.description, from)
+        // A note outlives this load, and a slice of the tree listing would keep all of it.
+        document = known ?? new Note(ownedString(path), parsed.description, from)
       }
     }
     loaded.set(path, { oid, document })

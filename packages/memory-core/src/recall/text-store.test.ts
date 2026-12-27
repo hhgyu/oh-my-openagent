@@ -465,6 +465,22 @@ describe("recall terms and note text", () => {
     expect(grown).toBeLessThan(4 * 1024 * 1024)
   })
 
+  for (const mode of ["heap", "store"]) {
+    it(`#given notes that change one by one #when each revision is loaded (${mode}) #then no tree listing is kept`, async () => {
+      const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "recall-text-listing-")))
+      tempDirs.push(dir)
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, "path-retention-child.ts"), dir, mode], {
+        stderr: "inherit",
+      })
+
+      const { documents, grown } = JSON.parse(await new Response(child.stdout).text())
+
+      expect(documents).toBe(2_000)
+      // A kept listing is about 400 KB for each of the 60 revisions.
+      expect(grown).toBeLessThan(8 * 1024 * 1024)
+    }, 60_000)
+  }
+
   it("#given a note purged from the git history #when the memory is loaded again #then its text is gone from the store too", async () => {
     // given
     const { dir, repo, texts } = await createRepo()
