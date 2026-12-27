@@ -238,7 +238,7 @@ describe("TaskManager team-member respawn", () => {
 })
 
 describe("TaskManager respawn variant", () => {
-  test("#given a record whose resolved model carried a variant #when respawned #then the variant reaches the rpc runner spec", async () => {
+  test("#given a record whose resolved model carried a reasoning level and an older variant #when respawned #then the level reaches the rpc runner spec", async () => {
     // given
     const record: TaskRecord = {
       ...respawnRecord(),
@@ -247,7 +247,8 @@ describe("TaskManager respawn variant", () => {
         provider: "openai",
         model_id: "gpt-5.6-sol",
         display: "openai/gpt-5.6-sol",
-        variant: "xhigh",
+        reasoning: "xhigh",
+        variant: "medium",
       },
     }
     const handle = {

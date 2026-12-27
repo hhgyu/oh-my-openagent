@@ -1,7 +1,7 @@
 import * as childProcess from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 import { log } from "../../shared"
 
 const SUPPORTED_FORMATS = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/tiff"])
@@ -67,6 +67,7 @@ export function convertImageToJpeg(inputPath: string, mimeType: string): string 
           stdio: "pipe",
           encoding: "utf-8",
           timeout: CONVERSION_TIMEOUT_MS,
+          windowsHide: true,
         })
 
         if (existsSync(outputPath)) {
@@ -81,10 +82,13 @@ export function convertImageToJpeg(inputPath: string, mimeType: string): string 
 
     try {
       const imagemagickCommand = process.platform === "darwin" ? "convert" : "magick"
-      childProcess.execFileSync(imagemagickCommand, ["--", inputPath, outputPath], {
+      // ImageMagick treats backslashes in input filenames as escape characters.
+      const inputArgument = sep === "\\" ? inputPath.replaceAll("\\", "/") : inputPath
+      childProcess.execFileSync(imagemagickCommand, ["--", inputArgument, outputPath], {
         stdio: "pipe",
         encoding: "utf-8",
         timeout: CONVERSION_TIMEOUT_MS,
+        windowsHide: true,
       })
 
       if (existsSync(outputPath)) {
