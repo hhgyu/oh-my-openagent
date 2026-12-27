@@ -266,6 +266,57 @@ describe("parent wake active defer ceiling", () => {
     }
   })
 
+  test("#given an empty placeholder turn that dies #when the parent goes idle #then the wake is retried once", async () => {
+    // given
+    const originalDateNow = Date.now
+    let now = 100_000
+    Date.now = () => now
+    const sessionStatuses: Record<string, { type: string }> = { "parent-1": { type: "idle" } }
+    let messages = BLOCKED_MESSAGES
+    const { notifier, promptAsyncCalls } = createNotifier({ sessionStatuses, messagesProvider: () => messages })
+    notifier.queuePendingParentWake("parent-1", FINAL_WAKE, { agent: "sisyphus" }, true)
+    const flushAfterHold = async () => {
+      releaseParentWakeHold("parent-1")
+      notifier.clearPendingParentWakeTimer("parent-1")
+      await notifier.flushPendingParentWake("parent-1")
+    }
+
+    try {
+      await notifier.flushPendingParentWake("parent-1")
+      expect(promptAsyncCalls.map((call) => call.body.noReply)).toEqual([true])
+
+      // when
+      now = 101_000
+      sessionStatuses["parent-1"] = { type: "busy" }
+      messages = [...SAFE_MESSAGES, { info: { role: "assistant", time: { created: now } }, parts: [] }]
+      await flushAfterHold()
+
+      // then
+      expect(notifier.getPendingParentWakes().has("parent-1")).toBe(true)
+
+      // when
+      now = 102_000
+      sessionStatuses["parent-1"] = { type: "idle" }
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(1)
+
+      // when
+      now = 110_000
+      await flushAfterHold()
+      await flushAfterHold()
+
+      // then
+      expect(promptAsyncCalls).toHaveLength(2)
+      expect(promptAsyncCalls[1]?.body.noReply).not.toBe(true)
+      expect(notifier.getPendingParentWakes().has("parent-1")).toBe(false)
+    } finally {
+      Date.now = originalDateNow
+      notifier.shutdown()
+    }
+  })
+
   test("#given retained noReply wake and fresh activity exceed active ceiling #then it dispatches once safe", async () => {
     // given
     const originalDateNow = Date.now

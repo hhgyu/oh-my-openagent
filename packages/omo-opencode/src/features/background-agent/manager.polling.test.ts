@@ -593,3 +593,22 @@ describe("BackgroundManager polling a resumed task", () => {
     expect(afterRecovery).toBe("completed")
   })
 })
+
+describe("BackgroundManager parent wake of a deleted session", () => {
+  test("#given a pending parent wake #when the parent session is deleted #then the wake and its timer are cleared", async () => {
+    //#given
+    const manager = createManagerWithClient()
+    manager["queuePendingParentWake"]("ses_deleted_parent", "[BACKGROUND TASK COMPLETED]", {}, true, 60_000)
+
+    //#when
+    manager.handleEvent({ type: "session.deleted", properties: { info: { id: "ses_deleted_parent" } } })
+    await manager["enqueueNotificationForParent"]("ses_deleted_parent", async () => {})
+
+    //#then
+    const notifier = manager["parentWakeNotifier"]
+    const pending = notifier.getPendingParentWakes().has("ses_deleted_parent")
+    const scheduled = notifier.getPendingParentWakeTimers().has("ses_deleted_parent")
+    await manager.shutdown()
+    expect({ pending, scheduled }).toEqual({ pending: false, scheduled: false })
+  })
+})

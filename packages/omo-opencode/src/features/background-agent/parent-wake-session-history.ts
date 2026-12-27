@@ -8,6 +8,7 @@ import {
   latestAssistantTurnHasStaleUnknownSubstantiveOutput,
   latestAssistantTurnHasToolBlock,
   latestAssistantTurnIsCompletedEmptyNoProgress,
+  latestAssistantTurnProducedNothing,
 } from "./parent-wake-history-state"
 import type { PendingParentWake } from "./parent-wake-dedupe"
 import { getParentWakeMessageCreatedAt } from "./parent-wake-message-activity"
@@ -123,6 +124,17 @@ export function getParentWakeSessionHistoryDeferralDecision(input: {
     })
     return { defer: false, skipPromptGateToolStateCheck: true }
   }
+  // An admitted wake is only rechecked here once the parent is idle, so a turn still empty by now has died.
+  if (
+    input.wake.noReplyAdmittedAt !== undefined &&
+    now - input.wake.toolCallDeferralStartedAt >= input.toolCallDeferMaxMs &&
+    latestAssistantTurnProducedNothing(messages)
+  ) {
+    log("[background-agent] Retrying admitted parent wake after its turn produced nothing:", {
+      sessionID: input.sessionID,
+    })
+    return { defer: false, skipPromptGateToolStateCheck: true }
+  }
   log("[background-agent] Deferred parent wake because latest assistant turn blocks internal prompts:", {
     sessionID: input.sessionID,
   })
@@ -166,7 +178,9 @@ export function hasAssistantOutputAfterParentWakeAdmission(input: {
       return false
     }
     const createdAt = getParentWakeMessageCreatedAt(message)
-    return createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageHasOutput(message)
+    // The host creates the assistant message with no parts before streaming, so that alone consumed nothing.
+    const hasParts = (message.parts?.length ?? 0) > 0
+    return hasParts && createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageHasOutput(message)
   })
 }
 

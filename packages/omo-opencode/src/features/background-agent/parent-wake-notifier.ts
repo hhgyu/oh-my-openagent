@@ -110,6 +110,12 @@ export class ParentWakeNotifier {
     await this.flushRunner.flushPendingParentWake(sessionID)
   }
 
+  discardParentWake(sessionID: string): void {
+    this.clearPendingParentWakeTimer(sessionID)
+    this.pendingQueue.deleteWake(sessionID)
+    this.dispatchedTracker.clearWake(sessionID)
+  }
+
   clearDispatchedParentWake(sessionID: string): void {
     this.dispatchedTracker.clearWake(sessionID)
   }

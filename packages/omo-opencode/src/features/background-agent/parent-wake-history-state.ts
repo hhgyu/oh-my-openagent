@@ -27,6 +27,16 @@ export function latestAssistantTurnIsCompletedEmptyNoProgress(messages: readonly
   return false
 }
 
+export function latestAssistantTurnProducedNothing(messages: readonly unknown[]): boolean {
+  const latest = messages.findLast((message) => messageRole(message) === "assistant")
+  const finish = messageFinish(latest)
+  return (
+    latest !== undefined &&
+    (finish === undefined || finish === "unknown") &&
+    !messageHasSubstantiveAssistantOutput(latest)
+  )
+}
+
 export function latestAssistantTurnHasToolBlock(messages: readonly unknown[]): boolean {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
