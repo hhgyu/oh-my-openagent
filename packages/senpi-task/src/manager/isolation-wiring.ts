@@ -29,6 +29,8 @@ export type IsolationWiring = {
   prepare(spec: ManagerStartSpec, taskId: string): Promise<IsolationPreparation>
   bind(taskId: string, handle: IsolationHandle, baseline: WorktreeBaseline): void
   discard(taskId: string): Promise<void>
+  /** The child is about to be launched: from here a sweep must assume it ran in the clone. */
+  occupy(taskId: string): Promise<void>
   /** Stamp the child's own identity onto the clone so a sweep can tell a live child from a dead host. */
   stamp(taskId: string, handle: ManagedChildHandle): Promise<void>
   settle(taskId: string, merge: boolean): Promise<void>
@@ -82,6 +84,12 @@ export function createIsolationWiring(ports: IsolationWiringPorts): IsolationWir
       await ports.runtime.cleanup(binding.handle).catch((error: unknown) => {
         log("senpi-task isolation cleanup failed", { taskId, error: String(error) })
       })
+    },
+
+    async occupy(taskId) {
+      const binding = bindings.get(taskId)
+      if (binding === undefined || ports.runtime === undefined) return
+      await ports.runtime.writeOwner(binding.handle.baseDir, taskId, { host: { pid: ports.hostPid } })
     },
 
     async stamp(taskId, handle) {

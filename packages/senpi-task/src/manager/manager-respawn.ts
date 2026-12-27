@@ -74,6 +74,7 @@ async function respawnFresh(input: {
       task_id: input.record.task_id,
       cwd: rebuilt.spec.cwd,
       state_dir: rebuilt.spec.stateDir,
+      taskStoreDir: input.stateDir,
       prompt: rebuilt.spec.prompt,
       model: input.record.model,
       ...resolvedReasoningFields(input.record.resolved_model),

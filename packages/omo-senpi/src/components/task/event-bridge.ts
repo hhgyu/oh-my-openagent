@@ -230,6 +230,7 @@ export function wireEventBridge(
     statusUi.dispose()
     state.leadPollers.shutdown()
     await state.resumptionChannels.emitShutdown()
+    engine.lifecycle.stopLiveRecovery?.()
     // A first launch still being admitted gets a bounded chance to land, so suspension parks it like
     // any resident child; one still unadmitted is parked to relaunch on resume and never outlives the session (#10042).
     await engine.manager.settleLaunchesForShutdown?.(SHUTDOWN_LAUNCH_SETTLE_MS)

@@ -1,6 +1,7 @@
 import type { TaskRecord } from "../state"
 import { isSpawnSpecV1 } from "../state"
 import { reconciliationActive, TERMINAL_STATUSES, type LifecycleContext } from "./context"
+import { deliveredTranscript, sentFirstPrompt } from "./delivered-turn"
 import { destroyResidentTask } from "./destroy"
 import { endClosingFallbackChild } from "./fallback-closing-child"
 import { isFallbackHandoff } from "./fallback-handoff"
@@ -17,6 +18,7 @@ import { deferredCode, isSuspendingCode } from "./respawn-failure-code"
 import {
   deferred,
   disposeClaimed,
+  failUnconfirmedStart,
   markLost,
   rollbackOrDeferred,
   terminateOldRpc,
@@ -24,6 +26,7 @@ import {
 } from "./revive-rollback"
 import type { ReconcileOutcome } from "./types"
 import { suspendHandle } from "./shutdown"
+import { isUnpromptedTranscript } from "./session-path"
 
 export { deferred } from "./revive-rollback"
 export type { SuspendedResidency } from "./revive-rollback"
@@ -135,7 +138,13 @@ export async function reviveClaimed(
   // A daemon-hosted child resumes its RECORDED session path: the daemon, not the disk, owns the
   // live transcript, so a directory scan can name the wrong file (or nothing at all). A fallback
   // handoff resumes nothing: its newest transcript is the failed rung's, so it launches fresh.
-  const resumePath = isFallbackHandoff(fresh) ? undefined : (hostSessionResumePath(fresh) ?? sessionPath)
+  // A launch parked before its admission never started; resuming the unprompted session its open may have
+  // left would never send the prompt, so it launches fresh.
+  const unadmitted = fresh?.child_session_id === undefined && fresh?.host_session === undefined
+  const emptyTranscript = unadmitted && sessionPath !== undefined && isUnpromptedTranscript(sessionPath)
+  const promptSent = fresh !== null && sentFirstPrompt(fresh)
+  const unprompted = unadmitted && fresh?.started_at === undefined && emptyTranscript && !promptSent
+  let resumePath = isFallbackHandoff(fresh) || unprompted ? undefined : (hostSessionResumePath(fresh) ?? sessionPath)
   if (
     !isClaimHeld(context, fresh, claimed.parent_session_id) ||
     fresh.killed === true ||
@@ -173,6 +182,22 @@ export async function reviveClaimed(
     const outcome = rollbackOrDeferred(context, fresh.task_id, rollbackResidency, reached, fresh)
     markSuspensionReason(context, fresh.task_id, parkedReason(reached))
     return outcome
+  }
+  // A transcript without a turn cannot say the sent prompt never arrived, so it is not sent a second time.
+  if (
+    promptSent &&
+    !TERMINAL_STATUSES.has(fresh.status) &&
+    (isFallbackHandoff(fresh) || (unadmitted && sessionPath === undefined) || emptyTranscript)
+  ) {
+    const delivered = await deliveredTranscript(context, fresh)
+    if (interrupted()) return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, "foreign_live_owner", fresh)
+    if (delivered === undefined) {
+      if (context.deferUnresumable)
+        return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, "transcript_unavailable", fresh)
+      await failUnconfirmedStart(context, fresh)
+      return { task_id: fresh.task_id, kind: "lost", reason: "first prompt delivery unconfirmed" }
+    }
+    resumePath = delivered
   }
   if (
     context.deferUnresumable &&

@@ -20,22 +20,26 @@ const DIRECTIVES = [
 // A delivered wake can remain in the transcript after the session switches model or falls back.
 // Select again at the model-call boundary, using custom-message metadata to preserve node/run scope.
 export function wireDagVerificationContext(pi: SenpiExtensionAPI, runtime: TaskRuntimeContext): void {
-  pi.on("context", (payload, eventCtx) => {
-    if (!isRecord(payload) || !Array.isArray(payload["messages"])) return
-    runtime.captureFrom(isRecord(eventCtx) ? eventCtx : {})
-    const astra = isGpt6AstraModel(runtime.parentModel())
-    let changed = false
-    const messages = payload["messages"].map((message: unknown) => {
-      if (!isRecord(message) || message["role"] !== "custom" || typeof message["content"] !== "string") return message
-      const selected = transformContextText(message, (text, segment) =>
-        segment === undefined ? text : selectDirectives(text, verificationScopes(segment), astra),
-      )
-      if (selected["content"] === message["content"]) return message
-      changed = true
-      return selected
-    })
-    return changed ? { messages } : undefined
-  })
+  pi.on(
+    "context",
+    (payload, eventCtx) => {
+      if (!isRecord(payload) || !Array.isArray(payload["messages"])) return
+      runtime.captureFrom(isRecord(eventCtx) ? eventCtx : {})
+      const astra = isGpt6AstraModel(runtime.parentModel())
+      let changed = false
+      const messages = payload["messages"].map((message: unknown) => {
+        if (!isRecord(message) || message["role"] !== "custom" || typeof message["content"] !== "string") return message
+        const selected = transformContextText(message, (text, segment) =>
+          segment === undefined ? text : selectDirectives(text, verificationScopes(segment), astra),
+        )
+        if (selected["content"] === message["content"]) return message
+        changed = true
+        return selected
+      })
+      return changed ? { messages } : undefined
+    },
+    { mutatesMessages: false },
+  )
 }
 
 function verificationScopes(message: Record<string, unknown>): readonly DagVerificationScope[] {

@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { readFile, rename, stat, writeFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { hostname } from "node:os"
 import { basename, join } from "node:path"
+import { writeFileAtomic } from "./atomic-write"
 import { getProcessStartIdentity } from "./process-identity"
 
 export const OWNER_FILE = ".omo-isolation-owner.json"
@@ -16,6 +16,8 @@ export interface IsolationOwner {
   readonly child?:
     | { readonly kind: "process"; readonly pid: number }
     | { readonly kind: "host-session"; readonly socket: string; readonly session_path: string }
+  /** No child has run in the clone yet. Rewrite the marker without it before one does. */
+  readonly unstarted?: true
 }
 interface ProcessOwner {
   readonly pid: number
@@ -29,6 +31,7 @@ interface OwnerMarker {
   readonly child?:
     | (ProcessOwner & { readonly kind: "process" })
     | { readonly kind: "host-session"; readonly socket: string; readonly session_path: string }
+  readonly unstarted?: true
 }
 
 export async function writeOwnerMarker(
@@ -50,10 +53,9 @@ export async function writeOwnerMarker(
     created_at: Date.now(),
     host,
     ...(child ? { child } : {}),
+    ...(owner.unstarted === true ? { unstarted: true } : {}),
   }
-  const temporary = join(baseDir, `${OWNER_FILE}.${randomUUID()}.tmp`)
-  await writeFile(temporary, JSON.stringify(marker), { mode: 0o600, flag: "wx" })
-  await rename(temporary, join(baseDir, OWNER_FILE))
+  await writeFileAtomic(join(baseDir, OWNER_FILE), JSON.stringify(marker), 0o600)
 }
 
 function isProcessOwner(value: unknown): value is ProcessOwner {
@@ -101,19 +103,48 @@ function isOwnerMarker(value: unknown): value is OwnerMarker {
   }
 }
 
+async function readMarker(baseDir: string): Promise<{ readonly marker: unknown } | "denied"> {
+  try {
+    const marker: unknown = JSON.parse(await readFile(join(baseDir, OWNER_FILE), "utf8"))
+    return { marker }
+  } catch (error) {
+    if (error instanceof SyntaxError) return { marker: null }
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { marker: null }
+    if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM"))
+      return "denied"
+    throw error
+  }
+}
+
+/** Whether the clone's owner file proves that no child ever ran in it. */
+export async function hasNeverRunAChild(baseDir: string): Promise<boolean> {
+  const read = await readMarker(baseDir)
+  return read !== "denied" && isOwnerMarker(read.marker) && read.marker.unstarted === true
+}
+
+/**
+ * Whether the child working in this clone has ended. A child without an identity of its own runs
+ * inside its host, and `ownPid` (the asking process) is past that run when it is the host.
+ */
+export async function readChildStatus(baseDir: string, probe: OwnerProbe, ownPid: number): Promise<OwnerStatus> {
+  const read = await readMarker(baseDir)
+  if (read === "denied") return "unknown"
+  const { marker } = read
+  if (!isOwnerMarker(marker)) return "dead"
+  if (marker.hostname !== hostname()) return "unknown"
+  if (marker.child?.kind === "host-session")
+    return (await probe.hostSessionAlive?.(marker.child.socket, marker.child.session_path)) ?? "unknown"
+  if (marker.child === undefined && marker.host.pid === ownPid) return "dead"
+  const running = marker.child ?? marker.host
+  return probe.pidAlive(running.pid, running.start_identity)
+}
+
 export async function readOwnerLiveness(baseDir: string, probe: OwnerProbe, now = Date.now()): Promise<OwnerLiveness> {
   const name = basename(baseDir)
   if (name.includes(".retained-")) return "retained"
-  let marker: unknown
-  try {
-    marker = JSON.parse(await readFile(join(baseDir, OWNER_FILE), "utf8"))
-  } catch (error) {
-    if (error instanceof SyntaxError) marker = null
-    else if (error instanceof Error && "code" in error && error.code === "ENOENT") marker = null
-    else if (error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM"))
-      return "unknown"
-    else throw error
-  }
+  const read = await readMarker(baseDir)
+  if (read === "denied") return "unknown"
+  const { marker } = read
   if (
     typeof marker === "object" &&
     marker !== null &&

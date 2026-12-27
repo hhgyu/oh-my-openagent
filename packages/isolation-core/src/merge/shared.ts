@@ -2,6 +2,8 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { acquireLock, releaseLock } from "../../../memory-core/src/locks/acquire"
 import { createLockRecord } from "../../../memory-core/src/locks/lock-record"
+import { removeStaleTemporaries, writeFileAtomic } from "../atomic-write"
+import type { SavedPatch } from "../saved-mark"
 import { GitCommandError, runGit } from "../git/command"
 import type { DeltaPatchResult } from "../git/delta"
 import { parseDiffGitLinePaths } from "../git/synthetic-tree"
@@ -20,6 +22,8 @@ export interface MergeState {
 }
 export interface IsolationMergeResult extends MergeState {
   patch_path?: string
+  /** Every patch this capture wrote. */
+  patches?: readonly SavedPatch[]
   nested_patch_paths?: string[]
   summary_path: string
   files_changed: number
@@ -105,15 +109,21 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
   const dir = resolve(options.artifactsDir, "isolation", options.id)
   await assertNoSymlinkComponents(dir, options.artifactsDir)
   await mkdir(dir, { recursive: true })
+  await removeStaleTemporaries(dir)
   const patch_path = join(dir, "root.patch")
-  await writeFileOwned(patch_path, delta.rootPatch)
+  const patches: SavedPatch[] = []
+  const write = async (path: string, data: string) => {
+    await writeFileOwned(path, data)
+    patches.push({ path, size: Buffer.byteLength(data) })
+  }
+  await write(patch_path, delta.rootPatch)
   const nested_patch_paths: string[] = []
   const nestedRoot = join(dir, "nested")
   await mkdir(nestedRoot, { recursive: true })
   for (const nested of delta.nestedPatches) {
     const path = await nestedPath(nestedRoot, `${nested.relativePath}.patch`)
     await mkdir(dirname(path), { recursive: true })
-    await writeFileOwned(path, nested.patch)
+    await write(path, nested.patch)
     nested_patch_paths.push(path)
   }
   const files = new Set(delta.rootPatch.split("\n").flatMap(parseDiffGitLinePaths))
@@ -121,7 +131,8 @@ export async function writeArtifacts(delta: DeltaPatchResult, options: ArtifactO
     for (const path of nested.patch.split("\n").flatMap(parseDiffGitLinePaths))
       files.add(`${nested.relativePath}/${path}`)
   }
-  return { patch_path, nested_patch_paths, summary_path: join(dir, "isolation-summary.md"), files_changed: files.size }
+  const summary_path = join(dir, "isolation-summary.md")
+  return { patch_path, nested_patch_paths, patches, summary_path, files_changed: files.size }
 }
 /** A pre-existing symlink on the owned artifact path would redirect every write.
  * Only components at or below the caller's artifacts directory are ours to judge:
@@ -141,16 +152,14 @@ async function assertNoSymlinkComponents(path: string, base: string): Promise<vo
     if (info.isSymbolicLink()) throw new Error(`Artifact path component is a symlink: ${prefix}`)
   }
 }
-/** Owned outputs are created without following a pre-existing final symlink. */
+/** Owned outputs never follow a pre-existing final symlink, and an earlier complete one stays whole. */
 async function writeFileOwned(path: string, data: string): Promise<void> {
   try {
-    await writeFile(path, data, { flag: "wx" })
+    if (!(await lstat(path)).isFile()) throw new Error(`Artifact path is not a regular file: ${path}`)
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-    const info = await lstat(path)
-    if (!info.isFile()) throw new Error(`Artifact path is not a regular file: ${path}`)
-    await writeFile(path, data)
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
   }
+  await writeFileAtomic(path, data)
 }
 
 export async function summarize(result: IsolationMergeResult): Promise<IsolationMergeResult> {

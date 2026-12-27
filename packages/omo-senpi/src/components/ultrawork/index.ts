@@ -125,45 +125,49 @@ export function createUltraworkComponent(arming: SessionArming = sharedSessionAr
       )
       // Input is transformed before a queued message drains. Select again at the
       // receiving boundary so a model switch or fallback cannot deliver its old policy.
-      pi.on("context", (payload: unknown, eventCtx: unknown) => {
-        if (ctx.config.getFlag(ULTRAWORK_DISABLED_FLAG) === true) return
-        if (
-          typeof payload !== "object" ||
-          payload === null ||
-          !("messages" in payload) ||
-          !Array.isArray(payload.messages)
-        )
-          return
-        const directive = directiveForModel(modelIdFromContext(eventCtx))
-        let selected = false
-        const messages = payload.messages.map((message: unknown) => {
-          if (typeof message !== "object" || message === null || !("content" in message)) return message
-          const selectText = (text: string): string => {
-            const content = selectDirectiveText(text, directive)
-            if (content !== undefined) selected = true
-            return content ?? text
-          }
-          if (typeof message.content === "string") return transformContextText({ ...message }, selectText)
-          const content = Array.isArray(message.content)
-            ? message.content.map((block: unknown) => {
-                if (
-                  typeof block !== "object" ||
-                  block === null ||
-                  !("type" in block) ||
-                  block.type !== "text" ||
-                  !("text" in block) ||
-                  typeof block.text !== "string"
-                )
-                  return block
-                return { ...block, text: selectText(block.text) }
-              })
-            : message.content
-          return { ...message, content }
-        })
-        if (!selected) return
-        arming.markArmed(sessionIdFromEventCtx(eventCtx) ?? arming.currentSessionId())
-        return { messages }
-      })
+      pi.on(
+        "context",
+        (payload: unknown, eventCtx: unknown) => {
+          if (ctx.config.getFlag(ULTRAWORK_DISABLED_FLAG) === true) return
+          if (
+            typeof payload !== "object" ||
+            payload === null ||
+            !("messages" in payload) ||
+            !Array.isArray(payload.messages)
+          )
+            return
+          const directive = directiveForModel(modelIdFromContext(eventCtx))
+          let selected = false
+          const messages = payload.messages.map((message: unknown) => {
+            if (typeof message !== "object" || message === null || !("content" in message)) return message
+            const selectText = (text: string): string => {
+              const content = selectDirectiveText(text, directive)
+              if (content !== undefined) selected = true
+              return content ?? text
+            }
+            if (typeof message.content === "string") return transformContextText({ ...message }, selectText)
+            const content = Array.isArray(message.content)
+              ? message.content.map((block: unknown) => {
+                  if (
+                    typeof block !== "object" ||
+                    block === null ||
+                    !("type" in block) ||
+                    block.type !== "text" ||
+                    !("text" in block) ||
+                    typeof block.text !== "string"
+                  )
+                    return block
+                  return { ...block, text: selectText(block.text) }
+                })
+              : message.content
+            return { ...message, content }
+          })
+          if (!selected) return
+          arming.markArmed(sessionIdFromEventCtx(eventCtx) ?? arming.currentSessionId())
+          return { messages }
+        },
+        { mutatesMessages: false },
+      )
       pi.on("session_start", (_payload: unknown, eventCtx: unknown) => {
         arming.trackSession(sessionIdFromEventCtx(eventCtx))
       })

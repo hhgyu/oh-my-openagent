@@ -131,4 +131,4 @@ export {
   type ForegroundDialogOrigins,
   type RunInOrigin,
 } from "./child-dialogs/foreground-origins"
-export type { ParentPermissionMode } from "./parent-link"
+export { ParentRetiredError, type ParentPermissionMode } from "./parent-link"

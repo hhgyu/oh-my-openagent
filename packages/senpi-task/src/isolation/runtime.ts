@@ -13,6 +13,9 @@ import {
   captureDeltaPatch,
   cleanupIsolation,
   ensureIsolation,
+  markIsolationSaved,
+  readIsolationSaved,
+  type SavedPatch,
   mergeIsolatedChanges,
   retainIsolation,
   runGit,
@@ -53,6 +56,9 @@ export type IsolationRuntime = {
   merge(options: IsolationMergeOptions): Promise<CoreMergeResult>
   cleanup(handle: IsolationHandle): Promise<void>
   retain(handle: IsolationHandle, reason: string): Promise<string>
+  /** All work of this clone now exists in `patches`, so a sweep may remove it while they are there. */
+  markSaved(baseDir: string, patches: readonly SavedPatch[], result: unknown): Promise<void>
+  readSaved(baseDir: string): Promise<{ readonly result: unknown } | null>
   /** Re-stamp ownership once the child's identity (pid or host session) is known. */
   writeOwner(baseDir: string, id: string, owner: IsolationOwner): Promise<void>
   sweep(roots: readonly string[], probe: OwnerProbe): Promise<SweepResult>
@@ -100,6 +106,8 @@ export function createIsolationRuntime(options: { readonly homeDir?: string } = 
     merge: (mergeOptions) => mergeIsolatedChanges(mergeOptions),
     cleanup: (handle) => cleanupIsolation(handle),
     retain: (handle, reason) => retainIsolation(handle, reason),
+    markSaved: (baseDir, patches, result) => markIsolationSaved(baseDir, patches, result),
+    readSaved: (baseDir) => readIsolationSaved(baseDir),
     writeOwner: (baseDir, id, owner) => writeOwnerMarker(baseDir, id, owner),
     sweep: (roots, probe) => sweepStaleIsolations(roots, { backends, probe }),
     sweepRoots: [join(homeDir, ".omo", "wt")],

@@ -22,6 +22,7 @@ import {
 } from "./model-refusals"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
 import { RunnerError } from "../runners/in-process/runner-error"
+import { isParentRetired } from "../runners/parent-link"
 import { createTaskRecord, fenceRun, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
 import { TaskIdSpaceExhaustedError } from "../state/id"
 import { stopOwnerKey } from "../state/run-fence"
@@ -54,7 +55,7 @@ import {
   type ManagedChildListener,
 } from "./child-handle"
 import { TaskConcurrency } from "./concurrency"
-import { failOwnedRun, isSameRun, launchRunOf, ownsRun } from "./launch-fence"
+import { type LaunchRun, failOwnedRun, isSameRun, launchRunOf, ownsRun } from "./launch-fence"
 import { runtimeFallbackCandidates } from "./credential-failure"
 import { chainWithoutRefusingProvider, startCredentialsRefusal } from "./start-credentials-refusal"
 import { createWorkpoolAdmission } from "./workpool-admission"
@@ -1368,11 +1369,13 @@ class TaskManagerImpl implements TaskManager {
 
   // Parks only a launch that is still this host's and has never reached a child: no session, no pid.
   // started_at goes too, so revival reads it as never started and relaunches it fresh instead of
-  // deferring it for a transcript that never existed. A launch cancelled or admitted meanwhile is left alone.
-  #parkUnadmittedLaunch(taskId: string): void {
+  // deferring it for a transcript that never existed. A launch cancelled or admitted meanwhile is left alone,
+  // and so is a record that a newer run than the failed launch `run` has taken.
+  #parkUnadmittedLaunch(taskId: string, run?: LaunchRun): boolean {
     let parked = false
     this.#options.store.mutate(taskId, (fresh) => {
       if (fresh.status !== "running" || fresh.host_pid !== this.#hostPid) return fresh
+      if (run !== undefined && !isSameRun(run, fresh)) return fresh
       if (fresh.child_session_id !== undefined || fresh.host_session !== undefined || fresh.pid !== undefined)
         return fresh
       parked = true
@@ -1385,6 +1388,7 @@ class TaskManagerImpl implements TaskManager {
         payload: { reason: "session_shutdown_before_admission" },
       })
     }
+    return parked
   }
 
   /** Settles once the task's in-flight launch has settled, admitted or refused; at once when none is in flight. */
@@ -1511,6 +1515,7 @@ class TaskManagerImpl implements TaskManager {
       settleWaiters: (taskId, terminal) => this.#settleLaunch(taskId, terminal),
       refusalUnsettled: (context, error, reason) => this.#refuseUnsettledLaunch(context.record, error, reason),
       discardIsolation: (taskId) => this.#isolation.discard(taskId),
+      occupyIsolation: (taskId) => this.#isolation.occupy(taskId),
       dropPending: (taskId, reason) => this.#steering.dropPending(taskId, reason ?? "cancelled"),
       advance: (context, error) => this.#advanceStartFallback(context, error),
       failure: (record, error) => this.#recordStartFailure(record, error),
@@ -1580,6 +1585,9 @@ class TaskManagerImpl implements TaskManager {
   #recordStartFailure(record: TaskRecord, error: unknown): ReturnType<typeof describeStartFailure> {
     const fresh = this.#tryLoad(record.task_id)
     const original = this.#describeStartFailure(fresh, error)
+    // A parent that quit under an opening child did not fail the task: the next session relaunches it.
+    const revivable = isParentRetired(error) && this.#options.config.resume_children !== false
+    if (revivable && this.#parkUnadmittedLaunch(record.task_id, launchRunOf(record))) return original
     const queued = fresh?.pending_steering?.length ?? 0
     const park =
       queued > 0 &&
@@ -2197,6 +2205,7 @@ class TaskManagerImpl implements TaskManager {
 
     let handle: ManagedChildHandle
     try {
+      await this.#isolation.occupy(context.record.task_id)
       handle = await context.runner.start(context.managedSpec)
     } catch (error) {
       const advanced = this.#advanceStartFallback(context, error)

@@ -114,6 +114,27 @@ export async function markLost(context: LifecycleContext, record: TaskRecord, me
   await destroyResidentTask(context, record.task_id, "target_gone")
 }
 
+/** End, as a failed turn, a start whose first prompt was sent but never shown to have arrived. */
+export async function failUnconfirmedStart(context: LifecycleContext, record: TaskRecord): Promise<void> {
+  const message =
+    "The parent session shut down while the child's first instruction was being sent. It may or may not have been delivered, so it was not sent again."
+  let audit: TaskTransitionAudit | undefined
+  context.store.mutate(record.task_id, (fresh) => {
+    if (!holdsClaim(context, fresh, record.residency_claim === undefined ? undefined : record)) return fresh
+    const result = transitionTaskRecord(fresh, {
+      type: "fail",
+      timestamp: nowIso(context),
+      error_message: withDroppedSteeringNotice(message, fresh.pending_steering?.length ?? 0),
+    })
+    if (!result.applied) return fresh
+    audit = result.audit
+    return result.record
+  })
+  if (audit === undefined) return
+  context.store.appendEvent(record.task_id, { type: audit.type, payload: audit })
+  await destroyResidentTask(context, record.task_id, "target_gone")
+}
+
 /** Dispose a terminal record this revival claimed, unless another revival has claimed it since. */
 export function disposeClaimed(context: LifecycleContext, claim: TaskRecord): void {
   let audit: TaskTransitionAudit | undefined

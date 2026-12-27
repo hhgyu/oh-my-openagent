@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 
 import { log } from "@oh-my-opencode/utils"
 
@@ -71,9 +72,9 @@ async function sweepExpired(
     if (previous !== undefined && isLiveAttempt(context, previous)) continue
     if (!context.store.takeOverExpunging(taskId, previous, owner)) continue
     handled.add(taskId)
+    const pending = loadTombstone(context, taskId)
     // Only a daemon session is safely identifiable after a crash: a process pid in an arbitrarily old
     // tombstone may have been reused, and the sweep that wrote it already ended its process.
-    const pending = loadTombstone(context, taskId)
     const ended =
       pending !== null && isHostSessionRecord(pending) ? await endOwnedChild(context, taskId, pending, owner) : true
     await finishExpunge(context, taskId, ended, owner, { deleted, retained })
@@ -259,11 +260,19 @@ function shouldRetain(context: LifecycleContext, record: TaskRecord, cutoff: num
   const retainedAt = record.terminal_at ?? record.updated_at
   if (Date.parse(retainedAt) > cutoff) return true
   if (!expiringQueue && hasUndeliveredTerminalNotification(record)) return true
+  // Work nobody has captured yet exists only in the clone; a later session start captures it first.
+  if (!expiringQueue && isUnjudgedClone(context, record)) return true
   if (record.status === "lost" && record.execution_mode === "process") {
     // The lost-record pid-dead proof rule: breadcrumbs are kept until the process is proven dead.
     return record.pid === undefined || context.signaller.isAlive(record.pid)
   }
   return false
+}
+
+function isUnjudgedClone(context: LifecycleContext, record: TaskRecord): boolean {
+  const isolation = record.isolation
+  if (isolation === undefined || context.isolation === undefined || isolation.merge_result !== undefined) return false
+  return existsSync(isolation.base_dir)
 }
 
 // A resident record whose claiming host process is alive is that host's revivable handle. This

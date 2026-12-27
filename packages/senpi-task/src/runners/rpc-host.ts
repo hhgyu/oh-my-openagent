@@ -197,6 +197,7 @@ export class RpcHostRunner {
       admissionWaitMs: this.admissionWaitMs,
       sleep: this.sleep,
       onWarning: this.onWarning,
+      ...(options.parentPermission === undefined ? {} : { parentPermission: options.parentPermission }),
     })
   }
 

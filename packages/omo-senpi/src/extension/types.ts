@@ -22,6 +22,8 @@ export interface BeforeAgentStartHandlerOptions {
   hookLabel?: string
   /** Required read-only status delivery before host settlement; never journal writes, reflection or recovery. */
   settleDelivery?: boolean
+  /** `context` only. `false`: never writes to a given message, so senpi need not deep-copy the transcript. */
+  mutatesMessages?: boolean
 }
 
 export interface SettleObserver {

@@ -57,6 +57,7 @@ export function createTaskLifecycle(deps: LifecycleDeps): TaskLifecycle {
     },
     // Parent shutdown: the kernel that owns every granted closure dies with this engine, so the
     // whole runtime binding map goes too - no strong reference to a disposed kernel survives.
+    stopLiveRecovery: () => recovery.dispose(),
     dispose: () => {
       disposed = true
       stopIdleReclaimer()

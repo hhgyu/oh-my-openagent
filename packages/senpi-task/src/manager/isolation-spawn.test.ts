@@ -18,6 +18,7 @@ import {
   makeIsolationManager,
   tempGitRepo,
 } from "./__fixtures__/isolation-fakes"
+import type { ManagedStartSpec } from "./types"
 import { flush } from "./__fixtures__/manager-fakes"
 
 afterEach(cleanupIsolationProjects)
@@ -30,6 +31,61 @@ async function startAndSettle(manager: ReturnType<typeof makeIsolationManager>["
 }
 
 describe("isolated child spawn", () => {
+  test("#given an isolated spawn #when its child starts #then the clone no longer counts as never run", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const owners: string[] = []
+    class OwnerReadingRunner extends WritingRunner {
+      override start(spec: ManagedStartSpec) {
+        owners.push(readFileSync(join(dirname(spec.cwd), ".omo-isolation-owner.json"), "utf8"))
+        return super.start(spec)
+      }
+    }
+    const { manager } = makeIsolationManager({ fixture, runner: new OwnerReadingRunner() })
+
+    // when
+    await startAndSettle(manager)
+
+    // then
+    expect(owners).toHaveLength(1)
+    expect(JSON.parse(owners[0] ?? "{}")).not.toHaveProperty("unstarted")
+  })
+
+  test("#given an isolated spawn waiting for a lane #when the lane is granted #then the clone counts as never run until then", async () => {
+    // given
+    const owners: string[] = []
+    const secondStarted = Promise.withResolvers<void>()
+    class OwnerReadingRunner extends WritingRunner {
+      override start(spec: ManagedStartSpec) {
+        owners.push(readFileSync(join(dirname(spec.cwd), ".omo-isolation-owner.json"), "utf8"))
+        if (owners.length === 2) secondStarted.resolve()
+        return super.start(spec)
+      }
+    }
+    const runner = new OwnerReadingRunner()
+    const config = isolationSettings({ default_concurrency: 1 })
+    const { manager, store } = makeIsolationManager({ fixture: tempGitRepo(), runner, config })
+    const first = await startAndSettle(manager)
+    const second = await startAndSettle(manager)
+    const base = store.load(second.task_id)?.isolation?.base_dir ?? ""
+
+    // when
+    const waiting = readFileSync(join(base, ".omo-isolation-owner.json"), "utf8")
+    const firstDone = manager.waitFor(first.task_id)
+    runner.settle(first.task_id, { status: "completed", finalResponse: "done" })
+    await firstDone
+    await secondStarted.promise
+    const secondDone = manager.waitFor(second.task_id)
+    await flush()
+    runner.settle(second.task_id, { status: "completed", finalResponse: "done" })
+    await secondDone
+
+    // then
+    expect(second.status).toBe("pending")
+    expect(JSON.parse(waiting)).toHaveProperty("unstarted", true)
+    expect(JSON.parse(owners[1] ?? "{}")).not.toHaveProperty("unstarted")
+  })
+
   for (const [end, outcome, merged] of [
     ["finished", { status: "completed", finalResponse: "done" }, "applied"],
     ["failed", { status: "error", failure: { kind: "child_error", message: "boom" } }, "retained"],
@@ -427,6 +483,23 @@ describe("isolated child spawn", () => {
     expect(record.isolation?.merge_result?.changesApplied).toBe(false)
     expect(readFileSync(join(fixture.repoRoot, "seed.txt"), "utf8")).toBe("parent edit\n")
     expect(existsSync(record.isolation?.merge_result?.patchPath ?? "")).toBe(true)
+    const base = record.isolation?.base_dir ?? ""
+    const siblings = readdirSync(dirname(base))
+    expect(siblings.some((entry) => entry.startsWith(`${basename(base)}.retained-`))).toBe(true)
+  })
+
+  test("#given a child that made its own repository #when it completes #then the workspace is retained and the record names it", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner()
+    const { manager } = makeIsolationManager({ fixture, runner })
+    const started = await startAndSettle(manager)
+    Bun.spawnSync(["git", "init", join(runner.startedSpecs[0]?.cwd ?? "", "made-here")])
+
+    const terminal = manager.waitFor(started.task_id)
+    runner.settle(started.task_id, { status: "completed", finalResponse: "done" })
+    const record = await terminal
+
+    expect(record.isolation?.merge_result?.error).toContain("made-here")
     const base = record.isolation?.base_dir ?? ""
     const siblings = readdirSync(dirname(base))
     expect(siblings.some((entry) => entry.startsWith(`${basename(base)}.retained-`))).toBe(true)

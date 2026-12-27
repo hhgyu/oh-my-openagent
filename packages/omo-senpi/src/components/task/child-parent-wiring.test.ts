@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { describe, expect, test } from "bun:test"
 
-import { createForegroundDialogOrigins, type ForwardableDialog } from "@oh-my-opencode/senpi-task"
+import { createForegroundDialogOrigins, ParentRetiredError, type ForwardableDialog } from "@oh-my-opencode/senpi-task"
 
 import type { DialogUi } from "../../extension/types"
 import { createChildParentWiring } from "./child-parent-wiring"
@@ -85,6 +85,19 @@ function harness() {
 }
 
 describe("createChildParentWiring", () => {
+  test("#given the parent session shut down #when a child reads the parent's mode #then it is refused until a session starts again", () => {
+    // given
+    const { wiring, emit } = harness()
+
+    // when
+    emit("session_shutdown")
+
+    // then
+    expect(() => wiring.parentPermission.current()).toThrow(ParentRetiredError)
+    emit("session_start")
+    expect(wiring.parentPermission.current()).toBe("full-access")
+  })
+
   test("#given a background child #when it asks #then every attached answerer gets the prompt through sessionDialog", async () => {
     // given
     const { raised, wiring } = harness()

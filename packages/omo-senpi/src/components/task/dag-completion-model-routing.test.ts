@@ -115,6 +115,15 @@ function completeRun(target: ReturnType<typeof harness>, type = "dag.run.complet
   )
 }
 
+// senpi hands these hooks the live transcript, so a write to a given message must fail the test.
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null) {
+    for (const nested of Object.values(value)) deepFreeze(nested)
+    Object.freeze(value)
+  }
+  return value
+}
+
 describe("DAG receiving-model routing", () => {
   test("#given native node and run envelopes #when ULW and DAG policies switch together #then the native identities and current segment ranges survive", async () => {
     const target = harness({ id: SOL }, true)
@@ -290,11 +299,9 @@ describe("DAG receiving-model routing", () => {
       const original = target.delivered[0]
       const message = { ...original, role: "custom" }
       // when
-      const results = await target.pi.dispatch(
-        "context",
-        { messages: [message] },
-        { model: after === undefined ? undefined : { id: after } },
-      )
+      const results = await target.pi.dispatch("context", deepFreeze({ messages: [structuredClone(message)] }), {
+        model: after === undefined ? undefined : { id: after },
+      })
       // then
       const expected =
         buildCompletionMessage([details()], astra ? ASTRA_DAG_VERIFICATION_DIRECTIVE : DAG_VERIFICATION_DIRECTIVE)
@@ -412,7 +419,7 @@ describe("DAG receiving-model routing", () => {
     const message = { ...target.delivered[0], role: "custom" }
     // when: FakeExtensionAPI exposes each handler's result, so feed the preceding result as the host does.
     const handlers = target.pi.handlers.filter((entry) => entry.event === "context")
-    let payload: unknown = { messages: [message] }
+    let payload: unknown = deepFreeze({ messages: [structuredClone(message)] })
     for (const entry of handlers) {
       const result = await entry.handler(payload, { model: { id: ASTRA } })
       if (result !== undefined) payload = result

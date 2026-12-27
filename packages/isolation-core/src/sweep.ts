@@ -1,8 +1,20 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isBackendKind, type IsolationBackend } from "./backend"
-import { readOwnerLiveness, type OwnerProbe } from "./owner"
+import { hasNeverRunAChild, readOwnerLiveness, type OwnerProbe } from "./owner"
 import { processOwnerProbe } from "./process-identity"
+import { readIsolationSaved } from "./saved-mark"
+
+async function removeSandbox(path: string, backends: readonly IsolationBackend[] | undefined): Promise<string | null> {
+  const record: unknown = JSON.parse(await readFile(join(path, ".omo-isolation-backend.json"), "utf8"))
+  if (typeof record !== "object" || record === null || !("backend" in record) || !isBackendKind(record.backend))
+    return "invalid backend marker"
+  const backend = backends?.find((entry) => entry.kind === record.backend)
+  if (!backend) return `No implementation for ${record.backend}`
+  await backend.stop(join(path, "m"))
+  await rm(path, { recursive: true, force: true })
+  return null
+}
 
 export interface SweepOptions {
   readonly backends?: readonly IsolationBackend[]
@@ -42,18 +54,18 @@ export async function sweepStaleIsolations(
           result.kept.push(path)
           continue
         }
-        const record: unknown = JSON.parse(await readFile(join(path, ".omo-isolation-backend.json"), "utf8"))
-        if (typeof record !== "object" || record === null || !("backend" in record) || !isBackendKind(record.backend)) {
-          result.skipped.push({ path, reason: "invalid backend marker" })
+        // Clones of every project share this folder, so only proof of saved work removes one.
+        // A half-created clone never ran a child, and neither did one still marked so by its owner file.
+        const neverRan = entry.name.includes(".creating-") || (await hasNeverRunAChild(path))
+        if (!neverRan && (await readIsolationSaved(path)) === null) {
+          result.kept.push(path)
           continue
         }
-        const backend = options.backends?.find((entry) => entry.kind === record.backend)
-        if (!backend) {
-          result.skipped.push({ path, reason: `No implementation for ${record.backend}` })
+        const problem = await removeSandbox(path, options.backends)
+        if (problem !== null) {
+          result.skipped.push({ path, reason: problem })
           continue
         }
-        await backend.stop(join(path, "m"))
-        await rm(path, { recursive: true, force: true })
         result.reclaimed.push(path)
       } catch (error) {
         result.skipped.push({ path, reason: error instanceof Error ? error.message : String(error) })

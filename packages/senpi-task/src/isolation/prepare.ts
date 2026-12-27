@@ -1,3 +1,4 @@
+import { keepClonedIgnoredRepos } from "@oh-my-opencode/isolation-core"
 import type { IsolationBackendKind } from "@oh-my-opencode/omo-config-core"
 
 import type { TaskIsolationSpec } from "../state"
@@ -46,13 +47,14 @@ export async function prepareIsolation(input: PrepareIsolationInput): Promise<Is
       repoRoot,
       id: input.taskId,
       preferred: input.backend,
-      owner: { host: { pid: input.hostPid } },
+      owner: { host: { pid: input.hostPid }, unstarted: true },
     })
   } catch (error) {
     return { ok: false, reason: message(error) }
   }
 
   try {
+    baseline = await keepClonedIgnoredRepos(baseline, handle.mergedDir)
     writeBaseline(input.stateDir, input.taskId, baseline)
   } catch (error) {
     await input.runtime.cleanup(handle).catch(() => undefined)
