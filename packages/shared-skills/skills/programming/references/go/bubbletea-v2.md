@@ -295,26 +295,38 @@ internal/ui/
 ## Testing TUI code — `teatest`
 
 ```go
-import "charm.land/x/exp/teatest/v2"
+// main_test.go, next to the minimal app above
+package main
 
-func TestModel_typing_cjk_keeps_cursor_in_position(t *testing.T) {
-    // Given
-    m := initial()
-    tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
+import (
+	"testing"
+	"time"
 
-    // When — simulate typing two CJK wide characters
-    tm.Send(tea.KeyPressMsg{Code: '\u4e2d'})
-    tm.Send(tea.KeyPressMsg{Code: '\u6587'})
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/exp/teatest/v2"
+	"github.com/stretchr/testify/require"
+)
 
-    // Then
-    out := tm.FinalOutput(t)
-    require.Contains(t, string(out), "\u4e2d\u6587")
-    // Cursor should be at column 4 (two wide chars = 4 cells)
-    // ...
+func TestModel_typing_cjk_moves_real_cursor_by_cells(t *testing.T) {
+	// Given
+	start := initial().View().Cursor
+	require.NotNil(t, start, "virtual cursor must be off")
+	tm := teatest.NewTestModel(t, initial(), teatest.WithInitialTermSize(80, 24))
+
+	// When: type two wide characters, then quit so the program finishes
+	tm.Type("\u4e2d\u6587")
+	tm.Send(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	final := tm.FinalModel(t, teatest.WithFinalTimeout(3*time.Second)).(model)
+
+	// Then: two wide characters move the cursor four cells
+	require.Equal(t, "\u4e2d\u6587", final.ta.Value())
+	cursor := final.View().Cursor
+	require.NotNil(t, cursor)
+	require.Equal(t, start.X+4, cursor.X)
 }
 ```
 
-`teatest` lets you drive the model through synthetic messages and inspect the rendered output. Pair with `autogold` snapshots for full-view regression tests.
+`teatest` drives the model through synthetic messages. The module declares itself as `github.com/charmbracelet/x/exp/teatest/v2`, so import that path, not a `charm.land` one. A test must send something that quits the program, or `FinalModel` and `FinalOutput` time out. `tm.FinalOutput(t)` returns an `io.Reader`; read it with `io.ReadAll` and pair it with `autogold` snapshots for full-view regression tests.
 
 ---
 

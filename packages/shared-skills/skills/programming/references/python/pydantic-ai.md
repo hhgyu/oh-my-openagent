@@ -232,11 +232,30 @@ async with agent.run_stream_events('Summarize today') as events:
 
 Use a `@dataclass` container, pass the **type** to `deps_type`, and pass an **instance** to `deps` at run time.
 
+The model chooses tool arguments, so it must never choose where a credential is sent: pin the base URL, accept only a plain relative path, and do not follow redirects.
+
 ```python
-from dataclasses import dataclass
+# http_factory.py: the minimum this example needs. The tuned factory is in httpx2-optimization.md.
 import httpx2
-from pydantic_ai import Agent, RunContext
-from http_factory import create_async_client  # the factory from httpx2-optimization.md
+
+API_BASE_URL = 'https://api.example.com'
+
+def create_api_client(base_url: str = API_BASE_URL) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(base_url=base_url, timeout=30.0, follow_redirects=False)
+```
+
+```python
+# agent.py
+import asyncio
+import re
+from dataclasses import dataclass
+
+import httpx2
+from pydantic_ai import Agent, ModelRetry, RunContext
+
+from http_factory import create_api_client
+
+API_PATH = re.compile(r'(/[A-Za-z0-9_-]+)+')
 
 @dataclass
 class Deps:
@@ -246,19 +265,26 @@ class Deps:
 agent = Agent('openai:gpt-5', deps_type=Deps)
 
 @agent.tool
-async def fetch_data(ctx: RunContext[Deps], endpoint: str) -> str:
+async def fetch_data(ctx: RunContext[Deps], path: str) -> str:
+    """GET a resource of the example API, for instance `/users`."""
+    # An absolute or protocol-relative URL would replace the client's base URL.
+    if not API_PATH.fullmatch(path):
+        raise ModelRetry('path must look like /users or /users/42')
     r = await ctx.deps.http_client.get(
-        endpoint,
+        path,
         headers={'Authorization': f'Bearer {ctx.deps.api_key}'},
     )
     r.raise_for_status()
     return r.text
 
 async def main() -> None:
-    async with create_async_client(base_url='https://api.example.com') as client:
+    async with create_api_client() as client:
         deps = Deps(api_key='sk-...', http_client=client)
         result = await agent.run('Get /users', deps=deps)
         print(result.output)
+
+if __name__ == '__main__':
+    asyncio.run(main())
 ```
 
 ---

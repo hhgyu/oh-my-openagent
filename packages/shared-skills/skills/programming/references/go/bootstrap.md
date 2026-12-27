@@ -4,7 +4,7 @@ What every new Go project gets in the first 60 seconds. The scaffold `bun run ..
 
 ## Toolchain pin
 
-`go.work` (monorepo) or just rely on `go.mod`'s `go 1.26` directive (single module). Go auto-downloads a matching toolchain when the local `go` binary is older. **No `.tool-versions` / `asdf` / `mise` indirection required** unless your shop standardizes on it.
+`go.work` (monorepo) or just rely on `go.mod`'s `go 1.26.0` directive (single module). Go auto-downloads a matching toolchain when the local `go` binary is older. **No `.tool-versions` / `asdf` / `mise` indirection required** unless your shop standardizes on it.
 
 ```bash
 # Confirm a working toolchain
@@ -190,7 +190,7 @@ tasks:
 ```go
 module github.com/your-org/myservice
 
-go 1.26
+go 1.26.0
 
 require (
     github.com/caarlos0/env/v11 v11.2.2
