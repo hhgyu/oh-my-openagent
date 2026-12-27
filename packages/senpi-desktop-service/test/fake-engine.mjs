@@ -130,6 +130,7 @@ const capabilities = {
   stopReason: null,
   integrityLevel: null,
   screenLocked: false,
+  screenLockState: process.env.FAKE_ENGINE_LOCK_STATE,
 }
 let suspended = false
 // The foreground control grant this fake holds (B5); FAKE_ENGINE_CONTROL_BUSY=1 refuses grants InputBusy.

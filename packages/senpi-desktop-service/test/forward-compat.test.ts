@@ -89,15 +89,15 @@ describe("capabilities across releases", () => {
     expect([isDesktopCapabilities(capabilities), isDesktopCapabilities(newer)]).toEqual([true, true])
   })
 
-  it("accepts explicit lock states but rejects an invalid marker", () => {
-    const states = ["locked", "unlocked", "unknown", "invalid", false]
-    expect(states.map((screenLockState) => isDesktopCapabilities({ ...capabilities, screenLockState }))).toEqual([
-      true,
-      true,
-      true,
-      false,
-      false,
-    ])
+  it("reads a lock state this host does not know as unknown and rejects one that is no string", () => {
+    const states = ["locked", "unlocked", "unknown", "transitioning", undefined]
+    const read = states.map((screenLockState) => {
+      const raw = { ...capabilities, screenLockState }
+      if (!isDesktopCapabilities(raw)) throw new Error("fixture must pass the shape check")
+      return toCapabilities(raw).screenLockState
+    })
+    expect(read).toEqual(["locked", "unlocked", "unknown", "unknown", undefined])
+    expect(isDesktopCapabilities({ ...capabilities, screenLockState: false })).toBe(false)
   })
 
   it("rejects mistyped interventionWatch or displayAsleep", () => {
