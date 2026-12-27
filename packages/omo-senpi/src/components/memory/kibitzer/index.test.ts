@@ -54,6 +54,25 @@ describe("kibitzerSidecarSessionDir", () => {
 })
 
 describe("createKibitzerComposition", () => {
+  test.each([true, false, undefined])(
+    "#given a host session whose project trust is %p #when the sidecar child starts #then its spec carries that decision",
+    async (projectTrusted) => {
+      // given
+      const f = await harness({}, projectTrusted === undefined ? {} : { projectTrusted })
+      f.script(SESSION_A, [K8S])
+      const started = f.nextChild()
+
+      // when
+      await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+      const child = await started
+      child.settle(completed)
+      await f.composition.whenIdle()
+
+      // then
+      expect(f.specs[0]?.projectTrusted).toBe(projectTrusted)
+    },
+  )
+
   test("#given two main sessions bound to one identity #when their hooks fire #then each session owns exactly one resident sidecar and the identity owns none", async () => {
     const f = await harness()
     f.script(SESSION_A, [K8S])

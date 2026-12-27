@@ -49,7 +49,10 @@ interface Harness {
   dispatch(event: string, payload: unknown, sessionId: string, branchLength: number): Promise<unknown[]>
 }
 
-export async function harness(overrides: Partial<OmoMemorySettings> = {}): Promise<Harness> {
+export async function harness(
+  overrides: Partial<OmoMemorySettings> = {},
+  host: { readonly projectTrusted?: boolean } = {},
+): Promise<Harness> {
   const root = realpathSync.native(await mkdtemp(join(tmpdir(), "omo-kibitzer-composition-")))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const identityPaths = buildIdentityPaths(join(root, "memory"), IDENTITY)
@@ -171,6 +174,7 @@ export async function harness(overrides: Partial<OmoMemorySettings> = {}): Promi
       },
       hasPendingMessages: () => guard(false),
       isIdle: () => guard(false),
+      ...(host.projectTrusted === undefined ? {} : { isProjectTrusted: () => guard(host.projectTrusted) }),
     }
     return {
       ctx,

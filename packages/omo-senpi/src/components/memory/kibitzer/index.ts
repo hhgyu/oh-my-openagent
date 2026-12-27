@@ -95,6 +95,8 @@ interface CapturedSession {
   readBranch: SessionBranchReader
   /** The newest registry the hooks saw; the child starter reads it when a child starts. */
   registry: ChildModelRegistry | undefined
+  /** The session's newest project trust decision, handed to the child with the registry. */
+  projectTrusted: boolean | undefined
 }
 
 interface SessionSidecar {
@@ -165,7 +167,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     readBranch: SessionBranchReader,
   ): SessionSidecar {
     const cwd = options.cwd()
-    const captured: CapturedSession = { readBranch, registry: undefined }
+    const captured: CapturedSession = { readBranch, registry: undefined, projectTrusted: undefined }
     const repo = new GitMemoryRepo({ dir: context.identityPaths.repo, agentId: context.identity })
     const startChild = createKibitzerSidecarChildStarter({
       cwd,
@@ -174,6 +176,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
       modelRegistry: () => captured.registry,
+      projectTrusted: () => captured.projectTrusted,
       ...(logger === undefined ? {} : { logger }),
       ...options.childStarter,
     })
@@ -237,6 +240,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
 
   async function capture(kind: HookKind, payload: unknown, eventCtx: unknown): Promise<void> {
     const registry = resolveMemoryModelRegistry(eventCtx)
+    const projectTrusted = readProjectTrust(eventCtx)
     const snapshot = await options.recall.snapshotSession(eventCtx)
     if (snapshot === undefined) return
     const readBranch = (await loadSessionWindowRuntime()).sessionBranchReader(eventCtx)
@@ -244,6 +248,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     const record = sidecarFor(snapshot.id, readBranch)
     if (record === undefined) return
     if (registry !== undefined) record.captured.registry = registry
+    if (projectTrusted !== undefined) record.captured.projectTrusted = projectTrusted
     let extraTexts: readonly string[]
     switch (kind) {
       case "prompt":
@@ -335,6 +340,12 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     },
     activeSessions: () => [...sidecars.keys()],
   }
+}
+
+function readProjectTrust(eventCtx: unknown): boolean | undefined {
+  if (!isRecord(eventCtx) || typeof eventCtx.isProjectTrusted !== "function") return undefined
+  const trusted: unknown = eventCtx.isProjectTrusted()
+  return typeof trusted === "boolean" ? trusted : undefined
 }
 
 function promptTexts(payload: unknown): readonly string[] {

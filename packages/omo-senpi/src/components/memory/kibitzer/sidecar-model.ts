@@ -129,6 +129,8 @@ export interface KibitzerSidecarSpecInput {
   readonly sessionDir: string
   readonly agentDir: string
   readonly modelRegistry: ChildModelRegistry | undefined
+  /** The parent session's trust decision; the engine treats a child without one as untrusted. */
+  readonly projectTrusted?: boolean
   readonly model: ChildSpec["model"]
   readonly chain: ChildModelChainSpec
   readonly thinkingLevel?: ChildSpec["thinkingLevel"]
@@ -147,6 +149,7 @@ export function buildKibitzerSidecarSpec(input: KibitzerSidecarSpecInput): Child
     sessionDir: input.sessionDir,
     agentDir: input.agentDir,
     ...(input.modelRegistry === undefined ? {} : { modelRegistry: input.modelRegistry }),
+    ...(input.projectTrusted === undefined ? {} : { projectTrusted: input.projectTrusted }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...input.chain,
     ...(input.thinkingLevel === undefined ? {} : { thinkingLevel: input.thinkingLevel }),
@@ -212,6 +215,8 @@ export interface KibitzerSidecarChildStarterOptions {
   readonly loadConfig: () => OmoConfig
   /** The newest registry snapshot the hooks captured; read at start time, never cached here. */
   readonly modelRegistry: () => ChildModelRegistry | undefined
+  /** The newest trust decision the hooks captured; read at start time like the registry. */
+  readonly projectTrusted?: () => boolean | undefined
   /** QA seam; production reads the primed persona asset. */
   readonly loadPersona?: () => string
   /** QA seam; production awaits the primed `#omo-task-runtime` load. */
@@ -240,6 +245,7 @@ export function createKibitzerSidecarChildStarter(
   const refusedModels = new Set<string>()
   return async (input) => {
     const registry = options.modelRegistry()
+    const projectTrusted = options.projectTrusted?.()
     const resolution = resolveKibitzerSidecarModel({
       ...(options.category === undefined ? {} : { category: options.category }),
       config: options.loadConfig(),
@@ -286,6 +292,7 @@ export function createKibitzerSidecarChildStarter(
         sessionDir: options.sessionDir,
         agentDir: options.agentDir,
         modelRegistry: registry,
+        ...(projectTrusted === undefined ? {} : { projectTrusted }),
         model:
           registry === undefined || runtime === undefined
             ? undefined
