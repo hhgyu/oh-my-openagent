@@ -258,6 +258,19 @@ describe("selectRecallCandidates", () => {
     expect(excerpt).toContain("\u0130stanbul rollout")
   })
 
+  it("#given i plus a combining dot late in the body #when the excerpt is built for the same spelling #then the window lands on it", () => {
+    // given: the dots before the match would shift a window that ignored them
+    const body = `${"i\u0307 ".repeat(300)}${"filler ".repeat(40)}the i\u0307stanbul rollout ${"tail ".repeat(60)}`
+
+    // when
+    const excerpt = buildExcerpt(body, ["i\u0307stanbul"])
+
+    // then
+    expect(excerpt).toContain("the i\u0307stanbul rollout")
+    expect(excerpt.indexOf("rollout")).toBeGreaterThan(60)
+    expect(excerpt.indexOf("rollout")).toBeLessThan(140)
+  })
+
   it("#given astral characters at both window edges #when the excerpt is built #then no surrogate pair is split", () => {
     // given
     const body = `${"\u{1F600}".repeat(150)}x kubernetes rollout ${"\u{1F600}".repeat(150)}`

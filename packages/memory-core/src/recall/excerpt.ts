@@ -26,26 +26,45 @@ export function buildExcerpt(
   const normalized = body.replace(/\s+/g, " ").trim()
   if (normalized === "") return ""
 
-  // U+0130 is the one character that grows when lower-cased; folding it keeps offsets valid in both.
-  const lowered = normalized.replaceAll("\u0130", "i").toLowerCase()
+  const folded = fold(normalized)
   for (const candidates of [terms, ...fallbackTerms]) {
-    const needles = [...new Set(candidates.map((term) => normalizeText(term).replaceAll("i\u0307", "i")))].filter(
-      (needle) => needle !== "" && lowered.includes(needle),
+    const needles = [...new Set(candidates.map((term) => fold(normalizeText(term)).text))].filter(
+      (needle) => needle !== "" && folded.text.includes(needle),
     )
-    if (needles.length > 0) return cut(normalized, matchingWindow(normalized, lowered, needles))
+    if (needles.length > 0) return cut(normalized, matchingWindow(normalized, folded, needles))
   }
   return cut(normalized, windowAround(normalized, 0, 0))
 }
 
+interface Folded {
+  readonly text: string
+  /** The offset in the unfolded text of an offset in `text`. */
+  readonly source: (at: number) => number
+}
+
+/** Lower-cases and drops the dot of a dotted i, however it was written, so both sides compare alike. */
+function fold(value: string): Folded {
+  const dropped: number[] = []
+  // U+0130 grows when lower-cased, so it is replaced first; only a written-out dot moves offsets.
+  const text = value
+    .replaceAll("\u0130", "i")
+    .toLowerCase()
+    .replace(/i\u0307/g, (_match, offset: number) => {
+      dropped.push(offset - dropped.length)
+      return "i"
+    })
+  return { text, source: (at) => at + dropped.filter((position) => position < at).length }
+}
+
 /** The window around the first match, or around the first passage that holds more of the terms than it. */
-function matchingWindow(normalized: string, lowered: string, needles: readonly string[]): Span {
+function matchingWindow(normalized: string, folded: Folded, needles: readonly string[]): Span {
+  const { text: lowered, source } = folded
   const cursors = needles.map((needle) => ({ needle, at: lowered.indexOf(needle) }))
   const first = cursors.reduce((earliest, cursor) => (cursor.at < earliest.at ? cursor : earliest))
-  const firstWindow = windowAround(normalized, first.at, first.needle.length)
-  let most = needles.filter((needle) => {
-    const at = lowered.indexOf(needle, firstWindow.start)
-    return at >= 0 && at + needle.length <= firstWindow.end
-  }).length
+  const firstStart = source(first.at)
+  const firstWindow = windowAround(normalized, firstStart, source(first.at + first.needle.length) - firstStart)
+  const shown = fold(normalized.slice(firstWindow.start, firstWindow.end)).text
+  let most = needles.filter((needle) => shown.includes(needle)).length
   let best: Span | undefined
 
   // Occurrences in the order they end, so a match nested in a longer one is seen before the longer
@@ -59,8 +78,8 @@ function matchingWindow(normalized: string, lowered: string, needles: readonly s
       }
     }
     if (next === undefined) break
-    const end = next.at + next.needle.length
-    latest.set(next.needle, next.at)
+    const end = source(next.at + next.needle.length)
+    latest.set(next.needle, source(next.at))
     next.at = lowered.indexOf(next.needle, next.at + 1)
 
     const starts = [...latest.values()].filter((start) => end - start <= EXCERPT_CHARS)
