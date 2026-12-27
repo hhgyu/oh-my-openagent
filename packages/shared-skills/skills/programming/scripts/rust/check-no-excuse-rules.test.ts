@@ -13,9 +13,14 @@ let workDir = ""
 function check(name: string, source: string) {
   const file = join(workDir, "src", name)
   writeFileSync(file, source)
-  const result = spawnSync("bash", [script, file], { encoding: "utf8", timeout: 30_000 })
+  const result = spawnSync("bash", [script, file], {
+    encoding: "utf8",
+    timeout: 30_000,
+  })
   return { status: result.status, stderr: result.stderr }
 }
+
+const items = (count: number) => Array.from({ length: count }, () => "pub fn item() {}").join("\n")
 
 describeUnix("#given the Rust no-excuse checker", () => {
   beforeAll(() => {
@@ -78,6 +83,54 @@ describeUnix("#given the Rust no-excuse checker", () => {
       "sync-after-async.rs",
       "pub async fn ready() {}\n\npub fn wait(ms: u64) {\n    std::thread::sleep(std::time::Duration::from_millis(ms));\n}\n",
     )
+    expect(result.status).toBe(0)
+  })
+
+  test("#when pure Rust LOC exceeds 250 without a marker #then it reports oversized-file", () => {
+    const result = check("oversized.rs", `${Array.from({ length: 251 }, () => "pub fn item() {}").join("\n")}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when a 251-pure-LOC file has a first-line SIZE_OK reason #then it passes", () => {
+    const result = check("sized.rs", `// SIZE_OK: generated state table\n${items(251)}\n`)
+    expect(result.status).toBe(0)
+  })
+
+  test("#when the SIZE_OK marker uses the documented dash form #then it passes", () => {
+    const result = check("sized-dash.rs", `// allow: SIZE_OK \u2014 generated state table\n${items(251)}\n`)
+    expect(result.status).toBe(0)
+  })
+
+  test("#when code follows a block comment close #then those lines count", () => {
+    const result = check(
+      "after-close.rs",
+      `${"/* a */ pub fn item() {}\n".repeat(200)}${"/*\n*/ pub fn item() {}\n".repeat(51)}`,
+    )
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when block comments nest #then the outer comment is not counted", () => {
+    const result = check("nested.rs", `/*\n/* inner */\n${items(251)}\n*/\npub fn real() {}\n`)
+    expect(result.status).toBe(0)
+  })
+
+  test("#when string literals hold comment openers #then the following lines still count", () => {
+    const openers = 'pub const A: &str = "/*";\npub const B: &str = r#"" /*"#;\npub const C: char = \'"\';\n'
+    const result = check("openers.rs", `${openers}${items(249)}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK sits inside a string #then it does not exempt the file", () => {
+    const result = check("in-string.rs", `pub const NOTE: &str = "SIZE_OK: not a marker";\n${items(250)}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK sits in a block comment #then it exempts the file", () => {
+    const result = check("block-marker.rs", `/* SIZE_OK: generated state table */\n${items(251)}\n`)
     expect(result.status).toBe(0)
   })
 })
