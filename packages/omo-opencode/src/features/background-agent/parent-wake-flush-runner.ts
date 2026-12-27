@@ -255,7 +255,7 @@ export class ParentWakeFlushRunner {
     }
   }
 
-  private async isSessionActive(sessionID: string): Promise<boolean> {
+  async isSessionActive(sessionID: string): Promise<boolean> {
     return isOpenCodeSessionActive(this.deps.notifierDeps.client, sessionID)
   }
 

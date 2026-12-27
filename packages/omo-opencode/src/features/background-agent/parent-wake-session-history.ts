@@ -178,9 +178,7 @@ export function hasAssistantOutputAfterParentWakeAdmission(input: {
       return false
     }
     const createdAt = getParentWakeMessageCreatedAt(message)
-    // The host creates the assistant message with no parts before streaming, so that alone consumed nothing.
-    const hasParts = (message.parts?.length ?? 0) > 0
-    return hasParts && createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageHasOutput(message)
+    return createdAt !== undefined && createdAt >= admittedAt && parentWakeMessageWasConsumedBy(message)
   })
 }
 
@@ -194,8 +192,13 @@ export function hasAssistantOrToolOutputAfterParentWake(input: {
   const dispatchedAt = input.wake.dispatchedAt
   return input.messages.some((message) => {
     const createdAt = getParentWakeMessageCreatedAt(message)
-    return createdAt !== undefined && createdAt >= dispatchedAt && parentWakeMessageHasOutput(message)
+    return createdAt !== undefined && createdAt >= dispatchedAt && parentWakeMessageWasConsumedBy(message)
   })
+}
+
+// The host creates the assistant message with no parts before streaming: the prompt was recorded, not consumed.
+function parentWakeMessageWasConsumedBy(message: ParentWakeSessionMessage): boolean {
+  return (message.parts?.length ?? 0) > 0 && parentWakeMessageHasOutput(message)
 }
 
 function getParentWakeMessageRole(message: ParentWakeSessionMessage): string | undefined {
