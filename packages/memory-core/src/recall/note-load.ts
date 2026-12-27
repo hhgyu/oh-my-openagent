@@ -104,6 +104,8 @@ async function loadNotes(
     return new Set<string>()
   })
   if (gone.size > 0) await write(async () => undefined, fillWaitMs, gone)
+  // A load with nothing to add still has to let old files go: every process keeps an index of each one in its heap.
+  if (await store.hasStale(live)) await write(async () => undefined, 0)
   // Read until the notes are known to be a small memory, which stays in the heap, or a large one, which never may.
   const oids = missing()
   let blobs = new Map<string, string>()

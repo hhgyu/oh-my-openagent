@@ -378,6 +378,22 @@ describe("recall text store", () => {
     expect(rankAll(documents)).toEqual(rankAll((await loadRecallCorpus(repo)).documents))
   })
 
+  it("#given stored text no note uses any more #when a later load has nothing to write #then the old file goes", async () => {
+    const { dir, repo, texts } = await createRepo()
+    await newCache().load(repo)
+    const [first = ""] = await segments(texts)
+    const paths = (await readdir(join(dir, "reference"))).map((name) => `reference/${name}`)
+    for (const path of paths) await writeFile(join(dir, path), `---\ndescription: short\n---\n${path}\n`)
+    await repo.commitWrite(paths, "shrink every note", AUTHOR)
+    const old = new Date(Date.now() - SEGMENT_GRACE_MS - 60_000)
+    await utimes(join(texts, first), old, old)
+
+    const { documents } = await newCache().load(repo)
+
+    expect(await segments(texts)).toEqual([])
+    expect(documents.map(isStored)).not.toContain(true)
+  })
+
   it("#given HEAD moves while the first load runs #when the corpus is loaded again #then the second load reuses the notes of the first", async () => {
     const { dir, repo, texts } = await createRepo()
     const cache = newCache()
