@@ -958,3 +958,89 @@ describe("memory rpc bridge sync field (omo #10637)", () => {
     },
   )
 })
+
+describe("createMemoryRpcBridge without a subscriber", () => {
+  function subscribableHost() {
+    const host = rpcHost()
+    const listeners = new Map<string, Set<(payload: unknown) => void>>()
+    const events: NonNullable<SenpiExtensionAPI["events"]> = {
+      emit: (name, data) => {
+        for (const listener of listeners.get(name) ?? []) listener(data)
+      },
+      on: (name, handler) => {
+        const bucket = listeners.get(name) ?? new Set()
+        listeners.set(name, bucket.add(handler))
+        return () => bucket.delete(handler)
+      },
+    }
+    return {
+      ...host,
+      pi: { ...host.pi, events } as unknown as SenpiExtensionAPI,
+      subscribe: () => events.emit("senpi:extension-rpc-subscribed", () => {}),
+    }
+  }
+
+  test("#given no RPC client has subscribed #when the bridge syncs #then no snapshot is built, and a later subscription gets one", async () => {
+    // given
+    const context = await contextFixture()
+    const host = subscribableHost()
+    let heads = 0
+    const published = Promise.withResolvers<void>()
+    const emit = host.pi.rpc?.emit
+    if (host.pi.rpc === undefined || emit === undefined) throw new Error("rpc missing")
+    host.pi.rpc.emit = (name, data) => {
+      emit(name, data)
+      published.resolve()
+    }
+    const bridge = createMemoryRpcBridge(host.pi, {
+      resolveContext: () => context,
+      activeRun: () => undefined,
+      createGitRepo: () =>
+        stubRepo({
+          head: async () => {
+            heads++
+            return "0123456789abcdef0123456789abcdef01234567"
+          },
+        }),
+    })
+    bridge.attach("session-unwatched")
+
+    // when
+    await bridge.sync()
+    await bridge.syncJournal([])
+
+    // then
+    expect(heads).toBe(0)
+    expect(host.emits).toEqual([])
+
+    // when
+    host.subscribe()
+    await published.promise
+
+    // then
+    expect(host.emits.map((entry) => entry.name)).toEqual([MEMORY_UPDATED_RPC_EVENT])
+    bridge.dispose()
+  })
+
+  test("#given a subscribed session #when the extension reloads #then the new bridge still publishes", async () => {
+    // given
+    const context = await contextFixture()
+    const host = subscribableHost()
+    const deps = { resolveContext: () => context, activeRun: () => undefined, createGitRepo: () => stubRepo() }
+    const before = createMemoryRpcBridge(host.pi, deps)
+    before.attach("session-reload")
+    host.subscribe()
+    await before.sync()
+    before.dispose()
+    host.emits.length = 0
+
+    // when
+    const after = createMemoryRpcBridge(host.pi, deps)
+    after.attach("session-reload")
+    await after.sync()
+
+    // then
+    expect(host.emits.map((entry) => entry.name)).toEqual([MEMORY_UPDATED_RPC_EVENT])
+    after.dispose()
+  })
+})

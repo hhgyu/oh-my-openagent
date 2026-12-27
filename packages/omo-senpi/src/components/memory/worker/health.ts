@@ -1,4 +1,4 @@
-import { readFile, readdir } from "@oh-my-opencode/memory-core/fs"
+import { readFile, readdir, stat } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
 import type { ReflectionOutcome } from "@oh-my-opencode/memory-core"
@@ -51,7 +51,7 @@ export interface ReflectionHealth {
   readonly streakRuntimes?: readonly string[]
 }
 
-type HealthRecord = {
+export type CompletionRecord = {
   readonly runId?: string
   readonly outcome: ReflectionOutcome
   readonly droppedCount: number
@@ -70,18 +70,8 @@ export async function readReflectionHealth(
     readonly includeStreakRunIds?: boolean
   } = {},
 ): Promise<ReflectionHealth> {
-  let names: string[]
-  try {
-    names = (await readdir(completionsDir)).filter((name) => name.endsWith(".json"))
-  } catch {
-    return emptyHealth()
-  }
-
-  const records: HealthRecord[] = []
-  for (const name of names) {
-    const record = await readHealthRecord(join(completionsDir, name))
-    if (record !== undefined) records.push(record)
-  }
+  const records = await readCompletionRecords(completionsDir)
+  if (records === undefined) return emptyHealth()
   records.sort((left, right) => Date.parse(right.finishedAt) - Date.parse(left.finishedAt))
   const bounded = records.slice(0, Math.max(0, options.limit ?? 100))
   const counts = { merged: 0, no_changes: 0, failed: 0, timed_out: 0 }
@@ -89,7 +79,7 @@ export async function readReflectionHealth(
     if (record.outcome in counts) counts[record.outcome as keyof typeof counts] += 1
   }
 
-  const failuresBeforeSuccess: HealthRecord[] = []
+  const failuresBeforeSuccess: CompletionRecord[] = []
   for (const record of bounded) {
     if (isSuccess(record)) break
     if (record.outcome === "failed") failuresBeforeSuccess.push(record)
@@ -113,7 +103,7 @@ export async function readReflectionHealth(
     ),
   ]
   const newest = bounded[0]
-  const allDropped: HealthRecord[] = []
+  const allDropped: CompletionRecord[] = []
   if (newest !== undefined && now - Date.parse(newest.finishedAt) <= REFLECTION_HEALTH_STALE_MS) {
     for (const record of bounded) {
       if (!isAllDropped(record)) break
@@ -159,15 +149,15 @@ export async function readReflectionHealth(
   }
 }
 
-function isAllDropped(record: HealthRecord): boolean {
+function isAllDropped(record: CompletionRecord): boolean {
   return record.outcome === "no_changes" && record.droppedCount > 0
 }
 
-function isSuccess(record: HealthRecord): boolean {
+function isSuccess(record: CompletionRecord): boolean {
   return record.outcome === "merged" || (record.outcome === "no_changes" && !isAllDropped(record))
 }
 
-function fingerprintOf(record: HealthRecord): string {
+function fingerprintOf(record: CompletionRecord): string {
   return failureFingerprint(record.reason, record.detail)
 }
 
@@ -177,9 +167,46 @@ function dominantFingerprint(fingerprints: readonly string[]): string {
   return [...counts].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0]?.[0] ?? ""
 }
 
-async function readHealthRecord(path: string): Promise<HealthRecord | undefined> {
+type ParsedRecords = Map<string, { readonly version: string; readonly record: CompletionRecord | undefined }>
+
+// Every answer reads these several times and retention keeps them for 30 days, so a file is parsed
+// again only after it changes. Writers move a new file into place, which changes its identity.
+const parsedByDirectory = new Map<string, ParsedRecords>()
+
+/** The parsed records in a completions directory, or undefined when it cannot be listed. */
+export async function readCompletionRecords(
+  completionsDir: string,
+  read: (path: string) => Promise<string> = (path) => readFile(path, "utf8"),
+): Promise<CompletionRecord[] | undefined> {
+  let names: string[]
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"))
+    names = (await readdir(completionsDir)).filter((name) => name.endsWith(".json"))
+  } catch {
+    return undefined
+  }
+  const previous = parsedByDirectory.get(completionsDir)
+  const next: ParsedRecords = new Map()
+  const records: CompletionRecord[] = []
+  for (const name of names) {
+    const path = join(completionsDir, name)
+    try {
+      const { ino, size, mtimeMs, ctimeMs } = await stat(path)
+      const version = `${ino}:${size}:${mtimeMs}:${ctimeMs}`
+      const cached = previous?.get(name)
+      const entry = cached?.version === version ? cached : { version, record: parseCompletionRecord(await read(path)) }
+      next.set(name, entry)
+      if (entry.record !== undefined) records.push(entry.record)
+    } catch {
+      // Gone or unreadable just now: nothing is remembered, so the next call tries again.
+    }
+  }
+  parsedByDirectory.set(completionsDir, next)
+  return records
+}
+
+function parseCompletionRecord(text: string): CompletionRecord | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text)
     if (!isRecord(parsed) || typeof parsed.finishedAt !== "string" || !isOutcome(parsed.outcome)) return undefined
     const delivery = isRecord(parsed.delivery) ? parsed.delivery : undefined
     return {

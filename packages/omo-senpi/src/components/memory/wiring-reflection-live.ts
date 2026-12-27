@@ -122,6 +122,7 @@ export function createMemoryReflectionLiveWiring(
         activeRun: (identity) => activeRuns.current(identity),
         ...(applyFacts === undefined ? {} : { applyFacts }),
         ...(options.syncStatus === undefined ? {} : { syncStatus: options.syncStatus }),
+        ...(options.logger === undefined ? {} : { logger: options.logger }),
       })
     },
     attach(sessionId): void {
