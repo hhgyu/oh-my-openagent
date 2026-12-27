@@ -87,4 +87,40 @@ describe("readCompletionRecords", () => {
     expect(first?.map((record) => record.runId).sort()).toEqual(["a", "b"])
     expect(second).toEqual(first)
   })
+
+  test("#given an old read still in flight #when it fails after a newer read cached the file #then the newer entry is kept", async () => {
+    // given
+    const dir = await mkdtemp(join(tmpdir(), "completion-records-"))
+    dirs.push(dir)
+    await publish(dir, "a.json", "a", "failed")
+    let started: () => void = () => {}
+    let failOld: (error: Error) => void = () => {}
+    const reading = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const stale = readCompletionRecords(
+      dir,
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          failOld = reject
+          started()
+        }),
+    )
+    await reading
+    await publish(dir, "a.json", "a", "merged")
+    const reads: string[] = []
+    const read = async (path: string): Promise<string> => {
+      reads.push(basename(path))
+      return readFile(path, "utf8")
+    }
+    await readCompletionRecords(dir, read)
+
+    // when
+    failOld(new Error("EBUSY"))
+    await stale
+    await readCompletionRecords(dir, read)
+
+    // then
+    expect(reads).toEqual(["a.json"])
+  })
 })

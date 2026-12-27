@@ -193,10 +193,11 @@ export async function readCompletionRecords(
   const records: CompletionRecord[] = []
   for (const name of names) {
     const path = join(completionsDir, name)
+    let entry: ReturnType<ParsedRecords["get"]>
     try {
       const { ino, size, mtimeMs, ctimeMs } = await stat(path)
       const version = `${ino}:${size}:${mtimeMs}:${ctimeMs}`
-      let entry = parsed.get(name)
+      entry = parsed.get(name)
       if (entry?.version !== version) {
         entry = { version, record: read(path).then(parseCompletionRecord) }
         parsed.set(name, entry)
@@ -204,8 +205,8 @@ export async function readCompletionRecords(
       const record = await entry.record
       if (record !== undefined) records.push(record)
     } catch {
-      // Gone or unreadable just now: nothing is remembered, so the next call tries again.
-      parsed.delete(name)
+      // Gone or unreadable just now: forget only the entry that failed, not one a later caller cached.
+      if (parsed.get(name) === entry) parsed.delete(name)
     }
   }
   return records
