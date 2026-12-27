@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto"
 import type { TaskRecord } from "../state"
 import { salvageCrashedIsolation } from "../isolation"
 import { type LifecycleContext, nowIso } from "./context"
+import { deliveredTranscript, sentFirstPrompt } from "./delivered-turn"
 import { destroyResidentTask } from "./destroy"
 import { endClosingFallbackChild } from "./fallback-closing-child"
+import { isFallbackHandoff } from "./fallback-handoff"
 import { DEFAULT_HOST_SESSION_RETRY_POLICY, isHostSessionRecord } from "./host-session"
 import { terminateOldRpc } from "./revive-rollback"
 import { recoveryFailureNotice } from "../completion/recovery-failure-notice"
@@ -143,11 +145,11 @@ async function expireOnce(context: LifecycleContext, observed: TaskRecord, paren
   const pending = retry ?? { token, epoch: record.notification.run_epoch, attempt: 0, retryAt: 0 }
   retries.set(record.task_id, pending)
   pending.retryAt = Number.POSITIVE_INFINITY
-  let closed: boolean
+  let stopped: boolean | "delivered"
   try {
-    closed = isHostSessionRecord(record)
+    stopped = isHostSessionRecord(record)
       ? await endClosingFallbackChild(context, record)
-      : await stopLocalChild(context, record)
+      : await stopLocalChild(context, record, cause)
   } finally {
     // Reuse the deferred-revival ladder, capped at its sustained five-minute interval. Keep our
     // existing claim across unconfirmed local stops: a timer tick must not rewrite or re-claim it.
@@ -155,6 +157,12 @@ async function expireOnce(context: LifecycleContext, observed: TaskRecord, paren
     pending.retryAt = context.now() + (backoff[Math.min(pending.attempt, backoff.length - 1)] ?? 300_000)
     pending.attempt += 1
   }
+  if (stopped === "delivered") {
+    releaseExpiryClaim(context, observed, token)
+    retries.delete(record.task_id)
+    return
+  }
+  const closed = stopped
   if (!isHostSessionRecord(record) && !closed) return
   if (
     closed &&
@@ -217,9 +225,39 @@ async function expireOnce(context: LifecycleContext, observed: TaskRecord, paren
     })
 }
 
-async function stopLocalChild(context: LifecycleContext, record: TaskRecord): Promise<boolean> {
+/** Hand a start whose prompt did arrive back to revival: it now has a conversation to resume. */
+function releaseExpiryClaim(context: LifecycleContext, observed: TaskRecord, token: string): void {
+  context.store.mutate(observed.task_id, (current) => {
+    if (current.residency_claim !== token) return current
+    const {
+      killed: _killed,
+      failure_kind: _failureKind,
+      error_message: _errorMessage,
+      revival_deferred_reason: _deferredReason,
+      residency_claim: _claim,
+      host_pid: _hostPid,
+      ...rest
+    } = current
+    return {
+      ...rest,
+      ...(observed.residency_claim === undefined ? {} : { residency_claim: observed.residency_claim }),
+      ...(observed.host_pid === undefined ? {} : { host_pid: observed.host_pid }),
+    }
+  })
+}
+
+async function stopLocalChild(
+  context: LifecycleContext,
+  record: TaskRecord,
+  cause: string,
+): Promise<boolean | "delivered"> {
   if (context.failedTeardowns.has(record.task_id)) return false
   if (record.execution_mode === "process" && !(await terminateOldRpc(context, record))) return false
+  const unconfirmedStart =
+    cause === "transcript_unavailable" &&
+    sentFirstPrompt(record) &&
+    (record.child_session_id === undefined || isFallbackHandoff(record))
+  if (unconfirmedStart && (await deliveredTranscript(context, record)) !== undefined) return "delivered"
   // Expiry owns the queue and the terminal result after the stop. Teardown must not publish a
   // separate lost result through forget(end) before that result includes the undelivered count.
   await destroyResidentTask(context, record.task_id, "revive_failure")
