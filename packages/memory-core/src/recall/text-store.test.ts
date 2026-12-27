@@ -478,7 +478,7 @@ describe("recall terms and note text", () => {
       expect(documents).toBe(2_000)
       // A kept listing is about 400 KB for each of the 60 revisions.
       expect(grown).toBeLessThan(8 * 1024 * 1024)
-    }, 60_000)
+    })
   }
 
   it("#given a note purged from the git history #when the memory is loaded again #then its text is gone from the store too", async () => {

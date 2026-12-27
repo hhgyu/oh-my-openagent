@@ -77,7 +77,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
     expect(await repo.status()).toBe("")
-  }, 30_000)
+  })
 
   test("#given a moved copy beside a newer target #when settled #then the target is untouched and the copy is preserved", async () => {
     // given
@@ -90,7 +90,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
     expect(await preserved(dir)).toEqual(["older bytes git never saw\n"])
-  }, 30_000)
+  })
 
   test("#given a deletion interrupted with its reservation, claim and temporary #when the memory tool commits #then the write lands", async () => {
     // given
@@ -112,7 +112,7 @@ describe("stranded worktree swaps", () => {
     expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
     expect(await repo.status()).toBe("")
     expect(await preserved(dir)).toEqual(["half written"])
-  }, 30_000)
+  })
 
   test("#given a foreign file claimed from the target path #when settled #then it returns to the target and the older copy is preserved", async () => {
     // given
@@ -127,7 +127,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(await readFile(join(dir, NOTE), "utf8")).toBe("someone else's newer note\n")
     expect(await preserved(dir)).toEqual([CONTENT])
-  }, 30_000)
+  })
 
   test("#given a swap whose writer is still alive #when a write checks the repository #then nothing is touched", async () => {
     // given
@@ -140,7 +140,7 @@ describe("stranded worktree swaps", () => {
 
     // then
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
-  }, 30_000)
+  })
 
   test("#given facts recovery interrupted between the swap rename and the publish #when it resumes #then it commits", async () => {
     // given
@@ -160,7 +160,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(result.outcome).toBe("committed")
     expect(await repo.status()).toBe("")
-  }, 30_000)
+  })
 
   test("#given a user's file that replaces the reservation after it was checked #when settled #then the file stays where it is", async () => {
     // given
@@ -178,7 +178,7 @@ describe("stranded worktree swaps", () => {
     expect(settled).toBe(false)
     expect(await readFile(target, "utf8")).toBe("typed in an editor\n")
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
-  }, 30_000)
+  })
 
   test("#given a user's folder that replaces the reservation after it was checked #when settled #then the folder stays where it is", async () => {
     // given
@@ -197,7 +197,7 @@ describe("stranded worktree swaps", () => {
     expect(settled).toBe(false)
     expect(await readFile(join(target, "mine.md"), "utf8")).toBe("user note\n")
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
-  }, 30_000)
+  })
 
   test("#given a user's folder with content at the target #when settled #then nothing is moved", async () => {
     // given
@@ -214,7 +214,7 @@ describe("stranded worktree swaps", () => {
     expect(settled).toBe(false)
     expect(await readFile(join(dir, NOTE, "mine.md"), "utf8")).toBe("user note\n")
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
-  }, 30_000)
+  })
 
   test("#given a swap name whose pid now belongs to another process #when settled #then the note is restored", async () => {
     // given
@@ -229,7 +229,7 @@ describe("stranded worktree swaps", () => {
     // then
     expect(await readFile(join(dir, NOTE), "utf8")).toBe(CONTENT)
     expect(await repo.status()).toBe("")
-  }, 30_000)
+  })
 
   test("#given a swap name whose writer is still the process holding its pid #when settled #then it is left alone", async () => {
     // given
@@ -244,5 +244,5 @@ describe("stranded worktree swaps", () => {
     // then
     expect(settled).toBe(false)
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
-  }, 30_000)
+  })
 })

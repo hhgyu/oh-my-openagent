@@ -401,7 +401,7 @@ describe("quick-pinned facts launch", () => {
     await new FactsExtractorRunner(runnerOptions(root, identity, queue, "fact")).reconcilePending()
     expect(JSON.parse(await readFile(join(runDir, "final.json"), "utf8"))).toMatchObject({ outcome: "committed" })
     expect(await queue.listPending()).toHaveLength(0)
-  }, 30_000)
+  })
 
   test("#given a legacy dirty run without an envelope #when retried after cleanup #then it fails closed, retains queue watermarks, and later commits", async () => {
     const { root, identity, queue } = await fixture()

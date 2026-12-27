@@ -176,7 +176,7 @@ describe("facts/applied recovery envelopes", () => {
     expect(await runChild(root)).toEqual({ code: 0, output: "" })
     expect(await batchCommits(repo, batchId)).toBe(1)
     expect(existsSync(envelope)).toBe(false)
-  }, 60_000)
+  })
 
   test("#given a client batchId #when the same request is applied twice #then it commits once and the retry is answered from the receipt", async () => {
     const { identity, repo } = await memory()

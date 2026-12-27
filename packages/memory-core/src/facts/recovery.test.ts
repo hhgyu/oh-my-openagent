@@ -75,7 +75,7 @@ describe("facts path-state recovery ownership", () => {
     await expect(applyFactsRecovery(repo, recovery, 1, AUTHOR)).rejects.toThrow("Stranded git lock")
     await rm(lock)
     expect((await applyFactsRecovery(repo, recovery, 1, AUTHOR)).outcome).toBe("committed")
-  }, 30_000)
+  })
 
   test("#given the index lock is taken after the preflight #when the recovery writes #then it waits instead of reporting foreign state", async () => {
     // given
