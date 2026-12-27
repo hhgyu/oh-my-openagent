@@ -54,7 +54,7 @@ async function strandReservation(dir: string): Promise<{ readonly moved: string;
   const target = join(dir, NOTE)
   await rename(target, moved)
   await mkdir(target)
-  await writeFile(join(target, ".omo-reservation"), "marker")
+  await writeFile(join(target, ".omo-reservation"), randomUUID())
   return { moved, target }
 }
 
@@ -98,10 +98,10 @@ describe("stranded worktree swaps", () => {
     const pid = deadPid()
     await rename(join(dir, NOTE), swapName(dir, NOTE, "moved-", pid))
     await mkdir(join(dir, NOTE))
-    await writeFile(join(dir, NOTE, ".omo-reservation"), "marker")
+    await writeFile(join(dir, NOTE, ".omo-reservation"), randomUUID())
     const claim = swapName(dir, NOTE, "reserved-", pid)
     await mkdir(claim)
-    await writeFile(join(claim, ".omo-reservation"), "claimed marker")
+    await writeFile(join(claim, ".omo-reservation"), randomUUID())
     await writeFile(swapName(dir, NOTE, "", pid), "half written")
     await writeFile(join(dir, "notes/next.md"), CONTENT)
 
@@ -243,6 +243,24 @@ describe("stranded worktree swaps", () => {
 
     // then
     expect(settled).toBe(false)
+    expect(await readFile(moved, "utf8")).toBe(CONTENT)
+  })
+
+  test("#given a user file takes the marker's name after inspection #when the reservation is swept #then it is left in place", async () => {
+    // given
+    const { dir, repo } = await fixture()
+    const { moved, target } = await strandReservation(dir)
+    const marker = join(target, ".omo-reservation")
+
+    // when
+    const settled = await settleStrandedWorktreeSwaps(dir, await repo.status(), {
+      beforeRemoveReservation: () => writeFile(marker, "user text"),
+    })
+
+    // then
+    expect(settled).toBe(false)
+    expect(await readFile(marker, "utf8")).toBe("user text")
+    expect(await readdir(target)).toEqual([".omo-reservation"])
     expect(await readFile(moved, "utf8")).toBe(CONTENT)
   })
 })

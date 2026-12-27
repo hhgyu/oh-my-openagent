@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 
-import { lstat, mkdir, readdir, rename, rmdir, unlink } from "../fs/resilient"
+import { appendFile, link, lstat, mkdir, readFile, readdir, rename, rmdir, unlink } from "../fs/resilient"
 import { GitBusyError } from "./errors"
 import { resolveCommonGitDir } from "./git-dir"
 import { errorCode, restoreMovedWorktreeFile } from "./path-state-files"
@@ -14,6 +14,9 @@ import { isSwapOwnerGone, parseSwapName, type SwapName } from "./swap-names"
 // taken is only ever removed by calls that fail on anything but our reservation.
 
 const RESERVATION_MARKER = ".omo-reservation"
+const MARKER_NAME = /^\.omo-reservation(\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
+// A writer that died while creating its marker leaves it empty.
+const MARKER_CONTENT = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 
 export interface SettleHooks {
   readonly beforeRemoveReservation?: (target: string) => Promise<void>
@@ -122,18 +125,20 @@ async function restore(root: string, entry: SwapEntry): Promise<boolean> {
 async function inspect(path: string): Promise<"missing" | "file" | "reservation" | "folder"> {
   try {
     if (!(await lstat(path)).isDirectory()) return "file"
-    return (await readdir(path)).every((name) => name === RESERVATION_MARKER) ? "reservation" : "folder"
+    return (await readdir(path)).every((name) => MARKER_NAME.test(name)) ? "reservation" : "folder"
   } catch (error) {
     if (errorCode(error) === "ENOENT") return "missing"
     throw error
   }
 }
 
-// unlink reaches only a marker inside a folder and rmdir only an empty folder, so neither can take a
-// file or a filled folder that appeared at this path since it was inspected.
+// A marker is judged only under a name nobody else can write to, and rmdir takes only an empty
+// folder, so neither can take a file that appeared here since the folder was inspected.
 async function removeReservation(path: string): Promise<boolean> {
   try {
-    await unlink(join(path, RESERVATION_MARKER))
+    for (const name of await readdir(path)) {
+      if (!MARKER_NAME.test(name) || !(await removeMarker(path, name))) return false
+    }
   } catch (error) {
     if (errorCode(error) !== "ENOENT") return refused(error)
   }
@@ -147,19 +152,68 @@ async function removeReservation(path: string): Promise<boolean> {
   }
 }
 
+async function removeMarker(folder: string, name: string): Promise<boolean> {
+  const original = join(folder, name)
+  const aside = join(folder, `${RESERVATION_MARKER}.${randomUUID()}`)
+  await rename(original, aside)
+  const stat = await lstat(aside)
+  if (stat.isFile() && MARKER_CONTENT.test(await readFile(aside, "utf8"))) {
+    await unlink(aside)
+    return true
+  }
+  await putBack(aside, original, stat.isFile())
+  return false
+}
+
+/** Never overwrites: when the name was taken again, what was moved stays under its aside name. */
+async function putBack(aside: string, original: string, isFile: boolean): Promise<void> {
+  if (!isFile) {
+    if ((await inspect(original)) === "missing") await rename(aside, original)
+    return
+  }
+  try {
+    await link(aside, original)
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return
+    throw error
+  }
+  await unlink(aside)
+}
+
 function refused(error: unknown): false {
   if (["ENOTDIR", "ENOTEMPTY", "EEXIST", "EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) return false
   throw error
 }
 
-export async function preserve(root: string, path: string, keptAs: string = path): Promise<string | undefined> {
-  const destination = join(resolveCommonGitDir(root), "omo-swap-recovered", randomUUID(), keptAs)
+async function preserve(root: string, path: string): Promise<void> {
+  const destination = join(resolveCommonGitDir(root), "omo-swap-recovered", randomUUID(), path)
   await mkdir(dirname(destination), { recursive: true })
   try {
     await rename(join(root, path), destination)
-    return destination
   } catch (error) {
     if (errorCode(error) !== "ENOENT") throw error
-    return undefined
   }
+}
+
+const KEPT_PATTERN = "*.omo-recovered-*"
+
+/** Puts a file next to its note under a name git ignores, so the user sees it and no write commits it. */
+export async function keepBesideNote(root: string, file: string, path: string): Promise<string> {
+  await ignoreKeptFiles(root)
+  const destination = `${join(root, path)}.omo-recovered-${randomUUID()}`
+  await rename(file, destination)
+  return destination
+}
+
+async function ignoreKeptFiles(root: string): Promise<void> {
+  const exclude = join(resolveCommonGitDir(root), "info", "exclude")
+  let current = ""
+  try {
+    current = await readFile(exclude, "utf8")
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error
+  }
+  if (current.split(/\r?\n/).includes(KEPT_PATTERN)) return
+  await mkdir(dirname(exclude), { recursive: true })
+  await appendFile(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${KEPT_PATTERN}\n`)
 }

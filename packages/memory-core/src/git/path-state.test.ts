@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { existsSync } from "node:fs"
-import { chmod, lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { GitMemoryRepo, GitPathStateError, GitPathStateStore, createNodeGitExec } from "./index"
 
 const AUTHOR = { agentId: "path-state-agent", authorName: "Path State Agent" }
@@ -207,7 +207,12 @@ describe("GitPathStateStore", () => {
     expect(await readFile(target, "utf8")).toBe("second save\n")
     const kept = store.consumeOwnershipLossRecoveryPath()
     expect(kept === undefined ? undefined : await readFile(kept, "utf8")).toBe("first save\n")
-    expect(await repo.status()).not.toContain(".omo-")
+    // It sits beside the note where the user sees it, and no write commits it or is blocked by it.
+    expect(kept === undefined ? undefined : basename(kept).startsWith("tracked.md.omo-recovered-")).toBe(true)
+    expect(await readdir(dir)).toContain(basename(kept ?? ""))
+    await repo.commitWrite(["tracked.md"], "keep the second save", AUTHOR)
+    expect(await repo.status()).toBe("")
+    expect(await git(dir, ["ls-files"])).toBe("tracked.md")
   })
 
   it("rejects unmerged entries", async () => {
