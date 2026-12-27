@@ -30,6 +30,7 @@
         "src/merge/shared.ts",
         "src/owner.ts",
         "src/process-identity.ts",
+        "src/saved-mark.ts",
         "src/sweep.ts",
         "src/test-fixture.ts",
       ],
