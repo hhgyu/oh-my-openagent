@@ -41,29 +41,27 @@ is_generated_file() {
     return 1
 }
 
-# The separator is a hyphen, a colon, or the em dash (written as bytes).
-has_size_exception() {
-    head -n 10 "$1" 2>/dev/null | grep -qE $'SIZE_OK[[:space:]]*([-:]|\xe2\x80\x94)[[:space:]]*[^[:space:]]'
-}
-
-# Prints the source with comments removed; string, rune and raw string literals stay.
-code_without_comments() {
-    awk '
+# Prints either the code without comments (string, rune and raw string literals stay)
+# or the comment text of the first 10 lines. A block comment leaves a space in the code.
+scan_source() {
+    awk -v want="$1" '
         {
             sub(/\r$/, "")
             out = ""
+            note = ""
             i = 1
             while (i <= length($0)) {
                 c = substr($0, i, 1)
                 two = substr($0, i, 2)
                 if (block) {
-                    if (two == "*/") { block = 0; i++ }
+                    if (two == "*/") { block = 0; note = note " "; i++ }
+                    else note = note c
                     i++
                     continue
                 }
                 if (quote == "") {
-                    if (two == "//") break
-                    if (two == "/*") { block = 1; i += 2; continue }
+                    if (two == "//") { note = note substr($0, i + 2); break }
+                    if (two == "/*") { block = 1; out = out " "; i += 2; continue }
                     if (c == "\"" || c == "\047" || c == "`") quote = c
                 } else if (c == "\\" && quote != "`") {
                     out = out two
@@ -76,9 +74,17 @@ code_without_comments() {
                 i++
             }
             if (quote != "`") quote = ""
-            print out
+            if (want == "code") print out
+            else if (NR <= 10) print note
         }
-    ' "$1"
+    ' "$2"
+}
+
+# The separator is a hyphen, a colon, or the em dash (written as bytes).
+has_size_exception() {
+    local comments
+    comments=$(scan_source comments "$1")
+    grep -qE $'SIZE_OK[[:space:]]*([-:]|\xe2\x80\x94)[[:space:]]*[^[:space:]]' <<<"$comments"
 }
 
 for file in "$@"; do
@@ -92,8 +98,10 @@ for file in "$@"; do
         continue
     fi
 
-    code=$(code_without_comments "$file")
-    package_name=$(awk '$1 == "package" { print $2; exit }' <<<"$code")
+    code=$(scan_source code "$file")
+    code=${code#$'\xef\xbb\xbf'}
+    package_name=$(sed -nE 's/^[[:space:]]*package[[:space:]]+([^[:space:];]+).*/\1/p' <<<"$code")
+    package_name=${package_name%%$'\n'*}
 
     if ! has_size_exception "$file"; then
         pure_loc=$(grep -c '[^[:space:]]' <<<"$code" || true)

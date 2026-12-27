@@ -63,11 +63,13 @@ for file in "$@"; do
     total=${#lines[@]}
 
     # Pure LOC: lines with code outside comments. Block comments nest, and comment
-    # openers inside string, raw string and char literals are plain text.
-    pure_loc=$(awk '
+    # openers inside string, raw string and char literals are plain text. The scan
+    # prints the comment text of the first 10 lines, then the pure LOC count.
+    scan=$(awk '
         {
             sub(/\r$/, "")
             out = ""
+            note = ""
             i = 1
             while (i <= length($0)) {
                 c = substr($0, i, 1)
@@ -75,6 +77,7 @@ for file in "$@"; do
                 if (depth) {
                     if (two == "/*") { depth++; i++ }
                     else if (two == "*/") { depth--; i++ }
+                    else note = note c
                     i++
                     continue
                 }
@@ -87,7 +90,7 @@ for file in "$@"; do
                     if (c == "\\") i++
                     else if (c == "\"") quoted = 0
                 } else {
-                    if (two == "//") break
+                    if (two == "//") { note = note substr($0, i + 2); break }
                     if (two == "/*") { depth = 1; i += 2; continue }
                     prefix = substr($0, 1, i - 1)
                     if (c == "r" && (prefix !~ /[[:alnum:]_]$/ || prefix ~ /(^|[^[:alnum:]_])[bc]$/) && match(substr($0, i), /^r#*"/)) {
@@ -107,16 +110,15 @@ for file in "$@"; do
                 i++
             }
             if (out ~ /[^[:space:]]/) count++
+            if (NR <= 10) print note
         }
         END { print count + 0 }
     ' "$file")
+    pure_loc=${scan##*$'\n'}
     size_ok=0
-    for ((marker=0; marker<total && marker<10; marker++)); do
-        if [[ "${lines[$marker]}" =~ $size_marker ]]; then
-            size_ok=1
-            break
-        fi
-    done
+    if grep -qE "$size_marker" <<<"${scan%$'\n'*}"; then
+        size_ok=1
+    fi
     if [ "$pure_loc" -gt 250 ] && [ "$size_ok" -eq 0 ]; then
         report "$file" 1 "oversized-file" "more than 250 pure LOC ($pure_loc); split the file or add a SIZE_OK marker with a reason in the first 10 lines"
     fi

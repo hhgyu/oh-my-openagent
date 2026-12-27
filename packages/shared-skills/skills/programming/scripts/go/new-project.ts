@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Scaffold a new Go project with the canonical strict layout: go.mod (go 1.26),
+ * Scaffold a new Go project with the canonical strict layout: go.mod (go 1.26.0),
  * .golangci.yml (v2 strict bundle), Taskfile.yml, cmd/server/main.go,
  * internal/{cmd,config,api,domain,obs} skeletons, and .github/workflows/ci.yml.
  *

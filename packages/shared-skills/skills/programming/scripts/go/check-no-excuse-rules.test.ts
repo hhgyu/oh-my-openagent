@@ -65,4 +65,25 @@ describeUnix("#given the Go no-excuse checker", () => {
     const result = check("sized.go", `// allow: SIZE_OK \u2014 generated state table\npackage lib\n${decls(251)}\n`)
     expect(result.status).toBe(0)
   })
+
+  test.each([
+    ["a block comment between package and name", "package/*license*/main"],
+    ["a semicolon after the package clause", "package main;"],
+    ["a byte order mark", "\uFEFFpackage main"],
+  ])("#when package main carries %s #then package main is recognized", (_label, clause) => {
+    const result = check("clause.go", `${clause}\n\nfunc main() {\n\tpanic("boom")\n}\n`)
+    expect(result.stderr).toBe("")
+    expect(result.status).toBe(0)
+  })
+
+  test("#when SIZE_OK sits inside a string #then it does not exempt the file", () => {
+    const result = check("in-string.go", `package lib\nconst note = "SIZE_OK: not a marker"\n${decls(250)}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK sits in a block comment #then it exempts the file", () => {
+    const result = check("block-marker.go", `/* SIZE_OK: generated state table */\npackage lib\n${decls(251)}\n`)
+    expect(result.status).toBe(0)
+  })
 })

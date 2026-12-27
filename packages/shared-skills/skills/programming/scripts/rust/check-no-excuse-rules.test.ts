@@ -122,4 +122,15 @@ describeUnix("#given the Rust no-excuse checker", () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("[oversized-file]")
   })
+
+  test("#when SIZE_OK sits inside a string #then it does not exempt the file", () => {
+    const result = check("in-string.rs", `pub const NOTE: &str = "SIZE_OK: not a marker";\n${items(250)}\n`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("[oversized-file]")
+  })
+
+  test("#when SIZE_OK sits in a block comment #then it exempts the file", () => {
+    const result = check("block-marker.rs", `/* SIZE_OK: generated state table */\n${items(251)}\n`)
+    expect(result.status).toBe(0)
+  })
 })

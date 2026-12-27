@@ -118,6 +118,7 @@ const OPT_OUT_RE = /\/\/\s*no-excuse-ok:\s*any/
 const CATCH_OK_RE = /\/\/\s*no-excuse-ok:\s*catch/
 const SIZE_OK_RE = /\/\/\s*allow:\s*SIZE_OK\b\s*[-:\u2014]?\s*[^\s\-:\u2014]/
 const PURE_LOC_LIMIT = 250
+const LINE_TERMINATOR_RE = /\r\n|[\n\r\u2028\u2029]/
 
 // Start and end offsets of literals, where `//` and `/*` are text rather than comments.
 function literalRanges(sourceFile: tsTypes.SourceFile): ReadonlyMap<number, number> {
@@ -153,8 +154,8 @@ function measureSize(sourceFile: tsTypes.SourceFile): { pureLoc: number; hasSize
       code += source.slice(offset, literalEnd)
       offset = literalEnd
     } else if (source.startsWith("//", offset)) {
-      const newline = source.indexOf("\n", offset)
-      const end = newline < 0 ? source.length : newline
+      const length = source.slice(offset).search(LINE_TERMINATOR_RE)
+      const end = length < 0 ? source.length : offset + length
       if (sourceFile.getLineAndCharacterOfPosition(offset).line < 10) {
         hasSizeMarker ||= SIZE_OK_RE.test(source.slice(offset, end))
       }
@@ -162,14 +163,14 @@ function measureSize(sourceFile: tsTypes.SourceFile): { pureLoc: number; hasSize
     } else if (source.startsWith("/*", offset)) {
       const close = source.indexOf("*/", offset + 2)
       const end = close < 0 ? source.length : close + 2
-      code += source.slice(offset, end).replace(/[^\n]/g, "")
+      code += source.slice(offset, end).replace(/[^\n\r\u2028\u2029]/g, "")
       offset = end
     } else {
       code += source[offset]
       offset++
     }
   }
-  return { pureLoc: code.split("\n").filter((line) => line.trim()).length, hasSizeMarker }
+  return { pureLoc: code.split(LINE_TERMINATOR_RE).filter((line) => line.trim()).length, hasSizeMarker }
 }
 
 function isIncludedFile(filePath: string): boolean {
