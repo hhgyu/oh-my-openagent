@@ -89,6 +89,8 @@ export type TaskLifecycle = {
   hostSessionCancel?: HostSessionCancelPort
   // Stop the unref'd idle resident reclaimer when its owning session is disposed.
   dispose?(): void
+  /** Stops recovering this parent's suspended children, so what shutdown parks is left to the next session. */
+  stopLiveRecovery?(): void
   admitResident(parentSessionId: string): Promise<AdmissionResult>
   reconcileOnSessionStart(parentSessionId?: string, signal?: AbortSignal): Promise<ReconcileResult>
   // The daemon hosting this child went away: park the record and retry the reconcile on a bounded

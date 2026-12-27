@@ -5,6 +5,7 @@ import {
   type ForegroundDialogOrigins,
   type ForwardableDialog,
   type ForwardedAnswer,
+  ParentRetiredError,
   type ParentPermissionMode,
 } from "@oh-my-opencode/senpi-task"
 
@@ -56,20 +57,29 @@ export function createChildParentWiring(input: ChildParentWiringInput): ChildPar
   // Every wake is a wake-up only (the bus may carry other sessions' changes): the mode is read for THIS session, and a
   // child already on it is not pushed again (ChildParentLink compares with the mode it last applied).
   const listeners = new Set<(preset: string) => void>()
+  // A shut-down session's extension context is retired: reading it would fail the launch that is still opening.
+  let retired = false
   const wake = () => {
-    if (listeners.size === 0) return
+    if (retired || listeners.size === 0) return
     const preset = input.pi.getPermissionPreset?.()
     if (preset === undefined) return
     for (const listener of [...listeners]) listener(preset)
   }
   for (const event of PARENT_MODE_WAKES)
     input.pi.on(event, () => {
+      if (event === "session_start") retired = false
       wake()
     })
+  input.pi.on("session_shutdown", () => {
+    retired = true
+  })
   // The bus can outlive this extension instance (a reload), so it is held only while a child follows.
   let unsubscribeBus: (() => void) | undefined
   const parentPermission: ParentPermissionMode = {
-    current: () => input.pi.getPermissionPreset?.(),
+    current: () => {
+      if (retired) throw new ParentRetiredError()
+      return input.pi.getPermissionPreset?.()
+    },
     onChange: (listener) => {
       listeners.add(listener)
       unsubscribeBus ??= input.pi.events?.on(PERMISSION_PRESET_CHANGED, wake)

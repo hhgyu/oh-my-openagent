@@ -266,6 +266,7 @@ export {
   type ForwardedAnswer,
   type ForwardedChild,
   type ParentPermissionMode,
+  ParentRetiredError,
   type RunInOrigin,
   buildChildArgs,
   buildRpcSpawn,

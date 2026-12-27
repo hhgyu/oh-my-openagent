@@ -2,6 +2,7 @@ import type { RpcExtensionUIResponse } from "@code-yeongyu/senpi"
 import { log } from "@oh-my-opencode/utils"
 
 import { answerChildUiRequest, type ChildDialogForwarder } from "./child-dialogs/forwarder"
+import { RunnerError } from "./in-process/runner-error"
 import type { AutoAnswerableUiRequest } from "./rpc/ui-auto-answer"
 
 /**
@@ -12,6 +13,29 @@ import type { AutoAnswerableUiRequest } from "./rpc/ui-auto-answer"
 export interface ParentPermissionMode {
   current(): string | undefined
   onChange(listener: (preset: string) => void): () => void
+}
+
+/**
+ * Thrown by `ParentPermissionMode.current` once the parent session has shut down. A child that is still opening stops
+ * on it: without the parent's mode it would open under its own default preset.
+ */
+export class ParentRetiredError extends Error {
+  override readonly name = "ParentRetiredError"
+  readonly #brand = true
+
+  constructor() {
+    super("the parent session shut down before the child started")
+  }
+
+  // A brand check stays total on a hostile thrown value, where `instanceof` can throw.
+  static is(value: unknown): value is ParentRetiredError {
+    return typeof value === "object" && value !== null && #brand in value
+  }
+}
+
+// A runner that wraps what stopped an open carries it as the RunnerError's cause.
+export function isParentRetired(error: unknown): boolean {
+  return ParentRetiredError.is(error) || (RunnerError.is(error) && ParentRetiredError.is(error.failure.cause))
 }
 
 /**
@@ -81,7 +105,14 @@ export class ChildParentLink {
     this.#pushQueued = true
     this.#pushes = this.#pushes.then(async () => {
       this.#pushQueued = false
-      const preset = permission.current()
+      let preset: string | undefined
+      try {
+        preset = permission.current()
+      } catch (error) {
+        // The parent quit: there is no mode left to follow, and the child ends or is revived with a new link.
+        if (isParentRetired(error)) return
+        throw error
+      }
       if (preset === undefined || preset === this.#applied || this.#unfollow === undefined) return
       try {
         await push(preset)

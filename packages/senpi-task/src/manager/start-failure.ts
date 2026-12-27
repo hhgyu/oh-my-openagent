@@ -1,6 +1,7 @@
 import { homedir } from "node:os"
 
 import { RunnerError } from "../runners/in-process/runner-error"
+import { isParentRetired } from "../runners/parent-link"
 import { RpcRequestTimeout } from "../runners/rpc/errors"
 import {
   HOST_START_FAILURE_REASONS,
@@ -44,6 +45,7 @@ export type StartFailureDescription = {
 }
 
 export function describeStartFailure(error: unknown): StartFailureDescription {
+  if (isParentRetired(error)) return { errorMessage: "The parent session shut down before the child started." }
   if (!RunnerError.is(error)) return { errorMessage: GENERIC_START_FAILURE_MESSAGE }
   const failureKind = error.failure.kind
   const reason = isTaskStartFailureReason(error.failure.reason) ? error.failure.reason : undefined

@@ -250,6 +250,8 @@ describe("event-bridge session_shutdown", () => {
       "dispose",
       "leadShutdown",
       "resumptionShutdown:0",
+      "stopRecovery",
+      "settleLaunches",
       "suspend",
     ])
     expect(calls).toEqual([{ parentSessionId: "parent-session", reason: "quit" }])
@@ -277,7 +279,16 @@ describe("event-bridge session_shutdown", () => {
 
     await pi.dispatch("session_shutdown", { type: "session_shutdown", reason: "reload" } as SessionShutdownEvent, {})
 
-    expect(order).toEqual(["capture", "transition", "clearUi", "dispose", "leadShutdown", "resumptionShutdown:0"])
+    expect(order).toEqual([
+      "capture",
+      "transition",
+      "clearUi",
+      "dispose",
+      "leadShutdown",
+      "resumptionShutdown:0",
+      "stopRecovery",
+      "settleLaunches",
+    ])
     expect(calls).toHaveLength(0)
     expect(warnings).toHaveLength(0)
   })

@@ -89,6 +89,9 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
         return options.summary ?? fakeSummary
       },
       destroyResidentTask: async () => {},
+      stopLiveRecovery: () => {
+        order.push("stopRecovery")
+      },
       admitResident: async () => ({ kind: "admitted" as const }),
       reconcileOnSessionStart: async (parentSessionId?: string) => {
         reconcileCalls.push(parentSessionId)
@@ -103,6 +106,9 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
       },
     } satisfies Partial<TaskLifecycle> as unknown as TaskLifecycle,
     manager: {
+      settleLaunchesForShutdown: async () => {
+        order.push("settleLaunches")
+      },
       get: (taskId: string) => records[taskId],
       residentTaskIds: () => [...(options.resident ?? [])],
       list: (scope: { scope: "all" } | { scope: "parent-session"; session_id: string }) =>

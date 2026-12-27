@@ -22,6 +22,7 @@ import {
 } from "./model-refusals"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
 import { RunnerError } from "../runners/in-process/runner-error"
+import { isParentRetired } from "../runners/parent-link"
 import { createTaskRecord, fenceRun, isSpawnSpecV1, nextRunEpoch, parseTaskId, syncTaskIdFloor } from "../state"
 import { TaskIdSpaceExhaustedError } from "../state/id"
 import { stopOwnerKey } from "../state/run-fence"
@@ -1368,7 +1369,7 @@ class TaskManagerImpl implements TaskManager {
   // Parks only a launch that is still this host's and has never reached a child: no session, no pid.
   // started_at goes too, so revival reads it as never started and relaunches it fresh instead of
   // deferring it for a transcript that never existed. A launch cancelled or admitted meanwhile is left alone.
-  #parkUnadmittedLaunch(taskId: string): void {
+  #parkUnadmittedLaunch(taskId: string): boolean {
     let parked = false
     this.#options.store.mutate(taskId, (fresh) => {
       if (fresh.status !== "running" || fresh.host_pid !== this.#hostPid) return fresh
@@ -1384,6 +1385,7 @@ class TaskManagerImpl implements TaskManager {
         payload: { reason: "session_shutdown_before_admission" },
       })
     }
+    return parked
   }
 
   /** Settles once the task's in-flight launch has settled, admitted or refused; at once when none is in flight. */
@@ -1579,6 +1581,9 @@ class TaskManagerImpl implements TaskManager {
   #recordStartFailure(record: TaskRecord, error: unknown): ReturnType<typeof describeStartFailure> {
     const fresh = this.#tryLoad(record.task_id)
     const original = this.#describeStartFailure(fresh, error)
+    // A parent that quit under an opening child did not fail the task: the next session relaunches it.
+    const revivable = isParentRetired(error) && this.#options.config.resume_children !== false
+    if (revivable && this.#parkUnadmittedLaunch(record.task_id)) return original
     const queued = fresh?.pending_steering?.length ?? 0
     const park =
       queued > 0 &&
