@@ -8,6 +8,7 @@ import { createIsolationRuntime } from "../isolation"
 import type { RunnerOutcome } from "../runners/in-process/child-handle"
 import { createTaskRecordStore } from "../store"
 import { taskEventLogPath } from "../store/event-log"
+import { ownedTaskState } from "../store/__fixtures__/owned-task-state"
 import { recordDetails } from "../tools/task/result-details"
 import {
   WritingRunner,
@@ -446,6 +447,137 @@ describe("isolated child spawn", () => {
     expect(record.isolation?.merge_result?.changesApplied).toBe(false)
     expect(existsSync(join(fixture.repoRoot, "a.txt"))).toBe(false)
     expect(existsSync(record.isolation?.merge_result?.patchPath ?? "")).toBe(true)
+  })
+
+  for (const phase of ["capture", "apply", "cleanup"] as const) {
+    test(`#given a completed child #when the manager cancels during ${phase} #then the terminal state agrees with the checkout`, async () => {
+      const fixture = tempGitRepo()
+      const runner = new WritingRunner([{ path: "seed.txt", content: "child edit\n" }])
+      const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
+      const store = createTaskRecordStore(ownedTaskState(fixture.projectDir))
+      const entered = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const receipt = Promise.withResolvers<void>()
+      const pause = () => {
+        entered.resolve()
+        return resume.promise
+      }
+      const { manager } = makeIsolationManager({
+        fixture,
+        runner,
+        isolation: {
+          ...runtime,
+          async captureDelta(dir, baseline) {
+            const delta = await runtime.captureDelta(dir, baseline)
+            if (phase === "capture") await pause()
+            return delta
+          },
+          async merge(options) {
+            const result = await runtime.merge(options)
+            if (phase === "apply") await pause()
+            return result
+          },
+          async cleanup(handle) {
+            if (phase !== "cleanup") return runtime.cleanup(handle)
+            await pause()
+            throw new Error("workspace busy")
+          },
+        },
+        store: {
+          ...store,
+          mutate(id, update) {
+            const record = store.mutate(id, update)
+            if (record?.isolation?.merge_result !== undefined) receipt.resolve()
+            return record
+          },
+        },
+      })
+      const { task_id } = await startAndSettle(manager)
+      const terminal = manager.waitFor(task_id)
+      runner.settle(task_id, { status: "completed", finalResponse: "done" })
+      await entered.promise
+      const cancellation = manager.cancelTask(task_id)
+      try {
+        if (phase === "capture") await cancellation
+      } finally {
+        resume.resolve()
+      }
+
+      // A successful cancel can wake waiters before the retained patch has been written.
+      const [cancel, observed] = await Promise.all([cancellation, terminal])
+      if (phase === "capture") await receipt.promise
+      const record = store.load(task_id)
+      const result = record?.isolation?.merge_result
+      const parent = readFileSync(join(fixture.repoRoot, "seed.txt"), "utf8")
+      const actual = {
+        cancel: cancel.kind,
+        waiter: observed.status,
+        status: record?.status,
+        kind: result?.kind,
+        applied: result?.changesApplied,
+        parent,
+      }
+      if (phase === "capture") {
+        expect(actual).toEqual({
+          cancel: "cancelled",
+          waiter: "cancelled",
+          status: "cancelled",
+          kind: "retained",
+          applied: false,
+          parent: "seed\n",
+        })
+        expect(readFileSync(result?.patchPath ?? "", "utf8")).toContain("+child edit")
+      } else {
+        expect(actual).toEqual({
+          cancel: "noop",
+          waiter: "completed",
+          status: "completed",
+          kind: "applied",
+          applied: true,
+          parent: "child edit\n",
+        })
+        expect(cancel).toMatchObject({ status: "completed" })
+        if (phase === "cleanup") {
+          expect(observed.isolation?.merge_result?.error).toContain("workspace busy")
+        }
+      }
+    })
+  }
+
+  test("#given a cancel that waits for a started merge #when the run is let go before its end is recorded #then the cancel returns without marking applied work cancelled", async () => {
+    const fixture = tempGitRepo()
+    const runner = new WritingRunner([{ path: "seed.txt", content: "child edit\n" }])
+    const runtime = createIsolationRuntime({ homeDir: fixture.homeDir })
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const cleaned = Promise.withResolvers<void>()
+    const { manager } = makeIsolationManager({
+      fixture,
+      runner,
+      isolation: {
+        ...runtime,
+        async merge(options) {
+          const result = await runtime.merge(options)
+          entered.resolve()
+          await resume.promise
+          return result
+        },
+        cleanup: (handle) => runtime.cleanup(handle).finally(cleaned.resolve),
+      },
+    })
+    const { task_id } = await startAndSettle(manager)
+    runner.settle(task_id, { status: "completed", finalResponse: "done" })
+    await entered.promise
+
+    try {
+      const cancellation = manager.cancelTask(task_id)
+      manager.forget(task_id, { path: "park" })
+      expect((await cancellation).kind).toBe("noop")
+      expect(manager.get(task_id)?.status).toBe("running")
+    } finally {
+      resume.resolve()
+      await cleaned.promise
+    }
   })
 
   test("#given an isolated child that errors #when it settles #then the delta is retained and never merged", async () => {

@@ -17,7 +17,7 @@ import { MessageSchema, type Message } from "@oh-my-opencode/team-core/types"
 
 import type { PersistedTaskEvent } from "../../store"
 import { buildPeerMessageEnvelope } from "../messaging/message"
-import { isMissingPath, sessionJsonlContainsMessage } from "./session-scan"
+import { createSessionJsonlScanner, isMissingPath, type SessionJsonlScanner } from "./session-scan"
 
 export { sessionJsonlContainsMessage } from "./session-scan"
 
@@ -53,6 +53,7 @@ type PendingDelivery = { readonly message: Message; readonly reservation: Delive
 type MemberPollState = {
   readonly pending: Map<string, PendingDelivery>
   readonly isStopped: () => boolean
+  readonly scanner: SessionJsonlScanner
 }
 
 class InvalidReservedMessageError extends Error {
@@ -68,14 +69,18 @@ class InvalidReservedMessageError extends Error {
 export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPoller {
   const pending = new Map<string, PendingDelivery>()
   let stopped = false
-  const state: MemberPollState = { pending, isStopped: () => stopped }
+  const scanner = createDeliveryScanner(deps)
+  const state: MemberPollState = { pending, isStopped: () => stopped, scanner }
 
   const withLease = <T>(fn: () => Promise<T>): Promise<T> =>
     withInboxConsumerLease(deps.teamRunId, deps.memberName, deps.config, fn, { staleAfterMs: DEAD_PID_LEASE_STALE_MS })
 
   const checkPendingUnderLease = async (): Promise<void> => {
-    for (const delivery of [...pending.values()]) {
-      if (!(await isDelivered(deps, delivery.message.messageId))) continue
+    if (pending.size === 0) return
+    const deliveries = [...pending.values()]
+    const present = await scanner.findPresent(deliveries.map((delivery) => delivery.message.messageId))
+    for (const delivery of deliveries) {
+      if (!present.has(delivery.message.messageId)) continue
       await commitDeliveryReservation(delivery.reservation)
       pending.delete(delivery.message.messageId)
       appendDeliveredEvent(deps, delivery.message)
@@ -100,7 +105,7 @@ export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPo
     },
     async recoverReservations() {
       if (stopped) return
-      await withLease(async () => recoverReservations(deps))
+      await withLease(async () => recoverReservations(deps, scanner))
     },
     shutdown() {
       stopped = true
@@ -122,7 +127,7 @@ async function processMessage(deps: MemberSelfPollerDeps, message: Message, stat
     return
   }
 
-  if (await isDelivered(deps, message.messageId)) {
+  if (await state.scanner.contains(message.messageId)) {
     await commitDeliveryReservation(reservation)
     appendDeliveredEvent(deps, message)
     return
@@ -142,12 +147,21 @@ async function processMessage(deps: MemberSelfPollerDeps, message: Message, stat
 }
 
 /** Host delivery evidence when the port is present, else the member session JSONL scan. */
-function isDelivered(deps: MemberSelfPollerDeps, messageId: string): Promise<boolean> {
-  if (deps.isDelivered !== undefined) return Promise.resolve(deps.isDelivered(messageId))
-  return sessionJsonlContainsMessage(deps.sessionDir, messageId)
+/** The host's own delivery record when it has one, the session files otherwise. */
+function createDeliveryScanner(deps: MemberSelfPollerDeps): SessionJsonlScanner {
+  const { isDelivered } = deps
+  if (isDelivered === undefined) return createSessionJsonlScanner(deps.sessionDir)
+  return {
+    contains: async (messageId) => isDelivered(messageId),
+    findPresent: async (messageIds) => {
+      const found = new Set<string>()
+      for (const messageId of messageIds) if (await isDelivered(messageId)) found.add(messageId)
+      return found
+    },
+  }
 }
 
-async function recoverReservations(deps: MemberSelfPollerDeps): Promise<void> {
+async function recoverReservations(deps: MemberSelfPollerDeps, scanner: SessionJsonlScanner): Promise<void> {
   let entries: string[]
   try {
     entries = (await readdir(inboxDir(deps)))
@@ -162,7 +176,7 @@ async function recoverReservations(deps: MemberSelfPollerDeps): Promise<void> {
     const message = await readReservedMessage(join(inboxDir(deps), entry))
     const reservation = await reserveMessageForDelivery(deps.teamRunId, deps.memberName, message.messageId, deps.config)
     if (reservation === null) continue
-    if (await isDelivered(deps, message.messageId)) {
+    if (await scanner.contains(message.messageId)) {
       await commitDeliveryReservation(reservation)
       appendDeliveredEvent(deps, message)
     } else {
