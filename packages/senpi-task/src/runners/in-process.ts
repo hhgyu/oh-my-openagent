@@ -17,6 +17,7 @@ import {
 } from "./in-process/child-handle"
 import {
   buildChildSessionOptions,
+  createChildSessionManager,
   requireChildSessionDir,
   resolveMemberScopedToolNames,
 } from "./in-process/child-options"
@@ -73,6 +74,11 @@ export type ChildSpec = {
   // reconcile's newestSessionPath discovers both modes identically. REQUIRED - a missing dir is a
   // typed session-create-failed, never a silent inMemory/default-dir fallback.
   readonly sessionDir: string
+  /**
+   * A background child that keeps no transcript (senpi#8850): it runs on an in-memory session, so senpi tells
+   * subprocess-backed providers to persist no session record of their own either. Such a child is never revived.
+   */
+  readonly ephemeralSession?: boolean
   readonly agentDir?: string
   // The parent session's project-trust decision. The child's settings include the project layer
   // only when the parent trusted it; unknown means untrusted.
@@ -230,9 +236,9 @@ export class InProcessRunner {
       const { SessionManager } = await loadSenpiBarrel()
       const options = buildChildSessionOptions({
         spec,
-        sessionManager: SessionManager.create(
-          spec.cwd,
-          requireChildSessionDir(spec),
+        sessionManager: createChildSessionManager(
+          SessionManager,
+          spec,
           spec.ownApprovalMode !== undefined
             ? {}
             : {
