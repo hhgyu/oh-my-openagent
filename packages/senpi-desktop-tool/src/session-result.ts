@@ -1,5 +1,6 @@
-import type { AuditRecord, EngineMethod } from "@oh-my-opencode/senpi-desktop-protocol"
+import type { EngineMethod } from "@oh-my-opencode/senpi-desktop-protocol"
 import type { ComputerHandle } from "./activation"
+import type { LatestFrames } from "./latest-frames"
 import type { ComputerToolResult } from "./tool"
 
 type Picture =
@@ -102,25 +103,43 @@ const CAPTURE_METHODS: ReadonlySet<EngineMethod> = new Set<EngineMethod>(["captu
 
 /** Accumulates the frame a run touches while its engine traffic passes; mutable by purpose. */
 export class FrameRecorder {
+  readonly #latest: LatestFrames
   #point: ComputerSessionPoint | undefined
   #capture: ComputerSessionCapture | undefined
 
-  /** Every input action replaces the point, so a later input without coordinates clears it. */
-  input(method: EngineMethod, params: unknown): void {
-    this.#point = framePoint(method, params)
+  /** `latest` outlives the run: input may be aimed at a screenshot of an earlier one. */
+  constructor(latest: LatestFrames) {
+    this.#latest = latest
   }
 
-  reply(method: EngineMethod, reply: unknown): void {
-    if (CAPTURE_METHODS.has(method)) this.#capture = captureGeometry(reply)
+  /**
+   * An input action is being sent; call the result once the engine accepted it. Every one replaces the point, so
+   * a later input without coordinates clears it. Neither the engine's reply nor its audit says which screenshot
+   * an input that named none was mapped through.
+   */
+  input(method: EngineMethod, params: unknown): () => void {
+    const point = framePoint(method, params)
+    const latest = point === undefined ? undefined : this.#latest.input(point.target)
+    return () => {
+      const frameId = latest?.()
+      this.#point = point === undefined || frameId === undefined ? point : { frameId, ...point }
+    }
   }
 
-  frame(audit: readonly AuditRecord[]): ComputerFrame | undefined {
-    // The legacy facade omits frameId to use the target's latest frame. Only the engine's
-    // audit of that input can say which frame it actually resolved.
-    const last = audit.at(-1)
-    let point = this.#point
-    if (point !== undefined && point.frameId === undefined && last?.target === point.target && last.frameId != null)
-      point = { ...point, frameId: last.frameId }
+  /** Any other request is being sent; call the result with its reply, or with `undefined` if it failed. */
+  request(method: EngineMethod, params: unknown): (reply: unknown) => void {
+    if (!CAPTURE_METHODS.has(method)) return () => undefined
+    // A zoom belongs to the full screenshot before it and replaces nothing.
+    const full = method !== "captureRegion" && record(params) && typeof params.target === "string"
+    const taken = full ? this.#latest.capture(String(params.target)) : undefined
+    return (reply) => {
+      if (reply !== undefined) this.#capture = captureGeometry(reply)
+      taken?.(record(reply) && typeof reply.frameId === "string" ? reply.frameId : undefined)
+    }
+  }
+
+  frame(): ComputerFrame | undefined {
+    const point = this.#point
     const capture = this.#capture
     if (point === undefined && capture === undefined) return
     return { ...(point === undefined ? {} : { point }), ...(capture === undefined ? {} : { capture }) }

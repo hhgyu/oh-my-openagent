@@ -99,4 +99,24 @@ describe("computer session metadata", HANG_GUARD, () => {
       expect(result.content).toEqual([{ type: "text", text: "Done." }])
     },
   )
+
+  it("names the screenshot an earlier call took of the same target", async () => {
+    // Given: the screenshots were taken by an earlier tool call
+    const { handle } = desktopFixture()
+    const tool = toolFor(handle)
+    const run = (code: string) => tool.execute("call", { action: "run", code }, undefined, undefined, hostContext())
+    await run(
+      "const w = await desktop.window('101'); await w.screenshot({silent:true}); await desktop.screenshot({silent:true}); await w.zoom({x:0,y:0,width:10,height:10},{silent:true})",
+    )
+
+    // When
+    const clicked = await run("const w = await desktop.window('101'); await w.click(3,4)")
+    const observed = await run(
+      "const w = await desktop.window('101'); await w.observe({silent:true}); await w.click(3,4)",
+    )
+
+    // Then
+    expect(clicked.details.computerSession?.point).toMatchObject({ target: "101", frameId: "101-1" })
+    expect(observed.details.computerSession?.point).toMatchObject({ target: "101", frameId: "101-3" })
+  })
 })

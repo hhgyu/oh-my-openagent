@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { DesktopCapabilities, StopPathStatus } from "@oh-my-opencode/senpi-desktop-protocol"
 import type { DesktopService } from "@oh-my-opencode/senpi-desktop-service"
+import { LatestFrames } from "./latest-frames"
 import { type ComputerHostContext, sessionOpenParams } from "./session"
 import type { ComputerSettings } from "./settings"
 
@@ -53,6 +54,8 @@ export class ComputerHandle {
   readonly #service: ComputerService
   readonly #settings: () => ComputerSettings
   readonly #listeners = new Set<ActivationListener>()
+  /** Never reset: a new engine session refuses pointer input until the target's next screenshot replaces the old one. */
+  readonly latestFrames = new LatestFrames()
   #enabledOverride: boolean | undefined
   #showCursorOverride: boolean | undefined
   #opened: OpenedSession | undefined
