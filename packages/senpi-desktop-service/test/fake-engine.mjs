@@ -4,6 +4,9 @@
 // FAKE_ENGINE_ABI overrides the advertised ABI.
 // FAKE_ENGINE_DESKTOP=1 answers desktop methods without `params.fake` from test/fake-desktop.mjs;
 // FAKE_ENGINE_STALL=<method> then treats that method as "cancellable".
+// FAKE_ENGINE_STALL=session.viewerStatus holds that read's reply, with the state it read, until a "release" request arrives;
+// FAKE_ENGINE_STALL=stopPath.status writes the reply of that read together with the next resume's;
+// FAKE_ENGINE_STALL=session.close never answers the close.
 // FAKE_ENGINE_CAPTURE_MARKERS=1 (with FAKE_ENGINE_DESKTOP=1) makes the screen change between desktop captures: capture n
 // is a 1x1 grayscale PNG whose pixel is n * 40 (marker 1, 2, 3, ...) of a 5120x3200 screen, sized by the request's caps.
 // FAKE_ENGINE_FEATURES is the JSON `features` value of the hello reply (unset omits the key, like a
@@ -11,10 +14,12 @@
 // with an ActionReport, and FAKE_ENGINE_EXEC_REPLY (JSON) replaces every such reply.
 // FAKE_ENGINE_TCC_FILE names a file holding "granted" or "denied"; it is read once at startup and that
 // answer is kept for the process's life, the way macOS caches a TCC answer per process.
+// FAKE_ENGINE_CHORD_AFTER_RESUME=1 presses the stop chord right after a resume and announces it in one write with the reply.
 // FAKE_ENGINE_SPAWN_LOG names a file each fake engine appends its pid to at startup.
 // Every received line is echoed first as an `engine.log` notification ("recv <line>") so tests observe the wire.
 // Any other method is steered by `params.fake`:
 //   "hold"        - reply only after a "release" request arrives (after the release reply)
+//   "refused"     - like "hold", but the late reply is a Suspended refusal
 //   "release"     - reply, then flush every held reply
 //   "hang"        - never reply, ignore $/cancel
 //   "cancellable" - never reply until $/cancel names this id, then reply Cancelled
@@ -22,6 +27,8 @@
 //                   engine's merged "input release also failed" text (a hold whose key-up failed)
 //   "notify"      - emit one audit and one stopPath.changed notification, then reply
 //   "exit"        - exit with code 7 without replying
+//   "chord"       - latch the stop the way the user's stop chord does, then reply; like the real engine it is
+//                   announced only by the next heartbeat
 //   otherwise     - reply { method, params, pid }
 import { appendFileSync, readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
@@ -133,6 +140,7 @@ const capabilities = {
   screenLockState: process.env.FAKE_ENGINE_LOCK_STATE,
 }
 let suspended = false
+let announcedSuspended = false
 // The foreground control grant this fake holds (B5); FAKE_ENGINE_CONTROL_BUSY=1 refuses grants InputBusy.
 // A stop drops it, as the engine's stop epoch does. FAKE_ENGINE_GLOBAL_INPUT_GATE=1 refuses input on the
 // desktop or a display target without it, ControlRequired before any input (#10788).
@@ -153,11 +161,31 @@ const status = () => ({
   reason: null,
 })
 
-const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+let together
+const send = (message) => {
+  const line = `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`
+  if (together === undefined) process.stdout.write(line)
+  else together.push(line)
+}
+/** Everything `answers` sends reaches the host in one write, so in one chunk. */
+function writeTogether(answers) {
+  together = []
+  answers()
+  const lines = together.join("")
+  together = undefined
+  process.stdout.write(lines)
+}
 const reply = (id, result) => send({ id, result })
 const fail = (id, code, message, rpcCode = -32000) =>
   send({ id, error: { code: rpcCode, message, data: { code, hint: null } } })
+const viewerStatus = () => ({ ...status(), pictureState: process.env.FAKE_ENGINE_PICTURE_STATE ?? "available" })
+const announceStop = () => {
+  if (suspended === announcedSuspended) return
+  announcedSuspended = suspended
+  send({ method: "stopPath.changed", params: status() })
+}
 const held = []
+const heldStopReads = []
 const cancellable = new Set()
 const releaseFails = new Set()
 
@@ -170,28 +198,47 @@ function handle(request) {
       reportMode = params?.reportMode ?? "null"
       return reply(id, { capabilities, resumeToken })
     case "session.close":
+      if (stalled === method) return
+      // The real engine closes on its session thread, after the requests queued there before it.
+      for (const answer of held.splice(0)) answer()
+      return reply(id, null)
     case "stopPath.heartbeat":
+      announceStop()
       return reply(id, null)
     case "capabilities":
       return reply(id, capabilities)
-    case "stopPath.start":
     case "stopPath.status":
+      if (stalled === method) {
+        const snapshot = status()
+        return heldStopReads.push(() => reply(id, snapshot))
+      }
+      return reply(id, status())
+    case "stopPath.start":
       return reply(id, status())
     case "session.viewerStatus":
-      if (stalled === method) return cancellable.add(id)
+      if (stalled === method) {
+        const snapshot = viewerStatus()
+        return held.push(() => reply(id, snapshot))
+      }
       if (process.env.FAKE_ENGINE_PICTURE_STATE === "unsupported")
         return fail(id, "Internal", "Method not found", -32601)
-      return reply(id, { ...status(), pictureState: process.env.FAKE_ENGINE_PICTURE_STATE ?? "available" })
+      return reply(id, viewerStatus())
     case "stopPath.stop":
       suspended = true
       control = { active: false }
-      send({ method: "stopPath.changed", params: status() })
+      announceStop()
       return reply(id, status())
     case "stopPath.resume":
       if (params?.token !== resumeToken) return fail(id, "InvalidTarget", "wrong resume token")
       suspended = false
-      send({ method: "stopPath.changed", params: status() })
-      return reply(id, status())
+      announceStop()
+      return writeTogether(() => {
+        for (const answer of heldStopReads.splice(0)) answer()
+        reply(id, status())
+        if (process.env.FAKE_ENGINE_CHORD_AFTER_RESUME !== "1") return
+        suspended = true
+        announceStop()
+      })
     case "control.state":
       return reply(id, control)
     case "control.grant":
@@ -250,10 +297,12 @@ function handle(request) {
   }
   switch (params?.fake) {
     case "hold":
-      return held.push(id)
+      return held.push(() => reply(id, { method: "held", pid: process.pid }))
+    case "refused":
+      return held.push(() => fail(id, "Suspended", "input is suspended", -32015))
     case "release":
       reply(id, { method, params, pid: process.pid })
-      for (const heldId of held.splice(0)) reply(heldId, { method: "held", pid: process.pid })
+      for (const answer of held.splice(0)) answer()
       return
     case "hang":
       return
@@ -267,6 +316,10 @@ function handle(request) {
       return reply(id, { method, params, pid: process.pid })
     case "exit":
       return process.exit(7)
+    case "chord":
+      suspended = true
+      control = { active: false }
+      return reply(id, { method, params, pid: process.pid })
     default:
       return reply(id, { method, params, pid: process.pid })
   }

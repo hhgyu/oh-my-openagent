@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { EngineMethod } from "@oh-my-opencode/senpi-desktop-protocol"
 import type { ControlGrants } from "./control-grants"
-import { type CallOptions, DesktopEngineRpcError, DesktopServiceError } from "./rpc-client"
+import { type CallOptions, DesktopServiceError, isRefusal } from "./rpc-client"
 import type { Connection } from "./session-state"
 import { REVOKE_TIMEOUT_MS } from "./timeouts"
 
@@ -29,15 +29,6 @@ export function isGlobalInput(method: EngineMethod, params: unknown): boolean {
   if (!GLOBAL_INPUT_METHODS.has(method) || typeof params !== "object" || params === null) return false
   const target: unknown = Reflect.get(params, "target")
   return typeof target === "string" && isGlobalTarget(target)
-}
-
-function isControlRequired(error: unknown): boolean {
-  return (
-    error instanceof DesktopEngineRpcError &&
-    error.data !== null &&
-    "code" in error.data &&
-    error.data.code === "ControlRequired"
-  )
 }
 
 function throwIfCancelled(method: EngineMethod, options: CallOptions): void {
@@ -89,7 +80,8 @@ export class FullAccessConsent {
       try {
         return await connection.rpc.request(method, params, options)
       } catch (error) {
-        if (!fullAccess || retried || !isControlRequired(error) || options.signal?.aborted === true) throw error
+        if (!fullAccess || retried || !isRefusal(error, "ControlRequired") || options.signal?.aborted === true)
+          throw error
       }
       retried = true
       await this.#grant(connection, options)

@@ -39,11 +39,20 @@ export class DesktopEngineRpcError extends Error {
   }
 }
 
+/** Whether the engine refused a request with `code`. */
+export function isRefusal(error: unknown, code: ErrorCode): boolean {
+  return (
+    error instanceof DesktopEngineRpcError && error.data !== null && "code" in error.data && error.data.code === code
+  )
+}
+
 export interface CallOptions {
   /** Abort sends `$/cancel`; the engine then has `GRACE_MS` to answer before the child is killed. */
   readonly signal?: AbortSignal
   /** Expiry sends `$/cancel` with the same grace. */
   readonly timeoutMs?: number
+  /** Runs while the reply is read, so before anything the engine wrote after it; awaiting the request runs later. */
+  readonly onResult?: (result: unknown) => void
 }
 
 export interface RpcClientHooks {
@@ -55,6 +64,7 @@ interface Pending {
   readonly method: EngineMethod
   readonly resolve: (result: unknown) => void
   readonly reject: (error: Error) => void
+  readonly onResult: CallOptions["onResult"]
   /** Timers and the abort listener; mutable because `$/cancel` swaps the deadline for the grace timer. */
   release: () => void
   cancelled: DesktopServiceError | undefined
@@ -100,9 +110,9 @@ export class RpcClient {
     }
     const id = this.#nextId++
     const { promise, resolve, reject } = Promise.withResolvers<unknown>()
-    const pending: Pending = { method, resolve, reject, release: () => undefined, cancelled: undefined }
+    const { signal, timeoutMs, onResult } = options
+    const pending: Pending = { method, resolve, reject, onResult, release: () => undefined, cancelled: undefined }
     this.#pending.set(id, pending)
-    const { signal, timeoutMs } = options
     const onAbort = () => this.#cancel(id, new DesktopServiceError("Cancelled", `${method} was cancelled`))
     const timer =
       timeoutMs === undefined
@@ -193,6 +203,7 @@ export class RpcClient {
       return
     }
     if ("result" in message) {
+      pending.onResult?.(message.result)
       pending.resolve(message.result)
       return
     }

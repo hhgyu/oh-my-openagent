@@ -82,12 +82,20 @@ export function reportingService(
 ): ComputerRunHost["service"] {
   return {
     call: async (method, params, options) => {
-      const reply = await service.call(method, params, options)
-      if (EXEC_REPLY_METHODS.has(method)) {
-        frames.input(method, params)
-        reports.push(actionReportOf(method === "ax.typeText" ? Reflect.get(Object(reply), "report") : reply))
+      if (!EXEC_REPLY_METHODS.has(method)) {
+        const answered = frames.request(method, params)
+        let reply: unknown
+        try {
+          reply = await service.call(method, params, options)
+          return reply
+        } finally {
+          answered(reply)
+        }
       }
-      frames.reply(method, reply)
+      const accepted = frames.input(method, params)
+      const reply = await service.call(method, params, options)
+      accepted()
+      reports.push(actionReportOf(method === "ax.typeText" ? Reflect.get(Object(reply), "report") : reply))
       return reply
     },
     onAudit: (listener) => service.onAudit(listener),

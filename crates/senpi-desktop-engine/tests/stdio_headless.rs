@@ -306,5 +306,12 @@ fn without_a_backend_capture_fails_and_every_input_stops_at_the_stop_path() {
             "{method}: {reply}"
         );
     }
+    // When: the stop path is live, so only the missing backend is left to refuse input
+    make_stop_path_live(&mut engine);
+    let inputs = input_calls::input_calls().map(|(method, params)| (method, engine.invoke(method, params)));
+    // Then: every input says what the capture said, never that a screen is locked
+    for (method, reply) in inputs {
+        assert_eq!(reply["error"]["message"], captured["error"]["message"], "{method}: {reply}");
+    }
     assert!(engine.finish().success());
 }

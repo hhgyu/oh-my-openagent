@@ -16,6 +16,9 @@ export const HOLD_RELEASE_GRACE_MS = 2_500
 /** Bounds a `capabilities` request. */
 export const CAPABILITIES_TIMEOUT_MS = 10_000
 
+/** How long a caller waits for the best-effort viewer status; a late answer never costs the engine its life. */
+export const VIEWER_STATUS_WAIT_MS = 2_000
+
 /** Cadence of `stopPath.heartbeat` while a session is open. */
 export const HEARTBEAT_MS = 500
 

@@ -133,7 +133,7 @@ export async function runComputer(
   const timeoutMs = request.timeoutSeconds * 1000
   const confirmControl = deps.confirmControl
   const reports: ActionReport[] = []
-  const frames = new FrameRecorder()
+  const frames = new FrameRecorder(handle.latestFrames)
   const outcome = await runComputerCode(
     {
       code: request.code,
@@ -159,7 +159,7 @@ export async function runComputer(
   if (outcome.returnValue !== undefined)
     content.push({ type: "text", text: stringifyReturn(outcome.returnValue, shown) })
   if (content.length === 0) content.push({ type: "text", text: "Done." })
-  const frame = frames.frame(outcome.audit)
+  const frame = frames.frame()
   return {
     content,
     ...(frame === undefined ? {} : { frame }),

@@ -82,9 +82,9 @@ describe("native region zoom", { timeout: 30_000 }, () => {
 		`,
       false,
     )
-    // Then
+    // Then: the zoom is the full frame's, and the click names no other frame
     expect(result.returnValue).toEqual({ fullId: "desktop-1", zoomId: "desktop-1" })
-    expect(result.audit[0]).toMatchObject({ frameId: "desktop-1", action: "click" })
+    expect(result.audit[0]).toMatchObject({ frameId: null, action: "click" })
     expect(result.displays).toEqual([])
   })
 

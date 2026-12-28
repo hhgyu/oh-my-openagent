@@ -13,7 +13,7 @@ import { deadline } from "./deadline"
 import { FullAccessConsent, isGlobalInput } from "./global-input"
 import { type Listener, NotificationHub, type Unsubscribe } from "./notifications"
 import { isDesktopCapabilities, isStopPathStatus, parseHello, parseSessionOpened, toCapabilities } from "./parse"
-import { type CallOptions, DesktopEngineRpcError, DesktopServiceError, RpcClient } from "./rpc-client"
+import { type CallOptions, DesktopEngineRpcError, DesktopServiceError, isRefusal, RpcClient } from "./rpc-client"
 import {
   CAPABILITIES_TIMEOUT_MS,
   CLOSE_TIMEOUT_MS,
@@ -44,8 +44,13 @@ export class DesktopService {
   #desired: DesiredSession | undefined
   readonly #grants = new ControlGrants()
   readonly #consent: FullAccessConsent
-  /** The user's stop, held by the host: only a stop sets it and only a successful resume clears it (#10788). */
+  /**
+   * The user's stop, held by the host: only a stop sets it and only a successful resume clears it (#10788).
+   * Every engine answer that shows the stop counts, because the engine may be gone before it announces one.
+   */
   #stopLatched = false
+  /** Successful resumes so far: an answer to a request older than the last one says nothing about a stop after it. */
+  #resumes = 0
 
   constructor(options: DesktopServiceOptions = {}) {
     this.#createChild = options.createChild ?? engineChildFactory()
@@ -96,7 +101,17 @@ export class DesktopService {
   }
 
   async call(method: EngineMethod, params: unknown, options: CallOptions = {}): Promise<unknown> {
+    const resumes = this.#resumes
     const connection = await this.#live()
+    try {
+      return await this.#send(connection, method, params, options)
+    } catch (error) {
+      if (isRefusal(error, "Suspended")) this.#sawStop(connection, resumes)
+      throw error
+    }
+  }
+
+  async #send(connection: Connection, method: EngineMethod, params: unknown, options: CallOptions): Promise<unknown> {
     await this.#consent.fence(connection)
     const request = () => connection.rpc.request(method, params, options)
     if (method === "control.grant") return this.#grants.grant(request, options.signal?.aborted === true)
@@ -148,7 +163,13 @@ export class DesktopService {
 
   /** Best-effort viewer metadata for the host; see `readViewerStatus`. */
   viewerStatus(signal?: AbortSignal): Promise<unknown> {
-    return readViewerStatus(this.#connection, () => this.#connection, signal)
+    const resumes = this.#resumes
+    return readViewerStatus({
+      connection: this.#connection,
+      current: () => this.#connection,
+      onSuspended: (connection) => this.#sawStop(connection, resumes),
+      signal,
+    })
   }
 
   async stop(): Promise<StopPathStatus> {
@@ -157,9 +178,28 @@ export class DesktopService {
 
   async resume(): Promise<StopPathStatus> {
     const connection = await this.#live()
-    const status = await this.#stopPath(connection, "stopPath.resume", { token: connection.resumeToken })
-    if (!status.suspended) this.#stopLatched = false
-    return status
+    return this.#stopPath(connection, "stopPath.resume", { token: connection.resumeToken })
+  }
+
+  /**
+   * Latches the stop that `connection` showed in the answer to a request sent after `resumes` resumes. After a later
+   * resume that answer may show the old stop or a new one, so the engine is asked again, and without an answer it
+   * counts as new. A connection that is closing is not asked: its close checks for a stop after this answer.
+   */
+  #sawStop(connection: Connection, resumes: number): void {
+    if (resumes === this.#resumes) {
+      this.#stopLatched = true
+    } else if (this.#connection === connection) {
+      this.#stopPath(connection, "stopPath.status", {}).catch((error: unknown) => {
+        this.#stopLatched = true
+        this.#background(error)
+      })
+    }
+  }
+
+  /** Asks the engine for a stop it has not announced yet: it announces a stop chord only with the next heartbeat. */
+  #checkStop(connection: Connection): void {
+    this.#stopPath(connection, "stopPath.status", {}).catch((error: unknown) => this.#background(error))
   }
 
   /** Closes the session and lets the engine exit at EOF; kills it after `CLOSE_TIMEOUT_MS`. */
@@ -173,7 +213,11 @@ export class DesktopService {
       if (!connection.rpc.alive) return
       const graceful = async () => {
         connection.rpc.cancelHolds()
+        // No heartbeat runs any more. The first check counts when the close is stuck and the child is killed, the
+        // second one for a stop during the close; the engine answers it before it exits. Neither is waited for.
+        this.#checkStop(connection)
         await connection.rpc.request("session.close", {})
+        this.#checkStop(connection)
         connection.rpc.end()
         await connection.rpc.exited
       }
@@ -263,22 +307,34 @@ export class DesktopService {
   }
 
   async #stopPath(connection: Connection, method: EngineMethod, params: object): Promise<StopPathStatus> {
-    const status = await connection.rpc.request(method, params)
+    // The latch follows the order in which the engine wrote its answers and announcements, so it moves while each is read.
+    const onResult = (status: unknown) => {
+      if (!isStopPathStatus(status)) return
+      if (status.suspended) {
+        this.#stopLatched = true
+      } else if (method === "stopPath.resume") {
+        this.#stopLatched = false
+        this.#resumes += 1
+      }
+    }
+    const status = await connection.rpc.request(method, params, { onResult })
     if (!isStopPathStatus(status)) throw malformed(method)
-    if (status.suspended) this.#stopLatched = true
     return status
   }
 
   #heartbeat(connection: Connection): void {
-    connection.rpc.request("stopPath.heartbeat", {}).catch((error: unknown) => {
-      // `Closed` means the child is gone; its exit already dropped the connection.
-      if (error instanceof DesktopServiceError && error.code === "Closed") return
-      if (error instanceof DesktopServiceError || error instanceof DesktopEngineRpcError) {
-        this.#hub.emitError(error)
-        return
-      }
-      throw error
-    })
+    connection.rpc.request("stopPath.heartbeat", {}).catch((error: unknown) => this.#background(error))
+  }
+
+  /** The failure of a request nobody awaits. */
+  #background(error: unknown): void {
+    // `Closed` means the child is gone; its exit already dropped the connection.
+    if (error instanceof DesktopServiceError && error.code === "Closed") return
+    if (error instanceof DesktopServiceError || error instanceof DesktopEngineRpcError) {
+      this.#hub.emitError(error)
+      return
+    }
+    throw error
   }
 
   #drop(connection: Connection): void {

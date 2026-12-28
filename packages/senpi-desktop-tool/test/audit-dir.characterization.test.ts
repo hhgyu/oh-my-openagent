@@ -167,7 +167,7 @@ describe("X17: computer-use audit and capture path (today)", HANG_GUARD, () => {
       action: "click",
       target: "101",
       delivery: "background",
-      frameId: "101-1",
+      frameId: null,
       code: null,
       status: "success",
       durationMs: 4,

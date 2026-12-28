@@ -144,6 +144,8 @@ impl Worker {
         );
         match result {
             Err(GateError::PermissionDenied { permission }) => Err(self.backend()?.permission_denied(permission)),
+            // A session without a backend has no screen to be locked: its own error says why.
+            Err(locked @ GateError::ScreenLocked) => Err(self.backend().err().unwrap_or_else(|| locked.into())),
             other => other.map_err(DesktopError::from),
         }
     }
