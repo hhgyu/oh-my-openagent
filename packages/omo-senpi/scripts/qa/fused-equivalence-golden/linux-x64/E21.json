@@ -5073,6 +5073,7 @@
          },
          "stopped": false,
          "point": {
+          "frameId": "<frame:1>",
           "space": "frame",
           "action": "click",
           "target": "display:2",
@@ -5080,7 +5081,7 @@
           "y": 10
          },
          "capture": {
-          "frameId": "<frame:1>",
+          "frameId": "<frame:2>",
           "target": "display:2",
           "width": 2880,
           "height": 1800
@@ -5162,6 +5163,7 @@
          },
          "stopped": false,
          "point": {
+          "frameId": "<frame:1>",
           "space": "frame",
           "action": "click",
           "target": "display:2",
@@ -5169,7 +5171,7 @@
           "y": 10
          },
          "capture": {
-          "frameId": "<frame:1>",
+          "frameId": "<frame:2>",
           "target": "display:2",
           "width": 2880,
           "height": 1800
@@ -5252,6 +5254,7 @@
          },
          "stopped": false,
          "point": {
+          "frameId": "<frame:1>",
           "space": "frame",
           "action": "click",
           "target": "display:2",
@@ -5259,7 +5262,7 @@
           "y": 10
          },
          "capture": {
-          "frameId": "<frame:1>",
+          "frameId": "<frame:2>",
           "target": "display:2",
           "width": 2880,
           "height": 1800
@@ -5347,6 +5350,7 @@
           },
           "stopped": false,
           "point": {
+           "frameId": "<frame:1>",
            "space": "frame",
            "action": "click",
            "target": "display:2",
@@ -5354,7 +5358,7 @@
            "y": 10
           },
           "capture": {
-           "frameId": "<frame:1>",
+           "frameId": "<frame:2>",
            "target": "display:2",
            "width": 2880,
            "height": 1800
@@ -5481,6 +5485,7 @@
           },
           "stopped": false,
           "point": {
+           "frameId": "<frame:1>",
            "space": "frame",
            "action": "click",
            "target": "display:2",
@@ -5488,7 +5493,7 @@
            "y": 10
           },
           "capture": {
-           "frameId": "<frame:1>",
+           "frameId": "<frame:2>",
            "target": "display:2",
            "width": 2880,
            "height": 1800
@@ -5888,6 +5893,7 @@
           },
           "stopped": false,
           "point": {
+           "frameId": "<frame:1>",
            "space": "frame",
            "action": "click",
            "target": "display:2",
@@ -5895,7 +5901,7 @@
            "y": 10
           },
           "capture": {
-           "frameId": "<frame:1>",
+           "frameId": "<frame:2>",
            "target": "display:2",
            "width": 2880,
            "height": 1800
@@ -7163,6 +7169,7 @@
         },
         "stopped": false,
         "point": {
+         "frameId": "<frame:1>",
          "space": "frame",
          "action": "click",
          "target": "display:2",
@@ -7170,7 +7177,7 @@
          "y": 10
         },
         "capture": {
-         "frameId": "<frame:1>",
+         "frameId": "<frame:2>",
          "target": "display:2",
          "width": 2880,
          "height": 1800
