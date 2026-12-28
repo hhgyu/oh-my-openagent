@@ -51,7 +51,21 @@ interface Harness {
 
 export async function harness(
   overrides: Partial<OmoMemorySettings> = {},
-  host: { readonly projectTrusted?: boolean } = {},
+  host: {
+    readonly projectTrusted?: boolean
+    readonly activeTools?: readonly string[]
+    readonly permissionPreset?: string | undefined
+    readonly session?: { readonly grants?: ReadonlySet<string> } | undefined
+    /** Starts the sidecar's real child in the engine instead of the recording fake. */
+    readonly realChild?: boolean
+    /** Leaves the transcripts' folder out of what the engine tells. */
+    readonly hidesSessionDir?: boolean
+    readonly directories?: (root: string) => {
+      readonly cwd?: string
+      readonly agentDir?: string
+      readonly sessionDir?: string
+    }
+  } = {},
 ): Promise<Harness> {
   const root = realpathSync.native(await mkdtemp(join(tmpdir(), "omo-kibitzer-composition-")))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -79,6 +93,8 @@ export async function harness(
   const composition = createKibitzerComposition({
     env: {},
     cwd: () => root,
+    activeTools: () => host.activeTools ?? ["read", "eval"],
+    permissionPreset: () => ("permissionPreset" in host ? host.permissionPreset : "full-access"),
     loadConfig: () => ({
       ...loadedMemoryConfig(memory),
       config: { memory, categories: { quick: { model: "omo-mock/mock-1" } } },
@@ -114,37 +130,40 @@ export async function harness(
     },
     sendMessage: (message, sendOptions) => pi.sendMessage(message, sendOptions),
     appendEntry: (customType, data) => pi.appendEntry(customType, data),
-    childStarter: {
-      createRunner: () => ({
-        start: async (spec) => {
-          specs.push(spec)
-          const generation = specs.filter((entry) => entry.parentSessionId === spec.parentSessionId).length
-          const child = fakeChild({
-            sessionId: spec.parentSessionId,
-            generation,
-            prompt: spec.prompt,
-            tools: (spec.memberScopedTools ?? []) as readonly AnyKibitzerSidecarTool[],
-            maxItems: 2,
-          })
-          children.push(child)
-          let armed = false
-          // The fake handle's methods close over the fake, not `this`, so a wrapped copy is safe.
-          return {
-            ...child.handle,
-            // The sidecar first waits on a child once its turn is armed; only then can it take tool calls.
-            waitForIdle() {
-              if (!armed) for (const waiter of childWaiters.splice(0)) waiter(child)
-              armed = true
-              return child.handle.waitForIdle()
-            },
-            async followUp(text) {
-              await child.handle.followUp(text)
-              for (const waiter of followUpWaiters.splice(0)) waiter()
-            },
-          }
-        },
-      }),
-    },
+    childStarter:
+      host.realChild === true
+        ? {}
+        : {
+            createRunner: () => ({
+              start: async (spec) => {
+                specs.push(spec)
+                const generation = specs.filter((entry) => entry.parentSessionId === spec.parentSessionId).length
+                const child = fakeChild({
+                  sessionId: spec.parentSessionId,
+                  generation,
+                  prompt: spec.prompt,
+                  tools: (spec.memberScopedTools ?? []) as readonly AnyKibitzerSidecarTool[],
+                  maxItems: 2,
+                })
+                children.push(child)
+                let armed = false
+                // The fake handle's methods close over the fake, not `this`, so a wrapped copy is safe.
+                return {
+                  ...child.handle,
+                  // The sidecar first waits on a child once its turn is armed; only then can it take tool calls.
+                  waitForIdle() {
+                    if (!armed) for (const waiter of childWaiters.splice(0)) waiter(child)
+                    armed = true
+                    return child.handle.waitForIdle()
+                  },
+                  async followUp(text) {
+                    await child.handle.followUp(text)
+                    for (const waiter of followUpWaiters.splice(0)) waiter()
+                  },
+                }
+              },
+            }),
+          },
     logger: {
       info: () => {},
       warn: (message, details) => {
@@ -172,12 +191,15 @@ export async function harness(
     const ctx = {
       sessionManager: {
         getSessionId: () => guard(sessionId),
+        ...(host.hidesSessionDir === true ? {} : { getSessionDir: () => guard(join(root, "sessions")) }),
         getBranch: async () => guard(branch),
         getEntries: async () => guard(branch),
       },
       get modelRegistry(): unknown {
         return guard(registry)
       },
+      session: "session" in host ? host.session : { grants: undefined },
+      ...(host.directories?.(root) ?? { cwd: root, agentDir: join(root, "agent") }),
       hasPendingMessages: () => guard(false),
       isIdle: () => guard(false),
       ...(host.projectTrusted === undefined ? {} : { isProjectTrusted: () => guard(host.projectTrusted) }),

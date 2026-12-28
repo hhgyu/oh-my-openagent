@@ -15,6 +15,7 @@
 // hook of a bound session whose `memory.recall.enabled` is on; that switch is the only way to keep
 // it from existing.
 
+import { dirname, resolve } from "node:path"
 import { describe } from "./describe-error"
 import {
   GitMemoryRepo,
@@ -32,6 +33,7 @@ import type { SenpiOmoConfigResult } from "../../config-resolution"
 import type { MemoryIdentityContext } from "../context"
 import type { ProjectMemoryScope } from "../project-memory-nudge"
 import { resolveMemoryModelRegistry } from "../model-registry-resolver"
+import { isWithin, stableRoots } from "../policy-guard"
 import { toolArgTexts, ToolArgWindow } from "../recall-query-planner-tools"
 import { resolveAgentRecallSettings, type MemoryRecallWiring } from "../recall-wiring"
 import { loadSessionWindowRuntime } from "../session-window-runtime-loader"
@@ -54,10 +56,26 @@ export type KibitzerChildStarterSeams = Pick<
   "createRunner" | "createSession" | "loadPersona" | "loadTaskRuntime"
 >
 
+/** A session with any of these can read a file's content in its workspace; `find`, `ls` and `glob` only name files. */
+const FILE_READING_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "bash", "powershell", "eval"])
+
+/** Presets that let the session read project files without a question. Any other, or none, gives the sidecar no files. */
+const FILE_READING_PRESETS: ReadonlySet<string | undefined> = new Set([
+  "full-access",
+  "workspace",
+  "accept-edits",
+  "auto",
+  "read-only",
+])
+
 export interface KibitzerCompositionOptions {
   readonly env: Readonly<Record<string, string | undefined>>
   /** The primary agent's workspace: the sidecar's `read`/`grep` are scoped to it. */
   readonly cwd: () => string
+  /** The session's active tools: the sidecar reads files only when the session can. */
+  readonly activeTools: () => readonly string[]
+  /** The session's permission preset; `undefined` when no permission system runs for it. */
+  readonly permissionPreset: () => string | undefined
   readonly loadConfig: (options: { readonly cwd?: string }) => SenpiOmoConfigResult
   readonly resolveContext: (sessionId: string) => MemoryIdentityContext | undefined
   /** The synchronous ctx read and the detached lexical collection over its snapshot. */
@@ -97,6 +115,14 @@ interface CapturedSession {
   registry: ChildModelRegistry | undefined
   /** The session's newest project trust decision, handed to the child with the registry. */
   projectTrusted: boolean | undefined
+  /** The parent session's own agent directory, where its settings and rules lie. */
+  agentDir: string | undefined
+  /** Where the engine keeps the transcripts of this session and others; empty for one that is not saved. */
+  sessionDir: string | undefined
+  /** The parent session's own working directory. */
+  cwd: string | undefined
+  /** Whether the engine says that the opener put no policy of its own on the session. */
+  unrestricted: boolean
 }
 
 interface SessionSidecar {
@@ -167,12 +193,20 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
     readBranch: SessionBranchReader,
   ): SessionSidecar {
     const cwd = options.cwd()
-    const captured: CapturedSession = { readBranch, registry: undefined, projectTrusted: undefined }
+    const captured: CapturedSession = {
+      readBranch,
+      registry: undefined,
+      projectTrusted: undefined,
+      agentDir: undefined,
+      sessionDir: undefined,
+      cwd: undefined,
+      unrestricted: false,
+    }
     const repo = new GitMemoryRepo({ dir: context.identityPaths.repo, agentId: context.identity })
     const startChild = createKibitzerSidecarChildStarter({
       cwd,
       sessionDir: kibitzerSidecarSessionDir(context.identityPaths.recall, sessionId),
-      agentDir: resolveAgentHome({ env: options.env }),
+      agentDir: () => captured.agentDir ?? resolveAgentHome({ env: options.env }),
       category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
       modelRegistry: () => captured.registry,
@@ -180,12 +214,36 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       ...(logger === undefined ? {} : { logger }),
       ...options.childStarter,
     })
+    const memoryRoot = dirname(dirname(resolve(context.durableRoot)))
+    // What holds sign-ins, other conversations and everybody's memory is no project file, wherever the session works.
+    let closed: { readonly key: string; readonly roots: readonly string[] } | undefined
+    const closedRoots = (): readonly string[] | undefined => {
+      const { agentDir, sessionDir } = captured
+      if (agentDir === undefined || sessionDir === undefined) return undefined
+      const directories = [memoryRoot, agentDir, sessionDir].filter((path) => path !== "")
+      const key = directories.join("\n")
+      if (closed?.key !== key) closed = { key, roots: stableRoots(directories) }
+      return closed.roots
+    }
+    // Nobody can be asked for a background read, so a preset that would ask gives none.
+    // A session with a policy of its own can carry file rules omo cannot ask for, so it gives none either. Nor does one
+    // that names no working or agent directory: the folder and the rules would be guesses.
+    const fileAccess = () =>
+      captured.unrestricted &&
+      closedRoots() !== undefined &&
+      captured.cwd === cwd &&
+      FILE_READING_PRESETS.has(options.permissionPreset()) &&
+      options.activeTools().some((name) => FILE_READING_TOOLS.has(name))
+    const mayRead = (canonicalPath: string) => closedRoots()?.some((root) => isWithin(root, canonicalPath)) === false
     const sidecar = createKibitzerSidecar({
       sessionId,
       startChild,
+      fileAccess,
       createTools: (binding) =>
         createKibitzerSidecarTools({
           workspaceRoot: cwd,
+          fileAccess,
+          mayRead,
           session: { entries: () => captured.readBranch() },
           memory: {
             repo,
@@ -253,6 +311,11 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       // A child keeps the trust it started with.
       track(() => record.sidecar.replaceChild())
     }
+    if (isRecord(eventCtx) && typeof eventCtx.agentDir === "string") record.captured.agentDir = eventCtx.agentDir
+    if (isRecord(eventCtx) && typeof eventCtx.cwd === "string") record.captured.cwd = eventCtx.cwd
+    record.captured.sessionDir = sessionDirectory(eventCtx) ?? record.captured.sessionDir
+    record.captured.unrestricted =
+      isRecord(eventCtx) && isRecord(eventCtx.session) && eventCtx.session.grants === undefined
     let extraTexts: readonly string[]
     switch (kind) {
       case "prompt":
@@ -350,6 +413,13 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
 function readProjectTrust(eventCtx: unknown): boolean {
   if (!isRecord(eventCtx) || typeof eventCtx.isProjectTrusted !== "function") return false
   return eventCtx.isProjectTrusted() === true
+}
+
+function sessionDirectory(eventCtx: unknown): string | undefined {
+  const manager = isRecord(eventCtx) ? eventCtx.sessionManager : undefined
+  if (!isRecord(manager) || typeof manager.getSessionDir !== "function") return undefined
+  const directory: unknown = Reflect.apply(manager.getSessionDir, manager, [])
+  return typeof directory === "string" ? directory : undefined
 }
 
 function promptTexts(payload: unknown): readonly string[] {
