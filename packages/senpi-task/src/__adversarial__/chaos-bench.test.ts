@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
+import { disposeChaosProcessHelpers } from "./chaos-engine"
 import { flushMicrotasks } from "./chaos-actions"
 import { runIteration } from "./chaos-drive"
 import { buildHarness } from "./chaos-harness"
@@ -43,6 +44,7 @@ describe("W1-V chaos bench", () => {
 
   afterAll(() => {
     process.off("unhandledRejection", onUnhandledRejection)
+    disposeChaosProcessHelpers()
   })
 
   test(

@@ -7,7 +7,7 @@ import { destroyResidentTask } from "./destroy"
 import { endClosingFallbackChild } from "./fallback-closing-child"
 import { isFallbackHandoff } from "./fallback-handoff"
 import { DEFAULT_HOST_SESSION_RETRY_POLICY, isHostSessionRecord } from "./host-session"
-import { terminateOldRpc } from "./revive-rollback"
+import { terminateClaimedChild } from "./revive-rollback"
 import { recoveryFailureNotice } from "../completion/recovery-failure-notice"
 import { withDroppedSteeringNotice } from "../state/queued-steering"
 
@@ -252,7 +252,11 @@ async function stopLocalChild(
   cause: string,
 ): Promise<boolean | "delivered"> {
   if (context.failedTeardowns.has(record.task_id)) return false
-  if (record.execution_mode === "process" && !(await terminateOldRpc(context, record))) return false
+  if (
+    record.execution_mode === "process" &&
+    !(await terminateClaimedChild(context, record, () => context.hostRetry.wait(context.orphanKillDelayMs)))
+  )
+    return false
   const unconfirmedStart =
     cause === "transcript_unavailable" &&
     sentFirstPrompt(record) &&

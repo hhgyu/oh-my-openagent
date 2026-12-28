@@ -1303,8 +1303,9 @@ class TaskManagerImpl implements TaskManager {
         unsubscribe()
         if (this.#live.get(taskId)?.handle === attachedHandle) this.#live.delete(taskId)
       },
-      destroyAttached: (taskId: string) =>
-        (this.#options.destruction ?? NOOP_DESTRUCTION).destroyResidentTask(taskId, "revive_failure"),
+      destroyAttached: async (taskId: string) => {
+        await (this.#options.destruction ?? NOOP_DESTRUCTION).destroyResidentTask(taskId, "revive_failure")
+      },
       armOutcome: (fresh, attachedHandle, epoch) => {
         this.#outcome.trackOutcome(fresh.task_id, attachedHandle, fresh.model, epoch)
         void this.#steering.notifyStarted(fresh.task_id)
@@ -1868,7 +1869,10 @@ class TaskManagerImpl implements TaskManager {
 
   async #retireChild(taskId: string): Promise<void> {
     const destruction = this.#options.destruction
-    if (destruction !== undefined) return await destruction.destroyResidentTask(taskId, "cancel")
+    if (destruction !== undefined) {
+      await destruction.destroyResidentTask(taskId, "cancel")
+      return
+    }
     const handle = this.#live.get(taskId)?.handle
     this.forget(taskId, { path: "end" })
     if (handle !== undefined) await discardManagedHandle(handle)

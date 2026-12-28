@@ -42,6 +42,8 @@ export function handOffToNextRung(record: TaskRecord, rung: FallbackRung): TaskR
   const {
     owned_session: closingOwned,
     pid: closingPid,
+    child_start: closingStart,
+    child_boot: closingBoot,
     runner_kind: _closedRunner,
     host_session: closingSession,
     provisional_exit: _exit,
@@ -51,6 +53,8 @@ export function handOffToNextRung(record: TaskRecord, rung: FallbackRung): TaskR
   const closing = {
     ...(closingOwned === undefined ? {} : { owned_session: closingOwned }),
     ...(closingPid === undefined ? {} : { pid: closingPid }),
+    ...(closingStart === undefined ? {} : { child_start: closingStart }),
+    ...(closingBoot === undefined ? {} : { child_boot: closingBoot }),
     ...(closingSession === undefined ? {} : { host_session: closingSession }),
   }
   return {

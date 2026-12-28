@@ -1,4 +1,5 @@
 import { log } from "@oh-my-opencode/utils"
+import type { ChildStopOutcome } from "../lifecycle/child-identity"
 import { isHostSessionRecord } from "../lifecycle/host-session"
 import { defaultTeardownStepDeadline, withinTeardownBudget } from "../lifecycle/teardown-budget"
 import type { ManagedChildHandle } from "../manager/child-handle"
@@ -181,15 +182,24 @@ export function createSteeringControls(
     })
     // Active in-process sessions reach their exact outcome boundary before deferred DAG disposal;
     // RPC children still terminate immediately. Lifecycle remains the sole destruction writer.
+    let stop: ChildStopOutcome | void = undefined
     if (options?.abort === "skip" && handle !== undefined && handle.terminate === undefined) {
       destroyAfterSettlement(handle, record.task_id)
     } else {
-      await port.destruction.destroyResidentTask(record.task_id, destructionCause)
+      stop = await port.destruction.destroyResidentTask(record.task_id, destructionCause)
     }
+    const fresh = port.store.load(record.task_id)
+    const prefix = handle === undefined && record.child_start !== undefined
+    const leftPid = prefix && fresh?.pid !== undefined && !isHostSessionRecord(fresh) ? fresh.pid : undefined
     return {
       kind: "cancelled",
       task_id: record.task_id,
       previous_status: record.status,
+      ...(leftPid === undefined || stop === undefined || stop === "ended"
+        ? {}
+        : stop === "unreadable"
+          ? { unproved_child: { pid: leftPid, reason: "left alone: child identity not provable" } }
+          : { survived_child: { pid: leftPid, reason: "survived SIGKILL" } }),
       ...((record.pending_steering?.length ?? 0) > 0 ? { undelivered_messages: record.pending_steering?.length } : {}),
     }
   }
@@ -205,7 +215,9 @@ export function createSteeringControls(
   }
 
   function destroyAfterSettlement(handle: ManagedChildHandle, taskId: string): void {
-    const destroy = (): Promise<void> => port.destruction.destroyResidentTask(taskId, "cancel_without_abort")
+    const destroy = async (): Promise<void> => {
+      await port.destruction.destroyResidentTask(taskId, "cancel_without_abort")
+    }
     void handle
       .waitForOutcome()
       .then(destroy, destroy)
