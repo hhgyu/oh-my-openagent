@@ -11,6 +11,7 @@ import {
   type SgRunnerInput,
   type SgRunnerResult,
   spawnSgRunner,
+  withOwnConfig,
 } from "./sg-runner"
 
 const directories: string[] = []
@@ -483,4 +484,12 @@ describe("bounded sg NDJSON runner", () => {
     },
     4_000,
   )
+})
+
+describe("withOwnConfig", () => {
+  it("#given run and scan #when prepared #then they take omo's own config, and other commands stay", () => {
+    expect(withOwnConfig(["run", "-p", "x"], "/own.yml")).toEqual(["run", "--config", "/own.yml", "-p", "x"])
+    expect(withOwnConfig(["scan", "."], "/own.yml")).toEqual(["scan", "--config", "/own.yml", "."])
+    expect(withOwnConfig(["--version"], "/own.yml")).toEqual(["--version"])
+  })
 })
