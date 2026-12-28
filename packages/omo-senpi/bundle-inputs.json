@@ -1992,6 +1992,7 @@
     "packages/senpi-desktop-tool/src/cua-errors.ts",
     "packages/senpi-desktop-tool/src/host-policy.ts",
     "packages/senpi-desktop-tool/src/index.ts",
+    "packages/senpi-desktop-tool/src/latest-frames.ts",
     "packages/senpi-desktop-tool/src/params.ts",
     "packages/senpi-desktop-tool/src/permission.ts",
     "packages/senpi-desktop-tool/src/registration.ts",
