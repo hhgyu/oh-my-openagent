@@ -73,7 +73,7 @@ jobs:
       contents: read
       issues: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Operator-built darwin artifacts (#13921) replace the hosted macOS legs only for a maintainer on the
       # prepared-source run. An empty input never enters the block.
@@ -342,7 +342,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify trusted publisher for release packages
         env:
@@ -402,7 +402,7 @@ jobs:
       already_published: ${{ steps.omo-ai.outputs.already_published }}
       previous_lazycodex_version: ${{ steps.version.outputs.previous_lazycodex_version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Assert omo bin ownership
         run: |
@@ -525,7 +525,7 @@ jobs:
       # generation below must never be able to read the release credential from
       # git config. The token is exported explicitly only when the generated
       # release state is ready to be pushed.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.GH_PAT }}
@@ -533,14 +533,14 @@ jobs:
 
       - run: git fetch --force --tags
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
 
       # build-extension.mjs derives its --external list from the runner's builtinModules;
       # the senpi-compatibility freshness check runs it on node 24, so this job must too, or
       # the stamped bundle is byte-divergent and rejected as stale (#8329).
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
@@ -845,7 +845,7 @@ jobs:
       actions: write
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare-release-state.outputs.release_sha }}
@@ -925,7 +925,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare-release-state.outputs.release_sha }}
@@ -992,7 +992,7 @@ jobs:
       needs.tag-prepared-source.result == 'success' &&
       (inputs.skip_platform == true || inputs.lazycodex_only == true || needs.publish-platform.result == 'success')
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # Publish the prepared release commit, not the workflow-dispatch SHA.
@@ -1000,11 +1000,11 @@ jobs:
 
       - run: git fetch --force --tags
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -1198,7 +1198,7 @@ jobs:
       # such job and restores the same asset from the existing release by digest instead.
       - name: Download keychain helper
         if: inputs.skip_platform != true && inputs.lazycodex_only != true && needs.release-metadata.outputs.already_published != 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: keychain-helper
           path: .omo/keychain-helper
@@ -1363,10 +1363,10 @@ jobs:
       needs.release-metadata.result == 'success' &&
       needs.prepare-release-state.result == 'success'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare-release-state.outputs.release_sha }}
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
       # Fail before the platform builds rather than after them: the release body is extracted
@@ -1426,7 +1426,7 @@ jobs:
       needs.publish-main.result == 'success' &&
       (inputs.skip_platform == true || inputs.lazycodex_only == true || needs.publish-platform.result == 'success')
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare-release-state.outputs.release_sha }}
@@ -1436,7 +1436,7 @@ jobs:
 
       - run: git fetch --force --tags
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
 
@@ -1463,7 +1463,7 @@ jobs:
       # marketplace users on the last 4.x for months.
       - name: Checkout LazyCodex marketplace
         if: inputs.publish_lazycodex == true
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: code-yeongyu/lazycodex
           path: lazycodex-marketplace
@@ -1617,7 +1617,7 @@ jobs:
 
       - name: Download release-binary artifacts
         if: inputs.skip_platform != true && inputs.lazycodex_only != true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-binary-*
           path: .omo/release-binaries
@@ -1625,7 +1625,7 @@ jobs:
 
       - name: Download desktop-engine artifacts
         if: inputs.skip_platform != true && inputs.lazycodex_only != true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-engine-*
           path: .omo/release-binaries
@@ -1859,12 +1859,12 @@ jobs:
       needs.publish-main.result == 'success' &&
       needs.release.result == 'success'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.prepare-release-state.outputs.release_sha }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
