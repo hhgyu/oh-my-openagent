@@ -360,4 +360,66 @@ describe("DesktopService", HANG_GUARD, () => {
       .filter((method) => method.startsWith("stopPath.s"))
     expect(stopPathMethods).toEqual(["stopPath.start", "stopPath.status"])
   })
+
+  it("keeps a user's stop when the session closes before a heartbeat announced it", async () => {
+    // Given: only the service's own timers are faked, so no heartbeat runs
+    vi.useFakeTimers(TIMERS)
+    const log = fakeEngineFactory()
+    const service = serviceOver(log)
+    await service.open({})
+    await service.call("windows", { fake: "chord" })
+
+    // When
+    await service.close()
+    await service.open({})
+
+    // Then
+    const reopened = log.requests.filter((request) => request.child === 1).map((request) => request.method)
+    expect(reopened).toContain("stopPath.stop")
+  })
+
+  it("keeps a user's stop when the close itself times out and the engine is killed", async () => {
+    // Given: an engine whose session.close is stuck behind a blocked operation
+    vi.useFakeTimers(TIMERS)
+    const log = fakeEngineFactory({ FAKE_ENGINE_STALL: "session.close" })
+    const service = serviceOver(log)
+    await service.open({})
+    await service.call("windows", { fake: "chord" })
+
+    // When
+    const closing = rejectionOf(service.close())
+    await log.nthRequest("session.close", 1)
+    await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS)
+    const error = await closing
+    await exitOf(log.children[0])
+    await service.open({})
+    // This engine would not answer the close after the test either.
+    log.children[1]?.kill()
+    await exitOf(log.children[1])
+
+    // Then
+    expect(error).toHaveProperty("code", "Timeout")
+    const reopened = log.requests.filter((request) => request.child === 1).map((request) => request.method)
+    expect(reopened).toContain("stopPath.stop")
+  })
+
+  it("keeps a user's stop that refused an input when the engine dies before a heartbeat announced it", async () => {
+    // Given
+    vi.useFakeTimers(TIMERS)
+    const log = fakeEngineFactory({ FAKE_ENGINE_DESKTOP: "1", FAKE_ENGINE_GLOBAL_INPUT_GATE: "1" })
+    const service = serviceOver(log)
+    await service.open({})
+    await service.call("windows", { fake: "chord" })
+    const refused = await rejectionOf(service.call("click", { target: "101", x: 1, y: 1 }))
+
+    // When
+    await rejectionOf(service.call("windows", { fake: "exit" }))
+    await exitOf(log.children[0])
+    await service.call("displays", {})
+
+    // Then
+    expect(refused).toHaveProperty("data.code", "Suspended")
+    const restarted = log.requests.filter((request) => request.child === 1).map((request) => request.method)
+    expect(restarted).toContain("stopPath.stop")
+  })
 })

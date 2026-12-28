@@ -135,8 +135,7 @@ export function createDesktop() {
       return { ...failure, notifications: [audit(method, target ?? "desktop", null, inputError)] }
     }
     if (POINTER_METHODS.has(method)) {
-      const frameId = frames.get(target) ?? null
-      if (frameId === null) {
+      if (!frames.has(target)) {
         const failure = error(
           -32007,
           "InvalidCoordinateFrame",
@@ -145,7 +144,8 @@ export function createDesktop() {
         )
         return { ...failure, notifications: [audit(method, target, null, "InvalidCoordinateFrame")] }
       }
-      return { result: null, notifications: [audit(method, target, frameId, null)] }
+      // The real engine's audit repeats the request's frameId; it never names the frame it defaulted to.
+      return { result: null, notifications: [audit(method, target, params.frameId ?? null, null)] }
     }
     if (NULL_METHODS.has(method)) return { result: null }
     switch (method) {
