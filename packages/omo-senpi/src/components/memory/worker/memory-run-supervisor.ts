@@ -78,6 +78,8 @@ async function runSupervisor(runDir: string): Promise<void> {
     childPid: bootstrap.pid,
     childProcessStart,
   })
+  // A child that is already gone breaks the pipe; its close event below reports the end.
+  bootstrap.stdin?.on("error", () => {})
   bootstrap.stdin?.end("1\n")
 
   let timedOut = false
