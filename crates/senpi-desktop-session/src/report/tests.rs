@@ -101,6 +101,11 @@ fn errors_raised_while_acting_follow_what_may_have_been_sent() {
         acting(ErrorCode::Cancelled, Progress::Atomic),
         Disposition::UNCERTAIN_UNSAFE
     );
+    // A hold checks the lock again once its keys are down.
+    assert_eq!(
+        acting(ErrorCode::ScreenLocked, Progress::Atomic),
+        Disposition::UNCERTAIN_UNSAFE
+    );
     assert_eq!(
         acting(ErrorCode::InputFailed, partly),
         Disposition::UNCERTAIN_UNKNOWN

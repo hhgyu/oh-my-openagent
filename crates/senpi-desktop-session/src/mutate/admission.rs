@@ -149,7 +149,7 @@ impl Worker {
             Err(locked @ GateError::ScreenLocked) => Err(self.backend().err().unwrap_or_else(|| match unreadable {
                 Some(error) => DesktopError::new(
                     ErrorCode::ScreenLocked,
-                    format!("whether the screen is locked could not be read, so no input is sent: {error}"),
+                    format!("whether the screen is locked could not be read, which counts as locked: {error}"),
                 ),
                 None => locked.into(),
             })),

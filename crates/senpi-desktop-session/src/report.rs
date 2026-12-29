@@ -47,10 +47,13 @@ fn progress(event: &AuditEvent) -> Progress {
     }
 }
 
-/// Codes a stop, a cancellation or the user raise between units.
+/// Codes a stop, a cancellation, a lock or the user raise between units.
 const fn interruption(code: ErrorCode) -> Option<bool> {
     match code {
-        ErrorCode::Suspended | ErrorCode::StopPathUnavailable | ErrorCode::UserIntervened => {
+        ErrorCode::Suspended
+        | ErrorCode::StopPathUnavailable
+        | ErrorCode::ScreenLocked
+        | ErrorCode::UserIntervened => {
             Some(true)
         }
         ErrorCode::Cancelled => Some(false),
@@ -114,7 +117,6 @@ fn acting(code: ErrorCode, progress: Progress) -> Settled {
         | ErrorCode::StaleRef
         | ErrorCode::AxUnsupported
         | ErrorCode::Closed
-        | ErrorCode::ScreenLocked
         | ErrorCode::TransactionFailed
         | ErrorCode::InputBusy
         | ErrorCode::ControlRequired
@@ -133,6 +135,7 @@ fn acting(code: ErrorCode, progress: Progress) -> Settled {
         },
         ErrorCode::Suspended
         | ErrorCode::StopPathUnavailable
+        | ErrorCode::ScreenLocked
         | ErrorCode::UserIntervened
         | ErrorCode::Cancelled => {
             match (progress, interruption(code)) {
