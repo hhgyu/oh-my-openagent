@@ -207,7 +207,8 @@ pub enum ScreenLockState {
 }
 
 /// Lock and display-sleep state of the user session, read live per call.
-/// Only macOS detects display sleep; other backends report both as `false`.
+/// Only macOS detects display sleep. Backends without a lock probe (X11 and
+/// Wayland) report both as `false`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScreenState {
     pub locked: bool,

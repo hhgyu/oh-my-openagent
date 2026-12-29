@@ -3,8 +3,9 @@
 //! `--ignored --nocapture`; each prints machine-read `key=value` facts for the
 //! QA evidence.
 
+use senpi_desktop_core::backend::Backend as _;
 use senpi_desktop_core::error::ErrorCode;
-use senpi_desktop_core::types::{DisplaySelector, Target};
+use senpi_desktop_core::types::{DisplaySelector, ScreenLockState, Target};
 
 use crate::Win32Backend;
 
@@ -75,4 +76,19 @@ fn backend_reopens_after_dpi_awareness_is_fixed() {
     Win32Backend::new(DisplaySelector::All).unwrap();
     let reopened = Win32Backend::new(DisplaySelector::All);
     assert!(reopened.is_ok(), "{:?}", reopened.err());
+}
+
+/// Needs an unlocked session.
+#[test]
+#[ignore = "live: needs an interactive Windows desktop"]
+fn reads_the_interactive_session_as_unlocked() {
+    let mut backend = Win32Backend::new(DisplaySelector::All).unwrap();
+    let capabilities = backend.capabilities();
+    let locked = backend.screen_locked();
+    let live = backend.screen_probe().map(|probe| probe.display_status());
+    println!("screen_lock_state={:?} screen_locked={locked:?} live={live:?}", capabilities.screen_lock_state);
+    assert_eq!(capabilities.screen_lock_state, Some(ScreenLockState::Unlocked));
+    assert!(!capabilities.screen_locked);
+    assert!(!locked.unwrap());
+    assert_eq!(live, Some((Some(ScreenLockState::Unlocked), false)));
 }

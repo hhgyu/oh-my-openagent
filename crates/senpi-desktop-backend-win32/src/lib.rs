@@ -1,6 +1,6 @@
 //! Windows desktop backend: xcap (GDI) capture and display/window
 //! enumeration in the per-monitor-v2 DPI regime, UI Automation
-//! accessibility, the mandatory integrity label of the engine and of each
+//! accessibility, the session's lock state, the mandatory integrity label of the engine and of each
 //! window's process, `SendInput`/enigo input behind the
 //! `SetForegroundWindow` focus guard, `PostMessageW` background input gated
 //! by the toolkit class matrix, and the `RegisterHotKey` kill switch (the
@@ -24,6 +24,8 @@ mod backend;
 mod capture;
 #[cfg(target_os = "windows")]
 mod integrity;
+#[cfg(target_os = "windows")]
+mod session_lock;
 
 #[cfg(target_os = "windows")]
 pub use backend::Win32Backend;

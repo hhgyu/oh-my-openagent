@@ -296,7 +296,9 @@ pub trait Backend: Send {
         Ok(())
     }
 
-    /// Whether the interactive session is behind the lock screen.
+    /// Whether the interactive session is behind the lock screen; an error
+    /// when the platform cannot say, which refuses input. This default is for
+    /// backends without a lock probe: a locked screen reads as unlocked there.
     fn screen_locked(&mut self) -> CoreResult<bool> {
         Ok(false)
     }
