@@ -115,6 +115,11 @@ impl Epochs {
         }
     }
 
+    /// How many moves the frame cache and the ref registry reflect.
+    pub(crate) const fn applied(&self) -> usize {
+        self.applied
+    }
+
     /// Samples the sources; whether the epoch moved since the last call.
     fn take_moved(&mut self) -> bool {
         let mut log = self.log.0.lock();
@@ -179,9 +184,12 @@ impl Worker {
     /// Brings the frames and refs up to the current epoch: after a move every
     /// frame is superseded and every ref expired.
     pub(crate) fn apply_epoch(&mut self) {
-        if !self.epochs.take_moved() {
-            return;
+        if self.epochs.take_moved() {
+            self.expire_frames_and_refs();
         }
+    }
+
+    pub(crate) fn expire_frames_and_refs(&mut self) {
         self.frames.supersede_all();
         self.registry
             .restore(AxRegistry::with_report_mode(self.registry.report_mode()));

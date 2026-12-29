@@ -3,11 +3,12 @@ use std::cell::Cell;
 use senpi_desktop_backend_fake::FakeMethod;
 use senpi_desktop_core::error::ErrorCode;
 use senpi_desktop_core::protocol_params::{AxSnapshotParams, ObserveParams};
-use senpi_desktop_core::types::{CaptureCaps, ObserveResult, Target};
+use senpi_desktop_core::report::ReportMode;
+use senpi_desktop_core::types::{CaptureCaps, DesktopSessionOptions, ObserveResult, ScreenLockState, Target};
 use serde_json::json;
 
 use crate::request::{Op, Response};
-use crate::test_support::{harness, Harness};
+use crate::test_support::{harness, harness_opened, Harness};
 
 fn params() -> ObserveParams {
     ObserveParams {
@@ -187,5 +188,22 @@ fn delivered_observation_commits_matching_frame_and_live_ax_refs() {
     for reference in refs(&result.ax) {
         assert!(h.worker.registry.resolve(&reference).is_ok());
         assert_eq!(h.worker.registry.target(&reference).unwrap(), "101");
+    }
+}
+
+#[test]
+fn a_failed_observation_keeps_what_a_lock_during_it_expired() {
+    // Given: an object-mode session with refs from before the lock.
+    let options = DesktopSessionOptions { report_mode: ReportMode::Object, ..DesktopSessionOptions::default() };
+    let mut h = harness_opened(&json!({}), crate::grant::ControlSlot::new(), options);
+    let before = snapshot(&mut h);
+    // When: the screen locks and the observation that notices it fails.
+    h.screen.set_lock(ScreenLockState::Locked);
+    h.faults.fail_next(FakeMethod::AxWindowRoot, ErrorCode::AxFailed);
+    h.process(Op::Observe(params())).unwrap_err();
+    // Then: the rollback does not bring them back.
+    assert!(!before.is_empty());
+    for reference in before {
+        assert!(h.worker.registry.resolve(&reference).is_err());
     }
 }

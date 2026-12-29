@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use senpi_desktop_core::backend::{DisplayAwakeHold, ScreenProbe};
-use senpi_desktop_core::types::{DisplaySelector, ScreenState};
+use senpi_desktop_core::types::{DisplaySelector, ScreenLockState, ScreenState};
 
 #[derive(Clone, Default)]
 pub(crate) struct AwakeHolds(Arc<Counts>);
@@ -45,9 +45,15 @@ impl AwakeHolds {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct FakeScreen(Arc<Mutex<(ScreenState, Vec<Option<DisplaySelector>>)>>);
+pub(crate) struct FakeScreen(Arc<Mutex<(ScreenState, Vec<Option<DisplaySelector>>)>>, Arc<Mutex<Option<ScreenLockState>>>);
 
 impl FakeScreen {
+    /// The lock probe answers `state` from now on; until then it answers nothing.
+    pub(crate) fn set_lock(&self, state: ScreenLockState) {
+        self.0.lock().0.locked = state == ScreenLockState::Locked;
+        *self.1.lock() = Some(state);
+    }
+
     pub(crate) fn set(&self, state: ScreenState) {
         self.0.lock().0 = state;
     }
@@ -58,6 +64,10 @@ impl FakeScreen {
 }
 
 impl ScreenProbe for FakeScreen {
+    fn display_status(&self) -> (Option<ScreenLockState>, bool) {
+        (*self.1.lock(), self.0.lock().0.display_asleep)
+    }
+
     fn screen_state(&self, display: Option<&DisplaySelector>) -> ScreenState {
         let mut screen = self.0.lock();
         screen.1.push(display.cloned());
