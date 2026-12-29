@@ -3,7 +3,7 @@ import type { CreateAgentSessionOptions } from "@code-yeongyu/senpi"
 import type { ChildHandle as InProcessChildHandle } from "../runners/in-process/child-handle"
 import { RunnerError, type ChildSpec } from "../runners/in-process"
 import { resolveChildSessionDir } from "../runners/rpc/spawn"
-import { modelSelector } from "../runners/in-process/runtime-fallback-settings"
+import { type ChildProjectTrust, modelSelector } from "../runners/in-process/runtime-fallback-settings"
 import { dirname } from "node:path"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import { adaptInProcessHandle, adaptRpcHandle, type ManagedChildHandle } from "./child-handle"
@@ -13,7 +13,7 @@ import type { ManagedRunner, ManagedStartSpec } from "./types"
 // and the parent's auth/model registry, which the string-typed ManagedStartSpec cannot carry.
 export type InProcessSessionContext = {
   readonly agentDir?: string
-  readonly projectTrusted?: boolean
+  readonly projectTrusted?: ChildProjectTrust
   readonly authStorage?: CreateAgentSessionOptions["authStorage"]
   readonly modelRegistry?: CreateAgentSessionOptions["modelRegistry"]
   readonly modelRuntime?: ChildSpec["modelRuntime"]
