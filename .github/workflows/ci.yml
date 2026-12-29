@@ -495,7 +495,7 @@ jobs:
     # context; the job budget covers install plus the sum of the part budgets.
     # Shard 2 is two parts (heavy, light). Their budgets replaced the single
     # 20-minute step that run 43943966867 hit while tests were still passing.
-    timeout-minutes: 120
+    timeout-minutes: 135
     outputs:
       lsp: ${{ steps.lsp-daemon-tests.outcome }}
       shard1: ${{ steps.root-tests-posix-1.outcome }}
@@ -561,7 +561,8 @@ jobs:
       - name: Run Senpi compatibility tests
         id: senpi-tests-posix
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 20
+        # A green run takes 18 minutes; run 52314272397 reached the 20-minute step limit twice.
+        timeout-minutes: 32
         env:
           CI_JUNIT_DIR: ${{ runner.temp }}/junit
         run: bash .github/scripts/ci-senpi-posix.sh
