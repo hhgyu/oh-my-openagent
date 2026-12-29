@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use senpi_desktop_core::backend::ScreenProbe;
-use senpi_desktop_core::error::DesktopError;
+use senpi_desktop_core::error::{CoreResult, DesktopError, ErrorCode};
 use senpi_desktop_core::types::{DisplaySelector, ScreenLockState, ScreenState, Target};
 
 use crate::request::Op;
@@ -35,6 +35,18 @@ impl ScreenNotes {
     pub(crate) fn display_status(&self) -> Option<(Option<ScreenLockState>, bool)> {
         let probe = self.0.lock().clone();
         probe.map(|probe| probe.display_status())
+    }
+
+    /// Refuses the rest of a request the gate admitted once the screen locks,
+    /// or once its lock can no longer be read. A backend without a lock probe
+    /// refuses nothing. `doing` names what was under way.
+    pub(crate) fn check_unlocked(&self, doing: &str) -> CoreResult<()> {
+        let message = match self.display_status().and_then(|(lock, _)| lock) {
+            Some(ScreenLockState::Locked) => format!("the screen was locked while {doing}"),
+            Some(ScreenLockState::Unknown) => format!("whether the screen is locked could not be read while {doing}"),
+            Some(ScreenLockState::Unlocked) | None => return Ok(()),
+        };
+        Err(DesktopError::new(ErrorCode::ScreenLocked, message))
     }
 
     /// Names the lock or display sleep in a failure they may have caused.

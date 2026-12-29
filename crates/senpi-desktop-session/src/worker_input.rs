@@ -195,6 +195,7 @@ impl Worker {
         };
         let supervisor = self.safety.supervisor.clone();
         let policy = self.stop_policy();
+        let screen = self.notes.clone();
         let secure = std::cell::Cell::new(false);
         let (response, event) = self.mutate(&mutation, cancelled, |worker| {
             let mode = delivery(params.opts.as_ref())?;
@@ -203,7 +204,8 @@ impl Worker {
             let epoch = worker.epochs.probe();
             let check_stop = || {
                 interrupted(&supervisor, &policy, cancelled, "typing")?;
-                epoch_unmoved(&epoch, mutation.text_delivered.get() > 0)
+                epoch_unmoved(&epoch, mutation.text_delivered.get() > 0)?;
+                screen.check_unlocked("typing")
             };
             worker
                 .backend()?
@@ -313,6 +315,7 @@ impl Worker {
         };
         let supervisor = self.safety.supervisor.clone();
         let policy = self.stop_policy();
+        let screen = self.notes.clone();
         let baseline = std::cell::Cell::new(None);
         let audited = self.mutate(&mutation, cancelled, |worker| {
             let keys = parse_keys(&params.keys)?;
@@ -324,7 +327,8 @@ impl Worker {
             let pressed = std::cell::Cell::new(false);
             let check_stop = || {
                 interrupted(&supervisor, &policy, cancelled, "pressing keys")?;
-                epoch_unmoved(&epoch, pressed.replace(true))
+                epoch_unmoved(&epoch, pressed.replace(true))?;
+                screen.check_unlocked("pressing keys")
             };
             worker
                 .backend()?

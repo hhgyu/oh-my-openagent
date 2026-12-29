@@ -34,6 +34,7 @@ impl Worker {
         };
         let supervisor = self.safety.supervisor.clone();
         let signal = self.hold_signal.clone().unwrap_or_else(|| supervisor.hold_signal());
+        let screen = self.notes.clone();
         self.mutate(&mutation, cancelled, |worker| {
             let keys = parse_keys(&params.keys)?;
             if keys.is_empty() {
@@ -48,7 +49,8 @@ impl Worker {
                 if cancelled() {
                     signal.cancel();
                 }
-                signal.check(&supervisor)
+                signal.check(&supervisor)?;
+                screen.check_unlocked("holding input")
             };
             let wait = || {
                 check()?;
@@ -80,6 +82,7 @@ impl Worker {
         };
         let supervisor = self.safety.supervisor.clone();
         let signal = self.hold_signal.clone().unwrap_or_else(|| supervisor.hold_signal());
+        let screen = self.notes.clone();
         self.mutate(&mutation, cancelled, |worker| {
             let keys = match params.keys.as_deref() {
                 None => Vec::new(),
@@ -96,7 +99,8 @@ impl Worker {
                 if cancelled() {
                     signal.cancel();
                 }
-                signal.check(&supervisor)
+                signal.check(&supervisor)?;
+                screen.check_unlocked("holding input")
             };
             let wait = || {
                 check()?;

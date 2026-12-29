@@ -66,8 +66,8 @@ impl Worker {
     }
 
     /// After the gate passed: `Suspended`, then a stop path that stopped
-    /// authorizing input, then `Cancelled`; the probe runs first because a
-    /// stop may race it.
+    /// authorizing input, then `Cancelled`, then a screen that locked since;
+    /// the probe runs first because a stop may race it.
     pub(super) fn stop_observed(&self, cancelled: &dyn Fn() -> bool) -> Option<DesktopError> {
         let cancelled = cancelled();
         interruption(&self.safety.supervisor, &self.stop_policy())
@@ -75,6 +75,7 @@ impl Worker {
                 ErrorCode::Cancelled,
                 "the request was cancelled before any input was sent",
             )))
+            .or_else(|| self.notes.check_unlocked("the request waited; nothing was sent").err())
     }
 
     pub(crate) fn stop_policy(&self) -> StopPolicy {
@@ -108,10 +109,10 @@ impl Worker {
         let capabilities = self.refresh_capabilities();
         mutation.fake_backend.set(capabilities.backend == "fake");
         let input_granted = input_may_proceed(&capabilities.input_permission);
-        let lock = match self.backend().and_then(|backend| backend.screen_locked()) {
-            Ok(true) => LockState::Locked,
-            Ok(false) => LockState::Unlocked,
-            Err(_) => LockState::Unknown,
+        let (lock, unreadable) = match self.backend().and_then(|backend| backend.screen_locked()) {
+            Ok(true) => (LockState::Locked, None),
+            Ok(false) => (LockState::Unlocked, None),
+            Err(error) => (LockState::Unknown, Some(error)),
         };
         let object = self.registry.report_mode() == ReportMode::Object;
         let refusal = if !mutation.action.is_coordinate() {
@@ -145,7 +146,13 @@ impl Worker {
         match result {
             Err(GateError::PermissionDenied { permission }) => Err(self.backend()?.permission_denied(permission)),
             // A session without a backend has no screen to be locked: its own error says why.
-            Err(locked @ GateError::ScreenLocked) => Err(self.backend().err().unwrap_or_else(|| locked.into())),
+            Err(locked @ GateError::ScreenLocked) => Err(self.backend().err().unwrap_or_else(|| match unreadable {
+                Some(error) => DesktopError::new(
+                    ErrorCode::ScreenLocked,
+                    format!("whether the screen is locked could not be read, so no input is sent: {error}"),
+                ),
+                None => locked.into(),
+            })),
             other => other.map_err(DesktopError::from),
         }
     }

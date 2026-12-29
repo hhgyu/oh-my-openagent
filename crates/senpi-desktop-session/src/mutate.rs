@@ -259,6 +259,8 @@ mod lock_tests;
 #[cfg(test)]
 mod permission_tests;
 #[cfg(test)]
+mod screen_lock_tests;
+#[cfg(test)]
 mod stop_tests;
 #[cfg(test)]
 pub(crate) mod tests;
