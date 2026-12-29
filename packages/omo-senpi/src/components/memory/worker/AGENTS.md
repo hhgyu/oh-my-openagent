@@ -36,8 +36,9 @@ Detached `senpi -p` reflection/dream/facts child execution and the durable run l
 - Its environment loses repository credentials: the names in `child-credential-env.ts` and every `GIT_*`. Model provider keys stay.
 - The child never runs git. The parent stages and commits its edits, gives an emptied note its text back, takes the message from `commit-message.txt` in the run directory, and adds `Agent-ID`.
 - The parent runs no git command against a worktree whose git administration files the child changed.
-- Writes stay inside the child's own worktree, outside its `.git`, plus the commit message file. `write-confinement.mjs` enforces this and is loaded with an explicit `--extension`, so it holds under `--no-extensions`, with the sandbox off, and on Windows.
-- That extension fails closed for `edit` and `write` on a senpi without the filesystem policy API, and it guards `apply_patch` separately because that tool bypasses the policy.
+- Writes stay inside the child's own worktree, outside its `.git`, plus the commit message file. Reads stay inside that worktree and the run's input files, and only senpi's own `read`, `grep`, `find` and `ls` work. `write-confinement.mjs` enforces both and is loaded with an explicit `--extension`, so it holds under `--no-extensions`, with the sandbox off, and on Windows.
+- senpi only warns when an extension fails to load, so the guard leaves `confinement-loaded` in the run directory once it is in force, and `child-edits-commit.ts` keeps no edits without it.
+- That extension fails closed for every file tool on a senpi without the filesystem policy API, and it guards `apply_patch` separately because that tool bypasses the policy.
 - The extension also keeps existing notes (#16207): `write` only creates files, `read_only: true` notes stay as they are, and only a dream changes `notes/facts/`. The completion gate (`completion-protected.ts` in memory-core) restores what still got through.
 - Inside the memory area the OS sandbox grants only the active run's worktree and session directory, never the parent repository or a shared parent directory. Outside it, the child also gets the engine's agent directory.
 
