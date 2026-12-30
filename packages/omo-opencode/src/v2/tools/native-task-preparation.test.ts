@@ -321,15 +321,12 @@ test("missing and disabled names remain nonfatal Native SkillResolution data; em
   await expect(load(prepared, ["alpha"], join(f.cwd, "other"))).rejects.toThrow("location")
 })
 
-test("foreign response location, ambiguous ids and malformed actual paths refuse the whole snapshot", async () => {
-  for (const kind of ["location", "duplicate", "path"] as const) {
+test("foreign response location and ambiguous ids refuse the whole snapshot", async () => {
+  for (const kind of ["location", "duplicate"] as const) {
     const f = fixture()
     if (kind === "location") f.skills.location.directory = join(f.cwd, "other")
     if (kind === "duplicate") f.skills.data.push({ ...f.skills.data[0], name: "another" })
-    if (kind === "path") f.skills.data[0].path = "relative/SKILL.md"
-    await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow(
-      kind === "location" ? "Foreign" : kind === "duplicate" ? "Ambiguous" : "Invalid",
-    )
+    await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow(kind === "location" ? "Foreign" : "Ambiguous")
     expect(f.resolverInputs).toHaveLength(0)
     expect(f.formatterInputs).toHaveLength(0)
   }
@@ -752,12 +749,13 @@ test.each([
   "skill://opencode/dir\\SKILL.md",
   "skill://opencode/SKILL\0.md",
   "skill://opencode\\other/SKILL.md",
-])("malformed or foreign skill locator rejects the whole catalog: %s", async (path) => {
+])("a skill with a malformed or foreign locator is unavailable while the others still load: %s", async (path) => {
   const f = fixture()
-  f.skills.data[0].path = path
-  await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow("Invalid host skill entry")
-  expect(f.resolverInputs).toHaveLength(0)
-  expect(f.formatterInputs).toHaveLength(0)
+  f.skills.data.push({ ...f.skills.data[0], id: "misplaced", name: "misplaced", path } as SkillsResult["data"][number])
+  const prepared = await prepareNativeTaskRuntime(f.options),
+    loaded = await load(prepared, ["misplaced", "alpha"], f.cwd)
+  expect(loaded).toMatchObject({ resolved: ["alpha"], missing: ["misplaced"] })
+  expect(f.permissionRequests.map((request) => request.resources)).toEqual([["alpha-id"]])
 })
 
 describe("#given a prepared snapshot and the genuine joined permission owner", () => {
