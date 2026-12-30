@@ -71,7 +71,8 @@ type SkillCatalogIndex = {
 /** Validates one host listing and indexes it by name. The SDK permission resource is the skill ID,
  * never the display name; an entry without a usable ID is unavailable (Native "missing").
  * Only IDs are unique: a linked skill directory lists one name under two IDs. The entry whose ID is
- * the name serves that name, else the first listed. */
+ * the name serves that name, else the first listed. The host also accepts an empty name, which no
+ * call can request. */
 function indexSkillCatalog(list: Awaited<ReturnType<SkillDomain["list"]>>, cwd: string): SkillCatalogIndex {
   if (!isAbsolute(list.location.directory) || resolve(list.location.directory) !== cwd)
     throw Error("Foreign skill catalog location")
@@ -81,7 +82,6 @@ function indexSkillCatalog(list: Awaited<ReturnType<SkillDomain["list"]>>, cwd: 
   for (const skill of list.data) {
     if (
       typeof skill.name !== "string" ||
-      !skill.name ||
       typeof skill.content !== "string" ||
       typeof skill.path !== "string" ||
       !validSkillLocation(skill.path)
@@ -93,7 +93,7 @@ function indexSkillCatalog(list: Awaited<ReturnType<SkillDomain["list"]>>, cwd: 
       if (other !== undefined) throw Error(`Ambiguous host skill id: ${other}, ${skill.name}`)
       nameById.set(id, skill.name)
     }
-    if (byName.has(skill.name) && id !== skill.name) continue
+    if (!skill.name || (byName.has(skill.name) && id !== skill.name)) continue
     byName.set(skill.name, Object.freeze({ name: skill.name, content: skill.content, location: skill.path }))
     if (id !== undefined) idByName.set(skill.name, id)
   }

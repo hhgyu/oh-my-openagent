@@ -848,6 +848,18 @@ describe("#given a prepared snapshot and the genuine joined permission owner", (
     expect(f.permissionRequests).toHaveLength(0)
   })
 
+  test("#when an SDK entry has an empty name #then the other skills still load and it is never asserted or delivered", async () => {
+    // given
+    const f = fixture()
+    f.skills.data.push({ ...f.skills.data[0], id: "nameless", name: "" } as SkillsResult["data"][number])
+    const prepared = await prepareNativeTaskRuntime(f.options)
+    // when
+    const loaded = await load(prepared, ["alpha", ""], f.cwd)
+    // then
+    expect(loaded).toMatchObject({ resolved: ["alpha"], missing: [""] })
+    expect(f.permissionRequests.map((request) => request.resources)).toEqual([["alpha-id"]])
+  })
+
   test("#when two SDK entries share one id #then the whole snapshot is refused", async () => {
     // given
     const f = fixture()
