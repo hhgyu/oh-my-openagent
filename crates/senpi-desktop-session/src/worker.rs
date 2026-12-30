@@ -213,24 +213,21 @@ impl Worker {
         self.flush_if_idle();
         self.mark_active();
         self.apply_epoch();
-        // A picture is refused behind the lock screen, and one is not handed out
-        // once the screen has locked.
-        let result = if matches!(op, Op::Capture(_) | Op::Observe(_) | Op::CaptureRegion(_)) {
-            self.notes
-                .check_unlocked("a picture was requested; none was taken")
-                .and_then(|()| self.serve(op, cancelled))
-                .and_then(|picture| {
-                    self.notes.check_unlocked("the picture was prepared; it was dropped")?;
-                    Ok(picture)
-                })
-        } else {
-            self.serve(op, cancelled)
-        };
+        let picture = matches!(op, Op::Capture(_) | Op::Observe(_) | Op::CaptureRegion(_));
+        if picture {
+            self.notes.check_unlocked("a picture was requested; none was taken")?;
+        }
+        let result = self.serve(op, cancelled);
         if matches!(&result, Err(error) if error.code == ErrorCode::SpaceUnsupported) {
             self.epochs.record(senpi_desktop_core::protocol_results::EpochReason::Space);
         }
         self.apply_epoch();
         self.mark_active();
+        if picture && result.is_ok() {
+            // Read after the epoch: a lock that just expired the picture's
+            // frame and refs refuses the picture too.
+            self.notes.check_unlocked("the picture was prepared; it was dropped")?;
+        }
         result
     }
 
