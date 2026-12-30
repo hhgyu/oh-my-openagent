@@ -321,15 +321,12 @@ test("missing and disabled names remain nonfatal Native SkillResolution data; em
   await expect(load(prepared, ["alpha"], join(f.cwd, "other"))).rejects.toThrow("location")
 })
 
-test("foreign response location, ambiguous names and malformed actual paths refuse the whole snapshot", async () => {
-  for (const kind of ["location", "duplicate", "path"] as const) {
+test("foreign response location and ambiguous ids refuse the whole snapshot", async () => {
+  for (const kind of ["location", "duplicate"] as const) {
     const f = fixture()
     if (kind === "location") f.skills.location.directory = join(f.cwd, "other")
-    if (kind === "duplicate") f.skills.data.push({ ...f.skills.data[0], id: "another" })
-    if (kind === "path") f.skills.data[0].path = "relative/SKILL.md"
-    await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow(
-      kind === "location" ? "Foreign" : kind === "duplicate" ? "Ambiguous" : "Invalid",
-    )
+    if (kind === "duplicate") f.skills.data.push({ ...f.skills.data[0], name: "another" })
+    await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow(kind === "location" ? "Foreign" : "Ambiguous")
     expect(f.resolverInputs).toHaveLength(0)
     expect(f.formatterInputs).toHaveLength(0)
   }
@@ -752,12 +749,13 @@ test.each([
   "skill://opencode/dir\\SKILL.md",
   "skill://opencode/SKILL\0.md",
   "skill://opencode\\other/SKILL.md",
-])("malformed or foreign skill locator rejects the whole catalog: %s", async (path) => {
+])("a skill with a malformed or foreign locator is unavailable while the others still load: %s", async (path) => {
   const f = fixture()
-  f.skills.data[0].path = path
-  await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow("Invalid host skill entry")
-  expect(f.resolverInputs).toHaveLength(0)
-  expect(f.formatterInputs).toHaveLength(0)
+  f.skills.data.push({ ...f.skills.data[0], id: "misplaced", name: "misplaced", path } as SkillsResult["data"][number])
+  const prepared = await prepareNativeTaskRuntime(f.options),
+    loaded = await load(prepared, ["misplaced", "alpha"], f.cwd)
+  expect(loaded).toMatchObject({ resolved: ["alpha"], missing: ["misplaced"] })
+  expect(f.permissionRequests.map((request) => request.resources)).toEqual([["alpha-id"]])
 })
 
 describe("#given a prepared snapshot and the genuine joined permission owner", () => {
@@ -848,6 +846,18 @@ describe("#given a prepared snapshot and the genuine joined permission owner", (
     expect(f.permissionRequests).toHaveLength(0)
   })
 
+  test("#when an SDK entry has an empty name #then the other skills still load and it is never asserted or delivered", async () => {
+    // given
+    const f = fixture()
+    f.skills.data.push({ ...f.skills.data[0], id: "nameless", name: "" } as SkillsResult["data"][number])
+    const prepared = await prepareNativeTaskRuntime(f.options)
+    // when
+    const loaded = await load(prepared, ["alpha", ""], f.cwd)
+    // then
+    expect(loaded).toMatchObject({ resolved: ["alpha"], missing: [""] })
+    expect(f.permissionRequests.map((request) => request.resources)).toEqual([["alpha-id"]])
+  })
+
   test("#when two SDK entries share one id #then the whole snapshot is refused", async () => {
     // given
     const f = fixture()
@@ -857,6 +867,33 @@ describe("#given a prepared snapshot and the genuine joined permission owner", (
     // then
     await expect(work).rejects.toThrow("Ambiguous host skill id")
   })
+
+  test.each([
+    { order: "after", ids: ["short", "shared"], chosen: "shared" },
+    { order: "before", ids: ["shared", "short"], chosen: "shared" },
+    { order: "nowhere", ids: ["one", "two"], chosen: "one" },
+    { order: "nowhere, after an empty id", ids: ["", "two"], chosen: "two" },
+    { order: "nowhere, before an empty id", ids: ["two", ""], chosen: "two" },
+  ])(
+    "#when two SDK entries share one name and the entry whose id is that name comes $order #then $chosen is asserted and delivered",
+    async ({ ids, chosen }) => {
+      // given
+      const f = fixture()
+      for (const id of ids)
+        f.skills.data.push({
+          ...f.skills.data[0],
+          id,
+          name: "shared",
+          content: `${id} content`,
+        } as SkillsResult["data"][number])
+      const prepared = await prepareNativeTaskRuntime(f.options)
+      // when
+      const loaded = await load(prepared, ["shared"], f.cwd)
+      // then
+      expect(f.permissionRequests.map((request) => request.resources)).toEqual([[chosen]])
+      expect(loaded).toMatchObject({ resolved: ["shared"], skills: [{ name: "shared", content: `${chosen} content` }] })
+    },
+  )
 
   test("#when the permission owner is a structural lookalike #then preparation refuses before any host work", async () => {
     // given
