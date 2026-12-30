@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_RESTO
 
 use super::barrier;
 use super::dispatch::Win32Input;
-use super::focus_policy::restore_target;
+use super::focus_policy::{passed, restore_target};
 use super::native::{self, Window};
 use super::system;
 
@@ -39,7 +39,14 @@ impl Win32Input {
         let target = Window::target(id, self.integrity)?;
         self.last_takeover_target = Some(target);
         let previous = native::foreground();
-        activate(id, target)?;
+        let order = native::z_order();
+        if let Err(error) = activate(id, target) {
+            // A late activation can have raised the target already.
+            if native::foreground() == previous {
+                put_back(&order, target);
+            }
+            return Err(error);
+        }
         let result = body(self, target);
         let delivered = barrier::delivered(target);
         let current = native::foreground();
@@ -57,7 +64,9 @@ impl Win32Input {
             });
         if let Some(previous) = restore {
             // Refused restores are reported by the session's transaction.
-            let _restored = native::set_foreground(previous);
+            if native::set_foreground(previous) {
+                put_back(&order, target);
+            }
         }
         result.and_then(|value| delivered.map(|()| value))
     }
@@ -77,6 +86,13 @@ impl Win32Input {
             current.root_owner().address(),
         )
         .is_some())
+    }
+}
+
+/// Returns `target` under the windows an activation raised it over.
+fn put_back(before: &[Window], target: Window) {
+    if let Some(above) = passed(before, &native::z_order(), target) {
+        native::put_behind(target, above);
     }
 }
 
