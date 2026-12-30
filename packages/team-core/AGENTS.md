@@ -39,6 +39,7 @@ A member mailbox inbox is `<stateDir>/teams/runtime/<teamRunId>/inboxes/<memberN
 - **Zod schemas** in `types.ts` define `TeamSpec`, `Member`, `Message`, `Task`, `RuntimeState`, and `AGENT_ELIGIBILITY_REGISTRY`.
 - **Eligible agents** are sisyphus, atlas, sisyphus-junior, and hephaestus (conditional). Hard-reject agents are blocked at parse time.
 - **Atomic writes** via `team-state-store/locks.ts`: temp file + rename, with file-based locking for task claims and state transitions.
+- **Member directories**: `worktreeCreated` records the topmost directory that team creation made. Teardown goes through `removeMemberWorktrees`: the directory is removed with its contents only when it is the member's own `worktreePath`. When parents were made with it, only empty directories go, and the caller is told which member directories stayed. No record means nobody knows who made the path, so nothing is removed. Recovery of an interrupted team removes only a member's own directory, and only when it is empty.
 - Parent: [`packages/AGENTS.md`](../AGENTS.md).
 
 ## QA
