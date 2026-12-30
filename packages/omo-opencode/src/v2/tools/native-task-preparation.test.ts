@@ -321,11 +321,11 @@ test("missing and disabled names remain nonfatal Native SkillResolution data; em
   await expect(load(prepared, ["alpha"], join(f.cwd, "other"))).rejects.toThrow("location")
 })
 
-test("foreign response location, ambiguous names and malformed actual paths refuse the whole snapshot", async () => {
+test("foreign response location, ambiguous ids and malformed actual paths refuse the whole snapshot", async () => {
   for (const kind of ["location", "duplicate", "path"] as const) {
     const f = fixture()
     if (kind === "location") f.skills.location.directory = join(f.cwd, "other")
-    if (kind === "duplicate") f.skills.data.push({ ...f.skills.data[0], id: "another" })
+    if (kind === "duplicate") f.skills.data.push({ ...f.skills.data[0], name: "another" })
     if (kind === "path") f.skills.data[0].path = "relative/SKILL.md"
     await expect(prepareNativeTaskRuntime(f.options)).rejects.toThrow(
       kind === "location" ? "Foreign" : kind === "duplicate" ? "Ambiguous" : "Invalid",
@@ -857,6 +857,31 @@ describe("#given a prepared snapshot and the genuine joined permission owner", (
     // then
     await expect(work).rejects.toThrow("Ambiguous host skill id")
   })
+
+  test.each([
+    { order: "after", ids: ["short", "shared"], chosen: "shared" },
+    { order: "before", ids: ["shared", "short"], chosen: "shared" },
+    { order: "nowhere", ids: ["one", "two"], chosen: "one" },
+  ])(
+    "#when two SDK entries share one name and the entry whose id is that name comes $order #then $chosen is asserted and delivered",
+    async ({ ids, chosen }) => {
+      // given
+      const f = fixture()
+      for (const id of ids)
+        f.skills.data.push({
+          ...f.skills.data[0],
+          id,
+          name: "shared",
+          content: `${id} content`,
+        } as SkillsResult["data"][number])
+      const prepared = await prepareNativeTaskRuntime(f.options)
+      // when
+      const loaded = await load(prepared, ["shared"], f.cwd)
+      // then
+      expect(f.permissionRequests.map((request) => request.resources)).toEqual([[chosen]])
+      expect(loaded).toMatchObject({ resolved: ["shared"], skills: [{ name: "shared", content: `${chosen} content` }] })
+    },
+  )
 
   test("#when the permission owner is a structural lookalike #then preparation refuses before any host work", async () => {
     // given
