@@ -872,6 +872,8 @@ describe("#given a prepared snapshot and the genuine joined permission owner", (
     { order: "after", ids: ["short", "shared"], chosen: "shared" },
     { order: "before", ids: ["shared", "short"], chosen: "shared" },
     { order: "nowhere", ids: ["one", "two"], chosen: "one" },
+    { order: "nowhere, after an empty id", ids: ["", "two"], chosen: "two" },
+    { order: "nowhere, before an empty id", ids: ["two", ""], chosen: "two" },
   ])(
     "#when two SDK entries share one name and the entry whose id is that name comes $order #then $chosen is asserted and delivered",
     async ({ ids, chosen }) => {
