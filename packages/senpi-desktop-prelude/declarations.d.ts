@@ -190,7 +190,7 @@ interface ComputerCapabilities {
   stopReason?: string | null
   /** Windows mandatory integrity level of the engine process. */
   integrityLevel?: string | null
-  /** Input is refused while the screen is locked. */
+  /** Input and screenshots are refused while the screen is locked. */
   screenLocked: boolean
   /** Every display the session can capture is asleep (macOS); captures and input then fail with a note saying so. */
   displayAsleep?: boolean
