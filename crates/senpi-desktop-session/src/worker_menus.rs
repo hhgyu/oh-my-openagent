@@ -44,6 +44,7 @@ impl Worker {
         let mutation = Mutation::new(MutatingAction::MenuSelect, params.window_id.clone(), delivery);
         let supervisor = self.safety.supervisor.clone();
         let policy = self.stop_policy();
+        let screen = self.notes.clone();
         self.mutate(&mutation, cancelled, |worker| {
             validate_path(&params.path, false)?;
             let window = worker.window(&Target::Window(params.window_id.clone()))?;
@@ -63,7 +64,7 @@ impl Worker {
                         "the request was cancelled during the menu walk",
                     ))
                 } else {
-                    Ok(())
+                    screen.check_unlocked("walking the menu")
                 }
             };
             worker

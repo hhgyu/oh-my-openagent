@@ -36,10 +36,14 @@ impl Worker {
         };
         let supervisor = self.safety.supervisor.clone();
         let policy = self.stop_policy();
+        let screen = self.notes.clone();
         self.mutate(&mutation, cancelled, |worker| {
             let mode = delivery(params.opts.as_ref())?;
             let handle = worker.registry.resolve(&params.ref_)?;
-            let check_stop = || interrupted(&supervisor, &policy, cancelled, "typing into the element");
+            let check_stop = || {
+                interrupted(&supervisor, &policy, cancelled, "typing into the element")?;
+                screen.check_unlocked("typing into the element")
+            };
             let delivered = worker.backend()?.ax_type_text(
                 &handle,
                 &params.text,

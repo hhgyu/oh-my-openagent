@@ -60,7 +60,7 @@ impl Worker {
         deliver: impl FnOnce(CoreResult<Response>) -> bool,
     ) {
         let checkpoint = matches!(op, Op::Observe(_))
-            .then(|| (self.frames.clone(), self.registry.clone()));
+            .then(|| (self.frames.clone(), self.registry.clone(), self.epochs.applied()));
         let activity = self.options.is_some() && is_activity(&op);
         if activity {
             self.begin_activity();
@@ -74,9 +74,13 @@ impl Worker {
             .map_err(|error| self.notes.explain(error, display.as_ref()));
         let success = result.is_ok();
         let delivered = deliver(result);
-        if let Some((frames, registry)) = checkpoint.filter(|_| !success || !delivered) {
+        if let Some((frames, registry, epoch)) = checkpoint.filter(|_| !success || !delivered) {
             self.frames.restore(frames);
             self.registry.restore(registry);
+            // Refs the epoch expired meanwhile stay expired.
+            if self.epochs.applied() != epoch {
+                self.expire_frames_and_refs();
+            }
         }
         if activity {
             self.awake.finish(std::time::Instant::now());

@@ -3,21 +3,24 @@
 //! `SetForegroundWindow` focus guard, and the capabilities that report the
 //! engine's integrity level and what actually initialized.
 
+use std::sync::Arc;
+
 use image::RgbaImage;
-use senpi_desktop_core::backend::{AxBackend, Backend, DeliveryMode, PointerEvent};
+use senpi_desktop_core::backend::{AxBackend, Backend, DeliveryMode, PointerEvent, ScreenProbe};
 use senpi_desktop_core::error::{CoreResult, DesktopError};
 use senpi_desktop_core::frame::FrameGeometry;
 use senpi_desktop_core::keys::KeyName;
 use senpi_desktop_core::menus::MenuItem;
 use senpi_desktop_core::types::{
     CaptureCaps, DesktopCapabilities, DesktopDisplay, DesktopPoint, DesktopWindow, DisplaySelector,
-    FrontWindow, Target,
+    FrontWindow, ScreenLockState, Target,
 };
 
 use crate::ax::Win32Ax;
 use crate::capture::{enable_per_monitor_awareness, Win32Capture};
 use crate::input::{self, Win32Input};
 use crate::integrity::{self, IntegrityRid};
+use crate::session_lock::{self, Win32Screen};
 
 pub struct Win32Backend {
     capture: Win32Capture,
@@ -58,6 +61,7 @@ impl Win32Backend {
             .displays()
             .map_or(0, |displays| u32::try_from(displays.len()).unwrap_or(u32::MAX));
         let input = self.input.is_ok();
+        let screen_lock_state = Win32Screen::lock_state();
         DesktopCapabilities {
             backend: "win32".to_string(),
             display_server: Some("win32".to_string()),
@@ -76,6 +80,8 @@ impl Win32Backend {
             ax_permission: "granted".to_string(),
             display_count,
             integrity_level: Some(self.integrity.level().label().to_string()),
+            screen_locked: screen_lock_state == ScreenLockState::Locked,
+            screen_lock_state: Some(screen_lock_state),
             ..DesktopCapabilities::unavailable()
         }
     }
@@ -234,5 +240,13 @@ impl Backend for Win32Backend {
             }
         }
         input::raise_window(id)
+    }
+
+    fn screen_locked(&mut self) -> CoreResult<bool> {
+        session_lock::screen_locked()
+    }
+
+    fn screen_probe(&self) -> Option<Arc<dyn ScreenProbe>> {
+        Some(Arc::new(Win32Screen))
     }
 }
