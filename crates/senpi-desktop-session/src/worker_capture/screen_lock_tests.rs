@@ -53,14 +53,31 @@ fn a_picture_taken_while_the_screen_locked_is_not_handed_out() {
             let mut harness = harness(&json!({}));
             harness.screen.set_lock(ScreenLockState::Unlocked);
             let op = request(&mut harness);
+            let frame = harness.worker.frames.latest_id("101").map(str::to_owned);
             // When: the lock lands inside the backend's capture.
             let screen = harness.screen.clone();
             harness.faults.on_next(FakeMethod::Capture, move || screen.set_lock(state));
             let reply = harness.process(op);
-            // Then
+            // Then: the picture is not kept as a frame either.
             assert_eq!(reply.map(drop).map_err(|error| error.code), Err(ErrorCode::ScreenLocked), "{state:?}");
+            let kept = harness.worker.frames.latest_id("101").map(str::to_owned);
+            assert!(kept.is_none() || kept == frame, "{state:?}: {kept:?}");
         }
     }
+}
+
+#[test]
+fn an_observation_the_screen_locked_during_is_refused() {
+    // Given
+    let mut harness = harness(&json!({}));
+    harness.screen.set_lock(ScreenLockState::Unlocked);
+    let op = REQUESTS[1](&mut harness);
+    // When: the lock lands after the picture, while the elements are read.
+    let screen = harness.screen.clone();
+    harness.faults.on_next(FakeMethod::AxChildren, move || screen.set_lock(ScreenLockState::Locked));
+    let reply = harness.process(op);
+    // Then
+    assert_eq!(reply.map(drop).map_err(|error| error.code), Err(ErrorCode::ScreenLocked));
 }
 
 #[test]
