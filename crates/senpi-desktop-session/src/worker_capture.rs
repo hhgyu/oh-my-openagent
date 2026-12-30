@@ -1,6 +1,7 @@
 //! `capture`: backend image -> screenshot budget (caps, then PNG / JPEG /
 //! artifact-only), recorded as the target's latest frame.
 
+use image::RgbaImage;
 use senpi_desktop_core::error::CoreResult;
 use senpi_desktop_core::frame::FrameGeometry;
 use senpi_desktop_core::report::ReportMode;
@@ -17,7 +18,7 @@ impl Worker {
     pub(crate) fn capture(&mut self, params: &CaptureParams) -> CoreResult<Response> {
         let target = Target::parse(&params.target);
         let budget = self.capture_budget(params.caps.as_ref())?;
-        let (image, mut geometry) = self.backend()?.capture(
+        let (image, mut geometry) = self.take_picture(
             &target,
             budget.caps(),
             params.exclude_window_titles.as_deref().unwrap_or(&[]),
@@ -32,6 +33,19 @@ impl Worker {
             capture_response(screenshot, &target, frame_id, None, on_screen, legacy_capture),
             identity,
         ))
+    }
+
+    /// The backend's picture of `target`, dropped when the screen locked
+    /// before it was complete.
+    pub(crate) fn take_picture(
+        &mut self,
+        target: &Target,
+        caps: &CaptureCaps,
+        exclude_window_titles: &[String],
+    ) -> CoreResult<(RgbaImage, FrameGeometry)> {
+        let picture = self.backend()?.capture(target, caps, exclude_window_titles);
+        self.notes.check_unlocked("the picture was taken; it was dropped")?;
+        picture
     }
 
     /// The captured window's identity, reported in object mode only.
@@ -124,6 +138,9 @@ fn sextet(group: u32, shift: u32) -> u8 {
     // Masked to six bits, so the value always fits a `u8`.
     u8::try_from((group >> shift) & 0x3f).unwrap_or(0)
 }
+
+#[cfg(test)]
+mod screen_lock_tests;
 
 #[cfg(test)]
 mod tests {

@@ -37,9 +37,9 @@ impl ScreenNotes {
         probe.map(|probe| probe.display_status())
     }
 
-    /// Refuses the rest of a request the gate admitted once the screen locks,
-    /// or once its lock can no longer be read. A backend without a lock probe
-    /// refuses nothing. `doing` names what was under way.
+    /// Refuses a picture, or the rest of an input request the gate admitted,
+    /// once the screen locks or its lock can no longer be read. A backend
+    /// without a lock probe refuses nothing. `doing` names what was under way.
     pub(crate) fn check_unlocked(&self, doing: &str) -> CoreResult<()> {
         let message = match self.display_status().and_then(|(lock, _)| lock) {
             Some(ScreenLockState::Locked) => format!("the screen was locked while {doing}"),

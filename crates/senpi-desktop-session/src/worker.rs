@@ -239,6 +239,9 @@ impl Worker {
                 Err(error) => Err(error),
             }
         };
+        if matches!(op, Op::Capture(_) | Op::Observe(_) | Op::CaptureRegion(_)) {
+            self.notes.check_unlocked("a picture was requested; none was taken")?;
+        }
         // Every mutating request goes through `mutate`; reads bypass it.
         match op {
             Op::Displays => Ok(Response::Displays(self.backend()?.displays()?)),

@@ -26,7 +26,7 @@ impl Worker {
         let window = self.window(&target)?;
         let budget = self.capture_budget(params.caps.as_ref())?;
         check_cancel(cancelled)?;
-        let (image, mut geometry) = self.backend()?.capture(&target, budget.caps(), &[])?;
+        let (image, mut geometry) = self.take_picture(&target, budget.caps(), &[])?;
         let screenshot = plan_screenshot(image, &mut geometry, &budget)?;
         check_cancel(cancelled)?;
         let mut registry = self.registry.clone();
