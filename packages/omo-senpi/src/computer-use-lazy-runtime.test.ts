@@ -42,12 +42,12 @@ const PRELUDE_ASSET_FIELDS: readonly (readonly [field: string, marker: string, s
   [
     "COMPUTER_DECLARATIONS",
     "interface ComputerClickOptions extends ComputerDeliveryOptions",
-    "2c62afe8638c29f8cf4da9f15f5b3164451a28fda624da10b145487319d6737b",
+    "89dff5c513e7f5d57a30ac982d05cf684ba93c436c43e085a4e3effc6178bae0",
   ],
   [
     "COMPUTER_DOCUMENTATION",
     "host desktop facade, experimental (present while the `computer` tool is active)",
-    "8fb70219cda48931723fa62096e69a0ae71f1fc0a8f9df980ad34eaa4455feaa",
+    "1eeff321c99f0a7fa6ec98be91c8e1abe5de12f942340e77a0e17e469ee813ca",
   ],
   ["COMPUTER_SAFETY", "<critical>", "bd44e5231c66f4b65c9ac41f8e37234bf6ec70dea6242042ec7246b1a8658db2"],
 ]
