@@ -3,17 +3,17 @@ name: Desktop bench
 # Computer-use latency bench, base against head on one runner (docs/reference/computer-use-eval.md): the job builds the desktop
 # engine at both refs, runs head's cu-eval bench against each in alternating rounds, and fails when any op's
 # head wall p50 regresses past eval-core.mjs's ratio and floor (compareBench). Two engine builds and 10x30 bench rounds
-# are too heavy for every pull request, so it runs nightly on the default branch (against the newest v* release tag)
-# and on manual dispatch (against base_ref, or that tag when base_ref is empty).
+# are too heavy for every pull request, so it runs nightly on the default branch (against the newest v* release tag, or
+# this branch as it was a week ago in a repository without release tags) and on manual dispatch (against base_ref, or
+# the nightly base when base_ref is empty).
 on:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
       base_ref:
-        description: Branch, tag or SHA to compare the dispatched ref against (empty = newest v* release tag)
+        description: Branch, tag or SHA to compare the dispatched ref against (empty = newest v* release tag, or this branch a week ago without one)
         required: false
-        default: dev
 
 permissions:
   contents: read
@@ -28,9 +28,18 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
+      - name: Check out head
+        uses: actions/checkout@v7
+        with:
+          path: head
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
       - name: Resolve base ref
         id: base
         shell: bash
+        working-directory: head
         env:
           BASE_REF_INPUT: ${{ inputs.base_ref }}
         run: |
@@ -41,17 +50,14 @@ jobs:
               | awk '{print $2}' | sed 's#^refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
           fi
           if test -z "$ref"; then
-            echo "::error::no base_ref given and no v* release tag found"
+            ref=$(git rev-list -1 --first-parent --before="7 days ago" HEAD)
+          fi
+          if test -z "$ref"; then
+            echo "::error::no base_ref given, no v* release tag found and no commit on this branch older than 7 days"
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
           echo "base ref: $ref"
-
-      - name: Check out head
-        uses: actions/checkout@v7
-        with:
-          path: head
-          persist-credentials: false
 
       - name: Check out base
         uses: actions/checkout@v7
