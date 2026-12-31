@@ -32,6 +32,7 @@ export async function settleReservationRun(
   const droppedCount = decision.droppedCount ?? current.droppedCount
   const dropReason = decision.dropReason ?? current.dropReason
   const allEntriesDropped = decision.outcome === "no_changes" && (droppedCount ?? 0) > 0
+  const discarded = decision.reason === "stale_dream"
   await updateRunLedger(ledgerPath, {
     finalizeOutcome: decision.outcome,
     ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
@@ -61,7 +62,13 @@ export async function settleReservationRun(
       decision.dropReason === "lost_text" ? { notesPutBackAt: decision.integrationSha ?? current.baseSha } : undefined
     const transition = await context.reservation.complete(current.runId, decision.outcome, {
       expectedActive: active,
-      ...(allEntriesDropped ? { allEntriesDropped, ...held } : failure === undefined ? held : { failure }),
+      ...(discarded
+        ? { discarded }
+        : allEntriesDropped
+          ? { allEntriesDropped, ...held }
+          : failure === undefined
+            ? held
+            : { failure }),
     })
     if (transition.launch !== undefined) context.launch?.(transition.launch)
     launch = transition.launch
@@ -98,11 +105,12 @@ export async function settleReservationRun(
       ...(current.validatedChangedPaths === undefined ? {} : { filesChanged: current.validatedChangedPaths.length }),
       ...(droppedCount === undefined ? {} : { droppedCount }),
       ...(dropReason === undefined ? {} : { dropReason }),
-      consecutiveFailures: allEntriesDropped
-        ? (healthBefore?.streak ?? 0)
-        : decision.outcome === "failed"
-          ? (healthBefore?.streak ?? 0) + 1
-          : 0,
+      consecutiveFailures:
+        allEntriesDropped || discarded
+          ? (healthBefore?.streak ?? 0)
+          : decision.outcome === "failed"
+            ? (healthBefore?.streak ?? 0) + 1
+            : 0,
       ...(current.launcher === undefined ? {} : { launcher: current.launcher }),
       delivery: { status: "pending" },
     }))

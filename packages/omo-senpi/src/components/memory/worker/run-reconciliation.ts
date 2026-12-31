@@ -73,6 +73,7 @@ export interface ReflectionRunReconciliationOptions {
   readonly waitPolicy?: "deadline" | "none"
   readonly receipts?: MemoryReceiptsPort
   readonly warn?: ReceiptWarn
+  readonly automaticDream?: RunFinalizationContext["automaticDream"]
 }
 
 export type ReconcileContext = Required<Pick<ReflectionRunReconciliationOptions, "now" | "hostname" | "machineId">> &
@@ -94,7 +95,8 @@ export async function reconcileReflectionRuns(
     context.signal?.throwIfAborted()
     const lockOptions = context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined
     const initial = queue === "defer" ? undefined : await context.reservation.readState(lockOptions)
-    const prelaunch = initial === undefined ? {} : await reconcilePrelaunch(context, initial.active)
+    // "hold": a queued dream whose setting cannot be read is not promoted; finished runs still settle.
+    const prelaunch = initial === undefined || queue === "hold" ? {} : await reconcilePrelaunch(context, initial.active)
     context.signal?.throwIfAborted()
     if (prelaunch.result !== undefined) results.push(prelaunch.result)
     await sweepStrandedRunTemporaries(

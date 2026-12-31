@@ -112,7 +112,7 @@ async function queueReflection(item: Fixture): Promise<string> {
 async function run(
   dream: TargetedDreamSetup,
   before?: (item: Fixture) => Promise<void>,
-  ports?: Pick<RunFinalizationContext, "launch">,
+  ports?: Pick<RunFinalizationContext, "launch" | "automaticDream">,
 ) {
   const item: Fixture =
     dream.checkedBy === undefined ? await recordedRun(dream) : await finalizationFixture(false, dream)
@@ -125,7 +125,7 @@ async function run(
 async function settle(
   item: Fixture,
   before?: (item: Fixture) => Promise<void>,
-  ports?: Pick<RunFinalizationContext, "launch">,
+  ports?: Pick<RunFinalizationContext, "launch" | "automaticDream">,
 ) {
   const context = {
     identity: item.identity,
@@ -398,4 +398,77 @@ describe("a dream aimed at one note", () => {
     expect(await readFile(join(paths.repo, "system/base.md"), "utf8")).toBe(base)
     expect(existsSync(join(paths.repo, "reference/new.md"))).toBe(false)
   })
+})
+
+describe("a dream that would lose text, dropped because dreams are off", () => {
+  test.each([true, "hold"] as const)(
+    "#given a lossy automatic dream #when the setting becomes %s during validation #then its journal remains available without a put-back hold",
+    async (stopped) => {
+      let checks = 0
+      let policy: boolean | "hold" = stopped
+      const { item, parent, result, paths, context } = await run(
+        { seedFiles: { [GUIDE]: guide }, automatic: true, commit: edits({ [GUIDE]: note("Build first.") }) },
+        undefined,
+        { automaticDream: { disabled: () => (++checks === 1 ? false : policy), logDisabled() {} } },
+      )
+      if (stopped === true) expect(result).toMatchObject({ outcome: "no_changes", reason: "stale_dream" })
+      else expect(result).toBeUndefined()
+      expect(result?.completion?.dropReason).toBeUndefined()
+      expect(await notes(paths.repo)).toEqual(parent)
+      expect((await item.journal.getState()).reflected_completed_steps).toBe(0)
+      expect(await item.journal.captureReflectionSnapshot()).not.toBeNull()
+      expect(existsSync(join(paths.runtime, "dream", "state.json"))).toBe(false)
+      expect(existsSync(item.worktree.dir)).toBe(stopped === "hold")
+      if (stopped === "hold") {
+        policy = false
+        expect(await finalizeRecordedOutcome(context, item.runDir, item.ledger)).toMatchObject({
+          outcome: "no_changes",
+          completion: { dropReason: "lost_text" },
+        })
+        expect((await item.journal.getState()).reflected_completed_steps).toBe(1)
+      }
+    },
+  )
+
+  for (const checkpoint of [false, true]) {
+    test(`#given dreams are off ${checkpoint ? "after" : "before"} the check #when the run settles #then it is dropped whole: no hold, nothing reported as left, and what waits starts`, async () => {
+      const launched: string[] = []
+      let waiting = ""
+      const { item, parent, result, paths } = await run(
+        {
+          seedFiles: { [GUIDE]: guide, [OTHER]: other },
+          automatic: true,
+          ...(checkpoint ? { checkedBy: "reflection" as const } : {}),
+          commit: edits({ [GUIDE]: note("Build first."), [OTHER]: tidied }),
+        },
+        async (fixture) => {
+          waiting = await queueReflection(fixture)
+          if (!checkpoint) return
+          // The check of a dream that had a note put back, written before dreams were turned off.
+          await updateRunLedger(join(fixture.runDir, "ledger.json"), {
+            finalizePhase: "validated",
+            validatedTipSha: fixture.validation?.tipSha,
+            validatedChangedPaths: fixture.validation?.changedPaths,
+            droppedCount: 1,
+            dropReason: "lost_text",
+          })
+        },
+        {
+          launch: (next) => void launched.push(next.runId),
+          automaticDream: { disabled: () => true, logDisabled() {} },
+        },
+      )
+
+      expect(result).toMatchObject({ outcome: "no_changes", reason: "stale_dream" })
+      expect(result?.completion?.dropReason).toBeUndefined()
+      expect(result?.completion?.droppedCount).toBeUndefined()
+      // A recovery that settles this run again reads the ledger: the earlier mark must be gone from it too.
+      expect(JSON.parse(await readFile(join(item.runDir, "ledger.json"), "utf8"))).not.toHaveProperty("dropReason")
+      expect(await notes(paths.repo)).toEqual(parent)
+      expect(existsSync(item.worktree.dir)).toBe(false)
+      expect(existsSync(join(paths.runtime, "dream", "state.json"))).toBe(false)
+      expect(launched).toEqual([waiting])
+      expect(await readReflectionHealth(join(paths.reflection, "completions"))).toMatchObject({ streak: 0 })
+    })
+  }
 })

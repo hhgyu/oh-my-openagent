@@ -2,8 +2,9 @@ import { join } from "node:path"
 
 import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
 import type { ReservedRun } from "@oh-my-opencode/memory-core"
+import { isDreamSettingUnreadable, resolveDreamTriggerSettings } from "@oh-my-opencode/memory-core/dream-gates"
 import { loadSenpiOmoConfig, type SenpiOmoConfigResult } from "../../config-resolution"
-import { resolveAgentReflectionSettings } from "../reflection-settings"
+import { resolveAgentReflectionSettings, resolveMemorySettings } from "../reflection-settings"
 import { createOncePerSessionGuard } from "../../task/usage-guidance"
 import {
   REFLECTION_LAUNCHED_ENTRY_TYPE,
@@ -20,7 +21,7 @@ import {
   type ReflectionSessionModel,
 } from "./resolve-model"
 import { readRunJson } from "./run-artifacts"
-import type { RunFinalizationContext } from "./run-finalization-types"
+import type { AutomaticDreamPort, RunFinalizationContext } from "./run-finalization-types"
 import { parseReservationRunLedger } from "./reservation-run-ledger"
 import { publishFinalizedReflectionRun, settleReflectionRun } from "./runner-completion-publication"
 import { executeReflectionRun } from "./runner-execution"
@@ -57,6 +58,7 @@ export class SenpiSubprocessRunner implements ReflectionRunner {
   private readonly warnedCategory = createOncePerSessionGuard()
   private readonly warnedHealth = createOncePerSessionGuard()
   private readonly registeredApis = new WeakSet<object>()
+  private readonly warnedHold = createOncePerSessionGuard()
 
   constructor(private readonly options: SenpiSubprocessRunnerOptions) {
     this.loadConfig = options.loadConfig ?? loadSenpiOmoConfig
@@ -249,10 +251,41 @@ export class SenpiSubprocessRunner implements ReflectionRunner {
     this.registeredApis.add(live.api)
   }
 
+  readonly automaticDream: AutomaticDreamPort = {
+    disabled: (request) => {
+      if (request.trigger !== "dream" || request.origin === "manual") return false
+      try {
+        const loaded = this.loadConfig({ cwd: this.options.cwd ?? process.cwd() })
+        if (!isDreamSettingUnreadable(loaded)) {
+          const settings = resolveMemorySettings(loaded.config.memory)
+          return !resolveDreamTriggerSettings(settings, this.options.identity.id).enabled
+        }
+      } catch (error) {
+        this.options.logger?.warn("Could not read the dream setting", { error: errorMessage(error) })
+      }
+      this.warnHeld("Check your omo.json or omo.jsonc file and memory.dream.enabled.")
+      return "hold"
+    },
+    logDisabled: (runId) => {
+      const message = "Discarded an unfinished automatic dream because memory.dream.enabled is false"
+      if (this.options.logger) this.options.logger.info(message, { runId })
+      else console.info(message, { runId })
+    },
+  }
+
+  private warnHeld(reason: string): void {
+    const live = this.options.liveSession?.()
+    if (!this.warnedHold(live?.sessionId ?? "")) return
+    const message = `Memory work is on hold. ${reason} omo takes it up again when you start the next session.`
+    if (live?.ui) safeNotify(live, message, "warning")
+    else console.warn(message)
+  }
+
   private finalizationContext(): RunFinalizationContext {
     return {
       identity: this.options.identity,
       reservation: this.options.reservation,
+      automaticDream: this.automaticDream,
       now: () => this.now().getTime(),
       ...(this.options.withWriterLock === undefined ? {} : { withWriterLock: this.options.withWriterLock }),
     }

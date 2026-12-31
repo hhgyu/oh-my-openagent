@@ -117,6 +117,7 @@ describe("dream shutdown evaluator", () => {
           if (reserve === undefined) throw new Error("reservation delegate unavailable")
           return reserve(request, signal)
         },
+        releaseFailedLaunch: async () => undefined,
       },
     })
     reserve = f.store.tryReserve.bind(f.store)
@@ -201,32 +202,43 @@ describe("dream shutdown evaluator", () => {
     expect(await f.store.readState()).toEqual({})
   })
 
-  test("#given the clock crosses the shutdown deadline during reservation #when reservation returns #then launch never starts", async () => {
-    // given
-    let clock = NOW_MS
-    let reserve: DreamTriggerSession["store"]["tryReserve"] | undefined
-    const f = await fixture({
-      now: () => clock,
-      reservationStore: {
-        tryReserve: async (request, signal) => {
-          if (reserve === undefined) throw new Error("reservation delegate unavailable")
-          const result = await reserve(request, signal)
-          clock = NOW_MS + 1_501
-          return result
+  test.each(["deadline", "abort"])(
+    "#given a shutdown %s just after the slot is reserved #when the reservation returns #then the slot is released without launching",
+    async (stop) => {
+      // given
+      const controller = new AbortController()
+      let clock = NOW_MS
+      let reserve: DreamTriggerSession["store"] | undefined
+      const f = await fixture({
+        now: () => clock,
+        reservationStore: {
+          tryReserve: async (request, signal) => {
+            if (reserve === undefined) throw new Error("reservation delegate unavailable")
+            const result = await reserve.tryReserve(request, signal)
+            expect(result.status).toBe("active")
+            if (stop === "deadline") clock = NOW_MS + 1_501
+            else controller.abort()
+            return result
+          },
+          releaseFailedLaunch: async (run) => {
+            if (reserve === undefined) throw new Error("reservation delegate unavailable")
+            return reserve.releaseFailedLaunch(run)
+          },
         },
-      },
-    })
-    reserve = f.store.tryReserve.bind(f.store)
+      })
+      reserve = f.store
 
-    // when
-    await f.wiring.shutdownEvaluator()({
-      reason: "quit",
-      sessionId: CONVERSATION,
-      deadlineAt: NOW_MS + 1_500,
-      signal: new AbortController().signal,
-    })
+      // when
+      await f.wiring.shutdownEvaluator()({
+        reason: "quit",
+        sessionId: CONVERSATION,
+        deadlineAt: NOW_MS + 1_500,
+        signal: controller.signal,
+      })
 
-    // then
-    expect(f.launches).toHaveLength(0)
-  })
+      // then
+      expect(f.launches).toHaveLength(0)
+      expect(await f.store.readState()).toEqual({})
+    },
+  )
 })

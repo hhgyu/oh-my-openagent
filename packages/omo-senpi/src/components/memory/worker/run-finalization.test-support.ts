@@ -12,6 +12,7 @@ import {
   integrateValidatedReflection,
   reservationGeneration,
   validateCompletion,
+  type DreamOrigin,
   type MemoryIdentity,
 } from "@oh-my-opencode/memory-core"
 
@@ -41,6 +42,8 @@ export interface TargetedDreamSetup {
 export async function recordedRun(
   dream?: TargetedDreamSetup,
   seedFiles: Readonly<Record<string, string>> = dream?.seedFiles ?? {},
+  /** Reserves the run as a dream of this origin; the caller rewrites the ledger to match. */
+  origin?: DreamOrigin,
 ) {
   const root = await mkdtemp(join(tmpdir(), "run-finalization-"))
   roots.push(root)
@@ -69,14 +72,15 @@ export async function recordedRun(
   })
   const snapshot = await journal.captureReflectionSnapshot()
   if (snapshot === null) throw new Error("expected snapshot")
+  const dreamOrigin = origin ?? (dream?.automatic === true ? "idle" : undefined)
   const reserved = await store.tryReserve({
-    ...(dream?.automatic === true
-      ? { trigger: "dream" as const, origin: "idle" as const }
-      : { trigger: "step-count" as const }),
+    ...(dreamOrigin === undefined
+      ? { trigger: "step-count" as const }
+      : { trigger: "dream" as const, origin: dreamOrigin }),
     conversationIds: ["conversation-a"],
     snapshots: [{ conversationId: "conversation-a", snapshot }],
   })
-  if (reserved.status === "parked") throw new Error("fixture reservation was parked")
+  if (reserved.status !== "active") throw new Error(`fixture reservation was ${reserved.status}`)
   const worktree = await createReflectionWorktree(repo, reserved.run.runId, identity.paths.worktrees)
   if (dream === undefined) {
     await mkdir(join(worktree.dir, "system"), { recursive: true })
@@ -130,7 +134,7 @@ export async function recordedRun(
     childExit: { code: 0, signal: null },
     timedOut: false,
   })
-  return { root, identity, repo, journal, store, worktree, runDir, ledger }
+  return { root, identity, repo, journal, store, worktree, runDir, ledger, reservation: reserved.run }
 }
 
 /** A settled reflection run: committed worktree, published outcome, and (by default) a landed merge. */
@@ -138,8 +142,9 @@ export async function finalizationFixture(
   integrate = true,
   dream?: TargetedDreamSetup,
   seedFiles?: Readonly<Record<string, string>>,
+  origin?: DreamOrigin,
 ) {
-  const run = await recordedRun(dream, seedFiles)
+  const run = await recordedRun(dream, seedFiles, origin)
   const { worktree } = run
   const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
     kind: dream === undefined || dream.checkedBy === "reflection" ? "reflection" : "dream",

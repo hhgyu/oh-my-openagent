@@ -41,7 +41,7 @@ export interface DreamTriggerSession {
   readonly identity: string
   readonly identityPaths: MemoryIdentityPaths
   readonly getJournal: (conversationId: string) => Promise<Pick<TranscriptJournal, "captureReflectionSnapshot">>
-  readonly store: Pick<ReflectionReservationStore, "tryReserve">
+  readonly store: Pick<ReflectionReservationStore, "tryReserve" | "releaseFailedLaunch">
   readonly launch: (run: ReservedRun) => void
 }
 

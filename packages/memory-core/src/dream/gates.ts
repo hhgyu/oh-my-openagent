@@ -56,6 +56,27 @@ export function resolveDreamTriggerSettings(settings: DreamSettingsSource, agent
   }
 }
 
+/** The parts of a loaded omo config that say whether its dream setting could be read. */
+export interface LoadedDreamConfig {
+  readonly sources: readonly { readonly exists: boolean; readonly loaded: boolean }[]
+  readonly diagnostics: readonly object[]
+}
+
+const DREAM_SETTING_PATH = /(^|\.)memory\.(agents\.[^.]+\.)?dream(\.|$)/
+
+/** A dream setting that cannot be read is neither on nor off. */
+export function isDreamSettingUnreadable(loaded: LoadedDreamConfig): boolean {
+  return (
+    loaded.sources.some((source) => source.exists && !source.loaded) ||
+    loaded.diagnostics.some(
+      (diagnostic) =>
+        "issuePaths" in diagnostic &&
+        Array.isArray(diagnostic.issuePaths) &&
+        diagnostic.issuePaths.some((path) => DREAM_SETTING_PATH.test(String(path))),
+    )
+  )
+}
+
 export type DreamGateRejection =
   "unchanged_notes" | "disabled" | "shutdown_disabled" | "too_soon" | "insufficient_volume"
 

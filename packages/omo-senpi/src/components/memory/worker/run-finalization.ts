@@ -233,13 +233,15 @@ async function finalizeClaimedOutcome(
   context: RunFinalizationContext,
   runDir: string,
   expected: ReservationRunLedger,
-): Promise<ReservationRunResult> {
+): Promise<ReservationRunResult | undefined> {
   const ledger = await readFinalizationLedger(runDir, expected)
   const outcome = await readRunJson<RunOutcome>(join(runDir, "outcome.json"))
   if (!runOutcomeMatchesLedger(ledger, outcome)) {
     throw new Error(`Run outcome attempt ${outcome.attempt ?? "legacy"} does not match ${ledger.attempt ?? "legacy"}`)
   }
   const decision = await resolveFinalizationDecision(context, runDir, ledger, outcome)
+  // The run stays unsettled and reserved; a later pass takes it up again.
+  if (decision === undefined) return undefined
   return settleReservationRun(
     context,
     runDir,
