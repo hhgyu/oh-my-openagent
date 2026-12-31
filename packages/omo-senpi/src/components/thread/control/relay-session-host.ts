@@ -143,18 +143,24 @@ export function createRelaySessionHost(
         return { ...refused, error: { ...refused.error, details: { ...refused.error.details, ...keep } } }
       }
       const data = replyData(outcome.response)
-      const state = recordOf(data["state"])
+      const opened = openedEngineId(data, recordOf(data["state"]))
+      // The file of a reopened thread can hold another session by the time it opens. The listed thread stays the one
+      // that was asked for, so a reply about another session tells nothing of it.
+      const reopened = reopens ? listed?.durable_id : undefined
+      const state = reopened === undefined || opened === reopened ? recordOf(data["state"]) : {}
       let threadId: string
       const warnings: ThreadToolFailure[] = []
       if (reopens) {
         // #14170: a reopened session is addressed by the key its device lists it by NOW, never the cached row's key (a
         // closed session's key is gone, and every later op there answers not_resumable). It is answered ok only once
         // that key resolves; an open whose session cannot be reached is no resumed thread.
-        const engineId = openedEngineId(data, state) ?? listed?.durable_id
+        const engineId = listed?.durable_id ?? opened
+        // The key the open answered belongs to what the file held by then. It addresses the listed session only when the
+        // reply names that one; otherwise the device is asked for the listed session itself.
         const located =
           engineId === undefined
             ? ({ kind: "refused", reason: "unnamed_session" } as const)
-            : await remote.sessions.locate(device, engineId, outcome.located)
+            : await remote.sessions.locate(device, engineId, opened === engineId ? outcome.located : undefined)
         if (located.kind !== "ok")
           return fail(
             "not_resumable",
@@ -220,6 +226,7 @@ export function createRelaySessionHost(
       // transport. The engine's open reply names it as state.sessionId (data.sessionId is its routing id); a listed row
       // carries it too. Without it the caller would get the listing key, which no thread tool resolves.
       const durable =
+        reopened ??
         nonEmpty(state["durableSessionId"]) ??
         nonEmpty(data["durableSessionId"]) ??
         nonEmpty(state["sessionId"]) ??

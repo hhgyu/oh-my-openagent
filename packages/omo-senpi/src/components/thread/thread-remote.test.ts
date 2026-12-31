@@ -434,6 +434,54 @@ describe("SC-R8: from this device on another (create, list, open, status, prompt
     expect(a.sent.filter((entry) => entry.rpc?.["type"] === "open_session")).toEqual([])
   })
 
+  test("#given b's primary engine does not know the closed thread and another engine b lists holds its file #when thread_create reopens it #then the file is found there", async () => {
+    const a = account({
+      rows: [{ ...B_ROW, state: "ended" }],
+      engines: { keys: ["primary", "shard"], serving: ["shard"], primary: "primary", none: ["", "primary"] },
+    })
+    const { run } = surface(a.remote)
+    expect(await run("thread_create", { thread: "dur-on-b" })).toMatchObject({ kind: "ok", thread: "dur-on-b" })
+    const opens = a.sent.filter((entry) => entry.rpc?.["type"] === "open_session")
+    expect(opens.map((entry) => entry.rpc?.["sessionPath"])).toEqual([B_FILE])
+  })
+
+  test.each([
+    ["one engine does not answer", ["slow"], "host_unavailable"],
+    ["every engine says so", [], "not_found"],
+  ] as const)(
+    "#given b's primary engine does not know the closed thread and %s #when thread_create reopens it #then it is absent only when every engine said so",
+    async (_others, timingOut, code) => {
+      const a = account({
+        rows: [{ ...B_ROW, state: "ended" }],
+        engines: {
+          keys: ["primary", "other", ...timingOut],
+          serving: [],
+          primary: "primary",
+          none: ["", "primary", "other"],
+          timingOut,
+        },
+      })
+      const { run } = surface(a.remote)
+      expect(await run("thread_create", { thread: "dur-on-b" })).toMatchObject({ kind: "error", error: { code } })
+      expect(a.sent.filter((entry) => entry.rpc?.["type"] === "open_session")).toEqual([])
+    },
+  )
+
+  test("#given b's closed thread whose file holds another session by now #when thread_create reopens it #then the thread asked for is answered and nothing of the other one is", async () => {
+    const a = account({
+      rows: [{ ...B_ROW, state: "ended" }],
+      openData: {
+        sessionId: "rpc-9",
+        state: { durableSessionId: "dur-other", sessionName: "someone else", cwd: "/other" },
+      },
+    })
+    const { run } = surface(a.remote)
+    const result = await run("thread_create", { thread: "dur-on-b" })
+    expect(result).toMatchObject({ kind: "ok", thread: "dur-on-b" })
+    expect(a.located.map((entry) => entry.session)).toEqual(["dur-on-b"])
+    expect(JSON.stringify(result)).not.toMatch(/dur-other|someone else|\/other/)
+  })
+
   test("#given b's primary predates find_session and b cannot list its engines #when thread_create reopens b's closed thread #then unsupported says the listing failed, never that no engine can find it (#14271 review L3)", async () => {
     const a = account({ rows: [{ ...B_ROW, state: "ended" }], sessionFiles: "none" })
     const { run } = surface(a.remote)
