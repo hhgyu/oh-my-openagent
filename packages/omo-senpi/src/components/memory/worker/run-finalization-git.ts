@@ -4,6 +4,7 @@ import { join } from "node:path"
 import {
   cleanupReflectionWorktree,
   describeDroppedEntries,
+  dropReasonOf,
   integrateValidatedReflection,
   maybeKillAt,
   pathsOutsideTarget,
@@ -11,6 +12,7 @@ import {
   probeReflectionIntegration,
   preflightReflectionDescriptions,
   readDroppedTrailers,
+  rememberObjectReads,
   validateCompletion,
   validateDreamTokenBudget,
   type ReflectionOutcome,
@@ -18,7 +20,6 @@ import {
 } from "@oh-my-opencode/memory-core"
 
 import { estimateSystemTokens } from "../commands/tokens"
-import { childFailureCause } from "./failure-detail"
 import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
@@ -31,7 +32,7 @@ export async function validateRunTip(context: RunFinalizationContext, runDir: st
     kind: ledger.kind,
     beforeDrop: async (entries) => {
       // A rejected final entry leaves no Git trailer after the branch returns to base.
-      await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+      await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries, worktree.dir))
     },
   })
 }
@@ -65,13 +66,19 @@ export async function resolveFinalizationDecision(
     return checkpointed
   }
 
-  const worktree = worktreeFromLedger(context.identity, ledger)
+  const recorded = worktreeFromLedger(context.identity, ledger)
+  // The steps of one pass ask for the same tree listings and diffs: each is read once.
+  const worktree = { ...recorded, exec: rememberObjectReads(recorded.exec) }
   let validated = validatedFromLedger(ledger)
-  if (validated === undefined && existsSync(worktree.dir)) {
+  // A dream is checked again after a checkpoint: a version without the lost-text rule may have written it.
+  if ((validated === undefined || ledger.kind === "dream") && existsSync(worktree.dir)) {
     const validation = await validateRunTip(context, runDir, ledger)
     const dropped = "dropped" in validation ? (validation.dropped ?? []) : []
     // A failing validation carries no dropped list, but its drops were already recorded in the ledger.
-    const drop = dropped.length > 0 ? dropMetadata(dropped) : ledgerDrop(await readFinalizationLedger(runDir, ledger))
+    const drop =
+      dropped.length > 0
+        ? dropMetadata(dropped, worktree.dir)
+        : ledgerDrop(await readFinalizationLedger(runDir, ledger))
     if (validation.status === "valid") {
       maybeKillAt("after-validate")
       if (ledger.targetDoc !== undefined && pathsOutsideTarget(validation, [ledger.targetDoc]).length > 0) {
@@ -159,7 +166,7 @@ export async function resolveFinalizationDecision(
     const decision = {
       outcome: "merged" as const,
       integrationSha: probe.integrationSha,
-      ...dropMetadata(dropped),
+      ...dropMetadata(dropped, worktree.dir),
       ...ledgerDrop(ledger),
       ...budget,
     }
@@ -186,7 +193,7 @@ export async function resolveFinalizationDecision(
   const budget = integrated.outcome === "merged" ? await validateIntegratedDreamBudget(context, ledger) : {}
   const decision: DurableFinalizationDecision = {
     outcome: integrated.outcome,
-    ...dropMetadata(dropped),
+    ...dropMetadata(dropped, worktree.dir),
     ...ledgerDrop(ledger),
     ...(integrated.detail === undefined && droppedNote === undefined
       ? {}
@@ -201,17 +208,15 @@ export async function resolveFinalizationDecision(
 }
 
 function dropMetadata(
-  entries: readonly { readonly reason: string }[],
+  entries: readonly { readonly path: string; readonly reason: string }[],
+  worktreeDir: string,
 ): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {
   if (entries.length === 0) return {}
-  const causes = entries.map((entry) => childFailureCause(entry.reason))
-  const frontmatter = causes.some((cause) => cause?.startsWith("invalid frontmatter:"))
-  const secret = causes.some((cause) => cause?.startsWith("secret_like_content:"))
-  return {
-    droppedCount: entries.length,
-    dropReason:
-      frontmatter && secret ? "mixed" : frontmatter ? "frontmatter" : secret ? "secret_like_content" : "validation",
-  }
+  const dropReason = dropReasonOf(entries)
+  // That notice counts the notes left as they were: a new note that was left out is not in the worktree, and not one.
+  const counted =
+    dropReason === "lost_text" ? entries.filter((entry) => existsSync(join(worktreeDir, entry.path))) : entries
+  return { droppedCount: counted.length, dropReason }
 }
 
 function ledgerDrop(ledger: ReservationRunLedger): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {

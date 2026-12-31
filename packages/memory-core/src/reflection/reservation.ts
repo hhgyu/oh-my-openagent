@@ -65,6 +65,8 @@ export interface ReflectionCompletionOptions extends ReflectionReservationLockOp
   readonly deadLauncher?: { readonly active: ReservedRun; readonly checkedAt: number }
   readonly failure?: ReflectionFailureSignal
   readonly allEntriesDropped?: boolean
+  /** A dream left notes as they were because it would have lost text: the commit the notes stand at afterwards. */
+  readonly notesPutBackAt?: string
 }
 
 export interface CompletionResult {
@@ -251,10 +253,14 @@ export class ReflectionReservationStore {
           await writeJsonAtomic(join(this.options.identity.paths.runtime, "dream", "state.json"), {
             last_dream_at: this.now().toISOString(),
             lastRunId: runId,
+            ...(options?.notesPutBackAt === undefined ? {} : { put_back_at: options.notesPutBackAt }),
           })
         }
         const park = await this.parkFile.transition(current.active, runId, outcome, options)
-        const suppressAutomatic = park.parked || (outcome === "no_changes" && options?.allEntriesDropped === true)
+        // A dream whose notes were all put back is not a reason to skip queued work: the next dream is held instead.
+        const suppressAutomatic =
+          park.parked ||
+          (outcome === "no_changes" && options?.allEntriesDropped === true && options.notesPutBackAt === undefined)
         const launch =
           suppressAutomatic &&
           transition.launch !== undefined &&

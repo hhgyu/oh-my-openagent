@@ -22,6 +22,7 @@ export { planFactsMutation, FactsPlanParentDirtyError } from "@oh-my-opencode/me
 export {
   computeUnreflectedVolumeFast,
   loadConversations,
+  notesUnchangedSincePutBack,
   selectLoadedConversations,
 } from "@oh-my-opencode/memory-core/dream-selection"
 // The background maintenance pass runs runtime retention and the host sweep only when one is due, so the entry bundle loads them from here.
@@ -33,9 +34,12 @@ export { formatStaleLockFixLines, reclaimDeadOwnerLocks, runStaleLockReaper } fr
 // it runs only when a dream or reflection run is finalized, so the entry bundle loads it from here.
 export {
   applyLinkRepair,
+  findLinkedRemovals,
+  findLostLines,
   findProtectedNotes,
   findShrunkNotes,
   recognizeLinkRepair,
+  squashWithoutPaths,
 } from "@oh-my-opencode/memory-core/completion-links"
 
 type CommandRegistrar = (pi: MemoryCommandPort, deps: MemoryCommandDeps) => void

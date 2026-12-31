@@ -56,9 +56,12 @@ export async function settleReservationRun(
   let park
   if (active?.runId === current.runId) {
     const failure = classifyReflectionFailure(decision)
+    // The commit the notes stand at after a dream that left some as they were: the next automatic one waits for a change.
+    const held =
+      decision.dropReason === "lost_text" ? { notesPutBackAt: decision.integrationSha ?? current.baseSha } : undefined
     const transition = await context.reservation.complete(current.runId, decision.outcome, {
       expectedActive: active,
-      ...(allEntriesDropped ? { allEntriesDropped } : failure === undefined ? {} : { failure }),
+      ...(allEntriesDropped ? { allEntriesDropped, ...held } : failure === undefined ? held : { failure }),
     })
     if (transition.launch !== undefined) context.launch?.(transition.launch)
     launch = transition.launch

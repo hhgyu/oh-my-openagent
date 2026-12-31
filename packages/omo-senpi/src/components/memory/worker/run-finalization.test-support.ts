@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -10,6 +10,7 @@ import {
   createNodeGitExec,
   createReflectionWorktree,
   integrateValidatedReflection,
+  reservationGeneration,
   validateCompletion,
   type MemoryIdentity,
 } from "@oh-my-opencode/memory-core"
@@ -26,13 +27,18 @@ export async function cleanupFinalizationFixtures(): Promise<void> {
 /** A targeted dream run instead of the default reflection: extra seed notes, the model's own commits, its target. */
 export interface TargetedDreamSetup {
   readonly seedFiles: Readonly<Record<string, string>>
-  readonly targetDoc: string
+  readonly preparedRepo?: string
+  /** Absent for a dream over the whole memory. */
+  readonly targetDoc?: string
   readonly commit: (worktreeDir: string) => Promise<void>
+  /** Reserves the run as an idle dream, so that settling it writes the dream state an automatic dream reads. */
+  readonly automatic?: true
+  /** The run's first check is the one a version before the lost-text rule made. */
+  readonly checkedBy?: "reflection"
 }
 
-/** A settled reflection run: committed worktree, published outcome, and (by default) a landed merge. */
-export async function finalizationFixture(
-  integrate = true,
+/** A run whose child has ended and that nothing has checked yet: reserved, its worktree committed, its outcome recorded. */
+export async function recordedRun(
   dream?: TargetedDreamSetup,
   seedFiles: Readonly<Record<string, string>> = dream?.seedFiles ?? {},
 ) {
@@ -44,12 +50,15 @@ export async function finalizationFixture(
     paths: buildIdentityPaths(root, "agent-test"),
   }
   const repo = new GitMemoryRepo({ dir: identity.paths.repo, agentId: identity.id })
-  await repo.init({
-    seedFiles: [
-      { relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" },
-      ...Object.entries(seedFiles).map(([relativePath, content]) => ({ relativePath, content })),
-    ],
-  })
+  if (dream?.preparedRepo !== undefined) await cp(dream.preparedRepo, repo.dir, { recursive: true })
+  else {
+    await repo.init({
+      seedFiles: [
+        { relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" },
+        ...Object.entries(seedFiles).map(([relativePath, content]) => ({ relativePath, content })),
+      ],
+    })
+  }
   const journal = new TranscriptJournal({ journalDir: join(identity.paths.transcripts, "conversation-a") })
   await journal.reconcile([{ kind: "assistant", messageId: "assistant-1", textBlocks: ["remember"] }])
   const store = new ReflectionReservationStore({
@@ -61,7 +70,9 @@ export async function finalizationFixture(
   const snapshot = await journal.captureReflectionSnapshot()
   if (snapshot === null) throw new Error("expected snapshot")
   const reserved = await store.tryReserve({
-    trigger: "step-count",
+    ...(dream?.automatic === true
+      ? { trigger: "dream" as const, origin: "idle" as const }
+      : { trigger: "step-count" as const }),
     conversationIds: ["conversation-a"],
     snapshots: [{ conversationId: "conversation-a", snapshot }],
   })
@@ -89,7 +100,14 @@ export async function finalizationFixture(
     model: "fixture/model",
     ...(dream === undefined
       ? { kind: "reflection" as const, trigger: "step-count" as const }
-      : { kind: "dream" as const, trigger: "dream" as const, origin: "manual" as const, targetDoc: dream.targetDoc }),
+      : {
+          kind: "dream" as const,
+          trigger: "dream" as const,
+          origin: dream.automatic === true ? ("idle" as const) : ("manual" as const),
+          // As the runner records it: without it the store takes the ledger for an older run and keeps the queue.
+          reservationGeneration: reservationGeneration(reserved.run),
+          ...(dream.targetDoc === undefined ? {} : { targetDoc: dream.targetDoc }),
+        }),
     startedAt: "2026-08-11T10:00:00.000Z",
     hardDeadlineAt: 1,
     terminationGraceMs: 1,
@@ -112,19 +130,44 @@ export async function finalizationFixture(
     childExit: { code: 0, signal: null },
     timedOut: false,
   })
-  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
-  if (validation.status !== "valid") throw new Error(`expected valid worktree: ${validation.status}`)
+  return { root, identity, repo, journal, store, worktree, runDir, ledger }
+}
+
+/** A settled reflection run: committed worktree, published outcome, and (by default) a landed merge. */
+export async function finalizationFixture(
+  integrate = true,
+  dream?: TargetedDreamSetup,
+  seedFiles?: Readonly<Record<string, string>>,
+) {
+  const run = await recordedRun(dream, seedFiles)
+  const { worktree } = run
+  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
+    kind: dream === undefined || dream.checkedBy === "reflection" ? "reflection" : "dream",
+  })
+  // A dream whose every note is put back is a result too: the finalization under test settles it.
+  if (validation.status !== "valid" && (dream === undefined || validation.status !== "no_changes")) {
+    throw new Error(`expected valid worktree: ${validation.status}`)
+  }
   if (integrate) {
+    if (validation.status !== "valid") throw new Error("nothing to integrate")
     const integrated = await integrateValidatedReflection(worktree, {
       mode: "auto",
-      runId: reserved.run.runId,
+      runId: run.ledger.runId,
       summary: "step-count run-1",
       validated: { tipSha: validation.tipSha, changedPaths: validation.changedPaths },
       withWriterLock: async (operation) => operation(),
     })
     if (integrated.outcome !== "merged") throw new Error(`expected a landed merge: ${integrated.outcome}`)
   }
-  return { root, identity, repo, journal, store, worktree, runDir, ledger, validation }
+  return { ...run, validation }
+}
+
+export async function branchExists(repoDir: string, branch: string): Promise<boolean> {
+  const ref = await createNodeGitExec().run(["show-ref", "--verify", `refs/heads/${branch}`], {
+    cwd: repoDir,
+    timeoutMs: 30_000,
+  })
+  return ref.code === 0
 }
 
 export async function runReceiptCount(repoDir: string): Promise<number> {

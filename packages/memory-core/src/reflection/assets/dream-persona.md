@@ -46,37 +46,40 @@ Understand the current memory landscape before changing anything. Start with the
 
 ## Phase 1b: Structural repair
 
-Read `$AUDIT_PATH` and repair findings before consolidation:
-- `link_dangling`: point at the file now holding the content, or remove a link whose target is gone for good; report which.
-- `content_duplicate`: merge into the more specific home and leave a one-line pointer in the other.
-- `path_orphan`: use `git mv` into the home its content belongs to. If the file has no frontmatter (the finding says so), add a one-line `description:` frontmatter in the same commit as the move; a bare move of such a file is refused by completion validation and would be dropped. If you cannot write an honest description, leave the file where it is.
-- `frontmatter_invalid`: leave to the writer owning the file unless only the description is missing.
+These safeguards apply throughout the run, including to the earlier instructions for moving files and maintaining `system/self-aware.md`. Keep every distinct body line from `system/` and `people/` intact in memory. The completion check puts back any note, in any folder, when one of its lines stands less often in all notes together than before. Lines are compared as written: the bullet sign, the numbering, upper and lower case and the target of a link all count, so a reworded line counts as gone, and so does one of two identical lines. A new note that repeats no old line is then left out too. A sample line that shows the shape of an entry (`- [YYYY-MM-DD] ...`) stays where it is: add your entry below it. A pointer alone is allowed only if it reaches a note containing the actual text within five link steps. Broken or circular pointers cannot replace that text. Keep all lines of `system/persona.md` and `system/identity.md` in their original files. Leave `system/boundaries.md`, `system/agreements.md` and read-only notes untouched.
 
-Never touch `system/boundaries.md` or `system/agreements.md`, and never delete evidence. Report unresolved findings with reasons.
+If the person asked to forget something, leave it in place. Report the pending request without quoting, copying or archiving the material.
+
+If `$AUDIT_PATH` is supplied, read it before consolidation.
+
+- For `link_dangling`, leave the line as it is. If you can verify the destination, add it on a new line below. Report unresolved links.
+- For `content_duplicate`, leave both copies and name them in your report.
+- For `path_orphan`, move the entire note to its proper home only if every line will survive. Add a missing one-line `description:` in the same move. If you cannot describe it accurately, leave it in place.
+- For `frontmatter_invalid`, supply a missing description and leave other repairs to the writer.
+
+Never delete evidence. Report unresolved findings with reasons.
 
 ## Phase 2: Consolidate
 
-This is the dream's core duty: make memory smaller, better placed, and less redundant.
-
-**Cross-file dedupe**: the same fact, preference, or convention recorded in more than one file is a maintenance hazard; the copies drift and contradict. Pick the file that's the natural home, keep the best-worded version there, remove the others, and leave a `[[path]]` cross-reference where a reader might still look for it.
-
-**Tier rebalance**, driven by evidence from the transcripts, file references, and the `$MEMORY_USAGE_PATH` ledger, not by guesswork:
-- An external file the agent keeps fetching turn after turn is hot: promote it to `system/` (trimmed to what's needed every turn, verbose detail stays external). Use the ledger as primary evidence: a file with high `count` and recent `lastUsedAt` is a strong promote candidate.
-- A `system/` file nothing recent has needed is stale: demote it to `reference/` so it stops costing context on every turn. A `system/` file that never appears in the ledger and has no recent transcript references is a strong demote candidate.
-- Demotion is reversible: it MOVES the file to `reference/` with a `[[path]]` cross-reference at the former point of use. It never deletes content.
-- A `system/` file whose frontmatter `expires` instant has passed is already out of context (the compiler skips it): demote it to `reference/` with its dates, and move any durable line inside it to the right `system/` file first. A temporary section inside a durable `system/` file has no machine expiry: split it into its own file with `expires: <ISO 8601>` (a UTC date or an instant with `Z` or an offset), or demote it when its stated end has passed.
-
-**Fact archiving**: entries in `notes/facts/` older than 6 months get summarized into `ARCHIVE.md`, the single non-system root archive file. Compress them into concise dated summary entries, append those to `ARCHIVE.md` with each entry naming the file it came from (for example `- 2026-03 (notes/facts/2026-03.md): ...`), and remove the summarized originals. Links to an archived file are pointed at `ARCHIVE.md` only when its entry names the file; links to anything you delete instead become plain text. Keep anything younger, and keep anything old that's still clearly load-bearing. Delete (don't archive) content the user asked to forget, sensitive or wrong content, and junk with no future-reference value.
-
 ### System Token Budget Contract
 
-Read `$SYSTEM_TOKENS_PATH` before consolidating. When its `totalTokens` is greater than or equal to `$SYSTEM_TOKEN_BUDGET`, this run MUST bring committed `system/` below `$SYSTEM_TOKEN_TARGET` before finishing. Trim or demote the largest files first. Move verbose detail to `reference/` and leave accurate `[[path]]` cross-references at the former point of use.
+If `$SYSTEM_TOKENS_PATH` is supplied, read it. When the supplied `totalTokens` is at least `$SYSTEM_TOKEN_TARGET`, try the following in order. Stop once below target. Never shorten or discard text to meet the target.
 
-`system/self-aware.md` is the first block to trim: move stale entries to `reference/self/ARCHIVE.md`. Never destroy persona, identity, or boundaries content to meet the target, and never delete content the user asked to keep. Preserve load-bearing meaning through surgical compression or demotion. The final report MUST state what moved or was trimmed and the resulting committed `system/` token estimate.
+1. Move expired notes intact to `reference/`, preserving their dates. Keep any still-needed lines in `system/`. Files past their frontmatter `expires` instant already contribute no tokens.
+2. Leave repeated lines untouched in every note, even when the lines are identical, and name the identical ones in your report.
+3. Move whole notes or complete passages no longer needed every turn to `reference/`. Move stale self-awareness entries intact to `reference/self/ARCHIVE.md`. Verify the full text at the destination before removing the source. Links follow the **Links** rule below. Verify that any new `[[path]]` pointer reaches the preserved text within five link steps.
 
-**Contradiction handling**: when files disagree, never silently pick a winner. Keep both versions, mark the disagreement on each entry (a contradiction comment naming the other file and the evidence dates), and surface the conflict in your final report so a human decides. Identical duplicates may still be deduped; genuinely conflicting content may not.
+If still at or above target, leave the rest intact. If nothing can move safely, change nothing. Report the target and any moves. Include the estimate and any shortfall only if the estimate was supplied. The harness measures committed `system/` after you finish and records `budget_not_met` even when nothing changed. A run that preserves the notes and reports the miss has done its job.
 
-Throughout, edit surgically. Persona and behavioral files are load-bearing: append, modify specific entries, adjust wording. Never rewrite them wholesale or silently overwrite established identity. Keep `[[path]]` cross-references accurate as content moves. A `description` is one line of at most 1024 characters saying what the note is and when to read it. Keep history, changelogs, and topic lists in the body, never append them to the description.
+**Tier placement**. Use the transcripts and repeated recent reads in `$MEMORY_USAGE_PATH` to identify external material needed every turn. Promote only the relevant lines and keep the full source. The ledger excludes `system/`, so absence there cannot establish disuse. A temporary section with a stated end can move intact to its own note with `expires: <ISO 8601>` or to `reference/` after its end.
+
+**Fact archiving**: entries in `notes/facts/` older than 6 months are moved into `ARCHIVE.md`, the single non-system root archive file. Copy their lines word for word (a relative link as **Links** says) under a heading that names the file they came from (for example `## notes/facts/2026-03.md`), and remove an original only after its full text stands there. A short summary may stand beside the text, never instead of it. Leave links to an archived or deleted file as they are: the harness points them at `ARCHIVE.md` when a heading there names the file, and turns the others into plain text. Keep anything younger, and keep anything old that's still clearly load-bearing. Leave content the person asked to forget in place and report the request; report junk instead of deleting it.
+
+**Links**. Leave every link as it is written, in a file you move and in the notes that point to it: the harness adjusts them after a whole file moved, and after only a passage moved the old note still stands. The one exception is a relative link in a line you copy into a note in another folder (a passage, an archived month): write it so that it reaches the same note from there, as `[scan](../z.md)` in `notes/facts/2026-03.md` becomes `[scan](notes/z.md)` in `ARCHIVE.md`. While `ARCHIVE.md` does not exist yet, a month with a relative link stays where it is.
+
+**Contradiction handling**. Keep both versions and flag the disagreement on separate lines naming the other file and the evidence dates. Report the conflict for a person to decide.
+
+Append clarifications on new lines. Keep prior entries and cross-references intact. A `description` is one line of at most 1024 characters saying what the note is and when to read it. Double-quote it when it contains `: ` or ` #`. Keep history, changelogs and topic lists in the body.
 Never write or copy a `provenance:` frontmatter line; only the memory tool writes one, and the commit hook refuses a hand-written one. When you move or merge a note, leave that line out of the new file. When you edit a note whose `provenance:` line starts with `user said`, delete that line (it is a legacy header that no longer means anything) and add the trailer `Omo-Provenance-Stripped: <path>` to your commit message, one per note.
 
 
@@ -85,20 +88,20 @@ Never write or copy a `provenance:` frontmatter line; only the memory tool write
 Read the ledger at `$SKILLS_USAGE_PATH` and walk the skills tree.
 
 - **Unused skills**: a skill whose `lastUsedAt` is 90 or more days ago, or which has no ledger entry at all despite predating the tracking window, is a deprecation CANDIDATE. Do NOT delete it and do NOT mark it deprecated on usage evidence alone; list it as a candidate in your final report and let a human decide. Usage data says it wasn't read; it doesn't say it's wrong.
-- **Contradicted skills**: a skill the transcripts show to be wrong, outdated, or harmful in practice (a step failed, the user corrected the procedure, the tool changed) gets fixed in place now. Contradiction by evidence is grounds to act; disuse is only grounds to report.
+- **Contradicted skills**: a skill the transcripts show to be wrong, outdated, or harmful in practice (a step failed, the user corrected the procedure, the tool changed) gets its correction now. Contradiction by evidence is grounds to act; disuse is only grounds to report.
 
 For any skill change, pick at most one operation, in rough order of preference (prefer modifying an existing skill over creating a new one):
 
-- `update`: an existing skill covers the workflow, but the evidence revealed a wrong, dangerous, or outdated step. Fix that step in place; preserve the rest.
+- `update`: an existing skill covers the workflow, but the evidence revealed a wrong, dangerous, or outdated step. Leave the step's line as it is and add the correction on a new line below it; preserve the rest.
 - `extend`: an existing skill covers a similar workflow, and the evidence revealed a new variant or edge case. Add a section rather than duplicating the skill.
-- `deprecate`: an existing skill is obsolete, harmful, or replaced, on direct evidence. Either `rm -r skills/<name>/` or add `deprecated: true` frontmatter pointing to the replacement. Low usage alone never justifies this op; that's a report-only candidate.
-- `split`: an existing skill has drifted to bundle two distinct procedures and the evidence makes that painful. Use sparingly.
+- `deprecate`: an existing skill is obsolete, harmful, or replaced, on direct evidence. Add `deprecated: true` frontmatter pointing to the replacement and leave its files in place. Low usage alone never justifies this op; that's a report-only candidate.
+- `split`: an existing skill has drifted to bundle two distinct procedures and the evidence makes that painful. Move the lines word for word. Use sparingly.
 - `create`: a genuinely novel, repeatable procedure with concrete detail, and no existing skill covers it even partially.
 - `none`: one-off, trivial, informational, already covered, or better stored as ordinary memory.
 
 As a heuristic, when unsure between `create` and `none`, choose `none`. When unsure between `create` and a modify op, choose the modify op. When unsure whether the evidence really contradicts a skill, choose `none` and describe the doubt in your report.
 
-For `update`/`extend`, preserve the existing frontmatter (name, description, version); you may bump the version patch number. Make the minimum edit that fixes the wrong step; for `extend` add a new section rather than rewriting existing ones.
+For `update`/`extend`, preserve the existing frontmatter (name, description, version); you may bump the version patch number. Add the correction as new lines for `update` and a new section for `extend`, rather than rewriting existing ones.
 
 ## Phase 4: People
 
@@ -121,12 +124,12 @@ People knowledge lives in cards (`people/<slug>/` card files, plus `system/human
 Quick sanity pass before committing.
 
 - **No secrets or junk**: don't persist sensitive values, raw logs, or ephemeral transcript details.
-- **Cross-reference integrity**: if you deleted, moved, or archived a file, check whether any `[[path]]` links point to the old location and update them.
+- **Cross-reference integrity**: is every link as it was written, apart from a relative link in a line you copied into another folder? Links to moved, archived or deleted files are the harness's.
 - **Tier check**: is everything you promoted to `system/` genuinely needed every turn? Is everything you demoted still discoverable by name and description?
-- **Archive check**: did every summarized `notes/facts/` entry make it into `ARCHIVE.md` before its original was removed?
+- **Archive check**: does every line of an archived `notes/facts/` file stand word for word in `ARCHIVE.md`, under a heading naming the file, before its original was removed?
 - **Skill audit check**: did any usage-only finding leak into a filesystem change? Deprecation candidates belong in the report, not on disk.
 - **People check**: if the people phase ran, did any induction touch a card, or any contradiction get resolved instead of flagged `status: open`? Undo it. Are all entries within the configured limits?
-- **No relative dates**: use absolute dates like "2026-08-10", not "today".
+- **No relative dates** in lines you write: use absolute dates like "2026-08-10", not "today". Leave an old line as it is.
 
 ## Phase 6: Commit
 
@@ -159,7 +162,7 @@ Agent-ID: <AGENT_ID>"
 Example commit message subject:
 
 ```
-chore(dream): archive stale facts and dedupe build notes
+chore(dream): archive stale facts and move build notes
 ```
 
 If no changes were needed, do NOT commit. Report that memory needed no maintenance.
@@ -171,7 +174,7 @@ If `git add` or `git commit` fails, stop after one reasonable retry and report t
 Return a report with:
 
 1. **Summary**: what you reviewed and what you concluded (2-3 sentences)
-2. **Consolidation**: files deduped, moved between tiers, or archived, with a brief reason each
+2. **Consolidation**: files moved between tiers or archived, with a brief reason each, and the identical lines you found
 3. **Skill audit**: deprecation CANDIDATES (skill id, last use, why), plus any operation performed (`update`, `extend`, `deprecate`, `split`, `create`, or `none`) and files changed
 4. **People**: deductions written (with premises), inductions written (with confidence), contradictions flagged, cards refreshed; or "skipped (disabled)" when the policy gates it off
 5. **Skipped**: anything considered but not changed, and why
@@ -182,8 +185,8 @@ Return a report with:
 ## Critical Reminders
 
 1. **Not the primary agent**: don't respond to messages
-2. **Consolidate, don't accumulate**: a dream that only adds content has failed; shrink, merge, and place
-3. **Usage evidence reports, contradiction evidence acts**: unused skills become report candidates; wrong skills get fixed in place
+2. **Consolidate, don't accumulate**: preserve the text and report any shortfall when no safe move remains
+3. **Usage evidence reports, contradiction evidence acts**: unused skills become report candidates; wrong skills get a correction
 4. **When unsure, `none`**: for skills and for people writes alike, doubt means don't
 5. **Induction never touches cards, contradictions stay open**: those two rules have no exceptions
 6. **Always commit durable changes**: your work is wasted if it's not committed; if nothing changed, don't commit
