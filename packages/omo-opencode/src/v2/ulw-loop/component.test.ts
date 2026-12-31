@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   ULW_LOOP_CONTINUATION_PROMPT,
+  ULW_LOOP_STALE_STOP_NOTICE,
   ULW_LOOP_STEERING_REMINDER,
   type ClassifiedLoopStatus,
 } from "@oh-my-opencode/omo-codex/ulw-loop-session-sdk/loop-continuation"
@@ -21,7 +22,53 @@ function setup(read: (sessionID: string) => ClassifiedLoopStatus, deferTo?: (ses
   return { ...fake, reads, registered }
 }
 
+const STATUS_CELL = { input: { code: "print(await agentToolkit.status())" } }
+const cellCalls = (toolCalls: readonly unknown[]) => ({
+  ...STATUS_CELL,
+  result: { metadata: { nativeEval: { toolCalls } } },
+})
+
 describe("V2 ulw-loop component", () => {
+  test.each([
+    ["edited a file", "edit", {}],
+    ["worked in an eval cell", "eval", { input: { code: "await build()" } }],
+    ["edited beside the status read", "eval", cellCalls([{ name: "edit", ok: true }])],
+  ])("#given an unchanged status #when the turn %s #then the loop goes on", async (_name, tool, outcome) => {
+    // given
+    const { idle, toolRan, synthetic, notices, registered } = setup(() => activeLoop("plan-1"))
+    const dispose = await registered
+    await idle("ses_a")
+    // when
+    await toolRan("ses_a", tool, outcome)
+    await idle("ses_a")
+    // then
+    expect(synthetic).toHaveLength(2)
+    expect(notices).toEqual([])
+    await dispose()
+  })
+
+  test.each([
+    ["only read the status", "eval", STATUS_CELL],
+    ["failed to edit", "edit", { status: "error" }],
+    ["failed to edit beside the status read", "eval", cellCalls([{ name: "edit", ok: false }])],
+  ])(
+    "#given an unchanged status #when the turn %s #then the loop stops and says so once",
+    async (_n, tool, outcome) => {
+      // given
+      const { idle, toolRan, synthetic, notices, registered } = setup(() => activeLoop("plan-1"))
+      const dispose = await registered
+      await idle("ses_a")
+      // when
+      await toolRan("ses_a", tool, outcome)
+      await idle("ses_a")
+      await idle("ses_a")
+      // then
+      expect(synthetic).toHaveLength(1)
+      expect(notices).toEqual([{ sessionID: "ses_a", text: ULW_LOOP_STALE_STOP_NOTICE }])
+      await dispose()
+    },
+  )
+
   test("#given an active incomplete loop #when the session settles #then one hidden steer continuation resumes that session", async () => {
     // given
     const { idle, synthetic, emitted, registered } = setup(() => activeLoop("plan-1"))

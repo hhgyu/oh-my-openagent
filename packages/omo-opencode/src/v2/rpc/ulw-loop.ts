@@ -22,9 +22,11 @@ export const ulwLoopStatusSchema = z.object({
   progress: ulwLoopProgressSchema.optional(),
 })
 export type UlwLoopStatus = z.infer<typeof ulwLoopStatusSchema>
+export const ulwLoopNoticeSchema = z.object({ sessionID: z.string().min(1), text: z.string().min(1) })
+export const ULW_LOOP_NOTICE_EVENT_TYPE = "rpc.omo.ulw-loop.notice"
 export const ULW_LOOP_UPDATED_EVENT_TYPE = "rpc.omo.ulw-loop.updated"
 export const ulwLoopStatusRpc = {
   id: "omo.ulw-loop",
   methods: { status: { input: z.object({ sessionID: z.string().min(1) }), output: ulwLoopStatusSchema } },
-  events: { updated: { schema: ulwLoopStatusSchema } },
+  events: { updated: { schema: ulwLoopStatusSchema }, notice: { schema: ulwLoopNoticeSchema } },
 } satisfies Rpc.PortableDefinition

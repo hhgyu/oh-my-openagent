@@ -3,6 +3,7 @@
 //   with no pending input (never after an interrupt, failure or control-only turn), so Senpi's terminal-outcome gate
 //   is the host's own. An active, changed, uncapped loop status admits one hidden steer continuation there, which
 //   runs in the same execution; its id is derived from the status it answers, so a repeated edge cannot duplicate it.
+// - Senpi `tool_result` -> the `execute.after` hook, which also tells the policy whether the turn did work.
 // - Senpi `input` while streaming -> the `prompt` hook while this session's execution runs: appends the reminder.
 // - Senpi footer status -> the `omo.ulw-loop` RPC the TUI footer reads.
 // Loop reads are keyed by the host's own session id, the same scope the eval SDK binds from PI_SESSION_ID.
@@ -13,6 +14,7 @@ import { readHostLoopStatus } from "@oh-my-opencode/omo-codex/ulw-loop-session-s
 import {
   createLoopContinuationState,
   ULW_LOOP_CONTINUATION_PROMPT,
+  ULW_LOOP_STALE_STOP_NOTICE,
   ULW_LOOP_STEERING_REMINDER,
   type ClassifiedLoopStatus,
   type LoopContinuationState,
@@ -86,7 +88,10 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
     const status = await read(input.sessionID)
     if (status === undefined) return false
     const decision = state.continuation.decide(status)
-    if (!decision.continue) return false
+    if (!decision.continue) {
+      if (decision.tell === true) footer.notify(input.sessionID, ULW_LOOP_STALE_STOP_NOTICE)
+      return false
+    }
     const digest = createHash("sha256").update(`${input.sessionID}\0${decision.count}\0${status.raw}`).digest("hex")
     await host.session.synthetic({
       sessionID: input.sessionID,
@@ -126,6 +131,12 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
     registrations.push(await host.session.hook("prompt", onPrompt))
     registrations.push(
       await host.tool.hook("execute.after", async (input) => {
+        stateOf(input.sessionID).continuation.recordToolCall({
+          tool: input.tool,
+          failed: input.status === "error",
+          input: input.input,
+          details: input.status === "completed" ? input.result.metadata?.["nativeEval"] : undefined,
+        })
         if (input.tool === "eval") await read(input.sessionID)
       }),
     )
