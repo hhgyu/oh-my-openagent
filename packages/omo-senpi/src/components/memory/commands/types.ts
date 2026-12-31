@@ -10,6 +10,7 @@ import type { OmoConfig, OmoMemorySettings } from "@oh-my-opencode/omo-config-co
 import type { PeopleAskRunner } from "./people-ask"
 
 export {
+  displayLine,
   requireIdentity,
   respond,
   type MemoryCommandContext,

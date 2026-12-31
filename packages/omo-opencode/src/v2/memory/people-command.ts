@@ -4,6 +4,7 @@
 // with an explicit message: it needs a zero-tool memory child that V2 does not host yet (parity P-30).
 
 import { parseCommandArgs } from "@oh-my-opencode/memory-core/commands/args"
+import { displayLine } from "@oh-my-opencode/memory-core/commands/types"
 import {
   derivePeopleGraph,
   describePersonMiss,
@@ -47,7 +48,7 @@ export function createPeopleCommand(): ExtraMemoryCommand {
       if (resolved.kind === "miss")
         return { text: describePersonMiss(graph.nodes, name, resolved.close), level: "error" }
       const node = graph.nodes.find((candidate) => candidate.slug === resolved.slug)
-      if (node === undefined) return { text: `no person matches "${name}"`, level: "error" }
+      if (node === undefined) return { text: `no person matches "${displayLine(name)}"`, level: "error" }
       const observations = await selectPersonObservations(repo, node.slug, limits, {
         all: parsed.flags.get("all") === true,
       })

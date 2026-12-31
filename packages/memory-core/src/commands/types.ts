@@ -6,7 +6,7 @@
 // surface onto these shapes and decides how the returned text reaches the user.
 
 import type { GitExec, MemoryHookChecker, MemoryIdentityPaths } from "../index"
-import { redactSecretLikeMaterial } from "../index"
+import { redactSecretLikeMaterial, stripDisplayControls } from "../index"
 import type { TranscriptProvider } from "../search"
 
 export type NotifyLevel = "info" | "warning" | "error"
@@ -71,9 +71,15 @@ export function slashCommand(deps: Pick<MemoryCommandDeps, "commandNames">, name
   return `/${deps.commandNames?.[name] ?? name}`
 }
 
+/** Keep a stored field on one line without collapsing indentation in formatted rows. */
+export function displayLine(line: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a colour code starts with the escape character
+  return stripDisplayControls(line.replace(/\u001b\[[0-9;]*m/g, "").replace(/[\t\n]/g, " "))
+}
+
 /** Notify (when a UI is present) and return the same text for headless consumers. */
 export function respond(ctx: MemoryCommandContext, text: string, level: NotifyLevel = "info"): string {
-  const safe = redactSecretLikeMaterial(text)
+  const safe = redactSecretLikeMaterial(text.split(/\r?\n/).map(displayLine).join("\n"))
   ctx.ui?.notify(safe, level)
   return safe
 }
