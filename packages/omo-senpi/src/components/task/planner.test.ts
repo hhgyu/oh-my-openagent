@@ -223,7 +223,7 @@ describe("createTaskChildPlanner", () => {
       "find",
       "grep",
       "ls",
-      "bash",
+      "gh_curl",
       "lsp_diagnostics",
       "lsp_goto_definition",
       "lsp_find_references",
