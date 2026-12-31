@@ -71,15 +71,30 @@ export function slashCommand(deps: Pick<MemoryCommandDeps, "commandNames">, name
   return `/${deps.commandNames?.[name] ?? name}`
 }
 
-/** Keep a stored field on one line without collapsing indentation in formatted rows. */
+const SEPARATOR = "\u200b"
+
+/**
+ * Mask secrets while every character the display drops still stands as a zero-width space: it can be the only boundary
+ * the scanner sees, or split a secret in two, and the scanner reads a zero-width space both ways. Only a complete colour
+ * code goes as a whole. Any other escape sequence keeps its text, so none can hide the condition of a rule.
+ */
+function plainText(lines: readonly string[]): string {
+  const marked = lines.map((line) => {
+    const [start = "", ...rest] = line.replace(/[\t\n\v\f\r]/g, " ").split("\u001b")
+    const parts = [start, ...rest.map((part) => part.replace(/^\[[0-9;]+m/, ""))]
+    return stripDisplayControls(parts.join(SEPARATOR), SEPARATOR)
+  })
+  return redactSecretLikeMaterial(marked.join("\n")).replaceAll(SEPARATOR, "")
+}
+
+/** A stored field as plain text on one line. */
 export function displayLine(line: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: a colour code starts with the escape character
-  return stripDisplayControls(line.replace(/\u001b\[[0-9;]*m/g, "").replace(/[\t\n]/g, " "))
+  return plainText([line])
 }
 
 /** Notify (when a UI is present) and return the same text for headless consumers. */
 export function respond(ctx: MemoryCommandContext, text: string, level: NotifyLevel = "info"): string {
-  const safe = redactSecretLikeMaterial(text.split(/\r?\n/).map(displayLine).join("\n"))
+  const safe = plainText(text.split(/\r?\n/))
   ctx.ui?.notify(safe, level)
   return safe
 }
