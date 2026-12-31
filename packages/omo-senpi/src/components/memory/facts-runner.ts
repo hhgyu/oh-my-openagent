@@ -168,7 +168,7 @@ export class FactsExtractorRunner {
     }
     const people = await readFactsPeoplePayload(repo.dir)
     const agreements = await readFactsAgreementsPayload(
-      repo.dir,
+      this.options.identity.paths,
       resolveFactsAgreements(loaded.config, this.options.identity.id),
     )
     const envelope = {
@@ -177,7 +177,7 @@ export class FactsExtractorRunner {
       identity: this.options.identity.id,
       today: this.now().toISOString().slice(0, 10),
       ...people,
-      ...agreements,
+      ...agreements.payload,
     } as const
     const capped = selectCappedFactsBatch({ entries, envelope, now: this.now() })
     const oversizedModel =
@@ -251,6 +251,7 @@ export class FactsExtractorRunner {
         runId,
         runDir,
         childWorkDir: this.options.identity.paths.childWork,
+        agreementCapacity: agreements.capacity,
         payload,
         oversized: capped.selected.length === 0,
         resolution,
