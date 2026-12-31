@@ -32,6 +32,7 @@ export interface MemoryIdentityContext {
   readonly ledger: MemoryPendingLedger
   readonly readObservations?: ReturnType<typeof createMemoryReadObservations>
   readonly projectScope?: { readonly memoryRoot: string; readonly autoIdentity: AutoIdentityMode }
+  readonly oneShot?: boolean
 }
 
 export function createMemoryIdentityContext(input: {
@@ -40,6 +41,7 @@ export function createMemoryIdentityContext(input: {
   readonly binding: MemorySessionBinding
   readonly durableRoot?: string
   readonly projectScope?: { readonly memoryRoot: string; readonly autoIdentity: AutoIdentityMode }
+  readonly oneShot?: boolean
 }): MemoryIdentityContext {
   let repoAccess: MemoryRepoAccess | undefined
   return {
@@ -50,6 +52,7 @@ export function createMemoryIdentityContext(input: {
     ledger: { pendingCompaction: false, configRestartNotified: false },
     readObservations: createMemoryReadObservations(input.identityPaths.repo),
     ...(input.projectScope === undefined ? {} : { projectScope: input.projectScope }),
+    ...(input.oneShot === undefined ? {} : { oneShot: input.oneShot }),
     get repoAccess(): MemoryRepoAccess {
       repoAccess ??= {
         path: input.identityPaths.repo,

@@ -87,7 +87,11 @@ export async function evaluateDreamGates(
   if (!settings.enabled) return { allowed: false, rejection: "disabled" }
   if (origin === "shutdown" && !settings.shutdownLaunch) return { allowed: false, rejection: "shutdown_disabled" }
   const lastDreamAtMs = await probe.lastDreamAtMs()
-  if (lastDreamAtMs !== null && probe.nowMs - lastDreamAtMs <= settings.minHoursBetween * 3_600_000) {
+  if (
+    lastDreamAtMs !== null &&
+    lastDreamAtMs <= probe.nowMs &&
+    probe.nowMs - lastDreamAtMs <= settings.minHoursBetween * 3_600_000
+  ) {
     return { allowed: false, rejection: "too_soon" }
   }
   if (await probe.notesUnchangedSincePutBack()) return { allowed: false, rejection: "unchanged_notes" }

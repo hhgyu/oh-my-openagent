@@ -14,16 +14,15 @@ import {
   readDroppedTrailers,
   rememberObjectReads,
   validateCompletion,
-  validateDreamTokenBudget,
   type ReflectionOutcome,
   type ValidatedReflectionTip,
 } from "@oh-my-opencode/memory-core"
 
-import { estimateSystemTokens } from "../commands/tokens"
 import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
+import { validateSystemBudget } from "./system-budget"
 
 export async function validateRunTip(context: RunFinalizationContext, runDir: string, ledger: ReservationRunLedger) {
   const worktree = worktreeFromLedger(context.identity, ledger)
@@ -102,14 +101,26 @@ export async function resolveFinalizationDecision(
     } else if (validation.status === "no_changes") {
       // Every entry the run wrote was refused: say so instead of reading as "nothing to do".
       const note = validation.dropped?.length ? describeDroppedEntries(validation.dropped) : undefined
-      const decision = { outcome: "no_changes" as const, ...drop, ...(note === undefined ? {} : { detail: note }) }
+      const budget = await validateSystemBudget(context, ledger, worktree, {
+        revision: ledger.baseSha,
+        validatedTipSha: validation.tipSha,
+        finishedAt: child.finishedAt,
+      })
+      const detail = [note, budget.detail].filter(Boolean).join("; ") || undefined
+      const decision = {
+        outcome: "no_changes" as const,
+        ...drop,
+        ...(budget.reason === undefined ? {} : { reason: budget.reason }),
+        ...(detail === undefined ? {} : { detail }),
+      }
       await updateRunLedger(ledgerPath, {
         finalizePhase: "validated",
         validatedTipSha: validation.tipSha,
         validatedChangedPaths: [],
         ...drop,
         finalizeOutcome: decision.outcome,
-        ...(note === undefined ? {} : { finalizeDetail: note }),
+        ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
+        ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
       })
       await cleanupAndRecord(context, ledger, runDir)
       return decision
@@ -131,7 +142,10 @@ export async function resolveFinalizationDecision(
     if (ledger.mergePolicy === "auto") {
       const legacy = await probeLegacyAutoRunReceipt(worktree, ledger.runId)
       if (legacy.status === "integrated") {
-        const budget = await validateIntegratedDreamBudget(context, ledger)
+        const budget = await validateSystemBudget(context, ledger, worktree, {
+          revision: legacy.integrationSha,
+          finishedAt: child.finishedAt,
+        })
         const decision = { outcome: "merged" as const, integrationSha: legacy.integrationSha, ...budget }
         await checkpointIntegrated(ledgerPath, decision)
         await cleanupAndRecord(context, ledger, runDir)
@@ -145,7 +159,14 @@ export async function resolveFinalizationDecision(
   }
 
   if (validated.tipSha === ledger.baseSha) {
-    const decision = { outcome: "no_changes" as const }
+    const decision = {
+      outcome: "no_changes" as const,
+      ...(await validateSystemBudget(context, ledger, worktree, {
+        revision: ledger.baseSha,
+        validatedTipSha: validated.tipSha,
+        finishedAt: child.finishedAt,
+      })),
+    }
     await checkpointDecision(ledgerPath, decision)
     await cleanupAndRecord(context, ledger, runDir)
     return decision
@@ -157,7 +178,15 @@ export async function resolveFinalizationDecision(
     validatedTipSha: validated.tipSha,
   })
   if (probe.status === "integrated") {
-    const budget = await validateIntegratedDreamBudget(context, ledger)
+    // Only the integration receipt names the commit this run produced; without it there is nothing to measure.
+    const budget =
+      probe.evidence === "receipt"
+        ? await validateSystemBudget(context, ledger, worktree, {
+            revision: probe.integrationSha,
+            validatedTipSha: validated.tipSha,
+            finishedAt: child.finishedAt,
+          })
+        : {}
     // The parent shares the validated commit even after the child worktree is removed.
     const dropped =
       ledger.droppedCount === undefined
@@ -190,7 +219,14 @@ export async function resolveFinalizationDecision(
     withWriterLock: (operation) => withReflectionWriterLock(context, operation),
   })
   maybeKillAt("after-merge")
-  const budget = integrated.outcome === "merged" ? await validateIntegratedDreamBudget(context, ledger) : {}
+  const budget =
+    integrated.outcome === "merged" && integrated.integrationSha !== undefined
+      ? await validateSystemBudget(context, ledger, worktree, {
+          revision: integrated.integrationSha,
+          validatedTipSha: validated.tipSha,
+          finishedAt: child.finishedAt,
+        })
+      : {}
   const decision: DurableFinalizationDecision = {
     outcome: integrated.outcome,
     ...dropMetadata(dropped, worktree.dir),
@@ -263,25 +299,6 @@ async function checkpointIntegrated(path: string, decision: DurableFinalizationD
     ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
     integrationSha: decision.integrationSha,
   })
-}
-
-async function validateIntegratedDreamBudget(
-  context: RunFinalizationContext,
-  ledger: ReservationRunLedger,
-): Promise<Pick<DurableFinalizationDecision, "reason" | "detail">> {
-  if (ledger.kind !== "dream" || ledger.origin === undefined || ledger.systemTokenTarget === undefined) return {}
-  const estimate = await estimateSystemTokens(context.identity.paths.repo)
-  const validation = validateDreamTokenBudget({
-    origin: ledger.origin,
-    totalTokens: estimate.totalTokens,
-    targetTokens: ledger.systemTokenTarget,
-  })
-  if (validation.status === "budget_not_met") {
-    return { reason: "budget_not_met", detail: validation.detail }
-  }
-  return {
-    detail: `Committed system/ estimate is ${validation.totalTokens} tokens; dream target is below ${validation.targetTokens} tokens`,
-  }
 }
 
 /**
