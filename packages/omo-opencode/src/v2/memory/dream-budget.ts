@@ -1,6 +1,6 @@
 // The dream system-token budget, ported from omo-senpi:
-// - pressure (`status.ts` `refreshMemoryStatus`): the committed `system/` markdown at HEAD, estimated as
-//   floor(bytes / 4), at or above floor(0.8 * compile_warn_tokens) requests a `pressure` dream;
+// - pressure (`status.ts` `refreshMemoryStatus`): the prompt size of the committed `system/` notes at HEAD
+//   (memory-core `estimateCommittedSystemTokens`), at or above floor(0.8 * compile_warn_tokens) requests a `pressure` dream;
 // - the target handed to the dream child (`worker/reflection-spawn-input.ts`): the same soft ratio;
 // - the finalization check (`worker/run-finalization-git.ts` `validateIntegratedDreamBudget`): after a dream
 //   merged, memory-core `estimateSystemTokens` over the parent repo goes through `validateDreamTokenBudget`.
@@ -8,7 +8,7 @@
 //   `budget_not_met` (no park failure, as in Senpi); every merged dream records the resulting estimate.
 
 import { GitMemoryRepo, validateDreamTokenBudget, type ReservedRun } from "@oh-my-opencode/memory-core"
-import { estimateSystemTokens } from "@oh-my-opencode/memory-core/commands/tokens"
+import { estimateCommittedSystemTokens, estimateSystemTokens } from "@oh-my-opencode/memory-core/commands/tokens"
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 import type { BoundMemorySession } from "./binding"
@@ -31,9 +31,7 @@ async function committedSystemTokens(repoDir: string, identity: string): Promise
   const repo = new GitMemoryRepo({ dir: repoDir, agentId: identity })
   const head = await repo.head()
   if (head === null) return null
-  const paths = (await repo.lsTree(head)).filter((path) => path.startsWith("system/") && path.endsWith(".md"))
-  const contents = await Promise.all(paths.map((path) => repo.show(head, path)))
-  return Math.floor(contents.reduce((sum, content) => sum + Buffer.byteLength(content, "utf8"), 0) / 4)
+  return (await estimateCommittedSystemTokens(repo, head)).totalTokens
 }
 
 /** True when the committed `system/` tree reached soft pressure (the bind-time `pressure` origin). */

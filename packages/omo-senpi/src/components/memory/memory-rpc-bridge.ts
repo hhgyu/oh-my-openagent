@@ -5,6 +5,8 @@ import {
   type TranscriptProjection,
 } from "@oh-my-opencode/memory-core"
 
+import type { CommittedNotesReader } from "@oh-my-opencode/memory-core/commands/tokens"
+
 import type { SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
 import { MEMORY_FACTS_APPLY_RPC_METHOD, type MemoryFactsApplier } from "./facts-apply-rpc"
@@ -32,6 +34,8 @@ export interface MemoryRpcGitRepo {
   show(revision: string, path: string): Promise<string>
   /** Optional: whole-tree sizes. Absent on hosts/stubs that predate the size fields. */
   lsTreeSized?(revision?: string): Promise<readonly GitTreeSizedEntry[]>
+  lsTreeBlobs?: CommittedNotesReader["lsTreeBlobs"]
+  readBlobs?: CommittedNotesReader["readBlobs"]
   /** Optional: `git rev-list --count --since=<iso> HEAD`. */
   countCommitsSince?(sinceISO: string): Promise<number>
   /** Optional: newest commits, newest first, used for the previous entry timestamp. */

@@ -261,6 +261,19 @@ describe("dream runs", () => {
     expect(final().reason).toBeUndefined()
   })
 
+  test("#given a large system note that has expired #when the bind-time pressure probe runs #then only text the prompt carries counts", async () => {
+    // given - the same 30k tokens of text, once in a live note and once in an expired one
+    const live = setup()
+    const expired = setup()
+    const body = "x".repeat(120_000)
+    await seedNotes(live.bound, { "system/big.md": note("Big", body) })
+    await seedNotes(expired.bound, { "system/big.md": `---\ndescription: Big\nexpires: 2000-01-01\n---\n\n${body}` })
+    // when
+    const results = [await underSystemTokenPressure(live.bound), await underSystemTokenPressure(expired.bound)]
+    // then
+    expect(results).toEqual([true, false])
+  })
+
   test("#given a memory repo #when the bind-time pressure probe runs #then it reports pressure only at or above the soft target", async () => {
     // given
     const small = setup(10)

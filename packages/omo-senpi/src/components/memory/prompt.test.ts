@@ -368,7 +368,8 @@ describe("createMemoryPromptHandler", () => {
     const boundary = Math.floor(MEMORY_PRESSURE_SOFT_RATIO * advisory)
     const { repo, context } = await fixtureAtSystemTokens(boundary)
     // 3 invalid bytes -> 9 decoded bytes, a 6-byte gap the stored size cannot see.
-    await writeFile(join(repo.dir, "system", "raw.md"), Buffer.from([0xff, 0xfe, 0x80]))
+    const rawNote = Buffer.concat([Buffer.from("---\ndescription: d\n---\n"), Buffer.from([0xff, 0xfe, 0x80])])
+    await writeFile(join(repo.dir, "system", "raw.md"), rawNote)
     await repo.commitWrite(["system/raw.md"], "add raw", { agentId: IDENTITY, authorName: "Prompt Agent" })
     const pi = new FakeExtensionAPI()
     pi.on(
@@ -383,12 +384,12 @@ describe("createMemoryPromptHandler", () => {
     // when
     const result = await dispatchEvent(pi, beforeAgentStart("BASE PROMPT"), eventContext("session-1", liveBranch(0)))
 
-    // then - decoded is 9 bytes over the boundary's byte budget, stored is 3, and the estimate
-    // divides by 4: 24002 decoded against 24000 stored.
+    // then - the note adds "d\n" and its body: 11 bytes decoded, 5 stored, rounded up per file:
+    // 24003 decoded against 24002 stored.
     const pressureLines =
       result?.systemPrompt?.split("\n").filter((line) => line.includes(MEMORY_PRESSURE_METADATA_TOKEN)) ?? []
     expect(pressureLines).toHaveLength(1)
-    expect(pressureLines[0]).toContain("24002/30000")
+    expect(pressureLines[0]).toContain("24003/30000")
   }, 30_000)
 
   test("#given the estimate's own read fails #when the pressure line is compiled #then projection reports the failure and retries", async () => {
@@ -403,11 +404,11 @@ describe("createMemoryPromptHandler", () => {
     let listings = 0
     const failingAfterCompile = new Proxy(repo, {
       get(target, property) {
-        if (property === "lsTree") {
-          return (...args: [string?, string?]) => {
+        if (property === "lsTreeBlobs") {
+          return (...args: [string?]) => {
             listings += 1
-            if (listings === 2) return Promise.reject(failure)
-            return target.lsTree(...args)
+            if (listings === 1) return Promise.reject(failure)
+            return target.lsTreeBlobs(...args)
           }
         }
         const value = Reflect.get(target, property)

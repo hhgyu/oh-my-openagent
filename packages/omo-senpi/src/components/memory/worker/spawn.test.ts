@@ -70,8 +70,8 @@ describe("dream token budget launch contract", () => {
     const base = await root()
     await mkdir(join(base, "system"), { recursive: true })
     await Promise.all([
-      writeFile(join(base, "system", "large.md"), "L".repeat(41)),
-      writeFile(join(base, "system", "small.md"), "S".repeat(8)),
+      writeFile(join(base, "system", "large.md"), `---\ndescription: a\n---\n${"L".repeat(39)}\n`),
+      writeFile(join(base, "system", "small.md"), `---\ndescription: a\n---\n${"S".repeat(6)}\n`),
     ])
     const dreamRun: ReservedRun = {
       runId: "dream-pressure-1",
@@ -112,7 +112,7 @@ describe("dream token budget launch contract", () => {
   test("#given configured compile pressure #when the production candidate assembly prepares a dream #then budget and target reuse the shared soft ratio", async () => {
     const base = await root()
     await mkdir(join(base, "system"), { recursive: true })
-    await writeFile(join(base, "system", "persona.md"), "P".repeat(16))
+    await writeFile(join(base, "system", "persona.md"), `---\ndescription: Persona\n---\n${"P".repeat(16)}\n`)
     const identityPaths = buildIdentityPaths(base, "agent-test")
     const worktree = {
       dir: base,

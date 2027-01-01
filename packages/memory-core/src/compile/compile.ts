@@ -1,16 +1,12 @@
 import { AGREEMENTS_PATH } from "../agreements/types"
 import { renderAgreementsSection } from "../agreements/render"
 import type { GitMemoryRepo } from "../git"
-import { isMemoryExpired, memoryExpiresAtMs } from "../memfs/expiry"
-import { parseMemoryFile } from "../memfs/frontmatter"
+import { isMemoryExpired } from "../memfs/expiry"
 import { MEMORY_AUTHORITY_RULE } from "../provenance"
-import { redactSecretLikeMaterial } from "../sync/redact"
 import type { ExternalProjectionInput, ExternalProjectionStats } from "./external-projection"
 import { DEFAULT_EXTERNAL_PROJECTION_LIMITS, type ExternalProjectionLimits } from "./external-projection-limits"
 import { renderSystemTree, type CompiledSystemFile } from "./render"
-
-const PERSONA_PATH = "system/persona.md"
-const IDENTITY_PATH = "system/identity.md"
+import { IDENTITY_PATH, parseSystemNote, PERSONA_PATH, type SystemNote } from "./system-note"
 const REMINDER =
   "Reminder: <projection> holds local paths of memory projections. <memory> is your persistent memory across conversations. Consult it BEFORE asking the user anything it may already answer. Save durable facts, preferences, decisions, and corrections with the memory tools THE MOMENT they emerge. Route facts about a person to their record under people/ (the primary human's card is system/human.md). Relevant stored memory arrives on its own as <recalled-memory> blocks; there is no recall tool to call. " +
   MEMORY_AUTHORITY_RULE
@@ -77,7 +73,7 @@ export async function compileMemoryBlockWithReads(
   const expiries = [persona, identity, agreements, ...systemFiles].flatMap((file) =>
     file?.expiresAtMs === undefined ? [] : [{ path: file.relativePath, expiresAtMs: file.expiresAtMs }],
   )
-  const live = (file: SystemFileRead | undefined) =>
+  const live = (file: SystemNote | undefined) =>
     file === undefined || isMemoryExpired(file.expiresAtMs, asOfMs) ? undefined : file
   const externalPaths = paths.filter(isExternalPath)
   const external = await projectionInput(repo, revision, externalPaths, options.projection)
@@ -141,10 +137,10 @@ async function readSystemFiles(
   revision: string,
   paths: readonly string[],
   reads: CompileReads,
-): Promise<SystemFileRead[]> {
+): Promise<SystemNote[]> {
   const files = await Promise.all(paths.map((path) => readSystemFile(repo, revision, path, reads)))
   return files
-    .filter((file): file is SystemFileRead => file !== undefined)
+    .filter((file): file is SystemNote => file !== undefined)
     .sort((a, b) => a.relativePath.localeCompare(b.relativePath))
 }
 
@@ -153,7 +149,7 @@ async function readSystemFile(
   revision: string,
   relativePath: string,
   reads: CompileReads,
-): Promise<SystemFileRead | undefined> {
+): Promise<SystemNote | undefined> {
   let content: string
   try {
     content = await repo.show(revision, relativePath)
@@ -161,18 +157,7 @@ async function readSystemFile(
     reads.degraded.push(`${relativePath} unread: ${error instanceof Error ? error.message : String(error)}`)
     return undefined
   }
-  try {
-    const parsed = parseMemoryFile(content)
-    const expiresAtMs = memoryExpiresAtMs(parsed.frontmatter)
-    return {
-      relativePath,
-      body: redactSecretLikeMaterial(parsed.body),
-      description: redactSecretLikeMaterial(parsed.frontmatter.description),
-      ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
-    }
-  } catch {
-    return undefined
-  }
+  return parseSystemNote(relativePath, content)
 }
 
 function renderProjection(
@@ -203,10 +188,6 @@ function renderProjection(
     lines.push("</memory>")
   }
   return lines.join("\n")
-}
-
-interface SystemFileRead extends CompiledSystemFile {
-  readonly expiresAtMs?: number
 }
 
 function isOtherSystemMarkdown(path: string): boolean {

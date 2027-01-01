@@ -61,8 +61,8 @@ export async function fixture(personaBody = "first"): Promise<{ repo: CountingRe
 export async function fixtureAtSystemTokens(
   tokens: number,
 ): Promise<{ repo: CountingRepo; context: MemoryIdentityContext }> {
-  const header = "---\ndescription: Persona\n---\n"
-  return fixture("A".repeat(tokens * 4 - Buffer.byteLength(header, "utf8") - 1))
+  // The prompt carries a persona's body only, so the header and the trailing newline count for nothing.
+  return fixture("A".repeat(tokens * 4))
 }
 
 export function messageEntry(id: string): Record<string, unknown> {

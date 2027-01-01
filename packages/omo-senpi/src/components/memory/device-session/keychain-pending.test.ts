@@ -7,6 +7,7 @@ import { buildIdentityPaths } from "@oh-my-opencode/memory-core"
 import { createCredentialStore, quietNotice } from "@oh-my-opencode/omo-opencode/service-auth"
 
 import { readMemoryStatusSegments } from "../status"
+import { systemNotes } from "../system-notes.test-support"
 import {
   createDeviceSessionResolver,
   createSyncRunner,
@@ -198,8 +199,7 @@ describe("memory sync while the keychain waits for approval", () => {
     const repo = {
       head: async () => "",
       headCommitTimestamp: async () => 0,
-      lsTree: async () => [],
-      show: async () => "",
+      ...systemNotes({}),
       status: async () => "",
     }
     const context = { identityPaths: paths } as Parameters<typeof readMemoryStatusSegments>[1]

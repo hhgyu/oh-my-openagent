@@ -2,6 +2,7 @@ import { readFile } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
 import { GitMemoryRepo, readReflectionParkFile } from "@oh-my-opencode/memory-core"
+import { estimateCommittedSystemTokens, type CommittedNotesReader } from "@oh-my-opencode/memory-core/commands/tokens"
 
 import type { MemoryIdentityContext } from "./context"
 import { shownSyncFailure, type SyncStatusReader } from "./sync-status-surface"
@@ -28,11 +29,9 @@ export interface MemoryStatusUi {
   notify(message: string, level: "error" | "warning"): void
 }
 
-export interface GitRepoForStatus {
+export interface GitRepoForStatus extends CommittedNotesReader {
   head(): Promise<string | null>
   headCommitTimestamp(): Promise<number | null>
-  lsTree(revision?: string, path?: string): Promise<string[]>
-  show(revision: string, path: string): Promise<string>
   status(paths?: readonly string[]): Promise<string>
 }
 
@@ -212,34 +211,26 @@ async function readStreak(context: MemoryIdentityContext): Promise<number> {
 /**
  * The same estimate, computed once per commit. A commit is immutable, so a second caller at the same
  * HEAD is owed the identical number and nothing has to be re-read to produce it; the prompt path asks
- * on every turn and would otherwise list the tree and read every system blob each time.
+ * on every turn and would otherwise list the tree and read every system blob each time. A commit with a
+ * note still to expire is the exception: its size changes at that instant, so it is not cached.
  *
  * A failed read is NOT cached and NOT swallowed. Reporting zero for a repository whose size is merely
  * unknown is the one answer that silences the advisory exactly when it cannot be trusted.
  */
 export async function estimateSystemTokensCached(
-  repo: GitRepoForStatus,
+  repo: CommittedNotesReader,
   head: string,
   cache: Map<string, number>,
 ): Promise<number> {
   const cached = cache.get(head)
   if (cached !== undefined) return cached
-  const estimate = await estimateSystemTokens(repo, head)
-  cache.set(head, estimate)
-  return estimate
+  const estimate = await estimateCommittedSystemTokens(repo, head)
+  if (estimate.nextExpiryAtMs === undefined) cache.set(head, estimate.totalTokens)
+  return estimate.totalTokens
 }
 
-export async function estimateSystemTokens(repo: GitRepoForStatus, head: string): Promise<number> {
-  const paths = await repo.lsTree(head)
-  const systemMarkdownPaths = paths.filter(isSystemMarkdown)
-  if (systemMarkdownPaths.length === 0) return 0
-  const contents = await Promise.all(systemMarkdownPaths.map((path) => repo.show(head, path)))
-  const totalBytes = contents.reduce((sum, content) => sum + Buffer.byteLength(content, "utf8"), 0)
-  return Math.floor(totalBytes / 4)
-}
-
-function isSystemMarkdown(path: string): boolean {
-  return path.startsWith("system/") && path.endsWith(".md")
+export async function estimateSystemTokens(repo: CommittedNotesReader, head: string): Promise<number> {
+  return (await estimateCommittedSystemTokens(repo, head)).totalTokens
 }
 
 export function formatRelativeAge(committedAt: number, now: number): string | null {
@@ -256,8 +247,8 @@ function createGitRepo(repoPath: string): GitRepoForStatus {
   return {
     head: () => repo.head(),
     headCommitTimestamp: () => repo.headCommitTimestamp(),
-    lsTree: (revision, path) => repo.lsTree(revision, path),
-    show: (revision, path) => repo.show(revision, path),
+    lsTreeBlobs: (revision) => repo.lsTreeBlobs(revision),
+    readBlobs: (oids) => repo.readBlobs(oids),
     status: (paths) => repo.status(paths ?? []),
   }
 }
