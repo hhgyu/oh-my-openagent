@@ -36,6 +36,7 @@ export function omoRunner(omoBin: string, execPath: string = process.execPath): 
       // SIGTERM first so omo can close its device-service connection; a child that does not exit is killed.
       const stop = (reason: "deadline" | "aborted") => {
         ended ??= reason
+        if (child.pid === undefined) return
         child.kill()
         forceKill ??= setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS)
       }
