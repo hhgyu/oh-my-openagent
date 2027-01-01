@@ -516,6 +516,44 @@ test("G3 member-scoped tools start when the binding covers member live bindings 
   })
 })
 
+test("G3 a member denied task_send by its category starts without the send tool and needs no member binding", async () => {
+  await guardFixture(async (g) => {
+    await withOwnedRuntimeUnit(
+      async (runtime, state) => {
+        // when
+        const started = await runtime.start(memberStart())
+        // then
+        if (started.kind !== "started") throw Error(JSON.stringify(started))
+        try {
+          await runtime.wait(started.task_id)
+          expect(Object.keys((state.contexts[0] as { tools: Record<string, unknown> }).tools).sort()).toEqual([
+            "execute",
+            "opaque-read",
+          ])
+        } finally {
+          await runtime.end(started.task_id)
+        }
+      },
+      {
+        childToolGuard: g.owner,
+        config: () => ({
+          categories: { qa: { model: "qa/model", tools: { task_send: false } } },
+          task: OmoTaskSettingsSchema.parse({ max_depth: 2 }),
+        }),
+        authorizePlannedStart: async (spec, plan) => approved(spec, plan),
+        childGuardBinding: (_spec, prepared) => ({
+          coverage,
+          assertCurrent() {},
+          bind(child, assertCurrent) {
+            return { child, agent: prepared.buildAgentID, coverage, assertCurrent }
+          },
+        }),
+      },
+      ["opaque-read", "opaque-edit", "execute", "omo_team_send"],
+    )
+  })
+})
+
 type ParkedInfo = { permissions?: unknown[]; metadata?: Record<string, unknown> }
 const userRule = { action: "read", resource: "*", effect: "allow" as const }
 const guardedOptions = (

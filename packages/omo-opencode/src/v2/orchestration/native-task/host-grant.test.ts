@@ -163,6 +163,21 @@ test("live kernel/member/network are explicit unresolved dependencies, never dat
   expect(result.modelCoverage).toBe("native-selection-with-unchanged-persona-and-tool-policy")
 })
 
+test("an explicit deny removes a member tool slot as well, and an allowlist alone keeps it", () => {
+  const base = selection()
+  const spec = {
+    ...base.spec,
+    memberScopedTools: [{ name: "task_send" }] as unknown as NonNullable<typeof base.spec.memberScopedTools>,
+  }
+  const slots = (plan: Partial<HostGrantPreparationInput["plan"]>) =>
+    prepareHostTaskGrant({ ...base, spec, plan: { model: "x", ...plan } }).bindingSlots.map((slot) => slot.nativeName)
+  expect(slots({ toolAllowlist: ["read"] })).toEqual(["task_send"])
+  expect(slots({ toolDenylist: ["task_send"] })).toEqual([])
+  expect(
+    prepareHostTaskGrant({ ...base, spec, plan: { model: "x", toolDenylist: ["task_send"] } }).requirements,
+  ).not.toContain("member-live-bindings")
+})
+
 test("prototype-like custom names and namespaced stock lookalikes never misroute", () => {
   const input = selection({
     nativeTools: [{ name: "constructor" }],

@@ -183,9 +183,11 @@ function selectHostTaskGrant(
     for (const descriptor of policy.kernelTools.descriptors ?? [])
       bindingSlots.push({ requirement: "kernel-live-bindings", nativeName: descriptor.name })
   }
-  if (policy.members.length) {
+  // An explicit deny beats team membership: a denied send tool gets no slot and asks for no binding.
+  const members = policy.members.filter((name) => !denied.has(name))
+  if (members.length) {
     requirements.add("member-live-bindings")
-    for (const name of policy.members) bindingSlots.push({ requirement: "member-live-bindings", nativeName: name })
+    for (const name of members) bindingSlots.push({ requirement: "member-live-bindings", nativeName: name })
   }
   const codeMode = selected.some((pair) => {
     const tool = catalog.get(pair.hostID)
