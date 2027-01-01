@@ -3,12 +3,33 @@ import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
 type ReadonlyDocument = Readonly<Record<string, unknown>>
 type KeyPath = readonly string[]
 
-/** How much a value permits: a project's value counts only when it permits no more than the user's. */
-type Rank = (value: unknown) => number
+/**
+ * How much a value permits: a project's value counts only when it permits no more than the user's. `undefined` is a value
+ * the setting does not take. The schema drops it later and the default would stand in, so it never counts as tighter.
+ */
+type Rank = (value: unknown) => number | undefined
 
-const lower: Rank = (value) => (typeof value === "number" ? value : Number.POSITIVE_INFINITY)
-const zeroIsUnlimited: Rank = (value) => (typeof value === "number" && value > 0 ? value : Number.POSITIVE_INFINITY)
-const offIsStricter: Rank = (value) => (value === false ? 0 : 1)
+const UNLIMITED = Number.POSITIVE_INFINITY
+const wholeFrom =
+  (min: number): Rank =>
+  (value) =>
+    typeof value === "number" && Number.isInteger(value) && value >= min ? value : undefined
+const count = wholeFrom(0)
+const positive = wholeFrom(1)
+const toolCalls = wholeFrom(10)
+const share: Rank = (value) => (typeof value === "number" && value >= 0 && value <= 1 ? value : undefined)
+const zeroIsUnlimited: Rank = (value) => {
+  const rank = count(value)
+  return rank === 0 ? UNLIMITED : rank
+}
+/** The OpenCode plugin's concurrency settings take any number from zero, which is no limit. */
+const slots: Rank = (value) => (typeof value === "number" && value >= 0 ? value || UNLIMITED : undefined)
+const children: Rank = (value) => (value === "unlimited" ? UNLIMITED : count(value))
+/** A switch, or the section that holds one. */
+const offIsStricter: Rank = (value) => {
+  if (value === false) return 0
+  return value === true || isPlainRecord(value) ? 1 : undefined
+}
 
 type Cap = {
   /** Dotted keys of the setting; `*` stands for every name at that place. */
@@ -26,7 +47,7 @@ const CAPS: readonly Cap[] = [
   // The OpenCode plugin writes its opt-out as a bare switch.
   { at: "telemetry", rank: offIsStricter },
   { at: "telemetry.enabled", rank: offIsStricter },
-  { at: "telemetry.rawTurnSampleRate", rank: lower },
+  { at: "telemetry.rawTurnSampleRate", rank: share },
   { at: "session_wake.wake_limit", rank: zeroIsUnlimited },
   { at: "memory.runtime.max_bytes", rank: zeroIsUnlimited },
   { at: "memory.agents.*.runtime.max_bytes", rank: zeroIsUnlimited, otherwise: "memory.runtime.max_bytes" },
@@ -34,25 +55,25 @@ const CAPS: readonly Cap[] = [
   { at: "task.global_concurrency", rank: zeroIsUnlimited },
   { at: "task.provider_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
   { at: "task.model_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
-  { at: "task.residency_max_children", rank: lower },
-  { at: "task.max_depth", rank: lower },
-  { at: "task.team.max_members", rank: lower },
-  { at: "task.team.max_parallel_members", rank: lower },
-  { at: "task.team.max_wall_clock_minutes", rank: lower },
-  { at: "task.dag.max_nodes_per_run", rank: lower },
-  { at: "task.dag.max_runs_per_session", rank: lower },
-  { at: "agents.*.max_depth", rank: lower, otherwise: "task.max_depth" },
-  { at: "background_task.defaultConcurrency", rank: zeroIsUnlimited },
+  { at: "task.residency_max_children", rank: children },
+  { at: "task.max_depth", rank: count },
+  { at: "task.team.max_members", rank: positive },
+  { at: "task.team.max_parallel_members", rank: positive },
+  { at: "task.team.max_wall_clock_minutes", rank: positive },
+  { at: "task.dag.max_nodes_per_run", rank: positive },
+  { at: "task.dag.max_runs_per_session", rank: positive },
+  { at: "agents.*.max_depth", rank: count, otherwise: "task.max_depth" },
+  { at: "background_task.defaultConcurrency", rank: slots },
   {
     at: "background_task.providerConcurrency.*",
-    rank: zeroIsUnlimited,
+    rank: slots,
     otherwise: "background_task.defaultConcurrency",
   },
-  { at: "background_task.modelConcurrency.*", rank: zeroIsUnlimited, otherwise: "background_task.defaultConcurrency" },
-  { at: "background_task.maxDepth", rank: lower },
+  { at: "background_task.modelConcurrency.*", rank: slots, otherwise: "background_task.defaultConcurrency" },
+  { at: "background_task.maxDepth", rank: positive },
   { at: "background_task.maxLiveDescendantsPerRoot", rank: zeroIsUnlimited },
-  { at: "background_task.maxToolCalls", rank: lower },
-  { at: "background_task.circuitBreaker.maxToolCalls", rank: lower, otherwise: "background_task.maxToolCalls" },
+  { at: "background_task.maxToolCalls", rank: toolCalls },
+  { at: "background_task.circuitBreaker.maxToolCalls", rank: toolCalls, otherwise: "background_task.maxToolCalls" },
 ]
 
 /** A model's own key is a lane of its own: beside a provider the user capped it would add slots to theirs. */
@@ -100,26 +121,44 @@ export function cappedPaths(document: ReadonlyDocument): KeyPath[] {
   )
 }
 
+/** The user's own value where there is one, else what the runtime reads next for them. */
+function ceilingAt(own: ReadonlyDocument, path: KeyPath, name: string, otherwise: string | undefined): unknown {
+  const set = valueAt(own, path)
+  if (set !== undefined || otherwise === undefined) return set
+  return valueAt(
+    own,
+    otherwise.split(".").map((key) => (key === "*" ? name : key)),
+  )
+}
+
 export function keepUserCaps(own: ReadonlyDocument, merged: ReadonlyDocument): Record<string, unknown> {
   let kept: Record<string, unknown> = { ...merged }
   for (const { at, rank, otherwise } of CAPS) {
+    const pattern = at.split(".")
     const lanes = OWN_LANES[at]
-    for (const [path, name] of places(merged, at.split("."))) {
+    // The user's own places too: a malformed parent in a project's file leaves none of them in the merged settings.
+    const targets = new Map(
+      [...places(merged, pattern), ...places(own, pattern)].map((place) => [place[0].join("."), place]),
+    )
+    for (const [path, name] of targets.values()) {
       const set = valueAt(own, path)
+      const value = valueAt(kept, path)
       const provider = name.split("/")[0] ?? name
       if (set === undefined && lanes !== undefined && valueAt(own, [...lanes.split("."), provider]) !== undefined) {
-        kept = withValue(kept, path, undefined)
+        if (value !== undefined) kept = withValue(kept, path, undefined)
         continue
       }
-      const ceiling =
-        set ??
-        (otherwise === undefined
-          ? undefined
-          : valueAt(
-              own,
-              otherwise.split(".").map((key) => (key === "*" ? name : key)),
-            ))
-      if (ceiling !== undefined && rank(valueAt(kept, path)) > rank(ceiling)) kept = withValue(kept, path, ceiling)
+      const ceiling = ceilingAt(own, path, name, otherwise)
+      const limit = ceiling === undefined ? undefined : rank(ceiling)
+      if (limit === undefined) continue
+      if (value === undefined) {
+        if (set !== undefined) kept = withValue(kept, path, set)
+        continue
+      }
+      const asked = rank(value)
+      // Without a value of the user's here, one that cannot count is left out and what the runtime reads next stands.
+      if (asked === undefined) kept = withValue(kept, path, set)
+      else if (asked > limit) kept = withValue(kept, path, ceiling)
     }
   }
   return kept

@@ -87,7 +87,7 @@ export function resolveLimitedOmoConfigView(options: ResolveLimitedOmoConfigView
   const resolved = view(layers)
   const own = view(layers.filter((layer) => layer.source.scope === "user")).config
   const config = keepUserLimits(own, resolved.config, limits)
-  const capped = cappedPaths(resolved.config).filter(
+  const capped = [...cappedPaths(resolved.config), ...cappedPaths(own)].filter(
     (path) => !isDeepStrictEqual(valueAt(resolved.config, path), valueAt(config, path)),
   )
   const lifted = [...liftedPaths(resolved.config, config), ...capped]
@@ -95,12 +95,20 @@ export function resolveLimitedOmoConfigView(options: ResolveLimitedOmoConfigView
   const reason = "it would lift a limit in your own settings"
   const ignored = layers.flatMap(({ config: file, source }): OmoConfigDiagnostic[] => {
     if (source.scope === "user") return []
-    const issuePaths = lifted.flatMap((path) =>
+    const found = lifted.flatMap((path) =>
       prefixes.flatMap((prefix) => {
-        const value = valueAt(file, [...prefix, ...path])
-        return value === undefined || !isLifted(value, valueAt(config, path)) ? [] : [[...prefix, ...path].join(".")]
+        const full = [...prefix, ...path]
+        // A file may put something that is not a section where one on the way to the setting belongs.
+        const broken = full.findIndex((_, index) => {
+          const parent = valueAt(file, full.slice(0, index + 1))
+          return index >= prefix.length && index < full.length - 1 && parent !== undefined && !isPlainRecord(parent)
+        })
+        if (broken !== -1) return [full.slice(0, broken + 1).join(".")]
+        const value = valueAt(file, full)
+        return value === undefined || !isLifted(value, valueAt(config, path)) ? [] : [full.join(".")]
       }),
     )
+    const issuePaths = [...new Set(found)]
     if (issuePaths.length === 0) return []
     return [
       {

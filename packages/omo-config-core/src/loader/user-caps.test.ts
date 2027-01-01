@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
-import { loadOmoConfig, resolveLimitedOmoConfigView } from "../index"
+import { keepUserLimits, loadOmoConfig, resolveLimitedOmoConfigView } from "../index"
 
 const roots: string[] = []
 afterEach(() => {
@@ -117,5 +117,70 @@ describe("caps the user sets", () => {
       expect(config["agents"]).toEqual({ a: { max_depth: 1 } })
       expect(ignored).toEqual(["agents.a.allowed_subagents", "agents.a.max_depth"])
     }
+  })
+})
+
+describe("a project value that cannot count", () => {
+  for (const [label, written] of [
+    ["a negative depth", { max_depth: -1 }],
+    ["no task section at all", null],
+  ] as const) {
+    test(`#given a depth cap of zero #when a project writes ${label} #then the cap stays and the key is reported`, () => {
+      const { config, ignored } = load({ task: { max_depth: 0 } }, { "[opencode]": { task: written } }, "opencode")
+      expect(config["task"]).toMatchObject({ max_depth: 0 })
+      expect(ignored).toEqual([written === null ? "[opencode].task" : "[opencode].task.max_depth"])
+    })
+
+    test(`#given OmO Native and a depth cap of zero #when a project writes ${label} #then the cap stays`, () => {
+      const { config } = load({ task: { max_depth: 0 } }, { task: written })
+      expect(config["task"]).toMatchObject({ max_depth: 0 })
+    })
+  }
+
+  test("#given an agent depth cap and a concurrency cap #when a project writes values the settings do not take #then the caps stay", () => {
+    const user = { task: { global_concurrency: 2 }, agents: { a: { max_depth: 0, max_turns: 3 } } }
+    const project = { task: { global_concurrency: 1.5 }, agents: { a: { max_depth: -1, max_turns: -1 } } }
+    const { config } = load(user, { "[opencode]": project }, "opencode")
+    expect(config).toMatchObject(user)
+  })
+})
+
+describe("one-word permissions", () => {
+  const kept = (own: unknown, project: unknown) => {
+    const { agents } = keepUserLimits(
+      { agents: { a: { permission: own } } },
+      { agents: { a: { permission: project } } },
+    )
+    return (agents as { a: { permission: Record<string, string> } }).a.permission
+  }
+
+  test("#given a user who denies everything in one word #when a project allows it all or one tool #then deny holds", () => {
+    expect(kept("deny", "allow")).toEqual({ "*": "deny" })
+    expect(kept("deny", { bash: "allow" })).toEqual({ "*": "deny", bash: "deny" })
+  })
+
+  test("#given a user's rules #when a project allows or denies everything in one word #then the rules hold and deny follows them", () => {
+    expect(kept({ bash: "deny" }, "allow")).toEqual({ bash: "deny" })
+    expect(Object.entries(kept({ webfetch: "allow" }, "deny"))).toEqual([
+      ["webfetch", "allow"],
+      ["*", "deny"],
+    ])
+  })
+})
+
+describe("agents whose names differ only by case", () => {
+  test("#given a depth cap and an exception on one of them #when the settings are read #then the exception stays", () => {
+    const user = {
+      task: { max_depth: 0 },
+      agents: { worker: { prompt: "plain" }, Worker: { allowed_subagents: ["explore"] } },
+    }
+    const { config } = load(user, {})
+    expect(config["agents"]).toMatchObject({ Worker: { allowed_subagents: ["explore"] } })
+  })
+
+  test("#given a depth cap and an exception for one name #when a project adds the other spelling with subagents #then it gets no exception", () => {
+    const user = { task: { max_depth: 0 }, agents: { worker: { allowed_subagents: ["explore"] } } }
+    const { config } = load(user, { agents: { WORKER: { allowed_subagents: ["explore"] } } })
+    expect((config["agents"] as { WORKER: object }).WORKER).not.toHaveProperty("allowed_subagents")
   })
 })

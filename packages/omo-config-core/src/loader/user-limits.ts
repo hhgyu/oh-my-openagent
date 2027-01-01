@@ -147,7 +147,9 @@ function keepWorkerLimits(ownEntry: unknown, mergedEntry: unknown, options: Keep
   for (const field of ["max_depth", "max_turns"]) {
     const own = user[field]
     const value = merged[field]
-    if (typeof own === "number") kept[field] = typeof value === "number" ? Math.min(own, value) : own
+    // A value the schema will drop must not stand in for the user's: the default would follow.
+    const counts = typeof value === "number" && Number.isInteger(value) && value >= 0
+    if (typeof own === "number") kept[field] = counts ? Math.min(own, value) : own
   }
   if (isPlainRecord(merged["tools"]))
     kept["tools"] = inUsersOrder(
@@ -217,9 +219,13 @@ function withoutDepthBypass(user: ReadonlyDocument, section: string, merged: unk
     Object.entries(merged).map(([name, value]) => {
       if (!isPlainRecord(value) || !Object.hasOwn(value, "allowed_subagents")) return [name, value]
       const entries = isPlainRecord(own) ? Object.entries(own) : []
-      const mine = entries.find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      const set = isPlainRecord(mine) ? mine : {}
-      if (Array.isArray(set["allowed_subagents"]) || !(taskCapped || typeof set["max_depth"] === "number"))
+      // Senpi tells `worker` from `Worker`: only the entry of exactly this name makes an exception. The other spellings
+      // still cap it, since the OpenCode edition takes them for the same agent.
+      const exact = entries.filter(([key]) => key === name)
+      const spellings = exact.length > 0 ? exact : entries.filter(([key]) => key.toLowerCase() === name.toLowerCase())
+      const mine = spellings.map(([, entry]) => (isPlainRecord(entry) ? entry : {}))
+      const excepted = exact.length > 0 && Array.isArray(mine[0]?.["allowed_subagents"])
+      if (excepted || !(taskCapped || mine.some((entry) => typeof entry["max_depth"] === "number")))
         return [name, value]
       const { allowed_subagents: _bypass, ...rest } = value
       return [name, rest]
