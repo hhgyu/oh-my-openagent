@@ -14,7 +14,7 @@ export type WatchDirectory = (
 
 // An append in the instant after fs.watch() returned was missed 9 times in 30 (measured in ../runner/sync-runner.ts); every
 // later one was delivered. One re-check 50 ms after arming looks past that instant without becoming a poll.
-const WATCH_RECHECK_MS = 50
+export const WATCH_RECHECK_MS = 50
 
 export interface WatchPathCreatedOptions {
   /** Test seam for the one-shot late re-check; defaults to setTimeout. */

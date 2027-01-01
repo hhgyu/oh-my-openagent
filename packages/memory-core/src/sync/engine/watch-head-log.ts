@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path"
-import { existsSync, watch } from "../../fs/resilient"
-import { watchPathCreated } from "./path-created-watch"
+import { existsSync, statSync, watch } from "../../fs/resilient"
+import { WATCH_RECHECK_MS, watchPathCreated } from "./path-created-watch"
 
 type FSWatcher = ReturnType<typeof watch>
 export type WatchFile = (
@@ -9,6 +9,14 @@ export type WatchFile = (
   listener: (eventType?: string) => void,
 ) => FSWatcher
 export type WatchCreated = (target: string, onCreated: () => void, onError: (error: unknown) => void) => () => void
+/** Runs `run` once after the window in which a fresh watch can miss a change; answers the cancel. */
+export type AfterWatchWindow = (run: () => void) => () => void
+
+const afterRecheckDelay: AfterWatchWindow = (run) => {
+  const timer = setTimeout(run, WATCH_RECHECK_MS)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
 
 // A HEAD that keeps vanishing and reappearing while its watch is armed must not recurse without bound.
 const MAX_REARMS_WITHOUT_EVENT = 6
@@ -26,16 +34,26 @@ export function watchHeadLog(
   warn: (message: string) => void,
   watchFile: WatchFile = watch,
   watchCreated: WatchCreated = (target, onCreated, onError) => watchPathCreated(target, onCreated, watch, onError),
+  afterWatchWindow: AfterWatchWindow = afterRecheckDelay,
 ): () => void {
   const headLogPath = join(gitDir, "logs", "HEAD")
   let stopped = false
   let directWatcher: FSWatcher | null = null
   let stopCreatedWatch: (() => void) | null = null
+  let cancelWindowCheck: (() => void) | null = null
   // A direct watch failed while the reflog exists and its replacement has not delivered an event yet.
   let recovering = false
   let rearmsWithoutEvent = 0
 
+  // Which file is at the path: a watch stays on the file it was armed on when another one replaces it.
+  const reflogIdentity = (): string | undefined => {
+    const stats = statSync(headLogPath, { bigint: true, throwIfNoEntry: false })
+    return stats === undefined ? undefined : `${stats.dev}:${stats.ino}`
+  }
+
   const closeDirect = (): void => {
+    cancelWindowCheck?.()
+    cancelWindowCheck = null
     directWatcher?.close()
     directWatcher = null
   }
@@ -101,6 +119,7 @@ export function watchHeadLog(
     if (!tryRearm()) return
     closeDirect()
     closeCreated()
+    const before = reflogIdentity()
     let watcher: FSWatcher
     try {
       watcher = watchFile(headLogPath, { persistent: false }, (eventType) => {
@@ -154,13 +173,23 @@ export function watchHeadLog(
     })
     // After arming the direct watch, look at the state again: a reflog that vanished while
     // arming is awaited again instead of watching an unlinked inode.
-    if (!existsSync(headLogPath)) {
+    const armed = reflogIdentity()
+    if (armed === undefined) {
       closeDirect()
       recovering = false
       if (!armWaitingForCreation() && !stopped)
         cannotWatch(new Error("the HEAD reflog disappeared while its watch was armed"))
       return
     }
+    // Replaced while arming: the watch may sit on the old file.
+    if (armed !== before) {
+      armDirect(true)
+      return
+    }
+    cancelWindowCheck = afterWatchWindow(() => {
+      cancelWindowCheck = null
+      if (!stopped && reflogIdentity() !== armed) arm(true)
+    })
     if (appeared) onChange()
   }
 

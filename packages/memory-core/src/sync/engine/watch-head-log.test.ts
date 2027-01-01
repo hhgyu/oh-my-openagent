@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { existsSync, mkdirSync, rmSync, writeFileSync, type FSWatcher } from "node:fs"
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync, type FSWatcher } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -463,6 +463,78 @@ test("watchHeadLog re-arms directly when the watch errors for an existing reflog
     stop()
   }
 })
+function replaceReflog(path: string): void {
+  writeFileSync(`${path}.new`, "0000 2222 expire\n")
+  renameSync(`${path}.new`, path)
+}
+
+async function reflogRepo(): Promise<{ gitDir: string; headLog: string }> {
+  const root = await mkdtemp(join(tmpdir(), "omo-watch-replaced-"))
+  dirs.push(root)
+  const gitDir = join(root, ".git")
+  await mkdir(join(gitDir, "logs"), { recursive: true })
+  const headLog = join(gitDir, "logs", "HEAD")
+  await writeFile(headLog, "0000 1111 commit 1\n")
+  return { gitDir, headLog }
+}
+
+test("watchHeadLog moves the watch to the new file when the reflog is replaced while it is armed", async () => {
+  const { gitDir } = await reflogRepo()
+  const watchers: ReturnType<typeof trackedWatcher>[] = []
+  let cycles = 0
+  const stop = watchHeadLog(
+    gitDir,
+    () => {
+      cycles += 1
+    },
+    () => undefined,
+    (path) => {
+      if (watchers.length === 0) replaceReflog(path)
+      const watcher = trackedWatcher()
+      watchers.push(watcher)
+      return watcher as unknown as FSWatcher
+    },
+  )
+  expect(watchers).toHaveLength(2)
+  expect(watcherAt(watchers, 0).closed()).toBe(1)
+  expect(watcherAt(watchers, 1).closed()).toBe(0)
+  expect(cycles).toBe(1)
+  stop()
+})
+
+test("watchHeadLog moves the watch when the reflog is replaced inside the readiness window", async () => {
+  const { gitDir, headLog } = await reflogRepo()
+  const watchers: ReturnType<typeof trackedWatcher>[] = []
+  const windows: (() => void)[] = []
+  let cycles = 0
+  const stop = watchHeadLog(
+    gitDir,
+    () => {
+      cycles += 1
+    },
+    () => undefined,
+    () => {
+      const watcher = trackedWatcher()
+      watchers.push(watcher)
+      return watcher as unknown as FSWatcher
+    },
+    undefined,
+    (run) => {
+      windows.push(run)
+      return () => undefined
+    },
+  )
+  replaceReflog(headLog)
+  windows.shift()?.()
+  expect(watchers).toHaveLength(2)
+  expect(watcherAt(watchers, 0).closed()).toBe(1)
+  expect(cycles).toBe(1)
+  windows.shift()?.()
+  expect(watchers).toHaveLength(2)
+  expect(windows).toEqual([])
+  stop()
+})
+
 test("#17183: watchHeadLog arms before logs/HEAD exists and notices real git commits", async () => {
   const root = await mkdtemp(join(tmpdir(), "omo-watch-17183-"))
   dirs.push(root)
