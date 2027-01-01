@@ -222,10 +222,16 @@ describe("TUI sidebar polling", () => {
     expect(reportedErrors).toEqual([pollError])
   })
 
-  it("#given a non-Error throw during polling #when the poll error handler runs #then the value is rethrown", () => {
+  it("#given a non-Error throw during polling #when the poll error handler runs #then it is reported as an Error", () => {
     // given
-    const thrownValue = "bad poll state"
+    const reportedErrors: Error[] = []
 
-    expect(() => handleTuiPollError(thrownValue)).toThrow(thrownValue)
+    // when
+    handleTuiPollError("bad poll state", (error) => {
+      reportedErrors.push(error)
+    })
+
+    // then
+    expect(reportedErrors).toEqual([new Error("bad poll state")])
   })
 })
