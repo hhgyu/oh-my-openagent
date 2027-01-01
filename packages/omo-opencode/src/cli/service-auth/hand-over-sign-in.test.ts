@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { handOverSignIn } from "./hand-over-sign-in"
 import { CredentialStoreError } from "./keystore"
-import { RecoveryPending } from "./owned-refresh"
+import { RecoveryExhausted, RecoveryPending } from "./owned-refresh"
 import { ApiRefusal, type Credentials } from "./protocol"
 import { type DeviceServiceHandoff, SessionEnded } from "./session"
 import { grant, privateKeys } from "./test-support"
@@ -18,6 +18,7 @@ describe("handing a stored sign-in to the device service (#16675)", () => {
   test.each([
     ["ended the session", new SessionEnded("ended", true, "device_revoked")],
     ["left the refresh unconfirmed", new RecoveryPending(0)],
+    ["ran out of time to recover the refresh", new RecoveryExhausted()],
     ["could not use the credential store", new CredentialStoreError("locked")],
   ])("#given a renewal that %s #then the caller gets that failure", async (_name, failure) => {
     const accessSnapshot = async () => Promise.reject(failure)

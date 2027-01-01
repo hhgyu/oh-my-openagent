@@ -19,7 +19,7 @@ import {
   CredentialStoreError,
   SESSION_READ_WAIT,
 } from "../omo-opencode/src/cli/service-auth/keystore"
-import { RecoveryPending } from "../omo-opencode/src/cli/service-auth/owned-refresh"
+import { RecoveryExhausted, RecoveryPending } from "../omo-opencode/src/cli/service-auth/owned-refresh"
 import type { Credentials } from "../omo-opencode/src/cli/service-auth/protocol"
 import {
   createSession,
@@ -165,7 +165,7 @@ export async function linkStoredSignIn(
       ? "signed_out"
       : "linked"
   } catch (error) {
-    if (error instanceof SessionEnded) return "signed_out"
+    if (error instanceof SessionEnded || error instanceof RecoveryExhausted) return "signed_out"
     // The hand-off has reported it; like any other failed hand-off, it does not stop remote from being enabled.
     if (error instanceof RecoveryPending || error instanceof CredentialStoreError) return "linked"
     throw error
