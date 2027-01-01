@@ -12,12 +12,6 @@ interface EditApplyOptions {
   skipValidation?: boolean
 }
 
-/** An applied replacement: how far it moved the append, and the line the append's echo is checked against. */
-export interface ReplacedAnchor {
-  lineDelta: number
-  anchorLine: string | undefined
-}
-
 function shouldValidate(options?: EditApplyOptions): boolean {
   return options?.skipValidation !== true
 }
@@ -76,20 +70,18 @@ export function applyInsertAfter(
   lines: string[],
   anchor: string,
   text: string | string[],
-  options?: EditApplyOptions & { replaced?: ReplacedAnchor },
+  options?: EditApplyOptions & { anchorReplaced?: boolean; lineDelta?: number },
 ): string[] {
   if (shouldValidate(options)) validateLineRef(lines, anchor)
   const { line } = parseLineRef(anchor)
   const result = [...lines]
-  const anchorLine = options?.replaced ? options.replaced.anchorLine : lines[line - 1]
   const added = toNewLines(text)
-  const stripped = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
-  // After a shortened replacement the checked line lies beyond it, so it must not consume the whole append.
-  const newLines = stripped.length === 0 && (options?.replaced?.lineDelta ?? 0) < 0 ? added : stripped
+  // A replaced anchor is gone, so no line in the file can be what the sent text echoes.
+  const newLines = options?.anchorReplaced ? added : stripInsertAnchorEcho(lines[line - 1], added)
   if (newLines.length === 0) {
     throw new Error(`append (anchored) requires non-empty text for ${anchor}`)
   }
-  result.splice(line + (options?.replaced?.lineDelta ?? 0), 0, ...newLines)
+  result.splice(line + (options?.lineDelta ?? 0), 0, ...newLines)
   return result
 }
 
@@ -97,13 +89,13 @@ export function applyInsertBefore(
   lines: string[],
   anchor: string,
   text: string | string[],
-  options?: EditApplyOptions,
+  options?: EditApplyOptions & { anchorReplaced?: boolean },
 ): string[] {
   if (shouldValidate(options)) validateLineRef(lines, anchor)
   const { line } = parseLineRef(anchor)
   const result = [...lines]
   const added = toNewLines(text)
-  const newLines = line > lines.length ? added : stripInsertBeforeEcho(lines[line - 1], added)
+  const newLines = options?.anchorReplaced ? added : stripInsertBeforeEcho(lines[line - 1], added)
   if (newLines.length === 0) {
     throw new Error(`prepend (anchored) requires non-empty text for ${anchor}`)
   }

@@ -125,9 +125,9 @@ describe("hashline edit operations", () => {
     expect(result).toBe("first\nafter")
   })
 
-  // Survivors follow the echo check against the line at the anchor after the replace; only the position moves.
+  // An append on a replaced anchor is written as sent: the file holds no line it could be echoing there.
   it.each<{ shape: string; replaced: number; replacement: string | string[]; appended: string[]; expected: string }>([
-    { shape: "one line", replaced: 1, replacement: "A", appended: ["A", "after"], expected: "one\nA\nafter\nnext" },
+    { shape: "one line", replaced: 1, replacement: "A", appended: ["A", "after"], expected: "one\nA\nA\nafter\nnext" },
     { shape: "one line", replaced: 1, replacement: "A", appended: ["old"], expected: "one\nA\nold\nnext" },
     {
       shape: "one line",
@@ -148,7 +148,7 @@ describe("hashline edit operations", () => {
       replaced: 1,
       replacement: ["A", "B"],
       appended: ["A", "after"],
-      expected: "one\nA\nB\nafter\nnext",
+      expected: "one\nA\nB\nA\nafter\nnext",
     },
     { shape: "multi-line", replaced: 1, replacement: ["A", "B"], appended: ["B"], expected: "one\nA\nB\nB\nnext" },
     {
@@ -181,10 +181,16 @@ describe("hashline edit operations", () => {
       expected: "one\nA\nold 2\nafter\nnext",
     },
     { shape: "shortened", replaced: 2, replacement: "A", appended: ["next"], expected: "one\nA\nnext\nnext" },
-    { shape: "shortened", replaced: 2, replacement: "A", appended: ["next", "after"], expected: "one\nA\nafter\nnext" },
+    {
+      shape: "shortened",
+      replaced: 2,
+      replacement: "A",
+      appended: ["next", "after"],
+      expected: "one\nA\nnext\nafter\nnext",
+    },
     { shape: "deleted", replaced: 1, replacement: [], appended: ["old", "after"], expected: "one\nold\nafter\nnext" },
     { shape: "deleted", replaced: 1, replacement: [], appended: ["next"], expected: "one\nnext\nnext" },
-    { shape: "deleted", replaced: 1, replacement: [], appended: ["next", "after"], expected: "one\nafter\nnext" },
+    { shape: "deleted", replaced: 1, replacement: [], appended: ["next", "after"], expected: "one\nnext\nafter\nnext" },
   ])("appends $appended after a $shape replacement of its anchor", ({ replaced, replacement, appended, expected }) => {
     // given
     const lines = replaced === 1 ? ["one", "old", "next"] : ["one", "old 1", "old 2", "next"]
@@ -195,6 +201,23 @@ describe("hashline edit operations", () => {
     const result = applyHashlineEdits(lines.join("\n"), [
       { op: "replace", pos: anchorFor(lines, 2), ...end, lines: replacement },
       { op: "append", pos: anchor, lines: appended },
+    ])
+
+    // then
+    expect(result).toBe(expected)
+  })
+
+  it.each<{ op: "append" | "prepend"; anchorAt: number; inserted: string[]; expected: string }>([
+    { op: "append", anchorAt: 3, inserted: ["echo", "insert"], expected: "first\necho\ninsert\nafter\necho\nlast" },
+    { op: "prepend", anchorAt: 2, inserted: ["insert", "after"], expected: "first\ninsert\nafter\nafter\necho\nlast" },
+  ])("keeps every line of an $op on a deleted range", ({ op, anchorAt, inserted, expected }) => {
+    // given
+    const lines = ["first", "b", "c", "after", "echo", "last"]
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 3), lines: [] },
+      { op, pos: anchorFor(lines, anchorAt), lines: inserted },
     ])
 
     // then
