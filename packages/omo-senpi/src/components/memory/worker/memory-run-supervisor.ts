@@ -52,6 +52,21 @@ async function runSupervisor(runDir: string): Promise<void> {
     windowsHide: true,
   })
   childPid = bootstrap.pid
+  // Listens from the start: the child can end during the lease and ledger writes below.
+  const wrapperEnd = new Promise<SupervisorChildExit>((resolve, reject) => {
+    let settled = false
+    bootstrap.once("error", (error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    })
+    bootstrap.once("close", (code, signal) => {
+      if (settled) return
+      settled = true
+      resolve({ code, signal })
+    })
+  })
+  wrapperEnd.catch(() => {})
   let modelPid: number | undefined
   let bootstrapStatus = ""
   const control = bootstrap.stdio[3]
@@ -98,19 +113,7 @@ async function runSupervisor(runDir: string): Promise<void> {
     terminateSupervisorChildHard(platform, modelPid ?? childPid)
     finishHardKill?.()
   })
-  const wrapperExit = await new Promise<SupervisorChildExit>((resolve, reject) => {
-    let settled = false
-    bootstrap.once("error", (error) => {
-      if (settled) return
-      settled = true
-      reject(error)
-    })
-    bootstrap.once("close", (code, signal) => {
-      if (settled) return
-      settled = true
-      resolve({ code, signal })
-    })
-  })
+  const wrapperExit = await wrapperEnd
   const childExit = parseSupervisorChildExit(bootstrapStatus)
   if (platform === "win32" && timedOut && childExit === undefined) await hardKillFinished
   cancelTerm()
