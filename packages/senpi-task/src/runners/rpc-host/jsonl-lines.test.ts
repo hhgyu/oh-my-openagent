@@ -15,14 +15,15 @@ function fakeSocket(onWrite: (frame: RpcObject, socket: Socket) => void): Socket
 
 const frame = (fields: Record<string, unknown>) => `${JSON.stringify(fields)}\n`
 
-test("#given one reply split over many chunks #when it is read #then each character is searched once, not once per later chunk", async () => {
+test("#given one reply split over many chunks #when it is read #then it arrives whole and each character is searched once, not once per later chunk", async () => {
   // given
   const indexOf = String.prototype.indexOf
   let searched = 0
   let size = 0
+  const payload = `${"x".repeat(64 * 1024)}한`
   const connect = () =>
     fakeSocket((request, socket) => {
-      const bytes = Buffer.from(frame({ id: request.id, data: `${"x".repeat(64 * 1024)}한` }))
+      const bytes = Buffer.from(frame({ id: request.id, data: payload }))
       size = bytes.length
       const search = spyOn(String.prototype, "indexOf").mockImplementation(function (this: string, needle, from = 0) {
         const at = indexOf.call(this, needle, from)
@@ -30,7 +31,10 @@ test("#given one reply split over many chunks #when it is read #then each charac
         return at
       })
       try {
-        for (let at = 0; at < bytes.length; at += 1023) socket.emit("data", bytes.subarray(at, at + 1023))
+        // The last boundary falls after the first of the three bytes of the final character.
+        const inside = bytes.indexOf("한") + 1
+        for (let at = 0; at < inside; at += 1023) socket.emit("data", bytes.subarray(at, Math.min(at + 1023, inside)))
+        socket.emit("data", bytes.subarray(inside))
       } finally {
         search.mockRestore()
       }
@@ -42,7 +46,7 @@ test("#given one reply split over many chunks #when it is read #then each charac
   )
 
   // then: below the reply's length, the reader searches by a means this count does not see
-  expect(String(reply.data)).toHaveLength(64 * 1024 + 1)
+  expect(reply.data).toBe(payload)
   expect(searched).toBeGreaterThan(64 * 1024)
   expect(searched).toBeLessThanOrEqual(2 * size)
 })
