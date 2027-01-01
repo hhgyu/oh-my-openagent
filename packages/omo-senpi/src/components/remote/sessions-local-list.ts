@@ -18,7 +18,9 @@ export type LocalSessionListing = { readonly rows: readonly SessionRow[]; readon
 
 /** An engine that did not answer and may hold sessions: one that is dead or has no socket here holds none. */
 export const mayHoldUnlisted = (engine: ThreadHostView["hosts"][number]): boolean =>
-  engine.alive === false && engine.reason !== "dead" && engine.error?.startsWith(HOST_UNAVAILABLE) !== true
+  engine.alive === false &&
+  engine.reason !== "dead" &&
+  !(typeof engine.error === "string" && engine.error.startsWith(HOST_UNAVAILABLE))
 
 /**
  * This device's sessions as listing rows, read from its own operator endpoint (#13787): the service's listing does not
