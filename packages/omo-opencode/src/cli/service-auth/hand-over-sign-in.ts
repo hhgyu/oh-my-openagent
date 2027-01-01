@@ -17,11 +17,11 @@ export async function handOverSignIn(
   credentials: Credentials,
 ): Promise<"signed_in" | "signed_out" | "not_handed_over"> {
   let lost: { readonly error: unknown } | undefined
-  let state: "signed_in" | "signed_out" = "signed_in"
+  let signedOut = false
   const handOff = await deviceService.adopt(credentials, async () => {
     try {
       const current = await session.accessSnapshot((stored) => isSameSignIn(stored, credentials))
-      if (current === null) state = "signed_out"
+      if (current === null) signedOut = true
       return current
     } catch (error) {
       if (losesSignIn(error)) lost = { error }
@@ -29,5 +29,5 @@ export async function handOverSignIn(
     }
   })
   if (lost !== undefined) throw lost.error
-  return state === "signed_out" ? state : (handOff ?? state)
+  return signedOut ? "signed_out" : (handOff ?? "signed_in")
 }
