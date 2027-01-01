@@ -204,7 +204,7 @@ describe("a dream run (#16207)", () => {
     }
 
     const { landed, told } = await reflect("dream", seed, [
-      write("ARCHIVE.md", note(1)),
+      write("ARCHIVE.md", note(6)),
       on("delete_file", "notes/facts/2026-01.md"),
       write("reference/loose.md", note(3)),
       on("delete_file", "loose.md"),
@@ -213,7 +213,7 @@ describe("a dream run (#16207)", () => {
       on("delete_file", "system/boundaries.md"),
     ])
 
-    expect(await landed("ARCHIVE.md")).toBe(note(1))
+    expect(await landed("ARCHIVE.md")).toBe(note(6))
     expect(await landed("notes/facts/2026-01.md")).toBeUndefined()
     expect(await landed("reference/loose.md")).toBe(note(3))
     expect(await landed("loose.md")).toBeUndefined()
