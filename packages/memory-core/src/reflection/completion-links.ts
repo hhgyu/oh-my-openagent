@@ -8,7 +8,6 @@ import { isMemoryContentPath } from "../memfs/paths"
 import { parseCatFileBatch } from "../git/repo-tree"
 import { scanSecretLikeMaterial } from "../sync/redact"
 import { restampContent } from "../tools/claim-frontmatter"
-import { noteLines } from "./completion-note-text"
 import { isReadOnlyNote, mayChangeNote } from "./completion-protected"
 import { literalPathspecRunner, readDroppedTrailers, type Run } from "./completion-repair"
 import { listTree, must, removedPaths } from "./link-removals"
@@ -178,18 +177,24 @@ export async function findLinkedRemovals(
     for (const [path, id, old] of wave) {
       const text = id === undefined ? undefined : texts.get(id)
       if (text === undefined || !(old || isReadOnlyNote(text) || !mayChangeNote(path, kind))) continue
-      noteLines(path, FRONTMATTER_RE.exec(text)?.[2] ?? text, (target, wiki) => {
-        const gone = wiki && !removed.has(target) ? `${target}.md` : target
-        if (removed.has(gone) && !needed.has(gone)) {
-          needed.set(gone, `${path} stays as it was and links to this note`)
-          next.push([gone, before.get(gone), true])
-        }
-        return target
-      })
+      for (const gone of removed.keys()) {
+        if (needed.has(gone) || !linksTo(path, text, gone, after)) continue
+        needed.set(gone, `${path} stays as it was and links to this note`)
+        next.push([gone, before.get(gone), true])
+      }
     }
     wave = next
   }
   return needed
+}
+
+/**
+ * Whether the note links to `gone`, read the way the link repair and the audit read a link: the repair would rewrite
+ * this note if that path were dropped.
+ */
+function linksTo(path: string, content: string, gone: string, live: ReadonlyMap<string, string>): boolean {
+  const targets = { live: new Set(live.keys()), removed: new Map([[gone, { kind: "removed" } as const]]) }
+  return repointLinks(path, content, targets) !== content
 }
 
 /** Path -> blob id of every file at `revision`. */

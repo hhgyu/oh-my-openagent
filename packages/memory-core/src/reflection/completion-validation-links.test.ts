@@ -53,12 +53,12 @@ describe("reflection completion repoints links to the notes a run removed (#1264
   })
 
   it.each([
-    ["a link", "See [[reference/old]].\n", ["reference/old.md"]],
-    // The repair does not take a fence that is indented this far for a fence, the removal check does.
-    ["a link only the repair reads", "    ```\n    [[reference/old]]\n    ```\n", []],
+    ["a link", "See [[reference/old]].\n"],
+    // The audit takes a fence indented this far for prose, so the link in it must not be left dangling.
+    ["a link inside a fence indented too far to be one", "    ```\n    [[reference/old]]\n    ```\n"],
   ])(
-    "#given a facts note with %s #when a reflection moves the note it leads to #then the facts note stays as it was",
-    async (_, body, standing: string[]) => {
+    "#given a facts note with %s #when a reflection moves the note it leads to #then the note stays for it and nothing dangles",
+    async (_, body) => {
       // given
       const fact = note("Facts", body)
       const worktree = await fixture({ "notes/facts/2026-10.md": fact, "reference/old.md": note("Old", "content\n") })
@@ -71,7 +71,8 @@ describe("reflection completion repoints links to the notes a run removed (#1264
       // then
       expect(result.status).toBe("valid")
       expect(await read(worktree.dir, "notes/facts/2026-10.md")).toBe(fact)
-      for (const target of standing) expect(await read(worktree.dir, target)).toBe(note("Old", "content\n"))
+      expect(await read(worktree.dir, "reference/old.md")).toBe(note("Old", "content\n"))
+      expect((await auditMemoryRepo(worktree.dir)).counts.link_dangling).toBe(0)
     },
   )
 
