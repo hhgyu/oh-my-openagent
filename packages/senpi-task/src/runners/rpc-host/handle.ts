@@ -111,6 +111,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
 
   const onSessionEvent = (event: Parameters<ChildEventListener>[0]): void => {
     heartbeat.activity()
+    if (event.type === "agent_start") delivery.foundAtWork()
     // A run the child starts on its own after its turn settled (a monitor or background job woke it)
     // is a new turn: the next outcome is that run's, never the settled one again (omo#9069).
     if (

@@ -106,6 +106,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   let heartbeatActivity = (): void => {}
   client.onEvent((event) => {
     heartbeatActivity()
+    if (event.type === "agent_start") delivery.foundAtWork()
     // A run the child starts on its own after its turn settled (a monitor or background job woke it)
     // is a new turn: the next outcome is that run's, never the settled one again (omo#9069).
     if (event.type === "agent_start" && turnOutcome !== undefined && outcome === undefined) {

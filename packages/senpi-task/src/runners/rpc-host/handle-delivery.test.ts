@@ -318,3 +318,36 @@ describe("host session heartbeat", () => {
     await handle.dispose()
   })
 })
+
+describe("a message refused by a child that started a run of its own", () => {
+  test.each(["before the message is sent", "while the message is on its way"] as const)(
+    "#given an idle reattach whose child starts a run %s #when the follow-up is refused #then the working task stays unsettled",
+    async (when) => {
+      // given
+      const port = fakeSessionPort(() => {
+        if (when === "while the message is on its way") port.emitEvent(event({ type: "agent_start" }))
+        return Promise.reject(new Error("No API key configured"))
+      })
+      const handle = handleOverPort(port)
+      void port
+        .stateAsked()
+        .then(() =>
+          port.answerState({ sessionId: "s", isStreaming: false, steering: [], followUp: [], pendingMessageCount: 0 }),
+        )
+      await handle.adoptFinishedTurn("all green")
+      if (when === "before the message is sent") port.emitEvent(event({ type: "agent_start" }))
+
+      // when
+      const rejection = await handle.followUp("one more").catch((error: unknown) => error)
+
+      // then
+      expect(rejection).toBeInstanceOf(Error)
+      const answer = { role: "assistant", content: [{ type: "text", text: "its own answer" }], stopReason: "stop" }
+      port.emitEvent(event({ type: "message_end", message: answer }))
+      port.emitEvent(event({ type: "agent_end", messages: [answer], willRetry: false }))
+      port.emitEvent(event({ type: "agent_idle" }))
+      expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "its own answer" })
+      await handle.dispose()
+    },
+  )
+})

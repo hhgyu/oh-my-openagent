@@ -28,8 +28,10 @@ export function createInputDelivery(input: {
       await input.effects.send({ type: "prompt", message, streamingBehavior: "followUp", ...options })
     }
   }
-  // A turn the child accepted, or was found at after a restart, runs until it settles, whatever becomes of later messages.
+  // A turn the child accepted, started on its own, or was found at after a restart runs until it settles, whatever
+  // becomes of later messages.
   let accepted = false
+  let runsSeen = 0
   const runPrompt = async (
     message: string,
     streamingBehavior: RpcStreamingBehavior = "steer",
@@ -37,13 +39,15 @@ export function createInputDelivery(input: {
     asText?: boolean,
   ): Promise<void> => {
     const working = accepted && !input.turnSettled()
+    const runsBefore = runsSeen
     input.beginTurn()
     try {
       await prompt(message, streamingBehavior, clientMessageId, asText)
       accepted = true
     } catch (error) {
       // Refused by a child at work, the message is lost to its sender alone: the turn ends with the child's own outcome.
-      if (!working && !(error instanceof InputUncertainError)) input.promptFailed(error)
+      const owned = !working && runsSeen === runsBefore
+      if (owned && !(error instanceof InputUncertainError)) input.promptFailed(error)
       throw error
     }
   }
@@ -52,6 +56,7 @@ export function createInputDelivery(input: {
     runPrompt,
     foundAtWork: (): void => {
       accepted = true
+      runsSeen += 1
     },
     followUp: (message: string, clientMessageId?: string): Promise<void> =>
       runPrompt(message, "followUp", clientMessageId, true),
