@@ -69,7 +69,9 @@ const isProcessRunning: ProcessRunningProbe = (pid) => {
 
 // taskkill also fails when a process of the tree ended by itself before taskkill reached it. Its messages are
 // translated, but always name the processes by pid.
-const pidsNamedIn = (messages: string) => [...new Set(messages.match(/\d+/g) ?? [])].map(Number)
+const pidsNamedIn = (messages: string) => [
+  ...new Set([...messages.matchAll(/PID (\d+)/g)].map((match) => Number(match[1]))),
+]
 
 const ENDED_POLL_MS = 20
 
@@ -157,7 +159,7 @@ export function createWindowsGitTreeStopper(
         `taskkill exited with ${result.status === null ? `signal ${result.signal}` : `code ${result.status}`} for git pid ${pid}`,
       )
       const unended = pidsNamedIn(result.messages ?? "")
-      if (result.status !== TASKKILL_PROCESS_NOT_FOUND && unended.length === 0) {
+      if (result.status === null || (result.status !== TASKKILL_PROCESS_NOT_FOUND && unended.length === 0)) {
         fail(failure)
         return
       }

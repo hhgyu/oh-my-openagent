@@ -176,6 +176,22 @@ describe("Windows git tree stop", () => {
     },
   )
 
+  test.each([
+    { state: "was ended by a signal", result: { status: null, signal: "SIGKILL" as const, messages: "ERROR: PID 1 " } },
+    { state: "names no process", result: { status: 1, signal: null, messages: "ERROR: 0x80041003" } },
+  ])("#given a taskkill that $state #when the tree is stopped #then it rejects", async ({ result }) => {
+    // given
+    const launcher = startLauncher()
+    const taskkill = recordingRunner(result, () => launcher.kill("SIGKILL"))
+    const stop = createWindowsGitTreeStopper({}, taskkill.runner, (pid) => pid === launcher.pid)
+
+    // when
+    const error = await settle(stop(launcher, 10_000))
+
+    // then
+    expect(error).toBeInstanceOf(GitTreeStopError)
+  })
+
   test("#given taskkill outlives its deadline #when the tree is stopped #then the launcher is ended and the stop rejects", async () => {
     // given
     const launcher = startLauncher()
