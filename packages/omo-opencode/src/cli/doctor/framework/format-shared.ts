@@ -31,10 +31,10 @@ export function formatHeader(): string {
   return `\n${color.bgMagenta(color.white(" oMoMoMoMo Doctor "))}\n`
 }
 
-// Only a fix is written over more than one line. A title or description can name what a project chose (a config key, a
-// path), and a line break in there would start a report line of its own.
+// Only a fix is written over more than one line. Every text can name what a project chose (a config key, a path), so the
+// further lines of a fix are indented below it: none can pass for a report line of its own.
 function escapeLines(text: string): string {
-  return text.split("\n").map(escapeForDisplay).join("\n")
+  return text.split("\n").map(escapeForDisplay).join("\n        ")
 }
 
 export function formatIssue(issue: DoctorIssue, index: number): string {

@@ -123,7 +123,7 @@ describe("formatDefault", () => {
     expect(output).toContain("2. Loaded plugin is outdated")
   })
 
-  it("shows control characters of names a project chose as text and keeps the lines of a fix", () => {
+  it("shows control characters of names a project chose as text and indents the further lines of a fix", () => {
     //#given
     const result = createBaseResult()
     result.results = [
@@ -150,7 +150,7 @@ describe("formatDefault", () => {
     expect(stripAnsi(formatVerbose(result))).toContain("server\\u000a2. forged")
     expect(output).toContain("omo.json: \\u001b]8;;http://x\\u0007key\\u000d\\u000a2. forged ignored")
     expect(stripAnsi(output)).toContain("   omo.json: key\\u000a2. forged \\u001b[2Jissue")
-    expect(stripAnsi(output)).toContain("first step\nsecond step")
+    expect(stripAnsi(output)).toContain("   Fix: first step\n        second step")
   })
 
   it("prints the Codex edition, installed, latest, and update command for Codex doctor results", () => {
