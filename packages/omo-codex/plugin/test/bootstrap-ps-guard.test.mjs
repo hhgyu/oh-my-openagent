@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join } from "node:path"
 import test from "node:test"
 
 import { collectCommandHooks, readAggregateHookManifests, readJson, root } from "./aggregate-plugin-fixture.mjs"
@@ -266,52 +266,72 @@ for (const { name, files = [], override, where, found, saved } of GIT_BASH_CASES
   })
 }
 
-test(
-  "#given a module path of the person's own #when bootstrap.ps1 starts the node hook #then no module of it is loaded and the hook gets that path",
-  { skip: POWERSHELL === undefined && !process.env.CI && "pwsh is not installed" },
-  async () => {
-    assert.ok(POWERSHELL, "CI must run this case, and pwsh is not on PATH")
-    // given
-    const host = await mkdtemp(join(tmpdir(), "omo-bootstrap-ps-"))
-    try {
-      const own = join(host, "own-modules")
-      const seen = join(host, "seen")
-      const loaded = join(host, "loaded")
-      await mkdir(join(own, "Own"), { recursive: true })
-      await writeFile(
-        join(own, "Own", "Own.psm1"),
-        `[System.IO.File]::WriteAllText('${loaded}', '')\nfunction Join-Path { param($Path, $ChildPath) [System.IO.Path]::Combine($Path, $ChildPath) }\n`,
-      )
-      const hook = join(host, "components", "bootstrap", "dist", "cli.js")
-      await mkdir(dirname(hook), { recursive: true })
-      await writeFile(hook, `require("node:fs").writeFileSync(${JSON.stringify(seen)}, process.env.PSModulePath ?? "")`)
-
-      // when
-      const script = join(root, BOOTSTRAP_SCRIPT_RELATIVE_PATH)
-      const run = spawnSync(POWERSHELL, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], {
-        cwd: host,
-        encoding: "utf8",
-        timeout: 60_000,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          CODEX_HOME: host,
-          PLUGIN_ROOT: host,
-          PLUGIN_DATA: host,
-          NODE_REPL_NODE_PATH: process.execPath,
-          PSModulePath: own,
-        },
-      })
-
-      // then
-      assert.equal(run.status, 0, `${run.error}\n${run.stderr}`)
-      assert.equal(existsSync(loaded), false, "a module of the person was searched and loaded")
-      assert.ok((await readFile(seen, "utf8")).split(delimiter).includes(own))
-    } finally {
-      await rm(host, { recursive: true, force: true })
-    }
+// Each script calls its `shadowed` command on the way to Node; a person's module offers a command of the same name.
+const NODE_STARTERS = [
+  {
+    script: BOOTSTRAP_SCRIPT_RELATIVE_PATH,
+    shadowed: "function Join-Path { param($Path, $ChildPath) [System.IO.Path]::Combine($Path, $ChildPath) }",
+    args: () => [],
   },
-)
+  {
+    script: join("components", "bootstrap", "scripts", "node-dispatch.ps1"),
+    shadowed: "function Test-Path { param($LiteralPath, $PathType) [System.IO.File]::Exists($LiteralPath) }",
+    args: (hook) => [hook],
+  },
+]
+
+for (const { script: relativeScript, shadowed, args } of NODE_STARTERS) {
+  test(
+    `#given a module path of the person's own #when ${basename(relativeScript)} starts node #then no module of it is loaded and node gets that path`,
+    { skip: POWERSHELL === undefined && !process.env.CI && "pwsh is not installed" },
+    async () => {
+      assert.ok(POWERSHELL, "CI must run this case, and pwsh is not on PATH")
+      // given
+      const host = await mkdtemp(join(tmpdir(), "omo-bootstrap-ps-"))
+      try {
+        const own = join(host, "own-modules")
+        const seen = join(host, "seen")
+        const loaded = join(host, "loaded")
+        await mkdir(join(own, "Own"), { recursive: true })
+        await writeFile(join(own, "Own", "Own.psm1"), `[System.IO.File]::WriteAllText('${loaded}', '')\n${shadowed}\n`)
+        const hook = join(host, "components", "bootstrap", "dist", "cli.js")
+        await mkdir(dirname(hook), { recursive: true })
+        await writeFile(
+          hook,
+          `require("node:fs").writeFileSync(${JSON.stringify(seen)}, process.env.PSModulePath ?? "")`,
+        )
+
+        // when
+        const script = join(root, relativeScript)
+        const run = spawnSync(
+          POWERSHELL,
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args(hook)],
+          {
+            cwd: host,
+            encoding: "utf8",
+            timeout: 60_000,
+            windowsHide: true,
+            env: {
+              ...process.env,
+              CODEX_HOME: host,
+              PLUGIN_ROOT: host,
+              PLUGIN_DATA: host,
+              NODE_REPL_NODE_PATH: process.execPath,
+              PSModulePath: own,
+            },
+          },
+        )
+
+        // then
+        assert.equal(run.status, 0, `${run.error}\n${run.stderr}`)
+        assert.equal(existsSync(loaded), false, "a module of the person was searched and loaded")
+        assert.ok((await readFile(seen, "utf8")).split(delimiter).includes(own))
+      } finally {
+        await rm(host, { recursive: true, force: true })
+      }
+    },
+  )
+}
 
 test("#given the aggregate and bootstrap component hook manifests #when commandWindows entries are read #then the bootstrap SessionStart hook launches bootstrap.ps1", async () => {
   const aggregateHooks = await readAggregateHookManifests()
