@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isEngineCommand } from "./engine-commands.js"
 import { spawnNode } from "./child-process.js"
+import { ownRuntimeArgs } from "./own-runtime.js"
 import { privateFdHandoff } from "./private-fds.js"
 import { launchClaimsMemorySyncAtBoot } from "./memory-sync-boot.js"
 import { doctorCoverageLines } from "./category-coverage.js"
@@ -80,24 +81,27 @@ async function spawnSenpi(args, withExtension) {
   const handoff = privateFdHandoff(env)
   if (handoff === undefined && process.platform !== "win32" && typeof process.execve === "function") {
     try {
-      process.execve(process.execPath, [process.execPath, senpi.cliPath, ...finalArgs], env)
+      process.execve(process.execPath, [process.execPath, ...ownRuntimeArgs(), senpi.cliPath, ...finalArgs], env)
       return
     } catch {
       // A failed replacement still uses the signal-aware child path below.
     }
   }
-  if (handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))) {
-    await spawnNode(ENGINE_BOOT_ENTRY, [senpi.cliPath, ...finalArgs], handoff)
-    return
-  }
-  await spawnNode(senpi.cliPath, finalArgs, handoff ?? { env })
+  const childArgs =
+    handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))
+      ? [ENGINE_BOOT_ENTRY, senpi.cliPath, ...finalArgs]
+      : [senpi.cliPath, ...finalArgs]
+  await spawnNode(childArgs[0], childArgs.slice(1), { ...(handoff ?? { env }), runtimeArgs: ownRuntimeArgs() })
 }
 
 // `omo remote attach`: the engine's attach TUI runs as a signal-forwarding child, never an execve replacement,
 // because this process serves the endpoint the TUI is attached to until the TUI exits.
 export async function runAttachTui(args) {
   const senpi = preparedSenpi()
-  await spawnNode(senpi.cliPath, args, { env: senpiEnvironment(senpi.packageRoot) })
+  await spawnNode(senpi.cliPath, args, {
+    env: senpiEnvironment(senpi.packageRoot),
+    runtimeArgs: ownRuntimeArgs(),
+  })
 }
 
 // Routine launch notices go straight to stderr: Bun renders every console.error line red on a
@@ -146,7 +150,7 @@ function setupSuggestionForLaunch() {
  */
 export function engineHostCall(engineArgs, options) {
   const senpi = preparedSenpi()
-  const result = spawnSync(process.execPath, [senpi.cliPath, ...engineArgs], {
+  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), senpi.cliPath, ...engineArgs], {
     encoding: "utf8",
     env: senpiEnvironment(senpi.packageRoot, options.env),
     windowsHide: true,
@@ -156,7 +160,7 @@ export function engineHostCall(engineArgs, options) {
 
 export function rollbackMigrateCall(request) {
   const runtime = join(packageRoot, "plugin", "runtime", "rollback-migrate.js")
-  const result = spawnSync(process.execPath, [runtime], {
+  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), runtime], {
     encoding: "utf8",
     input: JSON.stringify(request),
     env: senpiEnvironment(preparedSenpi().packageRoot),
