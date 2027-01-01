@@ -122,6 +122,32 @@ describe("formatDefault", () => {
     expect(output).toContain("2. Loaded plugin is outdated")
   })
 
+  it("shows control characters of a config key as text and keeps a description on its own lines", () => {
+    //#given
+    const result = createBaseResult()
+    result.results = [
+      {
+        name: "Configuration",
+        status: "warn",
+        message: "1 issue",
+        issues: [
+          {
+            title: "omo.json: \u001b]8;;http://x\u0007key\r\n2. forged ignored",
+            description: "first line\nsecond \u001b[2Jline",
+            severity: "warning",
+          },
+        ],
+      },
+    ]
+
+    //#when
+    const output = formatDefault(result)
+
+    //#then
+    expect(output).toContain("omo.json: \\u001b]8;;http://x\\u0007key\\u000d\\u000a2. forged ignored")
+    expect(stripAnsi(output)).toContain("   first line\nsecond \\u001b[2Jline")
+  })
+
   it("prints the Codex edition, installed, latest, and update command for Codex doctor results", () => {
     //#given
     const result = createBaseResult()
