@@ -69,6 +69,9 @@ export type RpcRunnerSpec = {
   // The delegating turn's W3C traceparent, read back the same two ways (per-child env or daemon session
   // context) so the child's turn spans continue the parent's trace.
   readonly traceparent?: string
+  // The parent session does not trust the project. A separate process reads the saved approvals itself and cannot know
+  // that, so its launch refuses the project (`--no-approve`); a daemon-hosted child has no field for it.
+  readonly refuseProjectTrust?: true
   // The parent's approval mode a separate-process child launches with (`--permission-preset`, #6189 F2c).
   readonly permissionPreset?: string
 }

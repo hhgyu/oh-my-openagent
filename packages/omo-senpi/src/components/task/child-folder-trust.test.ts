@@ -6,8 +6,9 @@ import { join } from "node:path"
 
 import { loadSenpiBarrel } from "../../../../senpi-task/src/lazy/senpi-barrel"
 import { createBuiltinChildMachine } from "../../../../senpi-task/src/runners/in-process/__fixtures__/builtin-child"
-import { DEFAULT_RUNNER_FACTORIES } from "./engine-runners"
-import { buildContext } from "./engine-runners.test-support"
+import { buildChildArgs } from "../../../../senpi-task/src/runners/rpc/spawn"
+import { buildRespawnRunner, DEFAULT_RUNNER_FACTORIES, type RunnerBuildContext } from "./engine-runners"
+import { buildContext, captureProcessStarts, rpcSpec } from "./engine-runners.test-support"
 import { TaskRuntimeContext } from "./runtime-context"
 
 // The task runner's own wiring and the real engine; only the model's reply is scripted. A folder's prompt hook leaves a
@@ -164,4 +165,70 @@ describe("what an in-process child may run of its folder's own", () => {
       expect(await hookRuns(input)).toBe(runs)
     })
   }
+})
+
+// A separate process reads the saved approvals itself and cannot know that this session refused the project, as one
+// opened with --no-approve does. The launch has to say so.
+describe("project trust of a child that runs as its own process", () => {
+  const launches: readonly {
+    readonly path: string
+    readonly start: (build: RunnerBuildContext, cwd: string) => Promise<unknown>
+  }[] = [
+    {
+      path: "respawned",
+      start: (build, cwd) => buildRespawnRunner(build).start({ ...rpcSpec(), cwd, state_dir: "/state" }),
+    },
+    {
+      path: "spawned fresh",
+      start: (build, cwd) =>
+        DEFAULT_RUNNER_FACTORIES.process(build).start({
+          taskId: "st_trust",
+          cwd,
+          stateDir: "/state",
+          prompt: "work",
+          depth: 1,
+          parentSessionId: "parent",
+          rootSessionId: "parent",
+        }),
+    },
+  ]
+
+  async function launchedArgs(
+    start: (build: RunnerBuildContext, cwd: string) => Promise<unknown>,
+    parentTrusts: boolean,
+    childFolder: string,
+  ): Promise<readonly string[][]> {
+    const seen = captureProcessStarts(cleanups)
+    const build = buildContext({
+      settings: { process_runner: "child-process" },
+      resolveInheritedExtensions: () => Promise.resolve([]),
+    })
+    build.runtime.captureFrom({ cwd: tmpdir(), isProjectTrusted: () => parentTrusts })
+    await start(build, childFolder).catch((error: unknown) => {
+      if (!(error instanceof Error) || !error.message.includes("stop before spawning")) throw error
+    })
+    return seen.map((spec) => [...buildChildArgs(spec)])
+  }
+
+  test.each(launches)(
+    "#given a parent that does not trust the project #when a child is $path #then its launch refuses the project",
+    async ({ start }) => {
+      for (const folder of [tmpdir(), join(tmpdir(), "elsewhere")]) {
+        const launched = await launchedArgs(start, false, folder)
+
+        expect(launched.map((args) => args.includes("--no-approve"))).toEqual([true])
+      }
+    },
+  )
+
+  test.each(launches)(
+    "#given a parent that trusts the project #when a child is $path #then the saved approvals decide as before",
+    async ({ start }) => {
+      for (const folder of [tmpdir(), join(tmpdir(), "elsewhere")]) {
+        const launched = await launchedArgs(start, true, folder)
+
+        expect(launched.map((args) => args.some((arg) => arg.endsWith("approve")))).toEqual([false])
+      }
+    },
+  )
 })

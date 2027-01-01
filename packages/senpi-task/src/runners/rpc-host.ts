@@ -214,6 +214,16 @@ export class RpcHostRunner {
       spec.resumeSessionPath ??
       resolveChildSessionPath(spec.state_dir, spec.task_id, new Date(this.now()), randomUUID())
     await admitChildStore(this.endpoint)
+    // `open_session` cannot refuse a project, and a host decides trust from its own launch and the saved approvals.
+    // Refused here, before any daemon is ensured; a recorded session stays with its host or not at all.
+    if (spec.refuseProjectTrust === true) {
+      const refusal = new HostUnavailableError("capability", {
+        fallbackAllowed: true,
+        detail: "the parent session does not trust this project and a host session cannot be told so",
+      })
+      if (endpoint.recorded) throw recordedEndpointFailure(this.endpoint.notice, refusal, endpoint.socket)
+      return await this.delegate(refusal, spec, false)
+    }
     return await waitOutBusyHost(
       async () => {
         for (let retried = false; ; retried = true) {

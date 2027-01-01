@@ -119,6 +119,7 @@ export function buildChildArgs(spec: RpcRunnerSpec): readonly string[] {
     args.push("--thinking", thinkingLevel)
   }
   if (spec.permissionPreset !== undefined) args.push("--permission-preset", spec.permissionPreset)
+  if (spec.refuseProjectTrust === true) args.push("--no-approve")
   if (spec.toolAllowlist !== undefined) {
     // `--tools` cannot spell an empty list; `--no-tools` is the engine's flag for it.
     args.push(...(spec.toolAllowlist.length === 0 ? ["--no-tools"] : ["--tools", spec.toolAllowlist.join(",")]))
@@ -134,6 +135,7 @@ export function buildModelCatalogArgs(spec: RpcRunnerSpec): readonly string[] {
   for (const entry of resolveEffectiveExtensions(spec)) {
     if (entry.length > 0) args.push("--extension", entry)
   }
+  if (spec.refuseProjectTrust === true) args.push("--no-approve")
   args.push("--no-skills", "--no-prompt-templates", "--no-context-files", "--list-models")
   return args
 }

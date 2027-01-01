@@ -352,3 +352,39 @@ function ensured() {
     upgradeable: true,
   }
 }
+
+describe("daemon-hosted runner and a refused project", () => {
+  test("#given a parent that refused the project #when a child starts #then it runs as its own process, never on the host", async () => {
+    // given the host protocol has no field that refuses a project's saved trust
+    const host = await fakeHost()
+    const fallback = fakeFallbackRunner()
+    const warnings: string[] = []
+    const runner = runnerOver(host, { fallback, onWarning: (message) => void warnings.push(message) })
+
+    // when
+    const handle = await runner.start(childSpec({ refuseProjectTrust: true }))
+
+    // then
+    expect(handle).toBe(fallback.handle)
+    expect(fallback.starts.map((spec) => spec.refuseProjectTrust)).toEqual([true])
+    expect(warnings).toHaveLength(1)
+    expect(host.commands).toHaveLength(0)
+  })
+
+  test("#given a child recorded on a host #when its parent refused the project #then the revival is refused, not moved", async () => {
+    // given
+    const host = await fakeHost()
+    const fallback = fakeFallbackRunner()
+    const runner = runnerOver(host, { fallback })
+
+    // when
+    const refusal = await runner
+      .start(childSpec({ refuseProjectTrust: true, hostSocket: host.socketPath }))
+      .catch((error: unknown) => error)
+
+    // then
+    expect(RunnerError.is(refusal) ? refusal.failure.kind : undefined).toBe("host_unavailable")
+    expect(fallback.starts).toHaveLength(0)
+    expect(host.commands).toHaveLength(0)
+  })
+})

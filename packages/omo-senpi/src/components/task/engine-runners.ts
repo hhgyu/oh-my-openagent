@@ -206,7 +206,11 @@ async function admitProcessLaunch(spec: RpcRunnerSpec, build: RunnerBuildContext
       ? spec
       : { ...spec, fallbackModels: withoutExcludedSelectors(spec.fallbackModels, build.excludeModels?.(), allowed) }
   const scopedModels = childModelScope(build.runtime.modelRegistry(), allowed)
-  return scopedModels === undefined ? filtered : { ...filtered, requireAncestry: true, scopedModels }
+  const scoped = scopedModels === undefined ? filtered : { ...filtered, requireAncestry: true as const, scopedModels }
+  // As for an in-process child: a folder the parent trusts, or whose saved approval counts, is left to the engine;
+  // anything else, a decision never seen included, is refused on the launch.
+  const trust = build.runtime.projectTrustFor(spec.cwd)
+  return trust === true || trust === "saved" ? scoped : { ...scoped, refuseProjectTrust: true }
 }
 
 /**
