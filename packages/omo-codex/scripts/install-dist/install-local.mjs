@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:ea7252a2fc5c925b36304585a6bb56470e9646eef4f23e2309385c340704ba5c:602bbc67bad18f7e6c2416b3475dc54cb7730aa75bdb9e5159a07fe031f9a31b
+// omo-codex-install:a9c4c6ce57161d792707ed69a99a214b94dc952a7174bfe1cce45f757d21a9d1:b95cf62313baab512ce9e4b13900fdca524e536cbff8e19c40b3267a12187980
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -11031,7 +11031,7 @@ import { dirname as dirname2 } from "node:path";
 function asHomeOwner(codexHome, work) {
   if (process.getuid?.() !== 0)
     return work();
-  const { uid, gid } = ownerOf(codexHome);
+  const { uid, gid } = statSync(nearestFolder(dirname2(codexHome)));
   if (uid === 0)
     return work();
   const identity = superuserIdentity(codexHome);
@@ -11049,12 +11049,6 @@ function asHomeOwner(codexHome, work) {
     identity.restore();
   }
   return result;
-}
-function ownerOf(codexHome) {
-  const folder = statSync(nearestFolder(dirname2(codexHome)));
-  if (folder.uid !== 0)
-    return folder;
-  return statSync(codexHome, { throwIfNoEntry: false }) ?? folder;
 }
 function nearestFolder(path) {
   return existsSync2(path) || dirname2(path) === path ? path : nearestFolder(dirname2(path));
