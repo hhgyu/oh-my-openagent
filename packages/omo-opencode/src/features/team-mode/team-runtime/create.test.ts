@@ -433,6 +433,27 @@ describe("createTeamRun", () => {
     }
   })
 
+  test("#given an absolute worktreePath that goes up out of a directory #when the team is created #then the member gets that path", async () => {
+    // given
+    const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-worktree-asked-"))
+    temporaryDirectories.push(baseDir)
+    await mkdir(path.join(baseDir, "inside"))
+    await mkdir(path.join(baseDir, "existing"))
+    const asked = [baseDir, "inside", "..", "existing"].join(path.sep)
+    const { manager, launchMock } = createManager(
+      baseDir,
+      async () => ({ id: "task-1", sessionId: "session-1", status: "running" }) as BackgroundTask,
+    )
+    const { members, ...team } = createSpec(1)
+    const spec = { ...team, members: members.map((member) => ({ ...member, worktreePath: asked })) }
+
+    // when
+    await createTeamRun(spec, "lead-session", createContext(baseDir, manager), createConfig(baseDir), manager)
+
+    // then
+    expect(launchMock.mock.calls[0]?.[0]).toMatchObject({ cwd: asked })
+  })
+
   test("omits cwd when the member has no worktree", async () => {
     // given
     const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-no-worktree-cwd-"))

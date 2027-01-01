@@ -45,18 +45,18 @@ async function makeOwn(directory: string): Promise<string[]> {
   }
 }
 
+/** `path.resolve` removes "..", but the system follows a link first, so such a path can name another directory. */
+const isPlainAbsolute = (value: string): boolean => path.isAbsolute(value) && !value.split(/[\\/]/).includes("..")
+
 /** Makes the member's directory. What was already there is not claimed, so teardown leaves it. */
 export async function claimWorktree(worktreePath: string): Promise<MemberWorktree & { readonly worktreePath: string }> {
-  const target = path.resolve(worktreePath)
+  const target = isPlainAbsolute(worktreePath) ? path.resolve(worktreePath) : worktreePath
   const made = await makeOwn(target)
   const worktreeCreated = made.at(-1)
   if (worktreeCreated === undefined) return { worktreePath: target }
   const [worktreeIdentity, ...worktreeParentIdentities] = await Promise.all(made.map(identifyDirectory))
   return { worktreePath: target, worktreeCreated, worktreeIdentity, worktreeParentIdentities }
 }
-
-/** `path.resolve` removes "..", but the system follows a link first, so such a path can name another directory. */
-const isPlainAbsolute = (value: string): boolean => path.isAbsolute(value) && !value.split(/[\\/]/).includes("..")
 
 /** Windows can spell the directory `mkdir` made differently from the path it was asked for. Letter case has to match. */
 const spelling = (value: string): string => path.toNamespacedPath(path.resolve(value))

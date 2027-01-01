@@ -117,6 +117,17 @@ describe("removeMemberWorktrees", () => {
     expect(existsSync(at("elsewhere", "a"))).toBe(true)
   })
 
+  test("#given a path that goes up out of a link #when it is claimed #then the system reads it and nothing is claimed", async () => {
+    await mkdir(at("elsewhere", "sub"), { recursive: true })
+    // Windows drops "link/.." as text, other systems follow the link first: the directory is there either way.
+    await mkdir(at("elsewhere", "existing"))
+    await mkdir(at("existing"))
+    await symlink(at("elsewhere", "sub"), at("link"), "junction")
+    const asked = [root, "link", "..", "existing"].join(path.sep)
+
+    expect(await claimWorktree(asked)).toEqual({ worktreePath: asked })
+  })
+
   test("#given a member path that ends in a dot #when the team goes #then the made directories go", async () => {
     const worktreePath = at("wt", "a") + path.sep + "."
     const claim = await claimWorktree(at("wt", "a"))

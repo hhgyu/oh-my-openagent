@@ -202,7 +202,11 @@ export async function createTeamRun(
           try {
             let worktree: MemberWorktree | undefined
             if (member.worktreePath) {
-              worktree = await claimWorktree(path.resolve(ctx.directory, member.worktreePath))
+              const requested = member.worktreePath
+              // An absolute path goes to the system as written: removing ".." as text can name another directory.
+              worktree = await claimWorktree(
+                path.isAbsolute(requested) ? requested : path.resolve(ctx.directory, requested),
+              )
               Object.assign(resource, worktree)
             }
             if (reusesCallerLeadSession && member.name === spec.leadAgentId) {
