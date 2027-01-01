@@ -66,8 +66,6 @@ export type SteeringPort = {
   releaseTaskLeases?(taskId: string): void
   // How long a running child's abort may hold a cancel or interrupt before it moves on (omo#9791).
   readonly abortDeadline?: TeardownStepDeadline
-  // How long a later send waits for a revival's first message to be admitted or refused before it is refused.
-  readonly admissionDeadline?: () => Promise<void>
   now(): number
 }
 

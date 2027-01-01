@@ -115,7 +115,7 @@ export type SteeringHarness = {
   now(): number
 }
 
-export function makeHarness(overrides: Partial<SteeringPort> = {}): SteeringHarness {
+export function makeHarness(): SteeringHarness {
   const store = createTaskRecordStore({ project_dir: tempProject() })
   const live = new Map<string, ManagedChildHandle>()
   const destruction = makeFakeDestruction()
@@ -152,7 +152,6 @@ export function makeHarness(overrides: Partial<SteeringPort> = {}): SteeringHarn
     destruction,
     runStatsSnapshot: () => undefined,
     now: () => clock,
-    ...overrides,
   }
   return {
     engine: createSteeringEngine(port),
