@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:a9c4c6ce57161d792707ed69a99a214b94dc952a7174bfe1cce45f757d21a9d1:b95cf62313baab512ce9e4b13900fdca524e536cbff8e19c40b3267a12187980
+// omo-codex-install:95ed52dc597473df518a29856a43bef85847fa637126567a139d3f40129b680f:2383c62620640d405fc7432c7aee5ada57326c3a52e74ea4cdc8ac88d4d37885
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -10515,7 +10515,7 @@ function wrapNodeProcess(proc) {
     stdin: proc.stdin ?? emptyWritableStream(),
     pid: proc.pid,
     kill(signal) {
-      if (proc.killed || exitCode !== null)
+      if (proc.pid === undefined || proc.killed || exitCode !== null)
         return;
       proc.kill(signal);
     },
@@ -11542,6 +11542,7 @@ async function existingNonSymlink(path) {
 // packages/omo-codex/src/install/codex-cache-install.ts
 import { cp as cp3, mkdir as mkdir4, readFile as readFile8, readdir as readdir5, rename as rename2, rm as rm6 } from "node:fs/promises";
 import { basename as basename4, dirname as dirname8, join as join13, sep as sep6 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 // packages/omo-codex/src/install/codex-cache-bundled-mcps.ts
 import { cp, mkdir as mkdir2, readFile as readFile4, stat as stat3 } from "node:fs/promises";
@@ -12036,6 +12037,7 @@ function collectCommands(value, commands) {
 }
 
 // packages/omo-codex/src/install/codex-cache-install.ts
+var WINDOWS_DIRECTORY_RENAME_DELAYS_MS = [50, 100, 200, 400, 800];
 async function installCachedPlugin(input) {
   const env = input.env ?? process.env;
   const npmInstallEnv = sanitizeNpmInstallEnv(env);
@@ -12062,7 +12064,8 @@ async function installCachedPlugin(input) {
     await rewriteCachedManifestRoot(tempPath, tempPath, targetPath);
     await assertHookCommandTargets(tempPath);
     await finalizeCachedPluginPayload(tempPath);
-    await promoteDirectory(tempPath, targetPath, input.renameDirectory ?? rename2);
+    const renameDirectory = input.renameDirectory ?? rename2;
+    await promoteDirectory(tempPath, targetPath, (fromPath, toPath) => renameDirectoryWithRetry(fromPath, toPath, renameDirectory));
     const versions = await readdir5(dirname8(targetPath), { withFileTypes: true });
     for (const entry of versions) {
       if (!entry.isDirectory() || entry.name === input.version || entry.name.startsWith("."))
@@ -12116,6 +12119,20 @@ function createBackupSiblingPath(targetPath) {
 async function copyDirectory(sourcePath, targetPath) {
   await mkdir4(dirname8(targetPath), { recursive: true });
   await cp3(sourcePath, targetPath, { recursive: true, filter: (source) => shouldCopyPluginPath(source, sourcePath) });
+}
+async function renameDirectoryWithRetry(fromPath, toPath, renameDirectory) {
+  for (let retry = 0;; retry += 1) {
+    try {
+      await renameDirectory(fromPath, toPath);
+      return;
+    } catch (error) {
+      const retryDelay = WINDOWS_DIRECTORY_RENAME_DELAYS_MS[retry];
+      if (process.platform !== "win32" || retryDelay === undefined || !(error instanceof Error) || !("code" in error) || error.code !== "EBUSY" && error.code !== "EPERM") {
+        throw error;
+      }
+      await delay(retryDelay);
+    }
+  }
 }
 async function promoteDirectory(tempPath, targetPath, renameDirectory) {
   const backupPath = createBackupSiblingPath(targetPath);
