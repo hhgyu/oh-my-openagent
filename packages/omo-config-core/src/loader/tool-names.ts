@@ -4,7 +4,7 @@ const SAME_TOOLS: readonly (readonly string[])[] = [
   ["edit", "write", "patch", "multiedit", "apply_patch"],
   // OpenCode 2 calls `bash` `shell`, and asks one permission, `subagent`, for every way to start an agent.
   ["bash", "shell"],
-  ["task", "agent", "subagent", "call_omo_agent"],
+  ["task", "delegate_task", "agent", "subagent", "call_omo_agent"],
 ]
 
 export const sameTool = (name: string): readonly string[] =>

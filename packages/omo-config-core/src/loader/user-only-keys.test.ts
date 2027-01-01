@@ -177,6 +177,13 @@ describe("ways around a limit the user set", () => {
       permission: { bash: { "rm *": "deny", "dd *": "deny" } },
       ignored: ["bash"],
     },
+    {
+      name: "the name a tool had before",
+      user: { permission: { delegate_task: "deny" } },
+      project: { permission: { task: "allow" } },
+      permission: { delegate_task: "deny", task: "deny" },
+      ignored: ["task"],
+    },
   ])("#given $name #when a project writes it #then the limit holds and the key is named", (row) => {
     const { agent, ignored } = worker(row.user, row.project)
     expect<unknown>(agent?.permission).toEqual(row.permission)
