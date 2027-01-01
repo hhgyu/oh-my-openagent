@@ -41,6 +41,7 @@ export type FakeHandleOptions = {
   readonly followUpGate?: Promise<void>
   readonly followUpGates?: readonly Promise<void>[]
   readonly onFollowUpStart?: () => void
+  readonly abortGate?: Promise<void>
 }
 
 // Both runner adapters normalize onto ManagedChildHandle, so the two flavors differ only in the
@@ -70,6 +71,7 @@ export function makeFakeHandle(taskId: string, flavor: RunnerFlavor, options: Fa
     abort: async () => {
       abortCalls.push(abortCalls.length + 1)
       if (options.abortRejects === true) throw new Error("child already exited")
+      await options.abortGate
     },
     subscribe: () => () => {},
     waitForOutcome: () => new Promise(() => {}),

@@ -31,6 +31,9 @@ export function createSteeringControls(
     )
   }
 
+  // Between the interrupt transition and the end of its abort, which would also stop a turn started meanwhile.
+  const interrupting = new Set<string>()
+
   async function interruptTask(idOrName: string): Promise<InterruptOutcome> {
     const record = resolve(idOrName)
     if (record === undefined) return { kind: "not_found", reason: `No task found for "${idOrName}".` }
@@ -63,10 +66,15 @@ export function createSteeringControls(
       }
     }
     const handle = port.liveHandle(record.task_id)
-    if (handle !== undefined) await boundedAbort(handle, record.task_id)
-    const partial = handle?.lastAssistantText()
-    if (partial !== undefined && partial.length > 0) {
-      port.store.replace({ ...result.record, final_response: partial })
+    interrupting.add(record.task_id)
+    try {
+      if (handle !== undefined) await boundedAbort(handle, record.task_id)
+      const partial = handle?.lastAssistantText()
+      if (partial !== undefined && partial.length > 0) {
+        port.store.replace({ ...result.record, final_response: partial })
+      }
+    } finally {
+      interrupting.delete(record.task_id)
     }
     port.store.appendEvent(record.task_id, { type: "interrupted", payload: { previous_status: "running" } })
     return { kind: "interrupted", task_id: record.task_id, previous_status: "running" }
@@ -229,5 +237,5 @@ export function createSteeringControls(
       })
   }
 
-  return { interruptTask, cancelTask }
+  return { interruptTask, cancelTask, isInterrupting: (taskId: string): boolean => interrupting.has(taskId) }
 }

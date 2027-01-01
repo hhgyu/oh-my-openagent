@@ -42,6 +42,10 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
   const deliveries = createRunDeliveries()
   const { enqueuePending, clearPersistedQueue, notifyStarted, isDraining } = createPendingSteering(port, tryLoad)
 
+  const { isInterrupting, ...controls } = createSteeringControls(port, resolve, (taskId) => {
+    clearPersistedQueue(taskId, undefined, "cancelled")
+  })
+
   // Prelaunch steering is DURABLE: messages sent to a still-pending (queued) child append to the
   // record's pending_steering via store.mutate, so the queue survives a process restart (and a
   // session shutdown that suspends the pending child) and drains, in persisted order, when the
@@ -75,6 +79,14 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     // A fenced send acts on exactly this record's run: every revive below re-checks that run_epoch
     // inside its own record mutation, so a run that moves after this check is never revived twice.
     if (runMoved(record, input.expectedRunEpoch)) return staleSend(record)
+    if (isInterrupting(record.task_id)) {
+      return {
+        kind: "unresponsive",
+        task_id: record.task_id,
+        retryable: true,
+        reason: `Task ${record.task_id} is still being interrupted; nothing was sent. Retry once the interrupt returns.`,
+      }
+    }
     // One-shot policy runs after ownership is established but BEFORE the pending enqueue and
     // messageability: a one-shot agent refuses task_send in every state (running, pending,
     // terminal, cross-session alike), and an unauthorized caller learns only the scope denial.
@@ -333,9 +345,7 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
 
   return {
     sendToTask,
-    ...createSteeringControls(port, resolve, (taskId) => {
-      clearPersistedQueue(taskId, undefined, "cancelled")
-    }),
+    ...controls,
     notifyStarted,
     hasPendingSends,
     hasInFlightSends,

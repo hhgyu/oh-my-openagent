@@ -140,3 +140,26 @@ describe("a refused first message of a revival with a second send behind it", ()
     expect(run.harness.reviveCalls).toEqual([run.task_id])
   })
 })
+
+describe("a message sent while an interrupt is still stopping the child", () => {
+  test("#given the abort has not returned #when a message is sent #then it is refused as retryable, and accepted afterwards", async () => {
+    // given
+    const harness = makeHarness()
+    const { task_id } = harness.seedRecord()
+    harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
+    const aborting = Promise.withResolvers<undefined>()
+    const child = makeFakeHandle(task_id, "in-process", { abortGate: aborting.promise })
+    harness.setLive(task_id, child.handle)
+    const interrupt = harness.engine.interruptTask(task_id)
+
+    // when
+    const early = await harness.engine.sendToTask({ idOrName: task_id, message: "next" })
+
+    // then
+    expect(early).toMatchObject({ kind: "unresponsive", retryable: true })
+    expect(child.followUpCalls).toEqual([])
+    aborting.resolve(undefined)
+    expect(await interrupt).toMatchObject({ kind: "interrupted" })
+    expect(await harness.engine.sendToTask({ idOrName: task_id, message: "next" })).toMatchObject({ kind: "revived" })
+  })
+})
