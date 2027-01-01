@@ -10,15 +10,19 @@ export async function formatSessionList(sessionIDs: string[], signal?: AbortSign
   const skipped: SkippedSession[] = []
   const reads = await Promise.all(
     sessionIDs.map((id) =>
-      getSessionInfo(id, signal).catch((error: unknown) => {
-        // A cancelled call is not an unreadable session: let the abort end the whole list.
-        signal?.throwIfAborted()
-        skipped.push({ id, reason: describeSessionError(error) })
-        return null
-      }),
+      getSessionInfo(id, signal).then(
+        // The ids come from the session list, so a session without details is one that holds no messages yet.
+        (info) => info ?? { id, message_count: 0, first_message: undefined, last_message: undefined, agents_used: [] },
+        (error: unknown) => {
+          // A cancelled call is not an unreadable session: let the abort end the whole list.
+          signal?.throwIfAborted()
+          skipped.push({ id, reason: describeSessionError(error) })
+          return null
+        },
+      ),
     ),
   )
-  const infos = reads.filter((info): info is SessionInfo => info !== null)
+  const infos = reads.filter((info) => info !== null)
 
   if (infos.length === 0) {
     return `No valid sessions found.${formatSkippedSessions(skipped)}`

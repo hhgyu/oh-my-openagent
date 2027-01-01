@@ -156,6 +156,16 @@ describe("session-manager tools", () => {
 
       expect(result).toBe(`sessions:${row.listed}`)
     })
+
+    test("#when the newest is listed with limit 1 #then its row shows zero messages", async () => {
+      const { session_list } = createSessionManagerTools(mockCtx, {
+        setStorageClient: () => {},
+        getMainSessions: async () => newestFirst,
+      })
+      const result = await session_list.execute({ limit: 1 }, mockContext)
+      expect(result).toMatch(/\| ses_day4 +\| 0 +\|/)
+      expect(result).not.toContain("ses_day3")
+    })
   })
 
   test("session_read handles non-existent session", async () => {
