@@ -50,6 +50,8 @@ export interface MemoryCommands {
   readonly definitions: readonly CommandDefinition[]
   /** Resolves once every command output started so far has been posted (or dropped). */
   settled(): Promise<void>
+  /** A notice the memory component posts on its own, on the same display + record route. */
+  notify(sessionID: string, command: string, text: string): Promise<void>
 }
 
 interface Output {
@@ -216,6 +218,7 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
 
   return {
     definitions,
+    notify: (sessionID, command, text) => postOutput({ sessionID, command, text, level: "warning" }),
     async settled() {
       await Promise.allSettled([...chains.values()])
     },

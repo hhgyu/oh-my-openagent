@@ -24,6 +24,7 @@ function setup(
     readonly active?: boolean
     readonly owned?: boolean
     readonly pressure?: boolean
+    readonly outcomes?: readonly DreamFireOutcome[]
   } = {},
 ) {
   const identity = createBoundIdentity()
@@ -32,13 +33,18 @@ function setup(
   const timers = createManualTimers()
   const transcript: { messages: unknown[] } = { messages: [user("u1"), answer("a1")] }
   const requests: string[] = []
+  const notices: string[] = []
+  const outcomes = [...(options.outcomes ?? [])]
   const activity = { active: options.active !== false }
   const triggers = createDreamTriggers({
     resolve: async (sessionID) => (sessionID === bound.sessionID ? bound : undefined),
     session: { context: async () => structuredClone(transcript.messages) as never },
     request: async (_bound, origin): Promise<DreamFireOutcome> => {
       requests.push(origin)
-      return { fired: true, runId: "run-1", status: "active" }
+      return outcomes.shift() ?? { fired: true, runId: "run-1", status: "active" }
+    },
+    notice: async (noticed) => {
+      notices.push(noticed.sessionID)
     },
     settings: () => ({
       enabled: true,
@@ -65,7 +71,7 @@ function setup(
     timers.fire()
     await triggers.settled()
   }
-  return { bound, timers, transcript, requests, activity, triggers, idle, fire }
+  return { bound, timers, transcript, requests, notices, activity, triggers, idle, fire }
 }
 
 describe("dream idle timer", () => {
@@ -147,6 +153,33 @@ describe("dream pressure origin", () => {
     // then
     expect(beforeTurn).toEqual([])
     expect(requests).toEqual(["pressure"])
+  })
+
+  test("#given a pressure request refused because memory work is running #when later turns settle #then it is requested again until it is accepted", async () => {
+    // given
+    const { bound, requests, triggers, idle } = setup({
+      pressure: true,
+      outcomes: [{ fired: false, rejection: "busy" }],
+    })
+    triggers.onBound(bound)
+    await triggers.settled()
+    // when
+    await idle()
+    await idle()
+    // then
+    expect(requests).toEqual(["pressure", "pressure"])
+  })
+
+  test("#given a root session #when a turn settles after user input or without it #then only the former can receive a dream notice", async () => {
+    // given
+    const person = setup()
+    const silent = setup({ active: false })
+    // when
+    await person.idle()
+    await silent.idle()
+    // then
+    expect(person.notices).toEqual([person.bound.sessionID])
+    expect(silent.notices).toEqual([])
   })
 
   test("#given no pressure at bind #when the session binds #then nothing is requested", async () => {

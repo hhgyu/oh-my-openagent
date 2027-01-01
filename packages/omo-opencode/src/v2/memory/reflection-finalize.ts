@@ -56,6 +56,7 @@ export async function decideReflection(input: {
       outcome: "no_changes",
       ...(droppedNote === undefined ? {} : { detail: droppedNote, allEntriesDropped: true }),
       ...(putBack ? { notesPutBackAt: worktree.baseSha } : {}),
+      validatedTipSha: validation.tipSha,
     }
   if (validation.status !== "valid")
     return { outcome: validation.status, reason: "completion_validation", detail: validation.detail }
@@ -73,6 +74,7 @@ export async function decideReflection(input: {
   const detail = [integrated.detail, droppedNote].filter(Boolean).join("; ")
   return {
     outcome: integrated.outcome,
+    validatedTipSha: validation.tipSha,
     ...(detail === "" ? {} : { detail }),
     ...(integrated.integrationSha === undefined ? {} : { integrationSha: integrated.integrationSha }),
     ...(putBack ? { notesPutBackAt: integrated.integrationSha ?? worktree.baseSha } : {}),

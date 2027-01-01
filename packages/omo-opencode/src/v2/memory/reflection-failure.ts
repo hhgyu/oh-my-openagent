@@ -16,6 +16,8 @@ export interface ReflectionDecision {
   readonly reason?: string
   readonly detail?: string
   readonly integrationSha?: string
+  /** The completion-checked tip of a run that got that far. */
+  readonly validatedTipSha?: string
   /** A `no_changes` run whose every entry the completion gate dropped: it must not clear the park streak. */
   readonly allEntriesDropped?: boolean
   /** A dream left notes as they were: the commit they stand at, which holds the next automatic dream. */

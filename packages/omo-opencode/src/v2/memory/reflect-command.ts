@@ -72,7 +72,9 @@ export function createReflectCommand(evaluate: ReflectEvaluate): ExtraMemoryComm
         ...(recentN === undefined ? {} : { recentN }),
         ...(conversationIds === undefined ? {} : { conversationIds }),
       })
-      if (result === null) throw new Error("reflection reservation rejected")
+      // Only a pressure request is refused as busy or unchanged, and this one is manual.
+      if (result === null || result.status === "busy" || result.status === "unchanged_system")
+        throw new Error("reflection reservation rejected")
       if (result.status === "parked") throw new Error("manual reflection must bypass the park gate")
       const scope = [
         recentN === undefined ? undefined : `recent ${recentN}`,

@@ -50,6 +50,8 @@ interface ReflectionRunResult extends ReflectionDecision {
 export type ReflectionRunReport =
   | { readonly status: "parked"; readonly nextProbeAt: string }
   | { readonly status: "pending"; readonly runId: string }
+  /** A pressure request that must not run now: memory work is queued, or system/ is the tree that missed. */
+  | { readonly status: "busy" | "unchanged_system" }
   | { readonly status: "finished"; readonly runs: readonly ReflectionRunResult[] }
 
 interface ReflectionRunnerDeps extends ReflectionStoreSeams {
@@ -152,7 +154,7 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
       decision = { outcome: "failed", reason: "runner_failed", detail: errorMessage(error) }
     }
     const decided = decision
-    decision = await applyDreamTokenBudget(bound, run, decided).catch((error: unknown) => {
+    decision = await applyDreamTokenBudget(bound, run, decided, worktree).catch((error: unknown) => {
       deps.warn("dream token budget not checked", { runId: run.runId, error: errorMessage(error) })
       return decided
     })
@@ -213,6 +215,7 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
   async function runReflection(bound: BoundMemorySession, input: ReflectionRunInput): Promise<ReflectionRunReport> {
     const reserved = await reflectionStore(bound, deps).tryReserve(input.request)
     if (reserved.status === "parked") return { status: "parked", nextProbeAt: reserved.nextProbeAt }
+    if (reserved.status === "busy" || reserved.status === "unchanged_system") return { status: reserved.status }
     if (reserved.status === "pending") return { status: "pending", runId: reserved.run.runId }
     return { status: "finished", runs: await drive(bound, reserved.run, input) }
   }

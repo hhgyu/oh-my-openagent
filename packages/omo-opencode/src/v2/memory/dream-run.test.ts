@@ -6,7 +6,7 @@ import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-
 import { notesUnchangedSincePutBack } from "@oh-my-opencode/memory-core/dream-selection"
 import { OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
-import { underSystemTokenPressure } from "./dream-budget"
+import { deliverDreamBudgetNotice, underSystemTokenPressure } from "./dream-budget"
 import { createScriptedFactsPorts } from "./facts.test-support"
 import { createManualTimers } from "./kibitzer/test-support"
 import { DREAM_AGENT_ID } from "./reflection-agent"
@@ -245,6 +245,44 @@ describe("dream runs", () => {
     await running
     // then
     expect(final()).toMatchObject({ outcome: "merged", reason: "budget_not_met" })
+  })
+
+  test("#given a pressure dream that missed its target #when system/ is unchanged #then no further pressure dream runs and the person is told once", async () => {
+    // given
+    const { bound, ports, run, create } = setup(10)
+    const running = run({ origin: "pressure" })
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/build.md")
+    child.finish()
+    await running
+    const posted: string[] = []
+    const post = async (text: string) => {
+      posted.push(text)
+    }
+    // when
+    const again = await run({ origin: "pressure" })
+    await deliverDreamBudgetNotice(bound, post)
+    await deliverDreamBudgetNotice(bound, post)
+    // then
+    expect(again).toEqual({ status: "unchanged_system" })
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain("system/")
+    expect(ports.requests).toHaveLength(1)
+  })
+
+  test("#given a pressure dream that changes nothing over the target #when it ends #then the miss is recorded for that tree", async () => {
+    // given
+    const { bound, ports, run, final } = setup(10)
+    await seedNotes(bound, { "system/big.md": note("Big", "x".repeat(400)) })
+    const running = run({ origin: "pressure" })
+    const child = await ports.started(1)
+    // when
+    child.finish()
+    await running
+    const again = await run({ origin: "pressure" })
+    // then
+    expect(final()).toMatchObject({ outcome: "no_changes", reason: "budget_not_met" })
+    expect(again).toEqual({ status: "unchanged_system" })
   })
 
   test("#given the same tree #when an idle dream merges #then the budget check only records the estimate", async () => {

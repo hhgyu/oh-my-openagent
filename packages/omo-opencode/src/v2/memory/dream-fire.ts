@@ -45,7 +45,8 @@ export type DreamFireOutcome =
   | { readonly fired: true; readonly runId: string; readonly status: "active" | "pending" }
   | {
       readonly fired: false
-      readonly rejection: DreamGateRejection | "no_unreflected_content" | "no_session" | "parked"
+      readonly rejection:
+        DreamGateRejection | "no_unreflected_content" | "no_session" | "parked" | "busy" | "unchanged_system"
     }
 
 interface DreamFireInput {
@@ -109,6 +110,8 @@ export async function fireDream(input: DreamFireInput): Promise<DreamFireOutcome
     ...(request.targetDoc === undefined ? {} : { targetDoc: request.targetDoc }),
   })
   if (result.status === "parked") return { fired: false, rejection: "parked" }
+  if (result.status === "busy" || result.status === "unchanged_system")
+    return { fired: false, rejection: result.status }
   if (result.status === "active") input.launch(result.run)
   return { fired: true, runId: result.run.runId, status: result.status }
 }

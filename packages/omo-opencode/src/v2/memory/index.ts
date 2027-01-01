@@ -52,7 +52,7 @@ import { createReflectionComponent, type MemoryReflectionSeams } from "./reflect
 import { createReflectionTriggers } from "./reflection-triggers"
 import { narrowPrivateTools, type PrivateToolRequest } from "./private-tools"
 import { createReflectCommand } from "./reflect-command"
-import { underSystemTokenPressure } from "./dream-budget"
+import { deliverDreamBudgetNotice, underSystemTokenPressure } from "./dream-budget"
 import { createDreamCommand } from "./dream-command"
 import { createDreamTriggers } from "./dream-triggers"
 import { createV2MemoryMaintenance, type MemoryMaintenanceSeams } from "./maintenance"
@@ -265,6 +265,10 @@ export async function registerMemoryComponent(
           request: (bound, origin) => reflection.requestDream(bound, origin),
           settings: (bound) => reflection.dreamSettings(bound),
           pressure: underSystemTokenPressure,
+          notice: async (bound) => {
+            if (commands === undefined) return
+            await deliverDreamBudgetNotice(bound, (text) => commands.notify(bound.sessionID, "dream", text))
+          },
         })
   const maintenance = createV2MemoryMaintenance(
     options.logger ?? consoleMaintenanceLogger,

@@ -2,13 +2,24 @@
 // - pressure (`status.ts` `refreshMemoryStatus`): the prompt size of the committed `system/` notes at HEAD
 //   (memory-core `estimateCommittedSystemTokens`), at or above floor(0.8 * compile_warn_tokens) requests a `pressure` dream;
 // - the target handed to the dream child (`worker/reflection-spawn-input.ts`): the same soft ratio;
-// - the finalization check (`worker/run-finalization-git.ts` `validateIntegratedDreamBudget`): after a dream
-//   merged, memory-core `estimateSystemTokens` over the parent repo goes through `validateDreamTokenBudget`.
-//   A pressure dream that left the estimate at or above its target keeps its `merged` outcome but records
-//   `budget_not_met` (no park failure, as in Senpi); every merged dream records the resulting estimate.
+// - the finalization check (`worker/system-budget.ts` `validateSystemBudget`): the committed estimate of the
+//   commit a dream left behind goes through `validateDreamTokenBudget`. A pressure dream that left it at or
+//   above its target keeps its outcome, records `budget_not_met` (no park failure) and remembers the miss for
+//   that `system/` tree, so no pressure dream runs again until `system/` changes; every dream records the estimate.
+// - the notice (`dream-budget-delivery.ts`): a remembered miss is told to the person once.
 
-import { GitMemoryRepo, validateDreamTokenBudget, type ReservedRun } from "@oh-my-opencode/memory-core"
-import { estimateCommittedSystemTokens, estimateSystemTokens } from "@oh-my-opencode/memory-core/commands/tokens"
+import {
+  deliverDreamBudgetMiss,
+  GitMemoryRepo,
+  hasDreamBudgetHistory,
+  recordDreamBudgetMiss,
+  stripDisplayControls,
+  validateDreamTokenBudget,
+  type DreamBudgetMiss,
+  type ReflectionWorktree,
+  type ReservedRun,
+} from "@oh-my-opencode/memory-core"
+import { estimateCommittedSystemTokens } from "@oh-my-opencode/memory-core/commands/tokens"
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 import type { BoundMemorySession } from "./binding"
@@ -42,24 +53,68 @@ export async function underSystemTokenPressure(
   return estimate !== null && estimate >= dreamTokenBudget(bound).target
 }
 
-/** Records the post-merge budget check of a merged dream on its decision; other runs pass through. */
+/**
+ * Records the budget check of a finished dream on its decision; other runs pass through. A document
+ * maintenance dream may only touch its target, so it does not own the system/ target.
+ */
 export async function applyDreamTokenBudget(
   bound: BoundMemorySession,
   run: ReservedRun,
   decision: ReflectionDecision,
+  worktree: ReflectionWorktree,
 ): Promise<ReflectionDecision> {
-  const origin = run.request.origin
-  if (run.request.trigger !== "dream" || origin === undefined || decision.outcome !== "merged") return decision
-  const estimate = await estimateSystemTokens(bound.paths.repo)
+  const { origin, targetDoc, trigger } = run.request
+  if (trigger !== "dream" || origin === undefined || targetDoc !== undefined) return decision
+  if (decision.outcome !== "merged" && decision.outcome !== "no_changes") return decision
+  const revision = decision.integrationSha ?? worktree.baseSha
+  const estimate = await estimateCommittedSystemTokens(worktree.parent, revision)
   const validation = validateDreamTokenBudget({
     origin,
     totalTokens: estimate.totalTokens,
     targetTokens: dreamTokenBudget(bound).target,
   })
-  if (validation.status === "budget_not_met")
-    return { ...decision, reason: "budget_not_met", detail: validation.detail }
-  return {
-    ...decision,
-    detail: `Committed system/ estimate is ${validation.totalTokens} tokens; dream target is below ${validation.targetTokens} tokens`,
+  if (validation.status !== "budget_not_met") {
+    // A dream that merged nothing keeps what its child reported, such as the models it tried.
+    if (decision.outcome !== "merged") return decision
+    return {
+      ...decision,
+      detail: `Committed system/ estimate is ${validation.totalTokens} tokens; dream target is below ${validation.targetTokens} tokens`,
+    }
   }
+  if (decision.validatedTipSha !== undefined) {
+    const matched = await recordDreamBudgetMiss(
+      bound.paths,
+      revision === worktree.baseSha ? "HEAD" : revision,
+      decision.validatedTipSha,
+      {
+        totalTokens: validation.totalTokens,
+        targetTokens: validation.targetTokens,
+        files: estimate.files.slice(0, 3).map(({ path, tokens }) => ({ path, tokens })),
+        at: new Date().toISOString(),
+      },
+    )
+    // system/ is no longer what the dream left behind: someone changed it, so this is not its miss.
+    if (!matched) return decision
+  }
+  return { ...decision, reason: "budget_not_met", detail: validation.detail }
+}
+
+function describeDreamBudgetMiss(miss: DreamBudgetMiss): string {
+  return [
+    `Dream missed the system memory target. The dream on ${miss.at.slice(0, 10)} estimated ${miss.totalTokens} tokens in system/. Its target was below ${miss.targetTokens}.`,
+    ...miss.files.map(({ path, tokens }) => `- ${stripDisplayControls(path)}: ${tokens} tokens`),
+  ].join("\n")
+}
+
+/** Posts a remembered, not yet told miss for the current system/ tree. */
+export async function deliverDreamBudgetNotice(
+  bound: Pick<BoundMemorySession, "paths">,
+  post: (text: string) => Promise<void>,
+): Promise<void> {
+  if (!(await hasDreamBudgetHistory(bound.paths))) return
+  let posted: Promise<void> | undefined
+  await deliverDreamBudgetMiss(bound.paths, (miss) => {
+    posted = post(describeDreamBudgetMiss(miss))
+  })
+  await posted
 }
