@@ -168,3 +168,72 @@ describe("a reopened session's finished transcript settles only an idle session 
     await handle.dispose()
   })
 })
+
+describe("an error that ends an idle child's turn without a run", () => {
+  const REFUSED = { role: "assistant", content: [], stopReason: "error", errorMessage: "401 invalid api key" }
+
+  test("#given a first request that fails before any run #when the session goes idle #then the task fails with that error", async () => {
+    // given
+    const port = fakeSessionPort()
+    const handle = handleOverPort(port)
+    await handle.startInitialPrompt("work")
+    const outcome = handle.waitForOutcome()
+
+    // when
+    port.emitEvent(event({ type: "message_end", message: REFUSED }))
+    port.emitEvent(event({ type: "agent_idle" }))
+
+    // then
+    expect(await outcome).toEqual({
+      status: "error",
+      failure: { kind: "child-turn-failed", message: "401 invalid api key" },
+    })
+    await handle.dispose()
+  })
+
+  test("#given an error message and no idle edge #when the child's session reads idle #then the task fails with that error", async () => {
+    // given
+    const port = fakeSessionPort()
+    const handle = handleOverPort(port, 1)
+    await handle.startInitialPrompt("work")
+    const outcome = handle.waitForOutcome()
+
+    // when
+    port.emitEvent(event({ type: "message_end", message: REFUSED }))
+    await port.stateAsked()
+    await port.answerState({ sessionId: "durable-routing-1", isStreaming: false })
+
+    // then
+    expect(await outcome).toMatchObject({ status: "error", failure: { message: "401 invalid api key" } })
+    await handle.dispose()
+  })
+
+  test.each([
+    { retry: "announces a retry", announced: { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 10 } },
+    { retry: "ends the attempt as retried", announced: { type: "agent_end", willRetry: true, messages: [REFUSED] } },
+  ])(
+    "#given an error the engine retries #when it $retry #then only the retried answer settles the task",
+    async ({ announced }) => {
+      // given
+      const port = fakeSessionPort()
+      const handle = handleOverPort(port)
+      await handle.startInitialPrompt("work")
+      const outcome = handle.waitForOutcome()
+
+      // when
+      port.emitEvent(event({ type: "message_end", message: REFUSED }))
+      port.emitEvent(event(announced))
+      port.emitEvent(event({ type: "agent_idle" }))
+      const settledByError = await settledYet(outcome)
+      port.emitEvent(event({ type: "agent_start" }))
+      port.emitEvent(event({ type: "message_end", message: CONTINUED }))
+      port.emitEvent(event({ type: "agent_end", willRetry: false, messages: [CONTINUED] }))
+      port.emitEvent(event({ type: "agent_idle" }))
+
+      // then
+      expect(settledByError).toBe(false)
+      expect(await outcome).toEqual({ status: "completed", finalResponse: "finished after the nudge" })
+      await handle.dispose()
+    },
+  )
+})
