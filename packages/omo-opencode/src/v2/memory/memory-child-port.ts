@@ -66,6 +66,8 @@ export interface MemoryChildStartInput {
   readonly prompt: string
   /** Per-launch model; absent keeps the agent's own model. */
   readonly model?: MemoryChildModel
+  /** Per-launch session rules; absent keeps the port's. */
+  readonly permissions?: MemoryChildPermissions
 }
 
 export interface MemoryChildPort {
@@ -167,7 +169,7 @@ export function createMemoryChildPort(deps: MemoryChildPortDeps): MemoryChildPor
       key: `${deps.prefix}:${input.generation}:${sessionID}`,
       sessionID,
       agent: deps.agent,
-      permissions: deps.permissions,
+      permissions: input.permissions ?? deps.permissions,
       ...(input.model === undefined ? {} : { model: input.model }),
     })
     deps.onIssued({ sessionID, lease: handle.lease })

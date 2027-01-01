@@ -19,6 +19,7 @@ import {
   type KibitzerSidecarState,
   type KibitzerSidecarTimers,
 } from "./contract"
+import type { KibitzerChildAccess } from "./file-access"
 import {
   createKibitzerEventStream,
   type KibitzerEvent,
@@ -43,6 +44,8 @@ export interface Envelope {
 
 export interface Child {
   readonly handle: KibitzerChild
+  /** What the child was staged with; a later turn must still match it. */
+  readonly access: KibitzerChildAccess
   readonly generation: number
   /** Corpus-verified paths the child found through `memory` search; nudge-eligible for its lifetime. */
   readonly searched: Set<string>

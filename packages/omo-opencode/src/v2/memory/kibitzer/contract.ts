@@ -9,6 +9,9 @@ import type { MemoryChild, MemoryChildTimers, MemoryChildTurnReport } from "../m
 import type { KibitzerEventCaps } from "./events"
 import type { KibitzerWakeOutcome } from "./outcome"
 
+import type { SessionRule } from "../../host/child-parking"
+import type { KibitzerChildAccess } from "./file-access"
+
 /** `memory.recall.tool_budget` default: child tool calls one wake may spend before it is cut off. */
 export const KIBITZER_WAKE_TOOL_BUDGET = 8
 /** Quiet period every steer re-arms; a wake that has not settled in this long is aborted. */
@@ -50,6 +53,8 @@ export interface KibitzerChildStartInput {
   readonly prompt: string
   /** The model `resolveModel` picked for this seed. */
   readonly model?: KibitzerChildModel
+  /** The session rules this child is staged with (`./file-access.ts`). */
+  readonly permissions: readonly SessionRule[]
 }
 
 /** Starts one resident child with its first turn already admitted. */
@@ -67,6 +72,8 @@ export interface KibitzerChildPort {
 export interface KibitzerSidecarOptions {
   readonly sessionId: string
   readonly port: KibitzerChildPort
+  /** What a child of this session may read, asked before every turn; absent means no file tools. */
+  readonly access?: () => Promise<KibitzerChildAccess>
   /** Hands re-validated nudges to delivery (ledger mark + pending nudges for the context hook). */
   readonly deliver: (
     nudges: readonly RecallNudge[],

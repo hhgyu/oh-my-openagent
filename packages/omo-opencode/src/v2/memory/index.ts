@@ -202,6 +202,8 @@ export async function registerMemoryComponent(
           corpusCache,
           logger,
           now,
+          env,
+          ...(options.home === undefined ? {} : { home: options.home }),
           resolveModel: kibitzerModel,
           ...seams,
         })
