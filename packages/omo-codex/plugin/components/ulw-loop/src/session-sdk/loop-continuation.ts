@@ -126,9 +126,12 @@ export interface LoopContinuationState {
 	capReached(): boolean;
 	readonly count: number;
 	reset(): void;
-	/** Records a tool call of the running turn; a turn that worked keeps an unchanged status going. */
+	/** Records a tool call of the running turn. */
 	recordToolCall(call: LoopToolCall): void;
-	decide(status: LoopStatus): LoopContinuationDecision;
+	/** Says whether the ending turn worked and clears it; a host asks at every turn end, decided or not. */
+	takeWorked(): boolean;
+	/** `worked` is the ending turn's `takeWorked()`: a turn that worked keeps an unchanged status going. */
+	decide(status: LoopStatus, worked: boolean): LoopContinuationDecision;
 }
 
 export function createLoopContinuationState(limit: number = ULW_LOOP_CONTINUATION_LIMIT): LoopContinuationState {
@@ -150,18 +153,22 @@ export function createLoopContinuationState(limit: number = ULW_LOOP_CONTINUATIO
 		recordToolCall(call) {
 			if (didWork(call)) worked = true;
 		},
-		decide(status) {
+		takeWorked() {
+			const turnWorked = worked;
+			worked = false;
+			return turnWorked;
+		},
+		decide(status, turnWorked) {
 			if (status.sessionScoped === false) return { continue: false, reason: "session-id-unavailable" };
 			if (!status.active) {
 				previousRaw = undefined;
 				return { continue: false, reason: "inactive" };
 			}
-			if (previousRaw === status.raw && !worked) {
+			if (previousRaw === status.raw && !turnWorked) {
 				const tell = !stopTold;
 				stopTold = true;
 				return { continue: false, reason: "stale-status", tell };
 			}
-			worked = false;
 			stopTold = false;
 			previousRaw = status.raw;
 			consecutive += 1;

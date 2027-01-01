@@ -286,6 +286,19 @@ describe("omo-senpi ulw-loop continuation", () => {
       expect(notices).toHaveLength(2)
     })
 
+    it("#when a turn that worked ends blocked #then its work does not carry to the next turn", async () => {
+      const { pi, ctx, notices } = await secondTurn({ toolName: "edit" })
+      await pi.dispatch(
+        "tool_result",
+        { type: "tool_result", toolName: "edit", input: {}, content: [], isError: false },
+        ctx,
+      )
+      await dispatchRunEnd(pi, { type: "agent_end", messages: [{ role: "assistant", stopReason: "error" }] }, ctx)
+      await dispatchRunEnd(pi, run, ctx)
+      expect(pi.messages).toHaveLength(2)
+      expect(notices).toEqual([expect.stringContaining("ulw-loop stopped with work left")])
+    })
+
     it("#when nobody is at the session #then the stop is only logged", async () => {
       const { pi, notices } = await secondTurn(statusCell, false)
       expect(pi.messages).toHaveLength(1)

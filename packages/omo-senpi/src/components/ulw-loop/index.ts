@@ -143,6 +143,8 @@ export function createUlwLoopComponent(options: UlwLoopComponentOptions = {}): O
       // abort and a compaction-owned turn observable, and no continuation budget or dedupe signature
       // is consumed before the decision is made.
       pi.on("agent_settled", (_payload, eventCtx) => {
+        // Taken before any skip below, so this turn's work never counts for a later one.
+        const worked = continuation.takeWorked()
         const run = state.pendingRun
         state.pendingRun = undefined
         if (run === undefined) return
@@ -162,7 +164,7 @@ export function createUlwLoopComponent(options: UlwLoopComponentOptions = {}): O
           })
           return
         }
-        const decision = continuation.decide(run.status)
+        const decision = continuation.decide(run.status, worked)
         if (!decision.continue) {
           ctx.logger.info("omo-senpi ulw-loop continuation skipped", { reason: decision.reason })
           if (decision.tell === true) notify(eventCtx, ULW_LOOP_STALE_STOP_NOTICE)

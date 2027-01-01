@@ -56,14 +56,18 @@ const LOG = "[oh-my-openagent/v2] ulw-loop"
 export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions = {}): Promise<() => Promise<void>> {
   const cwd = host.location.directory
   const readStatus = options.readStatus ?? readHostLoopStatus
-  const sessions = new Map<string, { continuation: LoopContinuationState; running: boolean }>()
+  const sessions = new Map<string, { continuation: LoopContinuationState; running: boolean; settledWorked: boolean }>()
   const ownsFooter = options.footer === undefined
   const footer = options.footer ?? createUlwLoopStatusRpc()
   const registrations: Registration[] = []
   const stop = new AbortController()
   const stateOf = (sessionID: string) => {
     let state = sessions.get(sessionID)
-    if (!state) sessions.set(sessionID, (state = { continuation: createLoopContinuationState(), running: false }))
+    if (!state)
+      sessions.set(
+        sessionID,
+        (state = { continuation: createLoopContinuationState(), running: false, settledWorked: false }),
+      )
     return state
   }
 
@@ -80,6 +84,11 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
     }
   }
 
+  function onTurnEnd(input: SessionIdle): void {
+    const state = stateOf(input.sessionID)
+    state.settledWorked = state.continuation.takeWorked()
+  }
+
   async function onIdle(input: SessionIdle): Promise<boolean> {
     const state = stateOf(input.sessionID)
     state.running = false
@@ -87,7 +96,7 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
     if (options.deferTo?.(input.sessionID) === true) return false
     const status = await read(input.sessionID)
     if (status === undefined) return false
-    const decision = state.continuation.decide(status)
+    const decision = state.continuation.decide(status, state.settledWorked)
     if (!decision.continue) {
       if (decision.tell === true) footer.notify(input.sessionID, ULW_LOOP_STALE_STOP_NOTICE)
       return false
@@ -118,7 +127,13 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
       if (event.type === "session.deleted") {
         sessions.delete(event.data.sessionID)
         footer.forget(event.data.sessionID)
-      } else stateOf(event.data.sessionID).running = event.type === "session.execution.started"
+        continue
+      }
+      const state = stateOf(event.data.sessionID)
+      state.running = event.type === "session.execution.started"
+      // A failed or interrupted execution never reaches the idle hook; its work ends with it.
+      if (event.type === "session.execution.failed" || event.type === "session.execution.interrupted")
+        state.continuation.takeWorked()
     }
   }
 
@@ -127,7 +142,9 @@ export async function registerUlwLoop(host: UlwLoopHost, options: UlwLoopOptions
     const skill = skillFile === null ? undefined : await registerStagedSkill(host.skill, "ulw-loop", skillFile)
     if (skill) registrations.push(skill)
     if (ownsFooter) registrations.push(await footer.register(host.rpc))
-    registrations.push(await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.ulwLoop, onIdle))
+    registrations.push(
+      await attachIdleContinuation(host.session, options.idle, IDLE_CONTINUATION_RANK.ulwLoop, onIdle, onTurnEnd),
+    )
     registrations.push(await host.session.hook("prompt", onPrompt))
     registrations.push(
       await host.tool.hook("execute.after", async (input) => {

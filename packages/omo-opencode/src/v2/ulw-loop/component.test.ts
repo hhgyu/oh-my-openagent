@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createIdleContinuationChain, IDLE_CONTINUATION_RANK } from "../hooks/idle-continuation-chain"
 import {
   ULW_LOOP_CONTINUATION_PROMPT,
   ULW_LOOP_STALE_STOP_NOTICE,
@@ -68,6 +69,67 @@ describe("V2 ulw-loop component", () => {
       await dispose()
     },
   )
+
+  test.each(["failed", "interrupted"])(
+    "#given an unchanged status #when a turn that worked ends %s #then its work does not carry over",
+    async (ending) => {
+      // given
+      const { idle, toolRan, event, synthetic, registered } = setup(() => activeLoop("plan-1"))
+      const dispose = await registered
+      await idle("ses_a")
+      // when
+      await toolRan("ses_a", "edit")
+      await event(`session.execution.${ending}`, "ses_a")
+      await idle("ses_a")
+      // then
+      expect(synthetic).toHaveLength(1)
+      await dispose()
+    },
+  )
+
+  test("#given an unchanged status #when a turn that worked is left to another continuation #then its work does not carry over", async () => {
+    // given
+    let deferred = false
+    const { idle, toolRan, synthetic, registered } = setup(
+      () => activeLoop("plan-1"),
+      () => deferred,
+    )
+    const dispose = await registered
+    await idle("ses_a")
+    // when
+    deferred = true
+    await toolRan("ses_a", "edit")
+    await idle("ses_a")
+    deferred = false
+    await idle("ses_a")
+    // then
+    expect(synthetic).toHaveLength(1)
+    await dispose()
+  })
+
+  test("#given an unchanged status #when a higher-ranked continuation takes a turn that worked #then its work does not carry over", async () => {
+    // given
+    const fake = fakeUlwLoopHost()
+    const chain = createIdleContinuationChain()
+    let goalContinues = false
+    chain.add(IDLE_CONTINUATION_RANK.goal, async () => goalContinues)
+    const dispose = await registerUlwLoop(fake.host, {
+      skillFile: null,
+      idle: chain,
+      readStatus: async () => activeLoop("plan-1"),
+    })
+    await chain.register(fake.host.session)
+    await fake.idle("ses_a")
+    // when
+    goalContinues = true
+    await fake.toolRan("ses_a", "edit")
+    await fake.idle("ses_a")
+    goalContinues = false
+    await fake.idle("ses_a")
+    // then
+    expect(fake.synthetic).toHaveLength(1)
+    await dispose()
+  })
 
   test("#given an active incomplete loop #when the session settles #then one hidden steer continuation resumes that session", async () => {
     // given
