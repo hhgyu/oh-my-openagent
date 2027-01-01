@@ -9,10 +9,11 @@
 // model and the user configured none for it. Otherwise, when nothing resolves the wake is skipped: the
 // child is never staged without a model, so the host default model never runs the judge.
 
-import { isExcludedModel, type OmoConfig } from "@oh-my-opencode/omo-config-core"
+import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
 import type { CatalogModel } from "../../host/model-catalog"
 import type { BoundMemorySession } from "../binding"
 import { resolveRecallSettings } from "../config"
+import { availableFactsModels } from "../facts-model"
 import { resolveReflectionModel } from "../reflection-model"
 import { reflectionCandidate } from "../reflection-model-ladder"
 import type { KibitzerChildModel, KibitzerModelPick } from "./contract"
@@ -42,8 +43,7 @@ export function resolveKibitzerModel(
   const own = config.categories?.[category]
   if (category !== DEFAULT_CATEGORY || own?.model !== undefined || own?.models !== undefined || own?.disable === true)
     return resolution
-  const connected = catalog.some((model) => `${model.providerID}/${model.id}` === sessionModel)
-  if (!connected || isExcludedModel(sessionModel, config.exclude_models)) return resolution
+  if (!availableFactsModels(catalog, config).includes(sessionModel)) return resolution
   return {
     kind: "resolved",
     category,
@@ -116,13 +116,15 @@ export function createKibitzerModelResolver(
     const category = recall.category
     try {
       const [catalog, consented] = await Promise.all([deps.catalog?.(), deps.consentedProviders()])
-      const own = recall.session_model_fallback ? await sessionModel?.() : undefined
-      return resolveKibitzerModel(category, config, catalog, consented, own)
+      const inCategory = resolveKibitzerModel(category, config, catalog, consented)
+      // The parent is only asked when its model could be used: a failed lookup must not cost a healthy judge.
+      if (inCategory.kind === "resolved" || !recall.session_model_fallback) return inCategory
+      return resolveKibitzerModel(category, config, catalog, consented, await sessionModel?.())
     } catch (error) {
       return {
         kind: "unavailable",
         category,
-        detail: `Kibitzer could not read the model catalog: ${error instanceof Error ? error.message : String(error)}`,
+        detail: `Kibitzer could not resolve a recall model: ${error instanceof Error ? error.message : String(error)}`,
       }
     }
   }

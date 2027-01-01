@@ -68,6 +68,38 @@ describe("kibitzer recall model selection", () => {
     expect(resolution).toMatchObject({ kind: "unavailable", category })
   })
 
+  const mine = catalogModel("custom", "mine")
+  test.each([
+    ["disabled", { ...mine, availability: { ...mine.availability, enabled: false } }],
+    [
+      "of a disabled provider",
+      { ...mine, availability: { ...mine.availability, providerActivation: "disabled" as const } },
+    ],
+    ["of an unlisted provider", { ...mine, availability: { ...mine.availability, providerListed: false } }],
+    ["not a chat model", { ...mine, type: "embedding" }],
+  ])("#given the session's model is %s #then it is not used", (_name, model) => {
+    const resolution = resolveKibitzerModel("quick", config({}), [model], new Set(), "custom/mine")
+
+    expect(resolution).toMatchObject({ kind: "unavailable", category: "quick" })
+  })
+
+  test("#given quick resolves #when the session's model cannot be read #then the judge still runs on quick", async () => {
+    const settings = config({
+      categories: { quick: { model: "acme/quick" } },
+      memory: { recall: { session_model_fallback: true } },
+    })
+    const resolve = createKibitzerModelResolver({
+      loadConfig: () => settings,
+      catalog: async () => [catalogModel("acme", "quick")],
+      consentedProviders: async () => new Set(["acme"]),
+    })
+    const bound = { directory: "/work", identity: "agent" } as unknown as BoundMemorySession
+
+    const resolution = await resolve(bound, () => Promise.reject(new Error("session lookup failed")))
+
+    expect(resolution).toMatchObject({ kind: "resolved", candidates: [{ model: "acme/quick" }] })
+  })
+
   test.each([
     [false, "unavailable"],
     [true, "resolved"],
