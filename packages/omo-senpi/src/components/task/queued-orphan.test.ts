@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { rmSync } from "node:fs"
 import { coldReviveHarness } from "../../../../senpi-task/src/lifecycle/__fixtures__/cold-revive-harness"
+import { FAKE_CHILD_START, recordedChild } from "../../../../senpi-task/src/lifecycle/__fixtures__/lifecycle-fakes"
 import { createTaskLifecycle } from "../../../../senpi-task/src/lifecycle/create"
 import { NO_HOST_ENDPOINT } from "../../../../senpi-task/src/lifecycle/host-session"
 import { cleanupProjects, settings } from "../../../../senpi-task/src/manager/__fixtures__/manager-fakes"
@@ -25,6 +26,7 @@ for (const revivable of [true, false]) {
       orphanKillDelayMs: 0,
       signaller: {
         isAlive: (pid) => pid === 3333 && alive,
+        startIdentity: () => FAKE_CHILD_START,
         signal: (pid, signal) => {
           order.push(`${signal}:${pid}`)
           alive = false
@@ -36,7 +38,7 @@ for (const revivable of [true, false]) {
       h.store.mutate(h.record.task_id, (record) => ({
         ...record,
         execution_mode: "process",
-        pid: 3333,
+        ...recordedChild(3333),
         pending_steering: [{ id: "orphan-1", message: "Q1", deliver_as: "steer" }],
       }))
       if (!revivable) rmSync(h.sessionPath)
