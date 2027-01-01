@@ -496,7 +496,7 @@ async function renewLease(
 
 /**
  * Takes over a row whose lease ran out. The previous owner is probed BEFORE the lock (the probe can be slow), with the
- * probe `reconcile` uses for a claimant; the write then requires the generation that was judged.
+ * probe `reconcile` uses for a claimant; the write then requires a row still leased at the generation that was judged.
  */
 async function takeOverWake(ctx: ops.StoreContext, request: Timed<WokenSessionKey>): Promise<WakeTakeOverOutcome> {
   const seen = selectWokenRow(ctx, request.durable_id)
@@ -507,9 +507,9 @@ async function takeOverWake(ctx: ops.StoreContext, request: Timed<WokenSessionKe
   return await ops.transaction(ctx, "woken_take_over", (): WakeTakeOverOutcome => {
     const current = selectWokenRow(ctx, request.durable_id)
     if (current === undefined) return { kind: "not_found" }
+    if (current.lease_owner === null || current.lease_expires_at === null) return { kind: "not_leased", row: current }
     if (current.generation !== seen.generation) return LOST_LEASE
-    if (current.lease_expires_at !== null && current.lease_expires_at > request.now)
-      return { kind: "lease_live", row: current }
+    if (current.lease_expires_at > request.now) return { kind: "lease_live", row: current }
     fenced(ctx, current, "lease_owner = ?, lease_expires_at = ?, generation = ?", [
       JSON.stringify(ctx.self),
       request.now + WAKE_LEASE_MS,
@@ -574,13 +574,14 @@ async function retryWakeLater(ctx: ops.StoreContext, request: Timed<WokenSession
   })
 }
 
-/** A lease given up without an attempt: the same row goes back to `requested`, where it gates no drain. */
+/** A lease given up without an attempt: the row goes back to `requested`, where it gates no drain, under a new generation. */
 async function handBackWake(
   ctx: ops.StoreContext,
   request: Timed<WokenSessionFence>,
 ): Promise<{ readonly kind: "handed_back" } | LostLease> {
   return await ops.transaction(ctx, "woken_hand_back", () => {
-    if (!fenced(ctx, request, "state = 'requested', lease_owner = NULL, lease_expires_at = NULL", [])) return LOST_LEASE
+    const released = "state = 'requested', lease_owner = NULL, lease_expires_at = NULL, generation = ?"
+    if (!fenced(ctx, request, released, [nextGeneration(ctx, request.generation)])) return LOST_LEASE
     touchWakeMarker(ctx, request.durable_id, request.now)
     return { kind: "handed_back" as const }
   })

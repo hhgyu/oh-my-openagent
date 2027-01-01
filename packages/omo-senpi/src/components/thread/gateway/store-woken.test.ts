@@ -140,6 +140,46 @@ describe("woken session record", () => {
     })
   })
 
+  test.each(["handBack", "retryLater"] as const)(
+    "#given a take-over waiting for the write lock #when the owner gives the lease up with %s first #then the take-over gets no lease and one other handle starts the row",
+    async (giveUp) => {
+      const h = (harness = createGatewayHarness())
+      const owner = h.store()
+      const generation = await started(owner, "s1")
+      h.clock.now += WAKE_LEASE_MS + 1
+      // The busy answer proves the take-over has read the row and judged its lease; the store then waits one busy
+      // timeout before it asks for the lock again.
+      const successor = h.store({ _test: { busyTimeoutMs: 1_000 } })
+      await successor.woken.list()
+      const holder = new Database(gatewayDatabasePath(h.agentDir))
+      try {
+        holder.exec("BEGIN IMMEDIATE")
+        const busy = new Promise<void>((resolve) => {
+          const stop = successor.onEvent((event) => {
+            if (event.kind !== "busy") return
+            stop()
+            resolve()
+          })
+        })
+        const takingOver = successor.woken.takeOver({ durable_id: "s1" })
+        await busy
+        holder.exec("COMMIT")
+        await owner.woken[giveUp]({ durable_id: "s1", generation })
+        const taken = await takingOver
+
+        expect(taken.kind).not.toBe("taken_over")
+        h.clock.now += 60 * 60_000
+        const other = h.store()
+        expect(await other.woken.start({ durable_id: "s1" })).toMatchObject({
+          kind: "started",
+          row: { lease_owner: await other.identity() },
+        })
+      } finally {
+        holder.close()
+      }
+    },
+  )
+
   test("#given a row taken over #when the earlier carrier writes with its generation #then every write answers lost_lease and the row is unchanged", async () => {
     const h = (harness = createGatewayHarness())
     const owner = h.store()
