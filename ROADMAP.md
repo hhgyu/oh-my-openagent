@@ -75,9 +75,9 @@ The industry changes too fast. Fixed patterns and agreed conventions should be i
 
 We express what each component does in markdown documentation, not in interface definitions.
 
-### Status: omo.json config core (landed senpi-first)
+### Status: unified omo.json config (landed)
 
-The first concrete step toward a harness-neutral config layer has landed: `omo-config-core` provides an `omo.json` schema, a walked multi-layer loader, and a comment-preserving atomic writer as pure, harness-neutral code, and the Senpi adapter's `task` component reads it in production. This was delivered senpi-first on purpose - Senpi had no existing config surface to preserve, so it was the safe place to prove the schema. The OpenCode edition still reads its own `oh-my-openagent.json` chain, and the two files have zero interaction today. Adopting `omo.json` in the OpenCode edition, and any migration path from `oh-my-openagent.json`, is the next phase. See [`docs/reference/omo-json.md`](docs/reference/omo-json.md).
+The first concrete step toward a harness-neutral config layer has landed and now covers every harness. `omo-config-core` provides the `omo.json` schema, a walked multi-layer loader, a comment-preserving atomic writer and a migration engine as pure, harness-neutral code. The OpenCode editions, the Senpi adapter and Codex all read the unified `omo.json[c]` chain. The legacy `oh-my-openagent.json[c]` / `oh-my-opencode.json[c]` files and `~/.omo/config.jsonc` are read only by the migration, which imports them into that chain. See [`docs/reference/omo-json.md`](docs/reference/omo-json.md).
 
 ## Why Not OpenCode-Native
 

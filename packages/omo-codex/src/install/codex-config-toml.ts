@@ -1,7 +1,5 @@
-import { mkdir, readFile } from "node:fs/promises"
-import { dirname } from "node:path"
 import { ensureAgentConfig, removeStaleManagedAgentBlocks } from "./codex-config-agents"
-import { writeCodexConfig } from "./codex-config-atomic-write"
+import { readCodexConfig, writeCodexConfig } from "./codex-config-atomic-write"
 import { ensureFeatureEnabled, removeFeature } from "./codex-config-features"
 import {
   ensureMarketplaceBlock,
@@ -34,14 +32,7 @@ export async function updateCodexConfig(input: {
   /** Unified omo config reasoning level; overrides the catalog's model_reasoning_effort (off maps to none). */
   readonly reasoning?: string
 }): Promise<void> {
-  await mkdir(dirname(input.configPath), { recursive: true })
-  let config: string
-  try {
-    config = await readFile(input.configPath, "utf8")
-  } catch (error) {
-    if (!isMissingFileError(error)) throw error
-    config = ""
-  }
+  let config = readCodexConfig(input.configPath, { create: true }) ?? ""
   // The section editors work on "\n"; a file written with Windows line endings keeps them.
   const windowsLineEndings = config.includes("\r\n") && !/(^|[^\r])\n/.test(config)
   if (windowsLineEndings) config = config.replaceAll("\r\n", "\n")
@@ -86,9 +77,5 @@ export async function updateCodexConfig(input: {
   }
 
   config = `${config.trimEnd()}\n`
-  await writeCodexConfig(input.configPath, windowsLineEndings ? config.replaceAll("\n", "\r\n") : config)
-}
-
-function isMissingFileError(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT"
+  writeCodexConfig(input.configPath, windowsLineEndings ? config.replaceAll("\n", "\r\n") : config)
 }

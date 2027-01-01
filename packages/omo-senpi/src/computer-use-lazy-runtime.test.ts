@@ -42,7 +42,7 @@ const PRELUDE_ASSET_FIELDS: readonly (readonly [field: string, marker: string, s
   [
     "COMPUTER_DECLARATIONS",
     "interface ComputerClickOptions extends ComputerDeliveryOptions",
-    "89dff5c513e7f5d57a30ac982d05cf684ba93c436c43e085a4e3effc6178bae0",
+    "fdbdbd372caf20e4ae47848129f4891e56445ece7409716778844a224e3e0f8b",
   ],
   [
     "COMPUTER_DOCUMENTATION",

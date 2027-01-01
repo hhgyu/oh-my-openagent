@@ -136,6 +136,62 @@ describe("Windows git tree stop", () => {
     await launcherExit
   })
 
+  test.each([128, 255])(
+    "#given taskkill exits %d over a child that ended by itself #when the tree is stopped #then it resolves once the launcher has ended",
+    async (status) => {
+      // given
+      const launcher = startLauncher()
+      const child = startLauncher()
+      const childExit = once(child, "exit")
+      child.kill("SIGKILL")
+      await childExit
+      const messages = `ERROR: The process with PID ${child.pid} (child process of PID ${launcher.pid}) could not be terminated.`
+      const taskkill = recordingRunner({ status, signal: null, messages }, () => launcher.kill("SIGKILL"))
+      const stop = createWindowsGitTreeStopper({}, taskkill.runner)
+
+      // when
+      const stopped = stop(launcher, 10_000)
+
+      // then
+      await expect(stopped).resolves.toBeUndefined()
+    },
+  )
+
+  test.each([128, 255])(
+    "#given taskkill exits %d over a child that still runs #when the tree is stopped #then it rejects",
+    async (status) => {
+      // given
+      const launcher = startLauncher()
+      const child = startLauncher()
+      const messages = `ERROR: The process with PID ${child.pid} (child process of PID ${launcher.pid}) could not be terminated.`
+      const taskkill = recordingRunner({ status, signal: null, messages }, () => launcher.kill("SIGKILL"))
+      const stop = createWindowsGitTreeStopper({}, taskkill.runner)
+
+      // when
+      const error = await settle(stop(launcher, 200))
+
+      // then
+      expect(error).toBeInstanceOf(GitTreeStopError)
+      expect((error as Error).message).toBe(`taskkill exited with code ${status} for git pid ${launcher.pid}`)
+    },
+  )
+
+  test.each([
+    { state: "was ended by a signal", result: { status: null, signal: "SIGKILL" as const, messages: "ERROR: PID 1 " } },
+    { state: "names no process", result: { status: 1, signal: null, messages: "ERROR: 0x80041003" } },
+  ])("#given a taskkill that $state #when the tree is stopped #then it rejects", async ({ result }) => {
+    // given
+    const launcher = startLauncher()
+    const taskkill = recordingRunner(result, () => launcher.kill("SIGKILL"))
+    const stop = createWindowsGitTreeStopper({}, taskkill.runner, (pid) => pid === launcher.pid)
+
+    // when
+    const error = await settle(stop(launcher, 10_000))
+
+    // then
+    expect(error).toBeInstanceOf(GitTreeStopError)
+  })
+
   test("#given taskkill outlives its deadline #when the tree is stopped #then the launcher is ended and the stop rejects", async () => {
     // given
     const launcher = startLauncher()

@@ -69,6 +69,9 @@ export function checkExtensionCurrent(
   | { ok: true; output: string; gatewayStoreWorkerOutput: string; threadSdkOutput: string }
   | { ok: false; reason: "missing-output" | "stale-output"; output: string }
 >
+export function resolveOutputs(
+  options: Readonly<Record<string, string | undefined>>,
+): { readonly output: string } & Readonly<Record<string, string | Readonly<Record<string, string>>>>
 export const GATEWAY_STORE_WORKER_NAME: "gateway-store-worker.mjs"
 export const THREAD_SDK_RELATIVE_PATH: string
 export const SENPI_LOADER_ALIASES: readonly [

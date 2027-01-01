@@ -1,7 +1,11 @@
-import { describe, expect, it } from "bun:test"
+import { beforeEach, describe, expect, it } from "bun:test"
+
+import * as path from "node:path"
+import { canonicalPath, projectDirectories } from "../../../omo-opencode/src/config-migration/discovery-paths"
 
 import { createConfigWatchComponent } from "../components/config-watch"
 import { FakeExtensionAPI, withInertSenpiSeams } from "../../test-support/fake-extension-api"
+import { testTempCwd } from "../../test-support/temp-dir"
 import { composeOmoSenpiExtension } from "./compose"
 import type { ComponentLogger } from "./types"
 import extension from "./index"
@@ -35,6 +39,19 @@ function containsTodoContinuity(value: unknown): boolean {
 }
 
 describe("omo-senpi extension entry", () => {
+  beforeEach(() => {
+    testTempCwd("omo-extension-entry-")
+  })
+
+  it("#given a registration of the whole extension #when the startup config migration walks up from the working directory #then it stops at the hermetic home", () => {
+    const homeDir = process.env["HOME"] ?? ""
+    const options = { cwd: process.cwd(), homeDir, pathOperations: path }
+
+    const walked = projectDirectories(options)
+
+    expect(walked.at(-1)).toBe(canonicalPath(homeDir, options))
+  })
+
   it("#given the real extension entry #when registered with a fake API #then configured components are wired", async () => {
     const pi = new FakeExtensionAPI()
 

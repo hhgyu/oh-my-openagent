@@ -128,6 +128,35 @@ describe("runComputerCode", HANG_GUARD, () => {
     ])
   })
 
+  it("selects windows by id, alone or together with the other filter fields", async () => {
+    // Given
+    const { service } = await openDesktop()
+
+    // When
+    const result = await run(
+      service,
+      `const ids = async (filter) => (await desktop.windows(filter)).map((window) => window.id);
+      return [await ids({ id: "202" }), await ids({ id: "202", app: "mail" }), await ids({ id: "202", app: "Code" }),
+        await ids({ id: "999" }), await ids({ id: "" }), (await desktop.window({ id: "202" })).id];`,
+    )
+
+    // Then
+    expect(result.returnValue).toEqual([["202"], ["202"], [], [], [], "202"])
+  })
+
+  it("refuses a window filter with an unknown key and names it", async () => {
+    // Given
+    const { service } = await openDesktop()
+
+    // When
+    const listed = await rejectionOf(run(service, `await desktop.windows({ titel: "Inbox" })`))
+    const resolved = await rejectionOf(run(service, `await desktop.window({ app: "Code", pid: 42 })`))
+
+    // Then
+    expect(listed).toMatchObject({ reason: "assertion", message: expect.stringContaining('"titel"') })
+    expect(resolved).toMatchObject({ reason: "assertion", message: expect.stringContaining('"pid"') })
+  })
+
   it("shows an artifact-only capture as text with its path and records the artifact", async () => {
     // Given
     const { service } = await openDesktop()

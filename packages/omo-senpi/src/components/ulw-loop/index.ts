@@ -5,6 +5,7 @@ import {
   createLoopContinuationState,
   NO_PLAN_LOOP_STATUS,
   ULW_LOOP_CONTINUATION_PROMPT,
+  ULW_LOOP_STALE_STOP_NOTICE,
   ULW_LOOP_STEERING_REMINDER,
   UNSCOPED_LOOP_STATUS,
   type LoopStatus,
@@ -141,7 +142,9 @@ export function createUlwLoopComponent(options: UlwLoopComponentOptions = {}): O
       // recorded agent_end event until this boundary closes. Deciding here is what makes a mid-probe
       // abort and a compaction-owned turn observable, and no continuation budget or dedupe signature
       // is consumed before the decision is made.
-      pi.on("agent_settled", () => {
+      pi.on("agent_settled", (_payload, eventCtx) => {
+        // Taken before any skip below, so this turn's work never counts for a later one.
+        const worked = continuation.takeWorked()
         const run = state.pendingRun
         state.pendingRun = undefined
         if (run === undefined) return
@@ -161,15 +164,24 @@ export function createUlwLoopComponent(options: UlwLoopComponentOptions = {}): O
           })
           return
         }
-        const decision = continuation.decide(run.status)
+        const decision = continuation.decide(run.status, worked)
         if (!decision.continue) {
           ctx.logger.info("omo-senpi ulw-loop continuation skipped", { reason: decision.reason })
+          if (decision.tell === true) notify(eventCtx, ULW_LOOP_STALE_STOP_NOTICE)
           return
         }
         deliverContinuation(pi, ctx)
       })
 
       pi.on("tool_result", async (payload, eventCtx) => {
+        if (isRecord(payload)) {
+          continuation.recordToolCall({
+            tool: payload["toolName"],
+            failed: payload["isError"] === true,
+            input: payload["input"],
+            details: payload["details"],
+          })
+        }
         if (!shouldRefreshFooterAfterToolResult(payload)) return
         const status = await readSessionStatus(eventCtx)
         footerStatus.sync(eventCtx, status?.active ?? false)
@@ -219,6 +231,13 @@ function deliverContinuation(pi: SenpiExtensionAPI, ctx: ComponentContext): void
     },
     { triggerTurn: true, deliverAs: "followUp" },
   )
+}
+
+/** For the person at the session; a one-shot run has no one to continue it. */
+function notify(eventCtx: unknown, message: string): void {
+  const ui = isRecord(eventCtx) && eventCtx["hasUI"] === true ? eventCtx["ui"] : undefined
+  if (!isRecord(ui) || typeof ui["notify"] !== "function") return
+  Reflect.apply(ui["notify"], ui, [message, "warning"])
 }
 
 function ulwLoopPlanExists(cwd: string, sessionId: string): boolean {
