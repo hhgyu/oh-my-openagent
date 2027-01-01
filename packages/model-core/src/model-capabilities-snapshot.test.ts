@@ -99,17 +99,19 @@ describe("model-capabilities-snapshot", () => {
         router: { models: { "vertex/shared": { id: "vertex/shared", limit: { output: 1_048_576 } } } },
         vertex: { models: { shared: { id: "shared", limit: usual } } },
         other: { models: { shared: { id: "shared", limit: usual } } },
+        reseller: { models: { "vertex/shared": { id: "vertex/shared", limit: { output: 4_096 } } } },
         small: { models: { shared: { id: "shared", limit: { ...usual, output: 8_192 } } } },
       }).models
       expect(models["shared"]).toEqual({ id: "shared", limit: usual, lowerOutputLimits: { small: 8_192 } })
       expect(models["vertex/shared"]?.limit).toEqual(usual)
-      const maxOutput = (providerID: string) =>
+      const maxOutput = (providerID: string, modelID = "shared") =>
         getModelCapabilities({
           providerID,
-          modelID: "shared",
+          modelID,
           bundledSnapshot: { generatedAt: "2027-01-02T00:00:00.000Z", sourceUrl: "fixture", models },
         }).maxOutputTokens
       expect([maxOutput("small"), maxOutput("other"), maxOutput("vertex")]).toEqual([8_192, 65_536, 65_536])
+      expect(maxOutput("reseller", "vertex/shared")).toBe(4_096)
     })
   })
 

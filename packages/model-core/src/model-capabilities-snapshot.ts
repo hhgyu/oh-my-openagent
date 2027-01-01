@@ -174,7 +174,7 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(
     const slash = key.indexOf("/")
     const named = slash > 0 ? limits.get(key.slice(slash + 1))?.get(key.slice(0, slash)) : undefined
     const limit = named ?? commonLimit([...given.values()])
-    const lower = named ? undefined : lowerOutputLimits(given, limit?.output)
+    const lower = lowerOutputLimits(given, limit?.output)
     models[key] = { ...entry, ...(limit && { limit }), ...(lower && { lowerOutputLimits: lower }) }
   }
 
