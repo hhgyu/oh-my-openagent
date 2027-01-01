@@ -44,6 +44,7 @@ function describePinnedSubmodules() {
 // The downloads take under a minute in CI. git can also hang without an error, and then nothing would be retried
 // before the job's own limit ends the job.
 const CI_ATTEMPT_LIMIT_MS = 120_000
+const CI_STOP_GRACE_MS = 10_000
 
 async function updateSubmodules(attempt) {
   // git clones all of them before it fills the first folder. If an attempt ends in between, the next one finds the right
@@ -76,6 +77,8 @@ async function updateSubmodules(attempt) {
         if (killArgs.length > 0) spawnSync("taskkill", killArgs, { stdio: "ignore", windowsHide: true })
       } else {
         process.kill(-pid, "SIGTERM")
+        const force = setTimeout(() => process.kill(-pid, "SIGKILL"), CI_STOP_GRACE_MS)
+        await ended.finally(() => clearTimeout(force))
       }
     }
     await ended
