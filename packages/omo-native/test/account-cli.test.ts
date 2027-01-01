@@ -125,6 +125,44 @@ describe("omo account", () => {
     },
   )
 
+  const owner = { accountId: "acct_a", deviceId: "dev_a", familyId: "family_a", generation: 3, ownerHandle: "handle-a" }
+
+  test.each([
+    ["another account's sign-in that expires earlier", { ...owner, accountId: "acct_b" }, -60_000, true],
+    ["another family's sign-in that expires earlier", { ...owner, familyId: "family_b" }, -60_000, true],
+    ["the owner's successor that expires no later", { ...owner, generation: 4 }, 0, true],
+    ["the owner's predecessor that expires later", { ...owner, generation: 2 }, 60_000, false],
+  ])(
+    "#given a fenced sign-in with a service owner #when %s is adopted with --replace #then the reply matches what was stored",
+    async (_name, incomingOwner, ageMs, replaced) => {
+      const stored: Credentials = { ...credential("dev_a", -1_000), owner, refreshState: "uncertain" }
+      const incoming: Credentials = {
+        ...credential("dev_a", -1_000, "rt-incoming"),
+        accessTokenExpiresAt: new Date(Date.parse(stored.accessTokenExpiresAt) + ageMs).toISOString(),
+        owner: incomingOwner,
+      }
+      const { store, current } = memoryStore(stored)
+
+      const result = await run(store, ["adopt", "--replace"], { stdin: JSON.stringify(incoming) })
+
+      expect([result.code, result.out, current()]).toEqual([
+        ACCOUNT_EXIT.ok,
+        [expect.objectContaining({ adopted: replaced })],
+        replaced ? incoming : stored,
+      ])
+    },
+  )
+
+  test("#given a stored sign-in #when another family on the same device is adopted without --replace #then it is refused as a conflict", async () => {
+    const stored: Credentials = { ...credential("dev_a", -1_000), owner }
+    const { store, current } = memoryStore(stored)
+    const incoming = { ...credential("dev_a", 60_000, "rt-incoming"), owner: { ...owner, familyId: "family_b" } }
+
+    const result = await run(store, ["adopt"], { stdin: JSON.stringify(incoming) })
+
+    expect([result.code, current()]).toEqual([ACCOUNT_EXIT.conflict, stored])
+  })
+
   const adopted = credential("dev_a", -1_000)
   test.each([
     ["another device's sign-in", [credential("dev_b", -1_000)]],

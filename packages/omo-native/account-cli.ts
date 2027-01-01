@@ -8,8 +8,10 @@ import {
   INTERACTIVE_READ_WAIT,
   InvalidCredentialState,
   KeychainLockedError,
+  sameCredentialIdentity,
   SecretServiceUnavailableError,
 } from "../omo-opencode/src/cli/service-auth/keystore"
+import { sameStableOwner } from "../omo-opencode/src/cli/service-auth/credential-owner"
 import {
   type Credentials,
   credentialSchema,
@@ -94,11 +96,22 @@ const fenceOf = (current: Credentials | null, incoming: Credentials) => {
   }
 }
 
-/** A fence is lifted only by a snapshot that is provably newer: another token whose access expires later. */
+/** One sign-in's snapshots: the same device keys and account, and the same service owner and family when both name one. */
+const oneSignIn = (current: Credentials, incoming: Credentials): boolean =>
+  sameCredentialIdentity(current, incoming) &&
+  (current.owner === undefined || incoming.owner === undefined || sameStableOwner(current.owner, incoming.owner))
+
+/**
+ * Orders two snapshots of one sign-in by service generation, or by access expiry for one that names no owner. A fence
+ * is lifted only by another token that is provably newer.
+ */
 const supersedes = (incoming: Credentials, current: Credentials): boolean => {
-  const newerByMs = Date.parse(incoming.accessTokenExpiresAt) - Date.parse(current.accessTokenExpiresAt)
+  const newerBy =
+    current.owner !== undefined && incoming.owner !== undefined
+      ? incoming.owner.generation - current.owner.generation
+      : Date.parse(incoming.accessTokenExpiresAt) - Date.parse(current.accessTokenExpiresAt)
   const fenced = current.refreshState !== undefined || current.refreshAttempt !== undefined
-  return fenced && current.refreshToken !== incoming.refreshToken ? newerByMs > 0 : newerByMs >= 0
+  return fenced && current.refreshToken !== incoming.refreshToken ? newerBy > 0 : newerBy >= 0
 }
 
 async function adopt(dependencies: AccountCommandDependencies, replace: boolean): Promise<number> {
@@ -109,13 +122,16 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
   }
   const session = sessionOf(dependencies)
   let adopted: Credentials | undefined
+  let stored = true
   let storage: ReturnType<NonNullable<CredentialStore["storage"]>> | undefined
   const refused = await session.update(
     async (current) => {
-      if (current !== null && current.device.id !== incoming.device.id && !replace) {
+      const sameSignIn = current !== null && oneSignIn(current, incoming)
+      if (current !== null && !sameSignIn && !replace) {
         return reply(dependencies, { conflict: { device: deviceOf(current) } }, ACCOUNT_EXIT.conflict)
       }
-      const keepCurrent = current !== null && current.device.id === incoming.device.id && !supersedes(incoming, current)
+      const keepCurrent = sameSignIn && !supersedes(incoming, current)
+      stored = !keepCurrent || current.refreshToken === incoming.refreshToken
       if (current !== null && current.device.id !== incoming.device.id) await session.discard(current, "replaced")
       if (!keepCurrent) await dependencies.store.write({ ...incoming, ...fenceOf(current, incoming) })
       await session.clearSignedOutMarker()
@@ -145,7 +161,7 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
   return reply(
     dependencies,
     {
-      adopted: true,
+      adopted: stored,
       ...(handedOver === true ? {} : { handedOver }),
       device: deviceOf(incoming),
       ...(storage === undefined ? {} : { storage }),

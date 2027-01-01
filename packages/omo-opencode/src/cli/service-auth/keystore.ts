@@ -111,7 +111,7 @@ const isLocked = (error: unknown): boolean =>
   (LOCKED.test(error.message) || LOCKED.test(String((error as { code?: unknown }).code ?? "")))
 
 /** One device and key pair (and account, when both name one): the same sign-in, whatever its tokens. */
-const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean =>
+export const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean =>
   current.device.id === value.device.id &&
   current.signingPrivateKey === value.signingPrivateKey &&
   current.sealingPrivateKey === value.sealingPrivateKey &&
