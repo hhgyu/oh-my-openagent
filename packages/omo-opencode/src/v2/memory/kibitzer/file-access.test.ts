@@ -98,7 +98,11 @@ async function harness(initial: Parent, beforeSlot: () => void = () => {}) {
     sessionModel: () => requests[0]?.sessionModel?.(),
     context: (model: { providerID: string; id: string }) =>
       component.onContext({ sessionID: "ses_parent", tools: {}, messages: [], model } as never),
-    port: () => port,
+    /** The child of the first start. */
+    child() {
+      if (port === undefined) throw new Error("no child port was created")
+      return port.started(1)
+    },
     reparent: (next: Parent) => {
       parent = next
     },
@@ -159,15 +163,15 @@ describe("kibitzer child file access (OpenCode 2)", () => {
   test("#given a resident child #when the parent loses file access #then the next wake starts a child without it", async () => {
     const f = await harness({})
     await f.wake()
-    const first = await f.port()?.started(1)
-    first?.finish()
+    const first = await f.child()
+    first.finish()
     await f.settled()
 
     f.reparent({ sessionRules: [{ action: "*", resource: "*", effect: "deny" }] })
     await f.wake()
 
     expect(f.starts).toHaveLength(2)
-    expect(first?.disposed).toBe(true)
+    expect(first.disposed).toBe(true)
     expect(fileRules(f.starts[1]).filter((rule) => rule.effect !== "deny")).toEqual([])
     await f.close()
   })
@@ -175,7 +179,7 @@ describe("kibitzer child file access (OpenCode 2)", () => {
   test("#given a running child #when the parent loses file access #then the child's next file call is denied", async () => {
     const f = await harness({})
     await f.wake()
-    const child = await f.port()!.started(1)
+    const child = await f.child()
     expect(await f.judged(child.sessionID, "read")).toBe("allow")
 
     f.reparent({ sessionRules: [{ action: "read", resource: "*", effect: "deny" }] })
@@ -202,7 +206,7 @@ describe("kibitzer child file access (OpenCode 2)", () => {
       reparent = () => f.reparent({ sessionRules: [{ action: "*", resource: "*", effect: "deny" }] })
       if (resident) {
         await f.wake()
-        ;(await f.port()!.started(1)).finish()
+        ;(await f.child()).finish()
         await f.settled()
       }
 
