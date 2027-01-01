@@ -11,7 +11,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function load(user: object, project: object) {
+function load(user: object, project: object, harness: "senpi" | "opencode" = "senpi") {
   const root = mkdtempSync(join(tmpdir(), "omo-user-only-recall-"))
   roots.push(root)
   const homeDir = join(root, "home")
@@ -20,7 +20,7 @@ function load(user: object, project: object) {
   mkdirSync(join(cwd, ".omo"), { recursive: true })
   writeFileSync(join(homeDir, ".omo", "omo.jsonc"), JSON.stringify(user))
   writeFileSync(join(cwd, ".omo", "omo.jsonc"), JSON.stringify(project))
-  return loadOmoConfig({ cwd, env: { HOME: homeDir }, platform: "linux", harness: "senpi", profile: "work" })
+  return loadOmoConfig({ cwd, env: { HOME: homeDir }, platform: "linux", harness, profile: "work" })
 }
 
 const on = { memory: { recall: { session_model_fallback: true } } }
@@ -59,5 +59,41 @@ describe("memory.recall.session_model_fallback comes from the user's files only"
     const { config } = load(on, { memory: { recall: { session_model_fallback: false, max_items: 2 } } })
 
     expect(config.memory?.recall).toMatchObject({ session_model_fallback: true, max_items: 2 })
+  })
+
+  // `[opencode]` is freeform, so a project can replace any object there with `null`.
+  test.each([
+    ["the agent's recall", { "[opencode]": { memory: { agents: { research: { recall: null } } } } }],
+    ["the agent", { "[opencode]": { memory: { agents: { research: null } } } }],
+    ["every agent", { "[opencode]": { memory: { agents: null } } }],
+    ["the memory block", { "[opencode]": { memory: null } }],
+    ["the memory block from a profile", { profiles: { work: { "[opencode]": { memory: null } } } }],
+  ])(
+    "#given a project's [opencode] block erasing %s #when the user opted one agent out #then both choices stand",
+    (_what, project) => {
+      const user = {
+        memory: {
+          recall: { session_model_fallback: true },
+          agents: { research: { recall: { session_model_fallback: false } } },
+        },
+      }
+
+      const { config } = load(user, project, "opencode")
+
+      expect(config.memory?.agents?.["research"]?.recall?.session_model_fallback).toBe(false)
+      expect(config.memory?.recall?.session_model_fallback).toBe(true)
+    },
+  )
+
+  test("#given a project turning it on for an agent the user never named #when loaded #then that agent has no choice of its own", () => {
+    const { config } = load(
+      off,
+      {
+        "[opencode]": { memory: { agents: { research: { recall: { session_model_fallback: true, max_items: 2 } } } } },
+      },
+      "opencode",
+    )
+
+    expect(config.memory?.agents?.["research"]?.recall).toEqual({ max_items: 2 })
   })
 })
