@@ -16,6 +16,7 @@ import { escapeForDisplay } from "@oh-my-opencode/utils/escape-for-display"
 import { handOverSignIn } from "../omo-opencode/src/cli/service-auth/hand-over-sign-in"
 import {
   createCredentialStore,
+  CredentialIdentityChanged,
   CredentialStoreError,
   SESSION_READ_WAIT,
 } from "../omo-opencode/src/cli/service-auth/keystore"
@@ -167,7 +168,7 @@ export async function linkStoredSignIn(
   } catch (error) {
     if (error instanceof SessionEnded) return "signed_out"
     // The hand-off has reported it; like any other failed hand-off, it does not stop remote from being enabled.
-    if (error instanceof CredentialStoreError) return "linked"
+    if (error instanceof CredentialStoreError || error instanceof CredentialIdentityChanged) return "linked"
     throw error
   }
 }

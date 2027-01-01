@@ -117,6 +117,11 @@ const sameCredentialIdentity = (current: Credentials, value: Credentials): boole
   current.sealingPrivateKey === value.sealingPrivateKey &&
   (value.accountId === undefined || current.accountId === undefined || current.accountId === value.accountId)
 
+/** Still the sign-in a caller captured, not one that replaced it: same identity and, when it had one, same generation. */
+export const isSameSignIn = (current: Credentials, captured: Credentials): boolean =>
+  sameCredentialIdentity(current, captured) &&
+  (captured.credentialGeneration === undefined || current.credentialGeneration === captured.credentialGeneration)
+
 /**
  * How the keyring's sign-in relates to the one in Linux's state file (#13640 review M1): the file may move over it only
  * when it is the same sign-in at the same generation with a token at least as fresh.

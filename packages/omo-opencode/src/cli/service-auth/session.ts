@@ -292,10 +292,11 @@ export function createSession(options: {
     })
     await Promise.race([fixup, stopped])
   }
-  async function snapshot(): Promise<Credentials | null> {
+  async function snapshot(expect?: (current: Credentials) => boolean): Promise<Credentials | null> {
     return renewed(async (view) => {
-      const current = await store.read()
+      const current = await (expect === undefined ? store.read() : store.readAuthoritative())
       if (current === null) return null
+      if (expect !== undefined && !expect(current)) throw new CredentialIdentityChanged()
       await view?.settle()
       return current
     })

@@ -3,6 +3,7 @@ import { loadTrustAnchor } from "../memory-core/src/sync/crypto/trust-pin.ts"
 import { syncPinDir } from "../memory-core/src/sync/pin-dir"
 import {
   createCredentialStore,
+  CredentialIdentityChanged,
   type CredentialStore,
   INTERACTIVE_READ_WAIT,
   InvalidCredentialState,
@@ -105,7 +106,9 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
       if (current !== null && current.device.id !== incoming.device.id) await session.discard(current, "replaced")
       if (!keepCurrent) await dependencies.store.write(incoming)
       await session.clearSignedOutMarker()
-      adopted = keepCurrent ? current : incoming
+      // The committed value names its generation, so the hand-over can tell this sign-in from a later one.
+      const handsOver = !keepCurrent && dependencies.deviceService !== undefined
+      adopted = keepCurrent ? current : ((handsOver ? await dependencies.store.readAuthoritative() : null) ?? incoming)
       storage = dependencies.store.storage?.()
       return undefined
     },
@@ -118,7 +121,11 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
       if ((await handOverSignIn(dependencies.deviceService, session, adopted)) === "signed_out")
         return signedOut(dependencies, session)
     } catch (error) {
-      return sessionFailure(dependencies, session, error, "omo account adopt: the hand-over failed")
+      if (!(error instanceof CredentialIdentityChanged))
+        return sessionFailure(dependencies, session, error, "omo account adopt: the hand-over failed")
+      const held = await dependencies.store.read()
+      if (held === null) return signedOut(dependencies, session)
+      return reply(dependencies, { conflict: { device: deviceOf(held) } }, ACCOUNT_EXIT.conflict)
     }
   return reply(dependencies, {
     adopted: true,

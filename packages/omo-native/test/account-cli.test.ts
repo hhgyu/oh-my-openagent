@@ -15,8 +15,9 @@ import {
   type SecretApi,
 } from "../../omo-opencode/src/cli/service-auth/keystore"
 import type { Credentials } from "../../omo-opencode/src/cli/service-auth/protocol"
-import type { BeforeKeysDiscarded } from "../../omo-opencode/src/cli/service-auth/session"
+import type { BeforeKeysDiscarded, DeviceServiceHandoff } from "../../omo-opencode/src/cli/service-auth/session"
 import { retireSyncPinOnDiscard } from "../../omo-opencode/src/cli/service-auth/sync-pin-retire"
+import { memorySecrets } from "../../omo-opencode/src/cli/service-auth/test-support"
 import { ACCOUNT_EXIT, runAccountVerb } from "../account-cli"
 
 const homes: string[] = []
@@ -54,7 +55,13 @@ const fixtureHomes = new WeakMap<CredentialStore, string>()
 function run(
   store: CredentialStore,
   args: string[],
-  options: { stdin?: string; api?: string; pinDir?: string; beforeKeysDiscarded?: BeforeKeysDiscarded } = {},
+  options: {
+    stdin?: string
+    api?: string
+    pinDir?: string
+    beforeKeysDiscarded?: BeforeKeysDiscarded
+    deviceService?: DeviceServiceHandoff
+  } = {},
 ) {
   const home = fixtureHomes.get(store) ?? mkdtempSync(join(tmpdir(), "omo-account-cli-"))
   homes.push(home)
@@ -68,6 +75,7 @@ function run(
       home,
       pinDir: () => pinDir,
       ...(options.beforeKeysDiscarded === undefined ? {} : { beforeKeysDiscarded: options.beforeKeysDiscarded }),
+      ...(options.deviceService === undefined ? {} : { deviceService: options.deviceService }),
       readStdin: async () => options.stdin ?? "",
       output: (line) => out.push(line),
       error: (line) => err.push(line),
@@ -91,6 +99,41 @@ function fakeService(answer: (body: Record<string, unknown>) => Response) {
 }
 
 describe("omo account", () => {
+  const adopted = credential("dev_a", -1_000)
+  test.each([
+    ["another device's sign-in", [credential("dev_b", -1_000)]],
+    ["the same device signed in with new keys", [{ ...adopted, signingPrivateKey: "bmV3" }]],
+    ["the same sign-in after another came and went", [credential("dev_b", -1_000), adopted]],
+  ])(
+    "#given %s replaced the adopted one before its renewal #when adopt hands it over #then nothing is renewed and it reports a conflict",
+    async (_name, replacements) => {
+      const service = fakeService(() => Response.json(credential("dev_a", 3_600_000)))
+      const store = memorySecrets().store(service.api)
+      const deviceService: DeviceServiceHandoff = {
+        adopt: async (_credentials, renew) => {
+          for (const next of replacements) await store.write(next)
+          await renew?.().catch(() => undefined)
+        },
+        forget: async () => undefined,
+      }
+      try {
+        const result = await run(store, ["adopt"], {
+          stdin: JSON.stringify(adopted),
+          api: service.api,
+          deviceService,
+        })
+        const held = replacements.at(-1)?.device
+        expect({ code: result.code, out: result.out, sent: service.refreshTokens }).toEqual({
+          code: ACCOUNT_EXIT.conflict,
+          out: [{ conflict: { device: held } }],
+          sent: [],
+        })
+      } finally {
+        service.stop()
+      }
+    },
+  )
+
   test.each(["{", JSON.stringify({ accessToken: "synthetic-invalid" })])(
     // #12308: forget reads the item once to name the pin it retires; an item that does not parse is still deleted.
     "#given corrupt stored data %s #when forgotten #then one read, then the delete",
