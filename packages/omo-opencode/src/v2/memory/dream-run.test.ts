@@ -6,6 +6,7 @@ import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-
 import { notesUnchangedSincePutBack } from "@oh-my-opencode/memory-core/dream-selection"
 import { OmoConfigSchema, OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
+import { createMemoryCommands } from "./commands"
 import { deliverDreamBudgetNotice, underSystemTokenPressure } from "./dream-budget"
 import { createScriptedFactsPorts } from "./facts.test-support"
 import { createManualTimers } from "./kibitzer/test-support"
@@ -368,6 +369,7 @@ describe("dream runs", () => {
     const posted: string[] = []
     const post = async (text: string) => {
       posted.push(text)
+      return true
     }
     // when
     const again = await run({ origin: "pressure" })
@@ -380,6 +382,39 @@ describe("dream runs", () => {
     expect(ports.requests).toHaveLength(1)
   })
 
+  test("#given a missed target whose notice cannot be posted #when it is delivered again #then it is posted once, also by two deliveries at the same time", async () => {
+    // given
+    const { bound, ports, run, create } = setup(10)
+    const running = run({ origin: "pressure" })
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/build.md")
+    child.finish()
+    await running
+    const posted: string[] = []
+    let refusing = true
+    const commands = createMemoryCommands({
+      binder: { resolve: async () => bound, forget: () => undefined, clear: () => undefined },
+      session: {
+        synthetic: async (input: { text: string }) => {
+          if (refusing) throw new Error("session gone")
+          posted.push(input.text)
+          return { id: "syn" }
+        },
+      } as never,
+      logger: { warn: () => undefined },
+      isClosed: () => false,
+      bustPromptCache: () => undefined,
+    })
+    const deliver = () => deliverDreamBudgetNotice(bound, (text) => commands.notify(bound.sessionID, "dream", text))
+    // when
+    await deliver()
+    refusing = false
+    await Promise.all([deliver(), deliver()])
+    await deliver()
+    // then
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain("system/")
+  })
   test("#given a pressure dream that changes nothing over the target #when it ends #then the miss is recorded for that tree", async () => {
     // given
     const { bound, ports, run, final } = setup(10)

@@ -106,15 +106,31 @@ function describeDreamBudgetMiss(miss: DreamBudgetMiss): string {
   ].join("\n")
 }
 
-/** Posts a remembered, not yet told miss for the current system/ tree. */
+/** Memory identities whose notice is being posted by this process, so that two triggers do not post it twice. */
+const posting = new Set<string>()
+
+/**
+ * Posts a remembered, not yet told miss for the current system/ tree. It counts as told only after `post` reports
+ * success, so a notice that could not be posted is offered again.
+ */
 export async function deliverDreamBudgetNotice(
   bound: Pick<BoundMemorySession, "paths">,
-  post: (text: string) => Promise<void>,
+  post: (text: string) => Promise<boolean>,
 ): Promise<void> {
-  if (!(await hasDreamBudgetHistory(bound.paths))) return
-  let posted: Promise<void> | undefined
-  await deliverDreamBudgetMiss(bound.paths, (miss) => {
-    posted = post(describeDreamBudgetMiss(miss))
-  })
-  await posted
+  const key = bound.paths.reflection
+  if (!(await hasDreamBudgetHistory(bound.paths)) || posting.has(key)) return
+  posting.add(key)
+  try {
+    let pending: DreamBudgetMiss | undefined
+    // `false` from the callback reads the miss and leaves it untold.
+    await deliverDreamBudgetMiss(bound.paths, (miss) => {
+      pending = miss
+      return false
+    })
+    if (pending === undefined || !(await post(describeDreamBudgetMiss(pending)))) return
+    const told = pending.systemTree
+    await deliverDreamBudgetMiss(bound.paths, (miss) => miss.systemTree === told)
+  } finally {
+    posting.delete(key)
+  }
 }
