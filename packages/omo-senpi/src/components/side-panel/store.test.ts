@@ -175,6 +175,29 @@ describe("panel store child spend after a row leaves the panel", () => {
     expect(store.state().childSpend).toBeCloseTo(0.75)
   })
 
+  test("#given a dropped finished child #when the identical record arrives again #then nothing is redrawn", () => {
+    // given
+    const { store, first } = storeWithDroppedChild()
+
+    // when
+    const changed = store.upsertChild(first)
+
+    // then
+    expect(changed).toBe(false)
+  })
+
+  test("#given a dropped finished child #when only its cost is corrected #then it does not come back as queued", () => {
+    // given
+    const { store } = storeWithDroppedChild()
+
+    // when
+    store.upsertChild({ id: "first", cost: 0.75 })
+
+    // then
+    expect(store.state().childSpend).toBeCloseTo(0.75)
+    expect(store.state().children.map((child) => child.id)).not.toContain("first")
+  })
+
   test("#given a reset session #when the same child finishes #then it is counted again from zero", () => {
     // given
     const { store, first } = storeWithDroppedChild()
