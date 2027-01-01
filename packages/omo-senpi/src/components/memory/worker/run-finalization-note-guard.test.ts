@@ -43,4 +43,4 @@ test("#given a reflection that cuts a long note and adds another #when its outco
   expect(result).toMatchObject({ outcome: "merged", detail: expect.stringContaining(NOTE) })
   expect(await readFile(join(item.identity.paths.repo, NOTE), "utf8")).toBe(LONG)
   expect(await readFile(join(item.identity.paths.repo, "system/learned.md"), "utf8")).toContain("learned")
-}, 30_000)
+})
