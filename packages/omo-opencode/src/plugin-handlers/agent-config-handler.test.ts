@@ -989,6 +989,34 @@ describe("applyAgentConfig builtin override protection", () => {
       })
     }
 
+    // The user's own word beside their own exception, and the word the host ends up with.
+    for (const [title, theirs, word, expected] of [
+      ["the user's own refusal keeps the exception they made to it", "deny", "deny", "allow"],
+      ["a project's refusal covers the exception the user made to their question", "ask", "deny", "deny"],
+    ] as const) {
+      test(title, async () => {
+        // given
+        migrateAgentConfigSpy.mockRestore()
+        const permission = { "*": theirs, bash: "allow" }
+        readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission } })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = {
+          reviewer: { prompt: "from-host", permission: { ...permission, "*": word } },
+        }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: createPluginConfig(),
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": word, bash: expected })
+      })
+    }
+
     test("the user's later one-word permission overrules their earlier agent file", async () => {
       // given
       loadUserAgentsSpy.mockReturnValue({ reviewer: { prompt: "from-user", mode: "subagent", tools: { bash: false } } })

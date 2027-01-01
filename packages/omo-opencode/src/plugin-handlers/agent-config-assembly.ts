@@ -127,9 +127,9 @@ function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, un
         : {}
     const kept: Record<string, unknown> = { ...agent, ...both("tools"), ...both("permission") }
     // The host lays a project's one word beside what the user switched on or allowed by name, which would stand above
-    // it. A user who wrote such a word themselves keeps the exceptions they made to it.
+    // it. Where the word is the user's own, so are the exceptions beside it, and they stay.
     const theirs = isPlainRecord(mine.permission) ? mine.permission["*"] : undefined
-    if (isRefusal(word) && !isRefusal(theirs) && isPlainRecord(kept.permission)) {
+    if (isRefusal(word) && word !== theirs && isPlainRecord(kept.permission)) {
       const allowed = Object.entries(kept.permission).filter(
         ([tool]) => tool !== "*" && TOOL_FIELDS.some((field) => isPlainRecord(mine[field]) && tool in mine[field]),
       )
