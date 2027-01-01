@@ -508,6 +508,75 @@ describe("hashline edit operations", () => {
     expect(result).toEqual(["const a = 10;", "const b = 20;"])
   })
 
+  it.each<{ shape: string; old: string[]; sent: string; expected: string[] }>([
+    {
+      shape: "indents every line, also one that did not change",
+      old: ["  const a = 1;", "  const b = 2;"],
+      sent: "const a = 10; const b = 2;",
+      expected: ["  const a = 10;", "  const b = 2;"],
+    },
+    {
+      shape: "keeps the indentation of each old line",
+      old: ["  open(1);", "    step(2);", "  close(3);"],
+      sent: "  open(1); step(20); close(3);",
+      expected: ["  open(1);", "    step(20);", "  close(3);"],
+    },
+  ])("splits joined statements with changed values and $shape", ({ old, sent, expected }) => {
+    //#given
+    const lines = ["before", ...old, "after"]
+
+    //#when
+    const result = applyReplaceLines(lines, anchorFor(lines, 2), anchorFor(lines, old.length + 1), sent)
+
+    //#then
+    expect(result).toEqual(["before", ...expected, "after"])
+  })
+
+  it.each<{ shape: string; old: string[]; sent: string }>([
+    { shape: "the old lines in a comment", old: ["a = 1;", "b = 2;"], sent: "// a = 1; b = 2;" },
+    { shape: "the old lines in a string", old: ["a = 1;", "b = 2;"], sent: 'log("a = 1; b = 2;")' },
+    { shape: "text before the first old line", old: ["foo();", "bar();"], sent: "await foo(); bar();" },
+    { shape: "text after the last old line", old: ["foo();", "bar();"], sent: "foo(); bar(); baz()" },
+    { shape: "a one-line block", old: ["x = 1;", "y = 2;"], sent: "if (ok) { x = 1; y = 2; }" },
+    {
+      shape: "a one-line block that closes early",
+      old: ["x = 1;", "y = 2;"],
+      sent: "x = (() => { return 1; y = 2; })();",
+    },
+    { shape: "a for header", old: ["let i = 0;", "i < 3;", "go(i);"], sent: "for (let i = 0; i < 3; i++) go(i);" },
+    { shape: "a separator in a string", old: ["a = 1;", "b = 2;"], sent: 'a = "1; b = 2";' },
+    { shape: "a separator in a regular expression", old: ["a = 1;", "b = 2;"], sent: "a = /1; b = 2/;" },
+    { shape: "a comment before the separator", old: ["a = 1;", "b = 2;"], sent: "a = 10 // was 1; b = 2;" },
+    { shape: "a comment between the statements", old: ["a = 1;", "b = 2;"], sent: "a = 10; /* b is */ b = 20;" },
+    { shape: "a comment that starts with two dashes", old: ["a = 1;", "b = 2;"], sent: "a = 10 -- was 1; b = 2;" },
+    { shape: "a condition over both statements", old: ["a = 1;", "b = 2;"], sent: "if ok: a = 1; b = 2;" },
+    {
+      shape: "other statements of the same count",
+      old: ["const a = 1;", "const b = 2;"],
+      sent: "const a = 1; log(a);",
+    },
+    { shape: "statements in place of comments", old: ["// one", "// two"], sent: "const a = 1; const b = 2;" },
+    { shape: "the old statements joined", old: ["foo();", "bar();"], sent: "foo(); bar();" },
+    { shape: "a rewrapped paragraph", old: ["Hello world,", "how are you"], sent: "Hello world, how are you" },
+    { shape: "a collapsed call", old: ["foo(", "a,", "b", ")"], sent: "foo(a, b)" },
+    { shape: "a collapsed condition", old: ["if (a &&", "b) {"], sent: "if (a && b) {" },
+    { shape: "a collapsed condition without its operator", old: ["if (a ||", "b) {"], sent: "if (a b) {" },
+    {
+      shape: "joined statements with another indentation",
+      old: ["  a = 1;", "  b = 2;"],
+      sent: "    a = 10; b = 2;",
+    },
+  ])("writes $shape as it was sent", ({ old, sent }) => {
+    //#given
+    const lines = ["before", ...old, "after"]
+
+    //#when
+    const result = applyReplaceLines(lines, anchorFor(lines, 2), anchorFor(lines, old.length + 1), sent)
+
+    //#then
+    expect(result).toEqual(["before", sent, "after"])
+  })
+
   it("throws on overlapping range edits", () => {
     //#given
     const content = "line 1\nline 2\nline 3\nline 4\nline 5"

@@ -67,7 +67,7 @@ hashline-edit-executor.ts
 
 ## AUTOCORRECT BEHAVIORS (built-in)
 
-- Merged lines auto-expanded back to original count
+- One line with all replaced statements and changed values (`a = 1; b = 2;`) split back into one line each; every other single line written as sent
 - Indentation restored from original lines
 - BOM and CRLF line endings preserved
 - `>>>` prefix and diff markers in `lines` text auto-stripped

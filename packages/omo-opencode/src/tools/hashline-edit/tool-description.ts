@@ -84,7 +84,7 @@ BAD - lines extend past end (DUPLICATES line 13):
 
 <auto>
 Built-in autocorrect (you do NOT need to handle these):
-  Merged lines are auto-expanded back to original line count.
+  One line that holds all replaced statements with changed values (a = 1; b = 2;) is split back into one line each. Every other single line is written as sent.
   Indentation is auto-restored from original lines.
   BOM and CRLF line endings are preserved automatically.
   Hashline prefixes and diff markers in text are auto-stripped.
