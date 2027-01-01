@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { OhMyOpenCodeConfig } from "../../config"
 import type { BackgroundManager } from "../../features/background-agent"
 import type { ModelCacheState } from "../../plugin-state"
+import { resetVersionCache, setVersionCache } from "../../shared/opencode-version"
 import type { PluginContext } from "../types"
 import { createSessionHooks } from "./create-session-hooks"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
@@ -23,6 +24,14 @@ const mockModelCacheState = {} as ModelCacheState
 const mockBackgroundManager = unsafeTestValue<BackgroundManager>({})
 
 describe("createSessionHooks", () => {
+  beforeEach(() => {
+    setVersionCache(null)
+  })
+
+  afterEach(() => {
+    resetVersionCache()
+  })
+
   it("keeps model fallback disabled when config is unset", () => {
     // given
     const pluginConfig = {} as OhMyOpenCodeConfig
@@ -138,5 +147,28 @@ describe("createSessionHooks", () => {
 
     // then
     expect(result.astGrepSgProvision).not.toBeNull()
+  })
+
+  it.each([
+    { version: "1.1.36", registered: true },
+    { version: "1.1.37", registered: false },
+    { version: "1.15.0", registered: false },
+    { version: null, registered: true },
+  ])("on OpenCode $version registers the Hephaestus AGENTS.md hook: $registered", ({ version, registered }) => {
+    // given
+    setVersionCache(version)
+
+    // when
+    const result = createSessionHooks({
+      ctx: mockContext,
+      pluginConfig: unsafeTestValue<OhMyOpenCodeConfig>({}),
+      modelCacheState: mockModelCacheState,
+      backgroundManager: mockBackgroundManager,
+      isHookEnabled: (hookName) => hookName === "hephaestus-agents-md-injector",
+      safeHookEnabled: true,
+    })
+
+    // then
+    expect(result.hephaestusAgentsMdInjector !== null).toBe(registered)
   })
 })

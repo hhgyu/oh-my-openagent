@@ -30,7 +30,14 @@ import {
   createNativeEditionNudgeHook,
 } from "../../hooks"
 import { createGoalHook } from "../../hooks/goal"
-import { detectExternalNotificationPlugin, getNotificationConflictWarning, log } from "../../shared"
+import {
+  detectExternalNotificationPlugin,
+  getNotificationConflictWarning,
+  getOpenCodeVersion,
+  isOpenCodeVersionAtLeast,
+  log,
+  OPENCODE_NATIVE_AGENTS_INJECTION_VERSION,
+} from "../../shared"
 import { safeCreateHook } from "../../shared/safe-create-hook"
 import { sessionExists } from "../../tools"
 import { isTmuxIntegrationEnabled } from "../../create-runtime-tmux-config"
@@ -204,9 +211,22 @@ export function createSessionHooks(args: {
       )
     : null
 
-  const hephaestusAgentsMdInjector = isHookEnabled("hephaestus-agents-md-injector")
-    ? safeHook("hephaestus-agents-md-injector", () => createHephaestusAgentsMdInjectorHook(ctx, modelCacheState))
-    : null
+  let hephaestusAgentsMdInjector: ReturnType<typeof createHephaestusAgentsMdInjectorHook> | null = null
+  if (isHookEnabled("hephaestus-agents-md-injector")) {
+    const currentVersion = getOpenCodeVersion()
+    const hasNativeSupport =
+      currentVersion !== null && isOpenCodeVersionAtLeast(OPENCODE_NATIVE_AGENTS_INJECTION_VERSION)
+    if (hasNativeSupport) {
+      log("hephaestus-agents-md-injector auto-disabled due to native OpenCode support", {
+        currentVersion,
+        nativeVersion: OPENCODE_NATIVE_AGENTS_INJECTION_VERSION,
+      })
+    } else {
+      hephaestusAgentsMdInjector = safeHook("hephaestus-agents-md-injector", () =>
+        createHephaestusAgentsMdInjectorHook(ctx, modelCacheState),
+      )
+    }
+  }
 
   const questionLabelTruncator = isHookEnabled("question-label-truncator")
     ? safeHook("question-label-truncator", () => createQuestionLabelTruncatorHook())
