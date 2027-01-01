@@ -129,7 +129,7 @@ export function buildManagedSpec(input: {
     ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
     ...(instructions !== undefined ? { instructions } : {}),
     ...(plan.toolAllowlist !== undefined ? { toolAllowlist: plan.toolAllowlist } : {}),
-    ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+    ...childToolPolicy(record),
     includeTaskTools: record.owner?.kind !== "dag",
     ...(spec.memberScopedTools !== undefined ? { memberScopedTools: spec.memberScopedTools } : {}),
     ...(spec.memberScopedTools !== undefined
@@ -140,6 +140,11 @@ export function buildManagedSpec(input: {
     ...(memberEnv !== undefined ? { memberEnv } : {}),
     ...(input.traceparent !== undefined ? { traceparent: input.traceparent } : {}),
   }
+}
+
+// The tool policy resolved when the child was created. Every later launch of the same child reads it here.
+export function childToolPolicy(record: TaskRecord): { readonly toolDenylist?: readonly string[] } {
+  return record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }
 }
 
 // The v1 spec persisted at spawn for BOTH execution modes: the effective post-planner prompt (never
@@ -190,7 +195,7 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
       ...(spawnSpec.instructions !== undefined ? { instructions: spawnSpec.instructions } : {}),
       ...(record.tool_allow !== undefined ? { toolAllowlist: record.tool_allow } : {}),
-      ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+      ...childToolPolicy(record),
       includeTaskTools: record.owner?.kind !== "dag",
       ...(spawnSpec.member_scoped_tool_names !== undefined
         ? { memberScopedToolNames: spawnSpec.member_scoped_tool_names }
