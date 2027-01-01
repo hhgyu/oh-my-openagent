@@ -100,6 +100,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
   const resumedRunEpoch = readOptionalNumber(value, "resumed_run_epoch")
   const runStartEpoch = readOptionalNumber(value, "run_start_epoch")
   const burntEpoch = readOptionalNumber(value, "burnt_epoch")
+  const acceptedSendEpoch = readOptionalNumber(value, "accepted_send_epoch")
   const startQueued = parseOptionalStartQueued(value)
   const storedRunnerKind = readOptionalRunnerKind(value)
   const suspensionReason = readOptionalSuspensionReason(value)
@@ -209,6 +210,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
     ...(resumedRunEpoch === undefined ? {} : { resumed_run_epoch: resumedRunEpoch }),
     ...(runStartEpoch === undefined ? {} : { run_start_epoch: runStartEpoch }),
     ...(burntEpoch === undefined ? {} : { burnt_epoch: burntEpoch }),
+    ...(acceptedSendEpoch === undefined ? {} : { accepted_send_epoch: acceptedSendEpoch }),
     ...(startQueued === undefined ? {} : { start_queued: startQueued }),
     ...(suspensionReason === undefined ? {} : { suspension_reason: suspensionReason }),
     ...(revivalDeferredReason === undefined ? {} : { revival_deferred_reason: revivalDeferredReason }),

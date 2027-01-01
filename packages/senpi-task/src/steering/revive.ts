@@ -135,7 +135,12 @@ async function deliverRevivedTerminal(
     }
     try {
       const restored = restorePriorRecord(port, prior, revived, handle, requireTicket(), nowIso)
-      if (!restored) {
+      if (restored === "kept") {
+        retained = true
+        preparedReservation.commit()
+        return lazyRevivalFailure(record, reason)
+      }
+      if (restored === "lost") {
         preparedReservation.release()
         return lazyRevivalFailure(record, "ownership changed before proven unstarted delivery could be restored")
       }
@@ -148,21 +153,31 @@ async function deliverRevivedTerminal(
     }
   }
   // A refused message admitted nothing: a cold revival is torn down again, and a warm child gets its finished record
-  // and result back.
-  async function undoRefused(): Promise<void> {
+  // and result back, unless another message was accepted into the run: then the run stays, tracked, in its slot.
+  async function settleRefused(): Promise<void> {
     if (rollbackOnFailure) {
       if (priorRecord !== undefined) await bestEffortRollback(port, priorRecord)
+      preparedReservation.release()
       return
     }
-    if (deliveryAcknowledged || !prior || !revived || handle.hasExited?.() === true) return
     try {
-      restorePriorRecord(port, prior, revived, handle, undefined, nowIso)
+      if (
+        !deliveryAcknowledged &&
+        prior &&
+        revived &&
+        handle.hasExited?.() !== true &&
+        restorePriorRecord(port, prior, revived, handle, undefined, nowIso) === "kept"
+      ) {
+        preparedReservation.commit()
+        return
+      }
     } catch (error) {
       log("senpi-task refused revival restore failed", {
         taskId: record.task_id,
         error: error instanceof Error ? error.message : String(error),
       })
     }
+    preparedReservation.release()
   }
   try {
     const fresh = port.store.load(record.task_id)
@@ -263,8 +278,7 @@ async function deliverRevivedTerminal(
       )
     }
     if (error instanceof InputConflictError) {
-      await undoRefused()
-      reservation.release()
+      await settleRefused()
       return {
         kind: "failed",
         task_id: record.task_id,
@@ -341,8 +355,7 @@ async function deliverRevivedTerminal(
       reservation.release()
       return lazyRevivalFailure(record, "the revived run was terminalized before the message was acknowledged")
     }
-    await undoRefused()
-    reservation.release()
+    await settleRefused()
     return lazyRevivalFailure(record, error instanceof Error ? error.message : String(error))
   } finally {
     if (ticket && !retained) await ticket.release()
@@ -357,8 +370,8 @@ function restorePriorRecord(
   handle: ManagedChildHandle,
   ticket: PreparedFollowUp | undefined,
   nowIso: () => string,
-): boolean {
-  let restored = false
+): "restored" | "kept" | "lost" {
+  let restored: "restored" | "kept" | "lost" = "lost"
   port.store.mutate(prior.task_id, (fresh) => {
     const epoch = admitted.notification.run_epoch
     if (
@@ -394,6 +407,11 @@ function restorePriorRecord(
       if (identity.some((key) => current[key] !== expected[key])) return fresh
     }
     handle.assertOwned?.()
+    if (fresh.accepted_send_epoch === epoch) {
+      restored = "kept"
+      const { revive_delivery_uncertain: _refused, ...rest } = fresh
+      return rest
+    }
     const next = { ...fresh }
     if (ticket) {
       const owned = ticket.restoreOwnedReference(prior)
@@ -420,7 +438,7 @@ function restorePriorRecord(
       if (Object.hasOwn(prior, key)) Object.assign(next, { [key]: prior[key] })
       else Reflect.deleteProperty(next, key)
     }
-    restored = true
+    restored = "restored"
     return {
       ...next,
       status: prior.status,

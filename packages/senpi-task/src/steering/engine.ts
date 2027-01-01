@@ -2,6 +2,7 @@ import type { ManagedChildHandle } from "../manager/child-handle"
 import { isTransportLostMessage, messageability } from "../state"
 import { isColdRevivalCandidate } from "../lifecycle/revive-policy"
 import type { TaskRecord } from "../state"
+import { recordAcceptedSend } from "./accepted-send"
 import { runMoved, staleSend } from "./stale-run"
 import {
   DEFAULT_SEND_DELIVERY,
@@ -225,8 +226,15 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
       else await handle.followUp(input.message)
     } catch (error) {
       if (error instanceof HostSessionUnresponsiveError) return enqueuePending(record, input, deliverAs)
-      if (error instanceof InputUncertainError)
+      if (error instanceof InputUncertainError) {
+        // It may still be delivered, so the run it went into is not taken back.
+        port.store.mutate(record.task_id, (fresh) =>
+          fresh.notification.run_epoch === record.notification.run_epoch
+            ? { ...fresh, accepted_send_epoch: record.notification.run_epoch }
+            : fresh,
+        )
         return { kind: "uncertain", task_id: record.task_id, effect_id: error.effectId, reason: error.message }
+      }
       if (error instanceof InputConflictError)
         return {
           kind: "failed",
@@ -256,11 +264,14 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     } finally {
       endSend(record.task_id)
     }
+    const runEpoch = recordAcceptedSend(port, record.task_id, record.notification.run_epoch, handle)
+    if (runEpoch === undefined)
+      return { kind: "capacity_deferred", task_id: record.task_id, reason: "Task capacity is full; retry explicitly." }
     // The run epoch scopes this send to the run it steered: a later revive starts a fresh epoch,
     // and counting sends per epoch is what keeps a new run's messages off the prior run's tally.
     port.store.appendEvent(record.task_id, {
       type: "steered",
-      payload: { delivered: deliverAs, run_epoch: record.notification.run_epoch },
+      payload: { delivered: deliverAs, run_epoch: runEpoch },
     })
     return { kind: "steered", task_id: record.task_id, status: record.status, delivered: deliverAs }
   }

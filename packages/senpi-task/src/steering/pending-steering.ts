@@ -7,6 +7,7 @@ import {
   HostSessionUnresponsiveError,
   SessionHeldElsewhereError,
 } from "../runners/rpc-host/session-wire"
+import { recordAcceptedSend } from "./accepted-send"
 import { runMoved, staleSend } from "./stale-run"
 import type { SendDelivery, SendInput, SendOutcome, SteeringPort } from "./types"
 
@@ -59,9 +60,15 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
       }
       const queue = [...(fresh.pending_steering ?? []), entry]
       position = queue.length
+      // A message queued behind a run that is still being admitted counts as accepted into it.
+      const queued = {
+        ...fresh,
+        pending_steering: queue,
+        ...(fresh.status === "running" ? { accepted_send_epoch: fresh.notification.run_epoch } : {}),
+      }
       return detachReason === undefined
-        ? { ...fresh, pending_steering: queue }
-        : { ...fresh, pending_steering: queue, residency_state: "rpc_detached", suspension_reason: detachReason }
+        ? queued
+        : { ...queued, residency_state: "rpc_detached", suspension_reason: detachReason }
     })
     if (stale !== undefined) return stale
     if (updated === null) {
@@ -174,9 +181,10 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
         const identity = { clientMessageId: entry.id }
         if (entry.deliver_as === "steer") await handle.steer(entry.message, identity)
         else await handle.followUp(entry.message, identity)
+        const runEpoch = recordAcceptedSend(port, taskId, fresh.notification.run_epoch, handle)
         port.store.appendEvent(taskId, {
           type: "steered",
-          payload: { delivered: entry.deliver_as, queued: true, run_epoch: fresh.notification.run_epoch },
+          payload: { delivered: entry.deliver_as, queued: true, run_epoch: runEpoch ?? fresh.notification.run_epoch },
         })
         delivered.add(entry.id)
       } catch (error) {

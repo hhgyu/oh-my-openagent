@@ -201,6 +201,8 @@ export type TaskRecord = TaskRecordInput &
     // again: the next run starts above it, and a handle minted for the undone run stays stale instead of naming a
     // later one. Absent when no rollback ever undid a run.
     readonly burnt_epoch?: number
+    // The last run epoch a sent or queued message was accepted into; a refused first message leaves that run open.
+    readonly accepted_send_epoch?: number
     readonly start_queued?: StartQueued
     readonly suspension_reason?: SuspensionReason
     // With `suspension_reason: "revival_deferred"`: the reconcile outcome's reason (capacity, lock_contended, ...).
