@@ -933,6 +933,30 @@ describe("applyAgentConfig builtin override protection", () => {
       expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": "deny" })
     })
 
+    for (const name of ["reviewer", "Reviewer"]) {
+      test(`a one-word refusal on the entry "${name}" reaches the tools the user's own rules allow`, async () => {
+        // given
+        readOwnAgentSettingsSpy.mockReturnValue({
+          reviewer: { permission: { "*": "allow", bash: "allow", edit: "deny" }, tools: { read: true, write: false } },
+        })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = { [name]: { prompt: "from-host", permission: "deny" } }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: createPluginConfig(),
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        const reviewer = result[name] as { permission: unknown; tools: unknown }
+        expect(reviewer.permission).toEqual({ "*": "deny", bash: "deny", edit: "deny" })
+        expect(reviewer.tools).toEqual({ write: false })
+      })
+    }
+
     test("the user's later one-word permission overrules their earlier agent file", async () => {
       // given
       loadUserAgentsSpy.mockReturnValue({ reviewer: { prompt: "from-user", mode: "subagent", tools: { bash: false } } })

@@ -41,7 +41,7 @@ function isLifted(merged: unknown, kept: unknown): boolean {
   if (!isPlainRecord(kept)) return true
   return isPlainRecord(merged)
     ? Object.entries(merged).some(([pattern, value]) => kept[pattern] !== value)
-    : Object.values(kept).some((value) => value !== merged)
+    : Object.values(kept).some((value) => isLifted(merged, value))
 }
 
 function liftedPaths(merged: unknown, kept: unknown): KeyPath[] {

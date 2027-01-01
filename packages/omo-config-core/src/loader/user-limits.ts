@@ -39,6 +39,16 @@ export function withWildcardPermission<Entry>(entry: Entry): Entry | Record<stri
   return { ...entry, permission: { "*": entry["permission"] } }
 }
 
+/** A rule for every tool covers each tool it is put over: none of these rules may stay looser than it. */
+export function atLeastAsStrict(rules: ReadonlyDocument, word: unknown): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(rules).map(([name, value]) => [
+      name,
+      isPlainRecord(value) ? atLeastAsStrict(value, word) : stricter(value, word),
+    ]),
+  )
+}
+
 /** The later rule wins, so what the user wrote keeps their order; what only a project adds, and can only stop, follows. */
 function inUsersOrder(user: unknown, entries: Record<string, unknown>): Record<string, unknown> {
   if (!isPlainRecord(user)) return entries
@@ -171,20 +181,23 @@ function keepWorkerLimits(ownEntry: unknown, mergedEntry: unknown, options: Keep
     kept["permission"] = inUsersOrder(
       permission,
       Object.fromEntries(
-        // A map a project's single word replaced no longer has the user's rules in it.
-        Object.entries({ ...(isPlainRecord(permission) ? permission : {}), ...merged["permission"] }).flatMap(
-          ([name, value]) => {
-            if (isPlainRecord(permission) && isOwn(permission, name))
-              return [[name, keepPermission(permission[name], value, level(name))]]
-            if (strictness(value) === DENY) return [[name, value]]
-            if (isPattern(name)) return limited ? [] : [[name, value]]
-            if (forbids(name)) return [[name, "deny"]]
-            const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
-            const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
-            const left = withoutLooser(within, ruleLevel(name))
-            return left === undefined ? [] : [[name, left]]
-          },
-        ),
+        // A map a project's single word replaced no longer has the user's rules in it; they come back no looser than it.
+        Object.entries({
+          ...(isPlainRecord(permission) && isPlainRecord(mergedEntry)
+            ? atLeastAsStrict(permission, mergedEntry["permission"])
+            : {}),
+          ...merged["permission"],
+        }).flatMap(([name, value]) => {
+          if (isPlainRecord(permission) && isOwn(permission, name))
+            return [[name, keepPermission(permission[name], value, level(name))]]
+          if (strictness(value) === DENY) return [[name, value]]
+          if (isPattern(name)) return limited ? [] : [[name, value]]
+          if (forbids(name)) return [[name, "deny"]]
+          const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
+          const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
+          const left = withoutLooser(within, ruleLevel(name))
+          return left === undefined ? [] : [[name, left]]
+        }),
       ),
     )
   else if (isPlainRecord(permission)) kept["permission"] = permission

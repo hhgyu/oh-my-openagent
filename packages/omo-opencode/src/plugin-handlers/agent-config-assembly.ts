@@ -1,4 +1,4 @@
-import { keepUserLimits, withWildcardPermission } from "@oh-my-opencode/omo-config-core"
+import { atLeastAsStrict, keepUserLimits, withWildcardPermission } from "@oh-my-opencode/omo-config-core"
 import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
 import type { AgentConfig } from "@opencode-ai/sdk"
 import { createSisyphusJuniorAgentWithOverrides } from "../agents/sisyphus-junior"
@@ -104,17 +104,30 @@ function userAgentLimits(sources: AgentSources): Record<string, unknown> {
  * user's limits. The host's own merge of its config counts for every other field.
  */
 function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, unknown>): Record<string, unknown> {
+  // Also under the entry's spelling, so the rules put back below are not merged under it a second time.
+  const named = { ...own }
   const withOwn = Object.entries(all).map(([name, entry]) => {
     const agent = withWildcardPermission(entry)
     const mine = own[name] ?? Object.entries(own).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
     if (!isPlainRecord(mine) || !isPlainRecord(agent) || mine === agent) return [name, agent]
+    named[name] = mine
+    // The entry's rule for every tool also covers the tools only the user's rules name.
+    const word = isPlainRecord(agent.permission) ? agent.permission["*"] : undefined
+    const inherited = {
+      // A tool switched on says "allow", which a stricter rule for every tool does not leave standing.
+      tools: (rules: Record<string, unknown>) =>
+        word === "deny" || word === "ask"
+          ? Object.fromEntries(Object.entries(rules).filter(([, on]) => on === false))
+          : rules,
+      permission: (rules: Record<string, unknown>) => atLeastAsStrict(rules, word),
+    }
     const both = (field: (typeof TOOL_FIELDS)[number]) =>
       isPlainRecord(mine[field])
-        ? { [field]: { ...mine[field], ...(isPlainRecord(agent[field]) ? agent[field] : {}) } }
+        ? { [field]: { ...inherited[field](mine[field]), ...(isPlainRecord(agent[field]) ? agent[field] : {}) } }
         : {}
     return [name, { ...agent, ...both("tools"), ...both("permission") }]
   })
-  const { agents } = keepUserLimits({ agents: own }, { agents: Object.fromEntries(withOwn) })
+  const { agents } = keepUserLimits({ agents: named }, { agents: Object.fromEntries(withOwn) })
   return isPlainRecord(agents) ? agents : all
 }
 

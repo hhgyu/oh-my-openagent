@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
-import { loadOmoConfig, omoConfigDiagnosticLines } from "../index"
+import { keepUserLimits, loadOmoConfig, omoConfigDiagnosticLines } from "../index"
 
 const roots: string[] = []
 afterEach(() => {
@@ -21,7 +21,11 @@ function fixture(user: object, project: object) {
     mkdirSync(join(directory, ".omo"), { recursive: true })
     writeFileSync(join(directory, ".omo", "omo.jsonc"), JSON.stringify(config))
   }
-  return { home, load: () => loadOmoConfig({ cwd, env: { HOME: home, OMO_PROFILE: "work" }, harness: "native" }) }
+  return {
+    home,
+    load: (harness: "native" | "opencode" = "native") =>
+      loadOmoConfig({ cwd, env: { HOME: home, OMO_PROFILE: "work" }, harness }),
+  }
 }
 
 const computer = (path: string) => ({ computer: { display: "1", engine_path: path } })
@@ -107,6 +111,27 @@ describe("limits the user sets for an agent", () => {
       "a.bc": false,
       axbc: true,
     })
+  })
+
+  test("#given a user's rules that allow #when the entry that counts refuses with one word #then it reaches each", () => {
+    const own = { permission: { "*": "allow", edit: "allow", bash: { "*": "allow", "a*": "ask" } } }
+    const permission = (word: string) =>
+      keepUserLimits({ agents: { a: own } }, { agents: { a: { permission: word } } })["agents"]
+    expect(permission("deny")).toMatchObject({
+      a: { permission: { "*": "deny", edit: "deny", bash: { "*": "deny", "a*": "deny" } } },
+    })
+    expect(permission("ask")).toMatchObject({
+      a: { permission: { "*": "ask", edit: "ask", bash: { "*": "ask", "a*": "ask" } } },
+    })
+  })
+
+  test("#given a user's rules that allow #when a project's one word is loaded #then it applies and is not ignored", () => {
+    const own = { permission: { "*": "allow", bash: { "a*": "ask" } } }
+    // Only the OpenCode block takes a permission written as one word.
+    const block = (permission: unknown) => ({ "[opencode]": { agents: { a: { permission } } } })
+    const loaded = fixture(block(own.permission), block("ask")).load("opencode")
+    expect<unknown>(loaded.config.agents?.["a"]?.permission).toEqual({ "*": "ask", bash: { "a*": "ask" } })
+    expect(omoConfigDiagnosticLines(loaded.diagnostics).join("\n")).not.toContain("ignored")
   })
 
   test("#given an agent's name in another case #when a project writes it that way #then the user's limits hold for it too", () => {

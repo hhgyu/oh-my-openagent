@@ -162,7 +162,7 @@ describe("one-word permissions", () => {
   test("#given a user's rules #when a project allows or denies everything in one word #then the rules hold and deny follows them", () => {
     expect(kept({ bash: "deny" }, "allow")).toEqual({ bash: "deny" })
     expect(Object.entries(kept({ webfetch: "allow" }, "deny"))).toEqual([
-      ["webfetch", "allow"],
+      ["webfetch", "deny"],
       ["*", "deny"],
     ])
   })
