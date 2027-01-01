@@ -22,7 +22,7 @@ import { childStartFields, childState } from "./child-identity"
 afterEach(cleanupRound4)
 
 describe("child identity round 4 — old records, unreadable identity and stop outcomes", () => {
-  test("(c) old record without child_start keeps dev signalling on this platform", async () => {
+  test("(c) a pid-only old record signals nobody, whoever holds that pid now", async () => {
     const store = tempStore()
     const id = "st_14550006"
     const fake = fakeSignaller(700002)
@@ -30,9 +30,9 @@ describe("child identity round 4 — old records, unreadable identity and stop o
 
     const result = await lifecycleFor(store, { signaller: fake.signaller }).cleanupExpiredRecords()
 
-    expect(fake.signals).toEqual(["700002:SIGTERM", "700002:SIGKILL"])
-    expect(result.deleted).toContain(id)
-    expect(store.load(id)).toBeNull()
+    expect(fake.signals).toEqual([])
+    expect(result.deleted).not.toContain(id)
+    expect(store.load(id)?.pid).toBe(700002)
   })
 
   test("(c) native start identity uses this platform branch, with no boot field outside Linux", async () => {

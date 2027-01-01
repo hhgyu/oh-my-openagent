@@ -15,9 +15,10 @@ export function childStartFields(pid: number | undefined): ChildIdentityFields {
 export function childState(
   context: Pick<LifecycleContext, "signaller">,
   child: ChildIdentityFields,
-): "legacy" | "ours" | "ended" | "unreadable" {
-  if (child.child_start === undefined) return "legacy"
-  if (child.child_start === UNREADABLE_CHILD_START) {
+): "ours" | "ended" | "unreadable" {
+  // A record with a pid and no start, written before starts were recorded, cannot tell the child from a process
+  // that took its pid since. It is no more provable than a start that could not be read.
+  if (child.child_start === undefined || child.child_start === UNREADABLE_CHILD_START) {
     return child.pid !== undefined && context.signaller.isAlive(child.pid) ? "unreadable" : "ended"
   }
   if (process.platform === "linux") {
@@ -27,7 +28,10 @@ export function childState(
   }
   if (child.pid === undefined) return "unreadable"
   if (!context.signaller.isAlive(child.pid)) return "ended"
-  const actual = readProcessStartIdentity(child.pid)
+  const actual =
+    context.signaller.startIdentity === undefined
+      ? readProcessStartIdentity(child.pid)
+      : context.signaller.startIdentity(child.pid)
   if (actual === null) return "unreadable"
   return actual === child.child_start ? "ours" : "ended"
 }
@@ -56,12 +60,8 @@ export async function stopRecordedChild(
   }
   const deadline = Date.now() + Math.max(0, context.orphanKillDelayMs)
   for (;;) {
-    if (child.child_start === undefined) {
-      if (child.pid === undefined || !context.signaller.isAlive(child.pid)) return "ended"
-    } else {
-      const state = childState(context, child)
-      if (state === "ended" || state === "unreadable") return state
-    }
+    const state = childState(context, child)
+    if (state !== "ours") return state
     if (Date.now() >= deadline) return "alive"
     await delay(10)
   }

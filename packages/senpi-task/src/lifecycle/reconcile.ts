@@ -239,9 +239,9 @@ async function reconcileLegacyRecordExclusive(
     return { task_id: record.task_id, kind: "lost", reason: "no recorded pid" }
   }
 
-  const state = record.child_start === undefined ? undefined : childState(context, record)
+  const state = childState(context, record)
   if (state === "unreadable") return { task_id: record.task_id, kind: "deferred", reason: "session_unavailable" }
-  const alive = state === undefined ? context.signaller.isAlive(pid) : state === "ours"
+  const alive = state === "ours"
   if (context.config.reattach_on_reconcile === false) {
     if (!alive) {
       await markLost(context, record.task_id, `rpc pid=${pid} is dead; mapping exit facts only`)

@@ -245,13 +245,11 @@ async function endExpiredChild(context: LifecycleContext, record: TaskRecord): P
   }
   const child = record.execution_mode === "process" ? record : undefined
   if (child?.pid === undefined) return true
-  if (child.child_start !== undefined) {
-    const state = childState(context, child)
-    if (state !== "ours") return state === "ended"
-  }
+  const state = childState(context, child)
+  if (state !== "ours") return state === "ended"
   if (!context.signaller.isAlive(child.pid)) return true
   await destroyResidentTask(context, record.task_id, "ttl", child)
-  return child.child_start === undefined || childState(context, child) === "ended"
+  return childState(context, child) === "ended"
 }
 
 function shouldRetain(context: LifecycleContext, record: TaskRecord, cutoff: number, expiringQueue = false): boolean {
@@ -270,8 +268,7 @@ function shouldRetain(context: LifecycleContext, record: TaskRecord, cutoff: num
   if (record.status === "lost" && record.execution_mode === "process") {
     // The lost-record pid-dead proof rule: breadcrumbs are kept until the process is proven dead.
     if (record.pid === undefined) return true
-    if (record.child_start !== undefined) return childState(context, record) !== "ended"
-    return context.signaller.isAlive(record.pid)
+    return childState(context, record) !== "ended"
   }
   return false
 }

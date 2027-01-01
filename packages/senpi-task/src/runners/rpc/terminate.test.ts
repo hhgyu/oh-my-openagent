@@ -319,8 +319,13 @@ describe("terminateRpcChild", () => {
     "#given a root the kernel cannot end #when terminating #then it gives up after one observation window",
     async () => {
       // given: a group that stays alive, and a root that never reports its exit. Signals are recorded, not sent.
+      const leader = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" })
+      const leaderExit = onExit(leader)
+      await once(leader, "spawn")
+      const leaderPid = leader.pid
+      if (leaderPid === undefined) throw new Error("the group leader did not receive a pid")
       const child = Object.assign(new EventEmitter(), {
-        pid: process.pid,
+        pid: leaderPid,
         exitCode: null,
         signalCode: null,
       }) as unknown as ChildProcess
@@ -337,10 +342,12 @@ describe("terminateRpcChild", () => {
 
         // then
         expect(outcome).toBe("gave up")
-        expect(kill.mock.calls).toContainEqual([-process.pid, "SIGKILL"])
+        expect(kill.mock.calls).toContainEqual([leaderPid, "SIGKILL"])
       } finally {
         clearTimeout(bound)
         kill.mockRestore()
+        leader.kill("SIGKILL")
+        await leaderExit
       }
     },
   )

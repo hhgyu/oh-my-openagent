@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { readProcessBootId } from "../../platform/native-process"
 import { OmoTaskSettingsSchema, type OmoTaskSettings } from "@oh-my-opencode/omo-config-core"
 
 import type { HostSessionIdentity, ResidencyState, RunnerKind, TaskRecord, TaskStatus } from "../../state"
@@ -36,6 +37,7 @@ export type SeedInput = {
   readonly child_session_id?: string
   readonly host_pid?: number
   readonly killed?: boolean
+  readonly identified?: boolean
   readonly run_epoch?: number
   readonly notify_on_terminal?: boolean
   readonly notified_epoch?: number
@@ -44,6 +46,14 @@ export type SeedInput = {
   readonly host_session?: HostSessionIdentity
   readonly spawn_spec?: TaskRecord["spawn_spec"]
   readonly fallback_models?: TaskRecord["fallback_models"]
+}
+
+/** The start a fake signaller reports through `startIdentity` for a pid it stands for. */
+export const FAKE_CHILD_START = "fake-start"
+
+export function recordedChild(pid: number): { pid: number; child_start: string; child_boot?: string } {
+  const boot = readProcessBootId()
+  return { pid, child_start: FAKE_CHILD_START, ...(boot === null ? {} : { child_boot: boot }) }
 }
 
 // Write a persisted record at an exact status/residency/timestamp so lifecycle logic can be driven
@@ -75,7 +85,7 @@ export function seedRecord(store: TaskRecordStore, input: SeedInput): TaskRecord
     ...(input.host_session === undefined ? {} : { host_session: input.host_session }),
     ...(input.spawn_spec === undefined ? {} : { spawn_spec: input.spawn_spec }),
     ...(input.fallback_models === undefined ? {} : { fallback_models: input.fallback_models }),
-    ...(input.pid !== undefined ? { pid: input.pid } : {}),
+    ...(input.pid === undefined ? {} : input.identified === true ? recordedChild(input.pid) : { pid: input.pid }),
     ...(input.child_session_id !== undefined ? { child_session_id: input.child_session_id } : {}),
     ...(input.host_pid !== undefined ? { host_pid: input.host_pid } : {}),
   }

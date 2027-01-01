@@ -101,12 +101,15 @@ describe("terminate child identity round 4", () => {
     },
   )
 
-  test.skipIf(process.platform === "win32")("root gone with nothing captured keeps today's group kill", async () => {
+  test.skipIf(process.platform === "win32")("root gone with nothing captured signals nobody", async () => {
     const { root, grandchild } = await spawnRootWithGroupChild(false)
     expect(alive(grandchild)).toBe(true)
-    await terminateRpcChild(root, { sigkillDelayMs: 50 })
-    await waitUntil("the grandchild has ended", () => !alive(grandchild))
-    expect(alive(grandchild)).toBe(false)
+    try {
+      await terminateRpcChild(root, { sigkillDelayMs: 50 })
+      expect(alive(grandchild)).toBe(true)
+    } finally {
+      if (alive(grandchild)) process.kill(grandchild, "SIGKILL")
+    }
   })
 
   test.skipIf(process.platform !== "darwin")(

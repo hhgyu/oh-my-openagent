@@ -1,7 +1,12 @@
 import type { ChildProcess } from "node:child_process"
 
 import type { TerminateOptions } from "../types"
-import { endWindowsDescendant, readProcessStartIdentity, readProcessStartTime } from "../../platform/native-process"
+import {
+  endWindowsDescendant,
+  readProcessGroupMembers,
+  readProcessStartIdentity,
+  readProcessStartTime,
+} from "../../platform/native-process"
 import { captureParkTree } from "./park-descendants"
 
 const DEFAULT_SIGKILL_DELAY_MS = 5_000
@@ -33,10 +38,15 @@ export async function terminateRpcChild(child: ChildProcess, options?: Terminate
 }
 
 const knownRootStarts = new WeakMap<ChildProcess, string>()
+// Who was in the root's group when it exited: the only proof left afterwards that the group is still that one.
+const membersAtExit = new WeakMap<ChildProcess, Map<number, bigint>>()
 
 export function rememberRpcChildRootStart(child: ChildProcess): void {
-  const start = child.pid === undefined ? null : readProcessStartIdentity(child.pid)
-  if (start !== null) knownRootStarts.set(child, start)
+  const pid = child.pid
+  const start = pid === undefined ? null : readProcessStartIdentity(pid)
+  if (pid === undefined || start === null) return
+  knownRootStarts.set(child, start)
+  if (process.platform !== "win32") child.once("exit", () => membersAtExit.set(child, readProcessGroupMembers(pid)))
 }
 
 async function terminatePosixProcessGroup(child: ChildProcess, pid: number, delay: number): Promise<void> {
@@ -45,26 +55,27 @@ async function terminatePosixProcessGroup(child: ChildProcess, pid: number, dela
     if (!rootGone) await terminateDirectChild(child, delay)
     return
   }
-  let captured = knownRootStarts.get(child)
-  if (rootGone && captured === undefined) {
-    signalProcessGroup(pid, "SIGTERM")
-    if (processGroupExists(pid)) signalProcessGroup(pid, "SIGKILL")
-    await waitForCondition(() => processGroupExists(pid), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
+  if (!rootGone) {
+    const captured = knownRootStarts.get(child)
+    const actual = readProcessStartIdentity(pid)
+    if (captured === undefined) {
+      if (actual === null) return terminateDirectChild(child, delay)
+      knownRootStarts.set(child, actual)
+    } else if (actual !== null && actual !== captured) return
+  }
+  // Until its exit is reported the root is ours, and so is its group.
+  const identified = new Map(rootGone ? membersAtExit.get(child) : readProcessGroupMembers(pid))
+  if (identified.size === 0) {
+    if (!rootGone) await terminateDirectChild(child, delay)
     return
   }
-  const actual = readProcessStartIdentity(pid)
-  if (captured === undefined) {
-    if (actual === null) return terminateDirectChild(child, delay)
-    captured = actual
-    knownRootStarts.set(child, captured)
-  } else if (actual !== null && actual !== captured) return
   const exited = rootGone ? undefined : childExit(child)
-  signalProcessGroup(pid, "SIGTERM")
+  signalGroupMembers(pid, identified, "SIGTERM")
   if (exited === undefined) await waitForCondition(() => processGroupExists(pid), delay)
   else await waitForExitOrDelay(exited, delay)
   const deadline = performance.now() + PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   if (processGroupExists(pid)) {
-    signalProcessGroup(pid, "SIGKILL")
+    signalGroupMembers(pid, identified, "SIGKILL")
     await waitForCondition(() => processGroupExists(pid), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
   }
   // A root the kernel cannot end yet sends no exit event: one window covers the group and the event.
@@ -211,12 +222,17 @@ function processGroupExists(pid: number): boolean {
   }
 }
 
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if (!isGroupEnded(error)) {
-      throw error
+// A group id is not reused while the group has members, so one identified member that is still there proves the
+// group, and with it everyone now in it. Without one nothing is signalled.
+function signalGroupMembers(group: number, identified: Map<number, bigint>, signal: NodeJS.Signals): void {
+  const current = readProcessGroupMembers(group)
+  if (![...identified].some(([pid, born]) => current.get(pid) === born)) return
+  for (const [pid, born] of current) {
+    identified.set(pid, born)
+    try {
+      process.kill(pid, signal)
+    } catch (error) {
+      if (!isGroupEnded(error)) throw error
     }
   }
 }

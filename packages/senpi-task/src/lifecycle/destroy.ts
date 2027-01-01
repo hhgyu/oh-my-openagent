@@ -138,7 +138,7 @@ export async function destroyResidentTask(
       if (cause !== "revive_failure") context.registry.forget(taskId, { path: "end", reason: "target_gone" })
     } else if (cause === "cancel" || cause === "cancel_without_abort") {
       const record = context.store.load(taskId)
-      if (record?.execution_mode === "process" && record.child_start !== undefined && !isHostSessionRecord(record)) {
+      if (record?.execution_mode === "process" && record.pid !== undefined && !isHostSessionRecord(record)) {
         stopOutcome = await terminateOrphan(context, taskId)
       } else if (!(await closeParkedSession(context, taskId))) return
       context.registry.forget(taskId, { path: "end" })
@@ -235,8 +235,7 @@ async function terminateOrphan(
     onSignal: (signal) => context.store.appendEvent(taskId, { type: "reconcile_terminated", payload: { pid, signal } }),
   })
   if (outcome === "unreadable") return outcome
-  if (record !== null && (child.child_start === undefined || outcome === "ended"))
-    forgetConsumedPid(context, taskId, pid)
+  if (record !== null && outcome === "ended") forgetConsumedPid(context, taskId, pid)
   return outcome
 }
 

@@ -4,7 +4,7 @@ import type { HostSessionIdentity, TaskRecord } from "../state"
 import type { TaskRecordStore } from "../store"
 import { createTaskLifecycle } from "./create"
 import { HOST_SOCKET, hostLifecycleDeps, hostSession } from "./__fixtures__/host-session-fakes"
-import { cleanupProjects, seedRecord, tempStore } from "./__fixtures__/lifecycle-fakes"
+import { cleanupProjects, FAKE_CHILD_START, recordedChild, seedRecord, tempStore } from "./__fixtures__/lifecycle-fakes"
 
 // A parent that dies after committing the handoff but before its failed rung finished closing leaves
 // that rung's child with no owner but the record. Revival must end it before launching the next rung,
@@ -57,6 +57,7 @@ function sweeper(store: TaskRecordStore, alive: Set<number>) {
         signals.push(`${signal}:${pid}`)
         alive.delete(pid)
       },
+      startIdentity: () => FAKE_CHILD_START,
     },
   })
   return { ports, lifecycle, signals, launched }
@@ -86,7 +87,7 @@ describe("revival of a handoff whose owner died before the failed rung closed", 
   test("#given the failed rung's process is still alive #when the handoff is revived #then the process is signalled before the next rung launches", async () => {
     // given
     const store = tempStore()
-    seedClosingHandoff(store, "st_0000c002", { pid: 5_150 })
+    seedClosingHandoff(store, "st_0000c002", recordedChild(5_150))
     const s = sweeper(store, new Set([5_150]))
 
     // when
