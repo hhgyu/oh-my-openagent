@@ -9,6 +9,54 @@ const { fakeHost, hostClient } = harness
 
 afterEach(harness.release)
 
+describe("HostSessionClient.open on a session the host holds under another persona", () => {
+  const sessionPath = "/tmp/sessions/before-upgrade.jsonl"
+  const persona = { tools: ["read"] }
+
+  test("#given a retained session opened without a persona #when a client with one opens the path #then that session is closed and reopened under the persona", async () => {
+    // given
+    const host = await fakeHost()
+    const before = hostClient(host)
+    await before.open(childOpenInput(sessionPath))
+    await before.detach()
+
+    // when
+    await hostClient(host).open({ ...childOpenInput(sessionPath), persona })
+
+    // then
+    expect(host.sessions()).toMatchObject([{ sessionPath, persona, attachments: 1 }])
+    const sent = host.commands.filter((command) => !["get_protocol_info", "list_sessions"].includes(command.type))
+    expect(sent.map((command) => command.type)).toEqual([
+      "open_session",
+      "open_session",
+      "attach_session",
+      "close_session",
+      "open_session",
+    ])
+    expect(sent.slice(1).filter((command) => command.type === "open_session")).toEqual([
+      expect.objectContaining({ payload: expect.objectContaining({ persona }) }),
+      expect.objectContaining({ payload: expect.objectContaining({ persona }) }),
+    ])
+  })
+
+  test("#given that session still attached elsewhere #when a client with a persona opens the path #then it is refused and the session is left alone", async () => {
+    // given
+    const host = await fakeHost()
+    await hostClient(host).open(childOpenInput(sessionPath))
+
+    // when
+    const refusal = await hostClient(host)
+      .open({ ...childOpenInput(sessionPath), persona })
+      .catch((error: unknown) => error)
+
+    // then
+    expect(refusal).toBeInstanceOf(HostSessionOpenError)
+    expect(refusal).toMatchObject({ code: "persona_mismatch" })
+    expect(host.sessions()).toMatchObject([{ sessionPath, attachments: 1 }])
+    expect(host.commands.map((command) => command.type)).not.toContain("close_session")
+  })
+})
+
 describe("HostSessionClient.open", () => {
   test("#given a daemon advertising the session capabilities #when open runs #then it probes, opens a worker session and reports the routing identity", async () => {
     // given

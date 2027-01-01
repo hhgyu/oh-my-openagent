@@ -15,7 +15,7 @@ import {
   type HostRpcClientFactory,
   type HostSessionOpenInput,
 } from "./session-transport"
-import { toOpenFailure } from "./session-wire"
+import { HostSessionOpenError, isPersonaMismatch, toOpenFailure } from "./session-wire"
 
 interface SessionOpeningPorts {
   readonly socketPath: string
@@ -89,7 +89,13 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     })
   }
   const wire = toWireOpen(spawnedByHonored ? input : withoutSpawnedBy(input))
-  const opened = await client.openSession(wire).catch(async (error: unknown) => {
+  const open = () =>
+    client.openSession(wire).catch(async (error: unknown) => {
+      if (!isPersonaMismatch(error)) throw error
+      await closeSessionUnderAnotherPersona(client, input.sessionPath)
+      return client.openSession(wire)
+    })
+  const opened = await open().catch(async (error: unknown) => {
     ports.bindClient(undefined)
     await client.stop()
     const { isTransportGoneError } = await loadSenpiBarrel()
@@ -102,6 +108,25 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     throw toOpenFailure(error, input.sessionPath)
   })
   return { opened, identity }
+}
+
+/**
+ * The host still holds this child's session under another tool policy (one opened before the child had it), and a
+ * session's persona never changes. It is closed so the open can reload its transcript under this one. Taking a hold by
+ * id runs nothing, so the child is never opened without its policy.
+ */
+async function closeSessionUnderAnotherPersona(client: HostRpcClient, sessionPath: string): Promise<void> {
+  const rows = await client.listSessions?.({ include_workers: true })
+  const held = rows?.find((row) => row.sessionPath === sessionPath)
+  const refuse = (why: string) =>
+    new HostSessionOpenError(
+      "persona_mismatch",
+      sessionPath,
+      `the child's session runs under another tool policy and ${why}, so it was not reused; start the task again`,
+    )
+  if (held?.durableSessionId === undefined || client.attachSession === undefined) throw refuse("cannot be closed")
+  if (held.attachments !== 0) throw refuse("another connection is attached to it")
+  await client.closeSession(await client.attachSession(held.sessionId, held.durableSessionId))
 }
 
 /**

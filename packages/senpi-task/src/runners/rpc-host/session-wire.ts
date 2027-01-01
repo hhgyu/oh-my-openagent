@@ -133,8 +133,17 @@ export function toOpenFailure(error: unknown, sessionPath: string): unknown {
   if (!(error instanceof Error)) return error
   const code = readErrorCode(error)
   if (code === undefined) return error
+  // The host reports another persona as a held path; waiting never clears it.
+  if (isPersonaMismatch(error)) return new HostSessionOpenError("persona_mismatch", sessionPath, error.message)
   if (code === "session_path_in_use") return new SessionHeldElsewhereError(sessionPath, readHold(error), error.message)
   return new HostSessionOpenError(code, sessionPath, error.message, readHold(error).retryAfterMs)
+}
+
+/** An open named another persona than the one the session runs under. */
+export function isPersonaMismatch(error: unknown): boolean {
+  if (!(error instanceof Error) || !("errorData" in error)) return false
+  const data = error.errorData
+  return typeof data === "object" && data !== null && "reason" in data && data.reason === "persona_mismatch"
 }
 
 const ERROR_CODE = /^[a-z][a-z0-9_]*$/

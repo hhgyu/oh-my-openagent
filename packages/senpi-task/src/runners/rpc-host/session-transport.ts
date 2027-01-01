@@ -33,7 +33,15 @@ export interface HostRpcClient extends HostRunHoldClient {
   onEvent(listener: (record: unknown) => void): () => void
   openSession(options: HostOpenSessionWire): Promise<{ sessionId: string; attached?: boolean }>
   closeSession(sessionId?: string): Promise<void>
-  listSessions?(options: { include_workers: boolean }): Promise<readonly { sessionId: string }[]>
+  listSessions?(options: { include_workers: boolean }): Promise<
+    readonly {
+      sessionId: string
+      sessionPath?: string
+      durableSessionId?: string
+      attachments?: number
+    }[]
+  >
+  attachSession?(sessionId: string, durableSessionId: string): Promise<string>
   sendExtensionUIResponse(response: RpcExtensionUIResponse): Promise<void>
   prompt(
     message: string,
