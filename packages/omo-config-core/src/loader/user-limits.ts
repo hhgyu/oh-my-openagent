@@ -104,11 +104,8 @@ function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimit
     ...rules.map((rule) => strictness(rule["effect"])),
   ])
   const limited = strictestLimit > 0
-  const isAllowlist =
-    options.toolAllowlist === true &&
-    isPlainRecord(tools) &&
-    tools["*"] !== true &&
-    Object.entries(tools).some(([name, value]) => value === true && !isPattern(name))
+  // There a `tools` map grants only the tools it names `true`, so one with none, or only a wildcard, grants nothing.
+  const isAllowlist = options.toolAllowlist === true && isPlainRecord(tools)
 
   const isDisallowed = (tool: string): boolean => disallowed.some((entry) => nameCovers(entry, tool))
   const ruleLevel = (name: string): number =>

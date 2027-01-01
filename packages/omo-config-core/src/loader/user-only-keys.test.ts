@@ -90,7 +90,6 @@ describe("limits the user sets for an agent", () => {
     expect(explore({ tools: { "mcp_*": false } }, { tools: { mcp_x: true, grep: true } })?.tools).toEqual({
       "mcp_*": false,
       mcp_x: false,
-      grep: true,
     })
     expect(explore({ tools: { bash: false } }, { permission: { bash: "allow", "*": "allow" } })).toMatchObject({
       tools: { bash: false },
@@ -104,8 +103,7 @@ describe("limits the user sets for an agent", () => {
       grep: true,
     })
     expect(explore({ permission: { bash: { "rm *": "deny" } } }, { tools: { bash: true } })?.tools).toEqual({})
-    expect(explore({ tools: { "a.b?": false } }, { tools: { "a.bc": true, axbc: true } })?.tools).toEqual({
-      "a.b?": false,
+    expect(explore({ permission: { "a.b?": "deny" } }, { tools: { "a.bc": true, axbc: true } })?.tools).toEqual({
       "a.bc": false,
       axbc: true,
     })
@@ -200,6 +198,19 @@ describe("ways around a limit the user set", () => {
     expect<unknown>(lowered.agent).toEqual({ disable: true, max_depth: 0, max_turns: 2 })
     expect(lowered.ignored).toEqual([])
   })
+
+  test.each([
+    { name: "only says no", tools: { write: false } },
+    { name: "is empty", tools: {} },
+    { name: "has only a wildcard", tools: { "*": true } },
+  ])(
+    "#given a user's list of tools that $name, so grants none #when a project adds one #then it is not granted",
+    (row) => {
+      const { agent, ignored } = worker({ tools: row.tools }, { tools: { bash: true } })
+      expect<unknown>(agent?.tools).toEqual(row.tools)
+      expect(ignored).toEqual(["agents.a.tools.bash"])
+    },
+  )
 
   test("#given a user's list of tools #when a project adds one #then the task agent does not get it, and can lose one", () => {
     const { agent, ignored } = worker({ tools: { read: true, grep: true } }, { tools: { bash: true, grep: false } })
