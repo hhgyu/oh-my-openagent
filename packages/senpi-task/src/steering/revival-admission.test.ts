@@ -203,4 +203,28 @@ describe("a message sent while an interrupt is still stopping the child", () => 
     expect(await interrupt).toMatchObject({ kind: "interrupted" })
     expect(await harness.engine.sendToTask({ idOrName: task_id, message: "next" })).toMatchObject({ kind: "revived" })
   })
+
+  test("#given the abort outlives the interrupt's budget #when a message is sent #then it is refused until the abort returns", async () => {
+    // given
+    const harness = makeHarness({ abortDeadline: () => Promise.resolve() })
+    const { task_id } = harness.seedRecord()
+    harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
+    const aborting = Promise.withResolvers<undefined>()
+    const child = makeFakeHandle(task_id, "in-process", { abortGate: aborting.promise })
+    const abort = child.handle.abort
+    let stopped: Promise<void> | undefined
+    child.handle.abort = () => (stopped = abort())
+    harness.setLive(task_id, child.handle)
+    expect(await harness.engine.interruptTask(task_id)).toMatchObject({ kind: "interrupted" })
+
+    // when
+    const early = await harness.engine.sendToTask({ idOrName: task_id, message: "next" })
+
+    // then
+    expect(early).toMatchObject({ kind: "unresponsive", retryable: true })
+    expect(child.followUpCalls).toEqual([])
+    aborting.resolve(undefined)
+    await stopped
+    expect(await harness.engine.sendToTask({ idOrName: task_id, message: "next" })).toMatchObject({ kind: "revived" })
+  })
 })

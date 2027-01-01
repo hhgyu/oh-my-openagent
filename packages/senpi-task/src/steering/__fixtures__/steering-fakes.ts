@@ -119,7 +119,9 @@ export type SteeringHarness = {
   now(): number
 }
 
-export function makeHarness(options: { readonly slots?: number } = {}): SteeringHarness {
+export function makeHarness(
+  options: { readonly slots?: number; readonly abortDeadline?: SteeringPort["abortDeadline"] } = {},
+): SteeringHarness {
   const store = createTaskRecordStore({ project_dir: tempProject() })
   const live = new Map<string, ManagedChildHandle>()
   const destruction = makeFakeDestruction()
@@ -144,6 +146,7 @@ export function makeHarness(options: { readonly slots?: number } = {}): Steering
     },
     isEvicting: (taskId) => evicting.has(taskId),
     liveHandle: (taskId) => live.get(taskId),
+    ...(options.abortDeadline === undefined ? {} : { abortDeadline: options.abortDeadline }),
     reserveForRevive: (taskId) => {
       if (free === 0) return { ok: false }
       free -= 1

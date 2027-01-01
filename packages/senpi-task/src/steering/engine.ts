@@ -88,7 +88,7 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
         kind: "unresponsive",
         task_id: record.task_id,
         retryable: true,
-        reason: `Task ${record.task_id} is still being interrupted; nothing was sent. Retry once the interrupt returns.`,
+        reason: `Task ${record.task_id} is still being interrupted; nothing was sent. Retry once the child has stopped.`,
       }
     }
     // One-shot policy runs after ownership is established but BEFORE the pending enqueue and

@@ -22,16 +22,20 @@ export function createSteeringControls(
   // A child that never answers its abort must not hold the cancel or interrupt forever (omo#9791): past the
   // budget the caller moves on, and for a cancel the destruction that follows terminates the child (SIGKILL
   // escalation for a process child) and waits for its exit.
-  function boundedAbort(handle: ManagedChildHandle, taskId: string): Promise<void> {
+  function boundedAbort(
+    handle: ManagedChildHandle,
+    taskId: string,
+    abort = (): Promise<void> => handle.abort(),
+  ): Promise<void> {
     return withinTeardownBudget(
       port.abortDeadline ?? defaultTeardownStepDeadline,
       { taskId, pid: handle.pid },
       "abort",
-      () => handle.abort(),
+      abort,
     )
   }
 
-  // Between the interrupt transition and the end of its abort, which would also stop a turn started meanwhile.
+  // Until its abort returns, even past the teardown budget: a late one would also stop a turn started meanwhile.
   const interrupting = new Set<string>()
 
   async function interruptTask(idOrName: string): Promise<InterruptOutcome> {
@@ -66,15 +70,15 @@ export function createSteeringControls(
       }
     }
     const handle = port.liveHandle(record.task_id)
-    interrupting.add(record.task_id)
-    try {
-      if (handle !== undefined) await boundedAbort(handle, record.task_id)
-      const partial = handle?.lastAssistantText()
-      if (partial !== undefined && partial.length > 0) {
-        port.store.replace({ ...result.record, final_response: partial })
-      }
-    } finally {
-      interrupting.delete(record.task_id)
+    if (handle !== undefined) {
+      interrupting.add(record.task_id)
+      await boundedAbort(handle, record.task_id, () =>
+        handle.abort().finally(() => interrupting.delete(record.task_id)),
+      )
+    }
+    const partial = handle?.lastAssistantText()
+    if (partial !== undefined && partial.length > 0) {
+      port.store.replace({ ...result.record, final_response: partial })
     }
     port.store.appendEvent(record.task_id, { type: "interrupted", payload: { previous_status: "running" } })
     return { kind: "interrupted", task_id: record.task_id, previous_status: "running" }
