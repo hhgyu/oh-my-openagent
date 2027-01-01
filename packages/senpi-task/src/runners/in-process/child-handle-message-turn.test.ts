@@ -253,4 +253,38 @@ describe("in-process message to a child whose engine is compacting", () => {
     // then
     expect(await turn).toEqual({ status: "completed", finalResponse: "second" })
   })
+
+  test.each(["an idle child", "a running turn"] as const)(
+    "#given a message queued for the compaction of %s #when the turn is aborted #then it ends before the compaction",
+    async (place) => {
+      // given
+      let compacting = false
+      const fake = fakeSession(
+        () => place === "a running turn",
+        undefined,
+        () => compacting,
+      )
+      const handle = createChildHandle({ taskId: "st_1", session: fake.session, promptText: "work" })
+      if (place === "an idle child") {
+        fake.prompts[0]?.finish("first")
+        await handle.waitForIdle()
+      }
+      compacting = true
+      await handle.followUp("more")
+      let outcome: unknown = "pending"
+      void handle.waitForIdle().then((settled) => {
+        outcome = settled
+      })
+      fake.prompts[0]?.finish("first")
+      // The ended prompt has run every microtask by the next turn of the event loop: the turn now waits on the engine.
+      await new Promise((resolve) => setImmediate(resolve))
+
+      // when
+      await handle.abort()
+      await new Promise((resolve) => setImmediate(resolve))
+
+      // then
+      expect(outcome).toEqual({ status: "cancelled" })
+    },
+  )
 })

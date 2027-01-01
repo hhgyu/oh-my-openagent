@@ -206,7 +206,7 @@ async function runTurn(
   completion: ChildCompletionPolicy,
   options: ChildPromptOptions & { readonly signal: AbortSignal },
   enter: ChildSession["prompt"],
-  joined: () => Promise<void>,
+  joined: (signal: AbortSignal) => Promise<void>,
   idle?: { readonly settledBefore: Promise<RunnerOutcome>; refuse(error: unknown): void },
 ): Promise<RunnerOutcome> {
   let disposition: PromptDisposition | undefined
@@ -234,7 +234,7 @@ async function runTurn(
     await (options.streamingBehavior === undefined ? prompted : Promise.race([prompted, stopped.promise]))
     // Queued: the input joined a run the engine was already starting, so that run ends this turn.
     if (disposition === "queued") await runEnded.promise
-    await joined()
+    await joined(options.signal)
   } catch (error) {
     if (isAborted()) return { status: "cancelled" }
     if (idle !== undefined && disposition === undefined && !observation.ran) {
@@ -306,19 +306,25 @@ function createTrackedChildHandle(
   // Input on its way into the engine, until the engine has queued it or the run it started has ended. A run can end
   // before its input handlers do, so a turn's outcome is read only once that input has settled.
   const joining = new Set<Promise<void>>()
-  const joined = async (): Promise<void> => {
-    while (joining.size > 0) {
+  // An input handler or a compaction that hangs must not hold the end of a stopped turn.
+  const untilStopped = (work: Promise<void> | undefined, signal: AbortSignal): Promise<void> => {
+    const stopped = Promise.withResolvers<undefined>()
+    const stop = (): void => stopped.resolve(undefined)
+    if (signal.aborted) stop()
+    else signal.addEventListener("abort", stop, { once: true })
+    return Promise.race([work, stopped.promise])
+  }
+
+  const joined = async (signal: AbortSignal): Promise<void> => {
+    while (joining.size > 0 && !signal.aborted) {
       await Promise.allSettled(joining)
       // Input the engine queued on an idle session runs as session work after prompt() has returned.
-      await session.waitForSettledSessionWork?.()
+      await untilStopped(session.waitForSettledSessionWork?.(), signal)
     }
   }
 
-  // An input handler that hangs must not hold the end of a stopped turn.
   const hold = (work: Promise<void>, signal: AbortSignal): void => {
-    const stopped = Promise.withResolvers<undefined>()
-    signal.addEventListener("abort", () => stopped.resolve(undefined), { once: true })
-    const settled = Promise.race([work, stopped.promise])
+    const settled = untilStopped(work, signal)
     joining.add(settled)
     const leave = (): boolean => joining.delete(settled)
     void settled.then(leave, leave)
@@ -432,6 +438,8 @@ function createTrackedChildHandle(
         started = true
         aborted = false
         turnActive = true
+        // An earlier stopped turn leaves its signal aborted; this one is not stopped.
+        if (promptCancel.signal.aborted) promptCancel = new AbortController()
         observation.text = undefined
         observation.stopReason = undefined
         observation.errorMessage = undefined
@@ -442,7 +450,7 @@ function createTrackedChildHandle(
       } else if (event.type === "agent_end" && started) {
         unsubscribe()
         settled.resolve(
-          joined().then(() => {
+          joined(promptCancel.signal).then(() => {
             turnActive = false
             return aborted ? { status: "cancelled" } : turnOutcome(session, observation, completion)
           }),
