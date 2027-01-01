@@ -36,7 +36,8 @@ describe("the staging name of a replacement", () => {
       await writeFile(target, "old")
       await writeFile(source, "new")
       await writeFile(planted, "theirs")
-      const random = spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-0000-0000-000000000000")
+      const random = spyOn(crypto, "randomUUID")
+      random.mockReturnValue("00000000-0000-0000-0000-000000000000")
       undo.push(() => random.mockRestore())
 
       // when

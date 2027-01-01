@@ -12,7 +12,6 @@ import { repairProjectLocalCodexArtifactsBestEffort } from "./codex-project-loca
 import type { SkippedCleanupPath } from "./codex-cleanup-safety"
 import type { ProjectLocalCodexCleanupResult } from "./codex-project-local-cleanup"
 import { removeAgentModelReceipts } from "./agent-model-overrides"
-import { readCodexConfig } from "./codex-config-atomic-write"
 import {
   defaultAgentRoleOwner,
   defaultAgentRolePath,
