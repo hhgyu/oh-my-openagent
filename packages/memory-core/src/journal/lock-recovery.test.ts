@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import * as resilient from "../fs/resilient"
 import { withLocalJournalLock } from "./lock"
 
 const dirs: string[] = []
@@ -36,7 +37,62 @@ await withLocalJournalLock(lockPath, async () => {
 `
 }
 
+/** The pid of a process that has exited. */
+async function deadPid(): Promise<number> {
+  const child = Bun.spawn({ cmd: [process.execPath, "-e", ""], stdout: "ignore", stderr: "ignore" })
+  await child.exited
+  return child.pid
+}
+
+/**
+ * A second process that wants the lock. Every look at its clock is a second later than the one before, so its wait ends
+ * after a few tries. It exits 3 from inside the lock, and otherwise prints why it gave up.
+ */
+function rivalSource(): string {
+  const lockUrl = new URL("./lock.ts", import.meta.url).href
+  return `
+const { withLocalJournalLock } = await import(${JSON.stringify(lockUrl)});
+const realNow = Date.now;
+let passed = 0;
+Date.now = () => realNow() + (passed += 1000);
+try {
+  await withLocalJournalLock(process.argv[1], async () => process.exit(3));
+} catch (error) {
+  console.log(error.name);
+}
+`
+}
+
 describe("withLocalJournalLock recovery", () => {
+  test("#given a stale lock one process is about to remove #when a second process reclaims it in that moment #then the second one does not get the lock", async () => {
+    const { lockPath } = freshDir()
+    writeFileSync(lockPath, `${await deadPid()}\n\n`, { encoding: "utf8", mode: 0o600 })
+    const realUnlink = resilient.unlinkSync
+    let rival: string | undefined
+    const unlink = spyOn(resilient, "unlinkSync").mockImplementation((path) => {
+      if (rival === undefined && path === lockPath) {
+        const run = Bun.spawnSync({ cmd: [process.execPath, "-e", rivalSource(), lockPath], stdout: "pipe" })
+        rival = run.exitCode === 3 ? "entered" : run.stdout.toString().trim()
+      }
+      realUnlink(path)
+    })
+    try {
+      expect(await withLocalJournalLock(lockPath, async () => "entered")).toBe("entered")
+    } finally {
+      unlink.mockRestore()
+    }
+    expect(rival).toBe("JournalLockTimeoutError")
+  })
+
+  test("#given a process that died while reclaiming a stale lock #when another acquires #then it is not blocked", async () => {
+    const { lockPath } = freshDir()
+    const dead = await deadPid()
+    writeFileSync(lockPath, `${dead}\n\n`, { encoding: "utf8", mode: 0o600 })
+    writeFileSync(`${lockPath}.reclaim.0`, `${dead}\n\n`, { encoding: "utf8", mode: 0o600 })
+    expect(await withLocalJournalLock(lockPath, async () => "acquired")).toBe("acquired")
+    expect(existsSync(lockPath)).toBe(false)
+  })
+
   test("#given a lock file replaced while its holder is inside #when the holder releases #then the replacement stays", async () => {
     const { lockPath } = freshDir()
     const ready = join(lockPath, "..", "ready")

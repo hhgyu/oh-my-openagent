@@ -151,25 +151,59 @@ async function writeOwner(lockPath: string, fd: number): Promise<void> {
 }
 
 /**
- * Best-effort reclaim of a lock whose owner is provably gone. A dead pid (ESRCH) or a live
- * pid whose recorded start identity no longer matches (pid reuse) is reclaimed; a payload-free
- * file older than the acquisition wait is reclaimed as an artifact of a creator that died
- * between open and write. New contenders hold the directory kernel lock while judging and
- * removing it; old processes and flock-less filesystems keep the read-recheck fallback.
+ * Whether the lock or reclaim claim at `path` was left behind: a dead pid (ESRCH), a live pid whose
+ * recorded start identity no longer matches (pid reuse), or a payload-free file older than the
+ * acquisition wait, whose creator died between open and write.
+ */
+async function isAbandoned(path: string): Promise<boolean> {
+  const snapshot = readRawIfPresent(path)
+  if (snapshot === null) return false
+  const current = pathStat(path)
+  if (current === null) return false
+  const owner = parseOwner(snapshot)
+  const abandoned = owner === null ? Date.now() - current.mtimeMs > ACQUISITION_WAIT_MS : await isOwnerDead(owner)
+  return abandoned && readRawIfPresent(path) === snapshot
+}
+
+/**
+ * Makes this contender the only one that may remove the stale lock, on every system: a claim file created with `wx`.
+ * A claim whose owner died is never removed, so that no two contenders can take its place; the next one is numbered
+ * one higher. Returns the claim to remove afterwards, or null while another contender holds one.
+ */
+async function claimReclaim(lockPath: string): Promise<string | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    const claimPath = `${lockPath}.reclaim.${attempt}`
+    let fd: number
+    try {
+      fd = openSync(claimPath, "wx", 0o600)
+    } catch (error) {
+      const code = errorCode(error)
+      // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
+      if (code === "EPERM" || code === "EACCES") return null
+      if (code !== "EEXIST") throw error
+      if (await isAbandoned(claimPath)) continue
+      return null
+    }
+    await writeOwner(claimPath, fd)
+    closeQuietly(fd)
+    return claimPath
+  }
+}
+
+/**
+ * Reclaims a lock whose owner is provably gone. The lock is judged again under the claim: only the claim's holder
+ * removes a stale lock, so the file it judged is the file it removes. An older omo takes no claim and can still remove
+ * a lock another process has just taken. New contenders also hold the directory kernel lock where there is one.
  */
 async function tryReclaimStaleLock(lockPath: string): Promise<void> {
-  const snapshot = readRawIfPresent(lockPath)
-  if (snapshot === null) return
-  const current = pathStat(lockPath)
-  if (current === null) return
-  const owner = parseOwner(snapshot)
-  if (owner !== null) {
-    if (!(await isOwnerDead(owner))) return
-  } else if (Date.now() - current.mtimeMs <= ACQUISITION_WAIT_MS) {
-    return
+  if (!(await isAbandoned(lockPath))) return
+  const claimPath = await claimReclaim(lockPath)
+  if (claimPath === null) return
+  try {
+    if (await isAbandoned(lockPath)) unlinkIfPresent(lockPath)
+  } finally {
+    unlinkIfPresent(claimPath)
   }
-  if (readRawIfPresent(lockPath) !== snapshot) return
-  unlinkIfPresent(lockPath)
 }
 
 function throwIfDeadlinePassed(lockPath: string, deadline: number, signal: AbortSignal | undefined): void {
