@@ -1,52 +1,65 @@
 import { InputUncertainError, type InputEffects } from "./input-effects"
-import { isBusyChildRejection, type RpcStreamingBehavior } from "./rpc/delivery-semantics"
+import { isBusyChildRejection, isCompactingRejection, type RpcStreamingBehavior } from "./rpc/delivery-semantics"
 
 /** One queueing policy for identified inputs on either transport. A busy refusal is not an admission. */
 export function createInputDelivery(input: {
   readonly effects: InputEffects
   readonly beginTurn: () => void
   readonly promptFailed: (error: unknown) => void
+  /** Whether the child already holds the result of its last turn. */
+  readonly turnSettled: () => boolean
 }) {
   // A caller's own id travels with the input; a busy refusal admitted nothing, so its fallback keeps it.
   const prompt = async (
     message: string,
     streamingBehavior: RpcStreamingBehavior,
     clientMessageId?: string,
+    asText?: boolean,
   ): Promise<void> => {
-    const identity = clientMessageId === undefined ? {} : { clientMessageId }
+    const options = {
+      ...(clientMessageId === undefined ? {} : { clientMessageId }),
+      // A message from the parent is text for the child, never a command or template of its own.
+      ...(asText === true ? { expandPromptTemplates: false as const } : {}),
+    }
     try {
-      await input.effects.send({ type: "prompt", message, streamingBehavior, ...identity })
+      await input.effects.send({ type: "prompt", message, streamingBehavior, ...options })
     } catch (error) {
       if (streamingBehavior === "followUp" || !isBusyChildRejection(error)) throw error
-      await input.effects.send({ type: "prompt", message, streamingBehavior: "followUp", ...identity })
+      await input.effects.send({ type: "prompt", message, streamingBehavior: "followUp", ...options })
+    }
+  }
+  const runPrompt = async (
+    message: string,
+    streamingBehavior: RpcStreamingBehavior = "steer",
+    clientMessageId?: string,
+    asText?: boolean,
+  ): Promise<void> => {
+    input.beginTurn()
+    try {
+      await prompt(message, streamingBehavior, clientMessageId, asText)
+    } catch (error) {
+      if (!(error instanceof InputUncertainError)) input.promptFailed(error)
+      throw error
     }
   }
   return {
     prompt,
-    async runPrompt(
-      message: string,
-      streamingBehavior: RpcStreamingBehavior = "steer",
-      clientMessageId?: string,
-    ): Promise<void> {
-      input.beginTurn()
-      try {
-        await prompt(message, streamingBehavior, clientMessageId)
-      } catch (error) {
-        if (!(error instanceof InputUncertainError)) input.promptFailed(error)
-        throw error
-      }
-    },
+    runPrompt,
+    followUp: (message: string, clientMessageId?: string): Promise<void> =>
+      runPrompt(message, "followUp", clientMessageId, true),
+    // A prompt with steer behavior joins a running turn or starts one; the engine's `steer` command
+    // only queues, which an idle child never reads. A settled result stays until the new run starts.
     async steer(message: string, clientMessageId?: string): Promise<void> {
-      input.beginTurn()
+      if (!input.turnSettled()) input.beginTurn()
       try {
+        await prompt(message, "steer", clientMessageId, true)
+      } catch (error) {
+        if (!isCompactingRejection(error)) throw error
         await input.effects.send({
           type: "steer",
           message,
           ...(clientMessageId === undefined ? {} : { clientMessageId }),
         })
-      } catch (error) {
-        if (!isBusyChildRejection(error)) throw error
-        await prompt(message, "followUp", clientMessageId)
       }
     },
   }

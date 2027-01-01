@@ -56,8 +56,9 @@ test("a connection lost while unresponsive reattaches the same session before th
     expect(handle.liveness().state).toBe("running")
     await handle.steer("same task")
     expect(attaches).toBe(1)
-    expect(recovered.sent.filter((command) => command.type === "steer")).toHaveLength(1)
-    expect(recovered.sent.some((command) => command.type === "prompt")).toBe(false)
+    expect(recovered.sent.filter((command) => command.type === "prompt")).toMatchObject([
+      { message: "same task", streamingBehavior: "steer" },
+    ])
   } finally {
     releaseReattach.resolve()
     await handle.dispose()

@@ -9,10 +9,6 @@ import { event, fakeSessionPort, handleOverPort } from "./handle.test-support"
 const BUSY_CHILD_REJECTION =
   "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
 
-function busyOn(type: HostSessionCommand["type"]): (command: HostSessionCommand) => Promise<void> {
-  return (command) => (command.type === type ? Promise.reject(new Error(BUSY_CHILD_REJECTION)) : Promise.resolve())
-}
-
 function prompts(sent: readonly HostSessionCommand[]): readonly HostSessionCommand[] {
   return sent.filter((command) => command.type === "prompt")
 }
@@ -44,16 +40,24 @@ describe("host session delivery semantics", () => {
 
   test("#given a host that refuses steer as busy #when task_send steers #then the delivery degrades to followUp", async () => {
     // given
-    const port = fakeSessionPort(busyOn("steer"))
+    const port = fakeSessionPort((command) =>
+      command.type === "prompt" && command.streamingBehavior === "steer"
+        ? Promise.reject(new Error(BUSY_CHILD_REJECTION))
+        : Promise.resolve(),
+    )
     const handle = handleOverPort(port)
 
     // when
     await handle.steer("keep going")
 
     // then
-    expect(prompts(port.sent)).toEqual([
-      { type: "prompt", message: "keep going", streamingBehavior: "followUp", clientMessageId: "st_29_delivery:0:2" },
-    ])
+    expect(prompts(port.sent).at(-1)).toEqual({
+      type: "prompt",
+      message: "keep going",
+      streamingBehavior: "followUp",
+      expandPromptTemplates: false,
+      clientMessageId: "st_29_delivery:0:2",
+    })
     await handle.dispose()
   })
 
@@ -173,6 +177,53 @@ describe("host session turn outcomes", () => {
     port.emitEvent(event({ type: "agent_end", willRetry: false, messages: [] }))
     port.emitEvent(event({ type: "agent_idle" }))
     expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "second answer" })
+    await handle.dispose()
+  })
+})
+
+describe("host session messages to a child running no turn", () => {
+  test("#given a settled turn #when task_send steers #then the result stays until the new run starts and is announced", async () => {
+    // given
+    const port = fakeSessionPort()
+    const handle = handleOverPort(port)
+    let resumed = 0
+    handle.onSelfResumed?.(() => {
+      resumed += 1
+    })
+    await handle.startInitialPrompt("work")
+    const say = (text: string): void =>
+      port.emitEvent(
+        event({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" },
+        }),
+      )
+    const end = (): void => {
+      port.emitEvent(event({ type: "agent_end", willRetry: false, messages: [] }))
+      port.emitEvent(event({ type: "agent_idle" }))
+    }
+    say("first")
+    end()
+
+    // when
+    await handle.steer("/one more")
+
+    // then
+    expect(prompts(port.sent).at(-1)).toMatchObject({
+      message: "/one more",
+      streamingBehavior: "steer",
+      expandPromptTemplates: false,
+    })
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "first" })
+
+    // when the session starts the run for it
+    port.emitEvent(event({ type: "agent_start" }))
+    say("second")
+    end()
+
+    // then
+    expect(resumed).toBe(1)
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "second" })
     await handle.dispose()
   })
 })

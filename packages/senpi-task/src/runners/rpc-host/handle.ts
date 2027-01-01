@@ -336,6 +336,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
   const delivery = createInputDelivery({
     effects: inputEffects,
     beginTurn,
+    turnSettled: () => turnOutcome !== undefined,
     promptFailed: (error) => settleTurn(promptFailureOutcome(error)),
   })
 
@@ -390,7 +391,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
     },
     followUp: (text, identity) => {
       if (heartbeat.status().state !== "running") return Promise.reject(new HostSessionUnresponsiveError())
-      return delivery.runPrompt(text, "followUp", identity?.clientMessageId)
+      return delivery.followUp(text, identity?.clientMessageId)
     },
     liveness: heartbeat.status,
     onLiveness: heartbeat.subscribe,

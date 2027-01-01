@@ -158,6 +158,7 @@ describe("host crash uses existing bounded child recovery (#10023)", () => {
           type: "prompt",
           streamingBehavior: "followUp",
           message: expect.any(String),
+          expandPromptTemplates: false,
           clientMessageId: expect.stringMatching(new RegExp(`^${f.id}:\\d+:\\d+$`)),
         },
       ])

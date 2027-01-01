@@ -37,7 +37,7 @@ export interface HostRpcClient extends HostRunHoldClient {
   sendExtensionUIResponse(response: RpcExtensionUIResponse): Promise<void>
   prompt(
     message: string,
-    options?: { streamingBehavior?: "steer" | "followUp"; clientMessageId?: string },
+    options?: { streamingBehavior?: "steer" | "followUp"; expandPromptTemplates?: false; clientMessageId?: string },
   ): Promise<HostPromptDisposition>
   steer(
     message: string,
