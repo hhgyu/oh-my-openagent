@@ -240,6 +240,44 @@ describe("the carrier lifts, reads finished, and hands back", () => {
     expect(await store.woken.list()).toEqual([])
   })
 
+  test("#given a foreground holder and no requested row #when the queued row is woken #then the request is stored without a lease, and the sweep opens the session once the holder is gone", async () => {
+    const { fake, store, carrier, path } = await setup({ foregroundHolder: (durableId) => durableId === "s1" })
+    const holder = writeHolderRecord(path("s1"), "s1")
+
+    expect(await carrier.wake("s1")).toEqual({ kind: "busy", code: "foreground_holder" })
+    expect(await store.woken.list()).toMatchObject([{ durable_id: "s1", state: "requested" }])
+    expect(await store.woken.gated({ durable_id: "s1" })).toBe(false)
+    expect(sent(fake, "open_session")).toEqual([])
+
+    rmSync(holder)
+    await carrier.sweep()
+    expect(sent(fake, "open_session")).toHaveLength(1)
+  })
+
+  test("#given the terminal takes the session while the wake holds its opening lease #when the host would be asked to open it #then nothing opens, the lease ends, and the request stays", async () => {
+    let file = ""
+    const { fake, store, carrier, path } = await setup({
+      foregroundHolder: (durableId) => durableId === "s1",
+      storeWrap: (real) => ({
+        ...real,
+        woken: {
+          ...real.woken,
+          start: async (request) => {
+            const started = await real.woken.start(request)
+            writeHolderRecord(file, "s1")
+            return started
+          },
+        },
+      }),
+    })
+    file = path("s1")
+
+    expect(await carrier.wake("s1")).toEqual({ kind: "busy", code: "foreground_holder" })
+    expect(sent(fake, "open_session")).toEqual([])
+    expect(await store.woken.gated({ durable_id: "s1" })).toBe(false)
+    expect(await store.woken.list()).toMatchObject([{ durable_id: "s1", state: "requested" }])
+  })
+
   test.each([
     ["no holder record exists", (file: string) => file],
     ["another process holds the session", (file: string) => writeHolderRecord(file, "s1", { pid: process.pid + 1 })],

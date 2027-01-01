@@ -324,6 +324,7 @@ export function createCarrier(options: CarrierOptions): Carrier {
   const open = async (
     path: string,
     cwd: string,
+    heldHere: () => boolean,
   ): Promise<
     | {
         readonly kind: "opened"
@@ -334,6 +335,7 @@ export function createCarrier(options: CarrierOptions): Carrier {
       }
     | { readonly kind: "refused"; readonly code: string }
     | { readonly kind: "unreachable" }
+    | { readonly kind: "held_here" }
   > => {
     let connection: CarrierHostConnection
     try {
@@ -341,6 +343,11 @@ export function createCarrier(options: CarrierOptions): Carrier {
       connection = await options.connect()
     } catch {
       return { kind: "unreachable" }
+    }
+    // Connecting takes time, and the terminal may have taken the session since the caller looked.
+    if (heldHere()) {
+      connection.close()
+      return { kind: "held_here" }
     }
     const reply = await connection
       .request({ type: "open_session", sessionPath: path, cwd, retain_on_disconnect: true })
@@ -376,6 +383,12 @@ export function createCarrier(options: CarrierOptions): Carrier {
     options.foregroundHolder?.(durableId) === true &&
     heldByThisStandaloneProcess({ durableId, sessionPath: target.session_path, cwd: target.cwd })
 
+  // The request is stored with no opening lease: it gates no drain, and the sweep retries it if the holder goes away.
+  const leaveToForeground = async (durableId: string, sessionFile: string): Promise<CarrierWakeOutcome> => {
+    await store.woken.request({ durable_id: durableId, session_file: sessionFile })
+    return { kind: "busy", code: "foreground_holder" }
+  }
+
   const wakeNow = async (durableId: string): Promise<CarrierWakeOutcome> => {
     if (carried.has(durableId)) {
       const entry = carried.get(durableId)
@@ -403,7 +416,7 @@ export function createCarrier(options: CarrierOptions): Carrier {
     }
     // Leave this process's own foreground session to its control-endpoint drain: the durable request stays
     // requested, and the wake after the drain admits the rows finds nothing queued and ends it (#17475).
-    if (selfHeldForeground(durableId, target)) return { kind: "busy", code: "foreground_holder" }
+    if (selfHeldForeground(durableId, target)) return await leaveToForeground(durableId, target.session_path)
     const limit = options.wakeLimit?.() ?? 0
     if (limit > 0 && (await store.woken.wakeCount({ durable_id: durableId })) >= limit)
       return { kind: "wake_limit_reached" }
@@ -420,7 +433,11 @@ export function createCarrier(options: CarrierOptions): Carrier {
     if (started.kind !== "started") return { kind: "busy", code: "wake_in_progress" }
     const fence = { durable_id: durableId, generation: started.row.generation }
 
-    const opened = await open(target.session_path, target.cwd)
+    const opened = await open(target.session_path, target.cwd, () => selfHeldForeground(durableId, target))
+    if (opened.kind === "held_here") {
+      await store.woken.end(fence)
+      return await leaveToForeground(durableId, target.session_path)
+    }
     if (opened.kind !== "opened") {
       if (opened.kind === "refused" && (HELD_ELSEWHERE.has(opened.code) || DEFINITIVE.has(opened.code))) {
         await store.woken.end(fence)
@@ -482,11 +499,12 @@ export function createCarrier(options: CarrierOptions): Carrier {
     }
     // The expired lease belonged to a dead carrier for this process's own foreground session: end it so the store
     // republishes the session's queued inbox markers to its drain, and open nothing (#17475).
-    if (selfHeldForeground(durableId, target)) {
+    const heldHere = (): boolean => selfHeldForeground(durableId, target)
+    const opened = heldHere() ? ({ kind: "held_here" } as const) : await open(target.session_path, target.cwd, heldHere)
+    if (opened.kind === "held_here") {
       await store.woken.end({ durable_id: durableId, generation: taken.row.generation })
       return
     }
-    const opened = await open(target.session_path, target.cwd)
     if (opened.kind !== "opened") return
     carry(durableId, opened.connection, opened.sessionId, taken.row.generation)
     // Already inside this session's serial chain: evaluate directly, never through `evaluate`, which would wait on itself.
