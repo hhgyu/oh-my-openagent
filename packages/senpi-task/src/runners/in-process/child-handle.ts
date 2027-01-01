@@ -3,6 +3,8 @@ import type {
   RunnerFailure,
   RunnerOutcome,
 } from "@oh-my-opencode/orchestration-core/contracts/child-outcome"
+import { log } from "@oh-my-opencode/utils"
+import { randomUUID } from "node:crypto"
 export type {
   ChildCompletionPolicy,
   RunnerFailureReason,
@@ -68,6 +70,9 @@ export type ChildSession = RunHoldSession & {
   abort(): Promise<void>
   subscribe(listener: ChildSessionListener): () => void
   waitForSettledSessionWork?(): Promise<void>
+  /** Absent on fakes: the engine's queue, by which an input of ours is taken back out of it. */
+  getQueuedInputs?(): readonly { readonly queuedId: string; readonly clientMessageId?: string }[]
+  changeQueuedInput?(queuedId: string, text: undefined): Promise<unknown>
   getLastAssistantText(): string | undefined
   /** Absent on fakes that load no extensions; a live AgentSession always has one. */
   readonly extensionRunner?: ChildExtensionRunner
@@ -331,16 +336,36 @@ function createTrackedChildHandle(
   }
 
   const prompt: ChildSession["prompt"] = (text, options) => session.prompt(text, options)
+  // Our inputs the engine queued during a compaction. A stopped turn takes them back out, or the next turn would
+  // run them as its own; what someone else queued stays.
+  const queuedByUs = new Set<string>()
+  const withdraw = async (clientMessageId: string): Promise<void> => {
+    queuedByUs.delete(clientMessageId)
+    const input = session.getQueuedInputs?.().find((entry) => entry.clientMessageId === clientMessageId)
+    if (input === undefined) return
+    try {
+      await session.changeQueuedInput?.(input.queuedId, undefined)
+    } catch (error) {
+      log("senpi-task queued input withdrawal failed", { taskId, error: String(error) })
+    }
+  }
   // While the engine compacts, prompt() is refused and the engine runs what is queued when the compaction ends.
   // That run is its own work: the turn lasts until it has settled.
   const queueForEngine = (behavior: MessageBehavior, identity?: InputIdentity): ChildSession["prompt"] => {
     return (text, options) => {
+      const signal = options?.signal
       const queue = behavior === "steer" ? session.steer : session.followUp
-      const queued = queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition)
-      if (options?.signal)
+      const own = identity ?? { clientMessageId: randomUUID() }
+      const queued = queue.call(session, text, undefined, own).then(async (disposition) => {
+        ignoreQueuedInputDisposition(disposition)
+        queuedByUs.add(own.clientMessageId)
+        // Stopped while an input handler still held it: abort() had nothing to withdraw yet.
+        if (signal?.aborted) await withdraw(own.clientMessageId)
+      })
+      if (signal)
         hold(
           queued.then(() => session.waitForSettledSessionWork?.()),
-          options.signal,
+          signal,
         )
       // "handled": no run is owed to this call, so only a run the engine starts replaces the settled result.
       return queued.then(() => options?.promptDisposition?.("handled"))
@@ -470,6 +495,8 @@ function createTrackedChildHandle(
     followUp: (text, identity) => deliver(text, "followUp", identity),
     abort: async () => {
       cancelTurn()
+      // Before session.abort(), which ends the compaction that would run what is still queued.
+      await Promise.all([...queuedByUs].map(withdraw))
       await session.abort()
     },
     subscribe: (listener) => session.subscribe(listener),

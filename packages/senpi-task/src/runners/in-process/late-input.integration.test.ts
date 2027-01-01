@@ -110,3 +110,86 @@ describe("input that reaches the engine's queue after the run it was sent to", (
     expect(late.requests()).toBe(1)
   })
 })
+
+describe("input queued while the engine compacts", () => {
+  test.each([
+    ["once the engine has queued it", "queued"],
+    ["while an input handler still holds it", "held"],
+    ["before the engine was given it", "unsent"],
+  ] as const)(
+    "#given a message sent during a compaction #when the child is aborted %s #then the next turn never reads it",
+    async (_when, stage) => {
+      // given
+      const queuedOwn = Promise.withResolvers<undefined>()
+      const entered = Promise.withResolvers<undefined>()
+      const released = Promise.withResolvers<undefined>()
+      const withdrawn = Promise.withResolvers<undefined>()
+      const compaction = Promise.withResolvers<undefined>()
+      let compacting = false
+      const transcripts: string[] = []
+      const held = await createBuiltinChildMachine((messages) => {
+        transcripts.push(JSON.stringify(messages))
+        return assistant("child-succeeds", "stop", `answer ${transcripts.length}`)
+      })
+      machine = held
+      let opened: AgentSession | undefined
+      const runner = new InProcessRunner({
+        createSession: async (options) => {
+          const session = (await defaultCreateChildSession(options)) as AgentSession
+          Object.defineProperty(session, "isCompacting", { configurable: true, get: () => compacting })
+          const settle = session.waitForSettledSessionWork.bind(session)
+          session.waitForSettledSessionWork = () => (compacting ? compaction.promise : settle())
+          const emitInput = session.extensionRunner.emitInput.bind(session.extensionRunner)
+          session.extensionRunner.emitInput = async (...input) => {
+            if (input[0] === "withdraw me" && stage === "held") {
+              entered.resolve(undefined)
+              await released.promise
+            }
+            return emitInput(...input)
+          }
+          const change = session.changeQueuedInput.bind(session)
+          session.changeQueuedInput = async (...input) => {
+            const changed = await change(...input)
+            withdrawn.resolve(undefined)
+            return changed
+          }
+          const followUp = session.followUp.bind(session)
+          session.followUp = async (...input) => {
+            const disposition = await followUp(...input)
+            if (input[0] === "withdraw me") queuedOwn.resolve(undefined)
+            return disposition
+          }
+          opened = session
+          return session
+        },
+      })
+      const child = await runner.start(held.spec("late-input", "succeeds"))
+      await within(child.waitForIdle(), "first outcome")
+      await opened?.followUp("queued by the person")
+      compacting = true
+      const sent = child.followUp("withdraw me")
+      sent.catch(() => undefined)
+      if (stage === "queued") await within(queuedOwn.promise, "message in the engine's queue")
+      if (stage === "held") await within(entered.promise, "message in the input handler")
+
+      // when
+      await within(child.abort(), "abort")
+
+      // then
+      expect(await within(child.waitForIdle(), "outcome while compacting")).toMatchObject({ status: "cancelled" })
+      released.resolve(undefined)
+      if (stage !== "unsent") await within(withdrawn.promise, "withdrawn message")
+      expect(opened?.getQueuedInputs().map((input) => input.text)).toEqual(["queued by the person"])
+
+      // when
+      compacting = false
+      compaction.resolve(undefined)
+      await within(child.followUp("the next message"), "next message")
+      await within(child.waitForIdle(), "next outcome")
+
+      // then
+      expect(transcripts.join("\n")).not.toContain("withdraw me")
+      await child.dispose()
+    },
+  )
+})
