@@ -70,6 +70,8 @@ export interface KibitzerPortRequest {
   onIssued(child: IssuedKibitzerChild): void
   onRetired(sessionID: string): void
   readonly scopes: ReturnType<typeof createSessionScopes>
+  /** The model the parent session is on, as `provider/model`. */
+  sessionModel?(): Promise<string | undefined>
 }
 
 /** Test seams: the child port, the wake slot, timers, and a hook after every recorded wake. */
@@ -102,7 +104,10 @@ export interface KibitzerComponentDeps extends KibitzerSeams {
   readonly env?: MemoryEnv
   readonly home?: string
   /** Recall-category model for a production seed; without it no production child is ever staged. */
-  readonly resolveModel?: (bound: BoundMemorySession) => Promise<KibitzerModelResolution>
+  readonly resolveModel?: (
+    bound: BoundMemorySession,
+    sessionModel?: () => Promise<string | undefined>,
+  ) => Promise<KibitzerModelResolution>
 }
 
 export interface KibitzerComponent {
@@ -124,7 +129,7 @@ export interface KibitzerComponent {
   }): void
   /** Returns true when the request belongs to a Kibitzer child (its tools were narrowed; nothing else applies). */
   onContext(
-    value: Pick<SessionContext, "sessionID" | "tools" | "messages"> & Partial<Pick<SessionContext, "agent">>,
+    value: Pick<SessionContext, "sessionID" | "tools" | "messages"> & Partial<Pick<SessionContext, "agent" | "model">>,
   ): boolean
   /** Tool exposure only, for every model request (compaction included): a child is narrowed to its contract tools, any other session loses the child-only ones. True for a child. */
   narrowTools(value: Pick<SessionContext, "sessionID" | "tools">): boolean
@@ -158,6 +163,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
   const children = new Map<string, { readonly sidecar: KibitzerSidecar; readonly lease: SessionLease }>()
   const chains = new Map<string, Promise<unknown>>()
   const requestAgents = new Map<string, string>()
+  const requestModels = new Map<string, string>()
   const recorder = createKibitzerWakeRecorder({
     now: deps.now,
     warn: (message, details) => deps.logger.warn(message, details),
@@ -199,6 +205,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
       parentSessionId: sessionID,
       journalPath: join(sessionDir, KIBITZER_JOURNAL_FILENAME),
       scopes,
+      sessionModel: () => parentModel(sessionID),
       onIssued: (child) => {
         children.set(child.sessionID, { sidecar, lease: child.lease })
       },
@@ -235,6 +242,15 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     return { bound, sidecar }
   }
 
+  /** The model of the newest request, else the one the host records for the session. */
+  async function parentModel(sessionID: string): Promise<string | undefined> {
+    const seen = requestModels.get(sessionID)
+    if (seen !== undefined) return seen
+    const { session } = deps.host
+    const model = (await session.get?.call(session, { sessionID: sessionID as SessionContext["sessionID"] }))?.model
+    return model === undefined ? undefined : `${model.providerID}/${model.id}`
+  }
+
   async function childAccess(bound: BoundMemorySession): Promise<KibitzerChildAccess> {
     const { session, agent } = deps.host
     const get = session.get
@@ -257,7 +273,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     const resolveModel = deps.resolveModel
     return createKibitzerChildPort({
       resolveModel: async () =>
-        resolveModel?.(request.bound) ?? {
+        resolveModel?.(request.bound, request.sessionModel) ?? {
           kind: "unavailable",
           category: resolveRecallSettings(request.bound.settings, request.bound.identity).category,
           detail: "Kibitzer has no recall model resolver",
@@ -372,6 +388,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     onContext(value) {
       if (narrowTools(value)) return true
       if (value.agent !== undefined) requestAgents.set(value.sessionID, value.agent)
+      if (value.model !== undefined) requestModels.set(value.sessionID, `${value.model.providerID}/${value.model.id}`)
       const text = newestAssistantText(value.messages)
       if (text !== undefined)
         capture(value.sessionID, (sidecar) => {
@@ -404,6 +421,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
       )
       records.clear()
       requestAgents.clear()
+      requestModels.clear()
       children.clear()
       scopes.dispose()
       await recorder.idle()

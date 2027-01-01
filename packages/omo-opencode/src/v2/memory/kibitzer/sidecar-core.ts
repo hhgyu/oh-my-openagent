@@ -100,6 +100,7 @@ export interface SidecarCore {
   backoffTimer: unknown
   /** A skipped wake already warned that no model resolves; cleared once one does. */
   modelUnavailableWarned: boolean
+  sessionModelWarned: boolean
   closing: boolean
   admission: AbortController | undefined
   pendingReseed: Omit<KibitzerReseedInput, "maxItems" | "toolBudget"> | undefined
@@ -155,6 +156,7 @@ export function createSidecarCore(options: KibitzerSidecarOptions): SidecarCore 
     consecutiveFailures: 0,
     backoffTimer: undefined,
     modelUnavailableWarned: false,
+    sessionModelWarned: false,
     closing: false,
     admission: undefined,
     pendingReseed: undefined,

@@ -6,7 +6,7 @@ import { buildIdentityPaths, type RecallCandidate, RecallCorpusCache } from "@oh
 import { OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "../binding"
 import { resolveRecallSettings } from "../config"
-import { createKibitzerComponent, type KibitzerHost } from "./component"
+import { createKibitzerComponent, type KibitzerHost, type KibitzerPortRequest } from "./component"
 import type { KibitzerChildStartInput } from "./contract"
 import { createCountingSlot, createScriptedPort, type ScriptedPort } from "./test-support"
 
@@ -47,6 +47,7 @@ async function harness(initial: Parent) {
   })
   const starts: KibitzerChildStartInput[] = []
   let port: ScriptedPort | undefined
+  const requests: KibitzerPortRequest[] = []
   const host = {
     session: {
       get: async () => ({
@@ -70,6 +71,7 @@ async function harness(initial: Parent) {
     now: () => 0,
     createWakeSlot: () => createCountingSlot(),
     createPort: (request) => {
+      requests.push(request)
       const scripted = createScriptedPort(request)
       port = scripted
       return {
@@ -84,6 +86,9 @@ async function harness(initial: Parent) {
   let offers = 0
   return {
     starts,
+    sessionModel: () => requests[0]?.sessionModel?.(),
+    context: (model: { providerID: string; id: string }) =>
+      component.onContext({ sessionID: "ses_parent", tools: {}, messages: [], model } as never),
     port: () => port,
     reparent: (next: Parent) => {
       parent = next
@@ -150,6 +155,16 @@ describe("kibitzer child file access (OpenCode 2)", () => {
     expect(f.starts).toHaveLength(2)
     expect(first?.disposed).toBe(true)
     expect(fileRules(f.starts[1]).filter((rule) => rule.effect !== "deny")).toEqual([])
+    await f.close()
+  })
+
+  test("#given a parent request on some model #when the judge's port asks for the session's model #then it gets that model", async () => {
+    const f = await harness({})
+    f.context({ providerID: "custom", id: "mine" })
+
+    await f.wake()
+
+    expect(await f.sessionModel()).toBe("custom/mine")
     await f.close()
   })
 })

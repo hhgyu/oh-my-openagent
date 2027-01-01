@@ -42,8 +42,9 @@ export interface KibitzerChildModel {
   readonly variant?: string
 }
 
+/** `sessionModelFor`: the category that had no model, so the session's own one answers. */
 export type KibitzerModelPick =
-  | { readonly kind: "resolved"; readonly model: KibitzerChildModel }
+  | { readonly kind: "resolved"; readonly sessionModelFor?: string; readonly model: KibitzerChildModel }
   | { readonly kind: "unavailable"; readonly category: string; readonly detail: string }
 
 export interface KibitzerChildStartInput {

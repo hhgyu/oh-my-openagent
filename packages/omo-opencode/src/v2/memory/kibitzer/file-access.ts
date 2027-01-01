@@ -35,6 +35,7 @@ export const NO_FILE_ACCESS: KibitzerChildAccess = Object.freeze({
 
 export interface ParentSessionPort {
   get(input: { sessionID: string }): Promise<{
+    readonly model?: { readonly providerID: string; readonly id: string }
     readonly agent?: string
     readonly location: { readonly directory: string }
     readonly permissions?: readonly SessionRule[]

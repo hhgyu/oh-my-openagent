@@ -124,6 +124,13 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
         permissions: access.permissions,
         ...(pick === undefined ? {} : { model: pick.model }),
       })
+      if (pick?.sessionModelFor !== undefined && !core.sessionModelWarned) {
+        core.sessionModelWarned = true
+        core.warn("kibitzer judges recall on the session's own model, which adds requests to it", {
+          category: pick.sessionModelFor,
+          model: pick.model.model,
+        })
+      }
     } catch (error) {
       if (turn.abort === "deadline") return abandoned(payload)
       turns.clearDeadline(turn)
