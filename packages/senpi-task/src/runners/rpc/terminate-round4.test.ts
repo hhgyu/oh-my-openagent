@@ -5,12 +5,17 @@ import { once } from "node:events"
 import { readProcessStartIdentity } from "../../platform/native-process"
 import { rememberRpcChildRootStart, terminateRpcChild } from "./terminate"
 
-const roots: ChildProcess[] = []
+// Every root is spawned detached, so its group also holds what it spawned.
+const groups: number[] = []
 afterEach(() => {
-  for (const root of roots.splice(0)) {
+  for (const group of groups.splice(0)) {
     try {
-      root.kill("SIGKILL")
-    } catch {}
+      process.kill(-group, "SIGKILL")
+    } catch (error) {
+      // Gone already; macOS says EPERM for a group with only ended members.
+      const code = error instanceof Error && "code" in error ? error.code : undefined
+      if (code !== "ESRCH" && code !== "EPERM") throw error
+    }
   }
 })
 
@@ -41,7 +46,7 @@ async function spawnRootWithGroupChild(capture: boolean) {
     "process.stdout.write(String(child.pid) + String.fromCharCode(10), () => process.exit(0))",
   ].join(";")
   const root = spawn("node", ["-e", script], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
-  roots.push(root)
+  if (root.pid !== undefined) groups.push(root.pid)
   if (capture) rememberRpcChildRootStart(root)
   let output = ""
   const grandchild = await new Promise<number>((resolve, reject) => {
@@ -66,7 +71,7 @@ async function spawnLiveRootWithGroupChild() {
     "process.stdout.write(String(child.pid) + String.fromCharCode(10)); setInterval(()=>{},1000)",
   ].join(";")
   const root = spawn("node", ["-e", script], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
-  roots.push(root)
+  if (root.pid !== undefined) groups.push(root.pid)
   let output = ""
   const grandchild = await new Promise<number>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no grandchild pid")), 5000)
