@@ -338,14 +338,15 @@ export function createCarrier(options: CarrierOptions): Carrier {
     | { readonly kind: "held_here" }
   > => {
     // Starting and reaching the host takes time, and the terminal may take the session during any of it.
-    const failed = () => (heldHere() ? ({ kind: "held_here" } as const) : ({ kind: "unreachable" } as const))
+    const failed = <T>(otherwise: T) => (heldHere() ? ({ kind: "held_here" } as const) : otherwise)
+    const unreachable = { kind: "unreachable" } as const
     if (heldHere()) return { kind: "held_here" }
     let connection: CarrierHostConnection
     try {
       await options.ensureHost()
       connection = await options.connect()
     } catch {
-      return failed()
+      return failed(unreachable)
     }
     if (heldHere()) {
       connection.close()
@@ -356,11 +357,11 @@ export function createCarrier(options: CarrierOptions): Carrier {
       .catch(() => undefined)
     if (reply === undefined) {
       connection.close()
-      return failed()
+      return failed(unreachable)
     }
     if (reply.success !== true) {
       connection.close()
-      return { kind: "refused", code: codeOf(reply) }
+      return failed({ kind: "refused", code: codeOf(reply) } as const)
     }
     const data = dataOf(reply)
     return {

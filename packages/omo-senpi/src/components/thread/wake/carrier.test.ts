@@ -342,7 +342,7 @@ describe("the carrier lifts, reads finished, and hands back", () => {
     expect(ensured).toBe(0)
   })
 
-  test.each(["the host cannot be reached", "the open request fails"] as const)(
+  test.each(["the host cannot be reached", "the open request fails", "the open is refused as held"] as const)(
     "#given the terminal takes the session and %s #when the wake fails #then the request stays without a spent attempt",
     async (failure) => {
       let file = ""
@@ -355,7 +355,14 @@ describe("the carrier lifts, reads finished, and hands back", () => {
         connect: async (real) => {
           if (failure === "the host cannot be reached") return takenAndFailed()
           const connection = await real()
-          return { ...connection, request: async () => takenAndFailed() }
+          return {
+            ...connection,
+            request: async () => {
+              if (failure === "the open request fails") return takenAndFailed()
+              writeHolderRecord(file, "s1")
+              return { success: false, errorCode: "session_held" }
+            },
+          }
         },
       })
       file = path("s1")
