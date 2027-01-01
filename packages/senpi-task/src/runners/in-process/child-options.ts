@@ -1,7 +1,11 @@
 import type { CreateAgentSessionOptions, SessionManager, ToolDefinition } from "@code-yeongyu/senpi"
 
 import { BUILTIN_AGENTS, CURATED_READONLY_AGENT_NAMES } from "../../agents/builtin"
-import { CURATED_READONLY_TOOL_NAME } from "../../agents/builtin/curated-readonly-tool-name"
+import {
+  CURATED_READONLY_TOOL_NAME,
+  ENGINE_SHELL_TOOL_NAME,
+  namesCuratedTool,
+} from "../../agents/builtin/curated-readonly-tool-name"
 import { childModelScope } from "../../child-model-scope"
 import type { KernelToolBindingRegistry } from "../../kernel-tools/bindings"
 import { senpiBarrel } from "../../lazy/senpi-barrel"
@@ -15,9 +19,6 @@ import { RunnerError } from "./runner-error"
 import { createRuntimeFallbackSettings } from "./runtime-fallback-settings"
 import { childStructuralToolNames } from "./host-tools"
 import { mergeChildCustomTools } from "./shared-tool-filter"
-
-// Older settings and task records call the curated tool `bash`, which is now reserved for the engine's shell.
-const ENGINE_SHELL_TOOL_NAME = "bash"
 
 export type BuildChildSessionOptionsInput = {
   readonly spec: ChildSpec
@@ -202,11 +203,6 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
     }),
     ...(toolDenylist !== undefined && { excludeTools: [...toolDenylist] }),
   }
-}
-
-/** Whether a curated agent's allowlist names `tool`, by its own name or by the restricted tool's old one. */
-function namesCuratedTool(list: readonly string[], tool: string): boolean {
-  return list.includes(tool) || (tool === CURATED_READONLY_TOOL_NAME && list.includes(ENGINE_SHELL_TOOL_NAME))
 }
 
 /** A curated child never gets the engine's shell, and a list that removed `bash` still removes the restricted tool. */

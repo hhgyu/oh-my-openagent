@@ -131,6 +131,20 @@ test("curated floor uses actual builtin metadata and asks for original broker, n
   }
 })
 
+test("a curated child keeps its broker slot under the restricted tool's new and old names, and a deny takes it", () => {
+  for (const name of CURATED_READONLY_AGENT_NAMES) {
+    const slots = (plan: Partial<HostGrantPreparationInput["plan"]>) =>
+      prepareHostTaskGrant(selection({ plan: { model: "x", agentType: name, ...plan } })).bindingSlots
+    const broker = [{ requirement: "curated-readonly-broker", nativeName: "bash" }] as const
+    expect(slots({})).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read", "gh_curl"] })).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read", "bash"] })).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read"] })).toEqual([])
+    expect(slots({ toolDenylist: ["bash"] })).toEqual([])
+    expect(slots({ toolDenylist: ["gh_curl"] })).toEqual([])
+  }
+})
+
 test("live kernel/member/network are explicit unresolved dependencies, never data-granted or permanently denied", () => {
   const base = selection()
   const spec = {

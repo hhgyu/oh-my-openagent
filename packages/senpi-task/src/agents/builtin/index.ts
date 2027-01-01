@@ -36,6 +36,7 @@ export const BUILTIN_AGENTS: Readonly<Record<string, AgentDefinition>> = Object.
 )
 
 export { CURATED_READONLY_AGENT_NAMES } from "./names"
+export { CURATED_READONLY_TOOL_NAME, namesCuratedTool } from "./curated-readonly-tool-name"
 
 export const ULW_REVIEWER_AGENT_NAMES: ReadonlySet<string> = new Set(
   ULW_REVIEWER_AGENT_DEFAULTS.map((definition) => definition.name),

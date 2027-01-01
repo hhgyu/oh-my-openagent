@@ -5,3 +5,11 @@
  * built-in, under that built-in's schema, and this tool's `{ program, args }` never arrives (#18356).
  */
 export const CURATED_READONLY_TOOL_NAME = "gh_curl"
+
+// Older settings and task records call the curated tool `bash`, which is now reserved for the engine's shell.
+export const ENGINE_SHELL_TOOL_NAME = "bash"
+
+/** Whether a curated agent's tool list names `tool`, by its own name or by the restricted tool's old one. */
+export function namesCuratedTool(list: readonly string[], tool: string): boolean {
+  return list.includes(tool) || (tool === CURATED_READONLY_TOOL_NAME && list.includes(ENGINE_SHELL_TOOL_NAME))
+}
