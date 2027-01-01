@@ -78,10 +78,14 @@ export async function probeReflectionIntegration(
   return { status: "not_integrated" }
 }
 
-export async function integrateValidatedReflection(
+/**
+ * Merges the validated tip into the parent. `stopped` is asked directly before `git merge`: a run can be switched off
+ * while the reads before it are awaited. Anything but `false` from it is returned and nothing merges.
+ */
+export async function integrateValidatedReflection<Stop = never>(
   worktree: ReflectionWorktree,
-  input: IntegrateValidatedReflectionInput,
-): Promise<ReflectionIntegrationResult> {
+  input: IntegrateValidatedReflectionInput & { readonly stopped?: () => Stop | false },
+): Promise<ReflectionIntegrationResult | Stop> {
   return input.withWriterLock(async () => {
     const existing = await probeReflectionIntegration(worktree, {
       mode: input.mode,
@@ -108,6 +112,9 @@ export async function integrateValidatedReflection(
     if ((await worktree.parent.settledStatus()).trim()) {
       return { outcome: "parent_dirty" }
     }
+
+    const stop = input.stopped === undefined ? false : input.stopped()
+    if (stop !== false) return stop
 
     const merge = await run(worktree.exec, worktree.parent.dir, [
       ...NO_AUTO_MAINTENANCE,

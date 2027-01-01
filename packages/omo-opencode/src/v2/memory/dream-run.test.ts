@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -128,6 +128,28 @@ describe("automatic dreams turned off after they began", () => {
       expect(final()["reason"]).toBe("stale_dream")
     },
   )
+
+  test("#given a finished idle dream #when the setting becomes off while git status is read for the merge #then none of its work is published", async () => {
+    // given
+    const dreams = dreamSwitch()
+    const { bound, ports, run, create, final } = setup(30_000, dreams.readConfig)
+    const running = run({ origin: "idle" })
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/new.md")
+    const settledStatus = GitMemoryRepo.prototype.settledStatus
+    const status = spyOn(GitMemoryRepo.prototype, "settledStatus").mockImplementation(function (this: GitMemoryRepo) {
+      dreams.set("off")
+      return settledStatus.call(this)
+    })
+    cleanups.push(() => status.mockRestore())
+    // when
+    child.finish()
+    const report = await running
+    // then
+    expect(outcomeOf(report)).toMatchObject({ outcome: "no_changes", reason: "stale_dream" })
+    expect(existsSync(join(bound.paths.repo, "reference", "new.md"))).toBe(false)
+    expect(final()["reason"]).toBe("stale_dream")
+  })
 
   test("#given a manual dream #when dreams are off #then it still merges", async () => {
     // given

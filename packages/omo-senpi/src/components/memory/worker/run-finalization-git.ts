@@ -244,6 +244,7 @@ export async function resolveFinalizationDecision(
       summary: `${ledger.trigger} ${ledger.runId}`,
       validated: tip,
       withWriterLock: (operation) => operation(),
+      stopped: () => context.automaticDream?.disabled(ledger) ?? false,
     })
   })
   if (integrated === "hold") return undefined

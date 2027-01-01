@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { existsSync, statSync } from "node:fs"
 import { utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { readReflectionHealth } from "./health"
 import { emitReflectionHealthAlert } from "./health-alert"
 import { pending } from "./run-dream-disabled.test-support"
@@ -130,8 +131,8 @@ for (const stage of ["pending", "promoted"] as const) {
   })
 }
 
-for (const change of ["disabled", "broken", "landed"] as const) {
-  test(`#given a valid dream #when it becomes ${change} while waiting for the writer lock #then recovery ${change === "broken" ? "holds it" : change === "landed" ? "recognizes HEAD" : "drops it"}`, async () => {
+for (const change of ["disabled", "disabled while git status is read", "broken", "landed"] as const) {
+  test(`#given a valid dream #when it becomes ${change} under the writer lock #then recovery ${change === "broken" ? "holds it" : change === "landed" ? "recognizes HEAD" : "drops it"}`, async () => {
     const item = await pending("idle")
     await reconcileReflectionRuns({
       identity: item.identity,
@@ -143,7 +144,17 @@ for (const change of ["disabled", "broken", "landed"] as const) {
             Bun.spawnSync(["git", "merge", "--ff-only", item.validation.tipSha], { cwd: item.repo.dir }).exitCode,
           ).toBe(0)
         if (change === "broken") item.file("{")
-        else item.disable()
+        else if (change !== "disabled while git status is read") item.disable()
+        else {
+          const settledStatus = GitMemoryRepo.prototype.settledStatus
+          const status = spyOn(GitMemoryRepo.prototype, "settledStatus").mockImplementation(function (
+            this: GitMemoryRepo,
+          ) {
+            item.disable()
+            status.mockRestore()
+            return settledStatus.call(this)
+          })
+        }
         return operation()
       },
     })
