@@ -1,13 +1,8 @@
 import { CredentialStoreError } from "./keystore"
-import { RecoveryExhausted, RecoveryPending } from "./owned-refresh"
 import type { Credentials } from "./protocol"
 import { type DeviceServiceHandoff, type Session, SessionEnded } from "./session"
 
-const losesSignIn = (error: unknown): boolean =>
-  error instanceof SessionEnded ||
-  error instanceof RecoveryExhausted ||
-  error instanceof RecoveryPending ||
-  error instanceof CredentialStoreError
+const losesSignIn = (error: unknown): boolean => error instanceof SessionEnded || error instanceof CredentialStoreError
 
 /**
  * Hands a stored sign-in to the device service, which renews it only when it needs its token (#16675). A renewal after

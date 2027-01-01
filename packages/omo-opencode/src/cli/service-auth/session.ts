@@ -229,9 +229,11 @@ export function createSession(options: {
           error.code,
         )
       }
+      // Only a refusal that proves the refresh token was not spent may clear the marker.
       if (
         (error instanceof RequestFailure && error.notSent) ||
-        (error instanceof ApiRefusal && error.status === 429 && error.code === "rate_limited")
+        (error instanceof ApiRefusal && error.status === 429 && error.code === "rate_limited") ||
+        (error instanceof ApiRefusal && error.status === 403 && error.code === "terms_not_accepted")
       ) {
         await store.write(current)
         throw error
