@@ -88,7 +88,7 @@ const bootstrap = async (io: BootstrapIo, setup: BootstrapSetup, json: boolean, 
 /**
  * Hands the signed-in session's device keys to the running service through the handoff a fresh `omo login` uses;
  * "signed_out" when there is no signed-in session to hand over, "not_linked" when the service did not take it,
- * "link_unknown" when the service did not answer.
+ * "link_unknown" when no valid answer came back.
  */
 export type DeviceLink = () => Promise<"linked" | "signed_out" | "not_linked" | "link_unknown">
 
@@ -96,7 +96,7 @@ const NOT_LINKED = "This device is not linked to the OmO device service yet. Run
 const LINK_FAILED =
   "This device is not linked to the OmO device service: the sign-in did not reach it. Run omo remote enable to try again."
 const LINK_UNKNOWN =
-  "The OmO device service did not answer, so it is unknown whether this device is linked to it. Check: omo remote status."
+  "The OmO device service gave no valid answer, so it is unknown whether this device is linked to it. Check: omo remote status."
 
 /** What turns remote sessions on for this device beyond the bootstrap itself (omo#13602). */
 export type RemoteSetup = {
@@ -146,7 +146,7 @@ async function enableRemote(
   afterLogin: boolean,
   report: (enabled: boolean) => void,
   quietSuppressed = false,
-): Promise<boolean | "on_unlinked" | "stopped"> {
+): Promise<boolean | "on_unlinked" | "on_link_unknown" | "stopped"> {
   const outcome = await bootstrap(io, setup, json, quietSuppressed)
   if (outcome.kind === "stopped") return "stopped"
   // Re-read after the install, which can take minutes (#13724 review M1): a `omo remote disable` typed meanwhile found
@@ -169,7 +169,8 @@ async function enableRemote(
   if (link === "not_linked") io.error(LINK_FAILED)
   if (link === "link_unknown") io.error(LINK_UNKNOWN)
   await applyColdWake(remote.coldWake, enabled, io.error)
-  return enabled && link !== "linked" ? "on_unlinked" : enabled
+  if (!enabled || link === "linked") return enabled
+  return link === "link_unknown" ? "on_link_unknown" : "on_unlinked"
 }
 
 /**
@@ -188,6 +189,8 @@ export const REMOTE_ON_AFTER_SIGN_IN =
   "Remote is on for this device: other signed-in devices can reach it. Turn off: omo remote disable"
 export const REMOTE_ON_UNLINKED_AFTER_SIGN_IN =
   "Remote is on for this device, but other devices cannot reach it until it is linked."
+export const REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN =
+  "Remote is on for this device, but it is unknown whether other devices can reach it."
 export const REMOTE_KEPT_OFF_AFTER_SIGN_IN =
   "Remote is off for this device, as you set it with omo remote disable. Turn on: omo remote enable"
 
@@ -231,7 +234,8 @@ export async function runLoginSetup(
     return "background"
   }
   if (enabled === false || enabled === "stopped") return "not_on"
-  io.output(enabled === true ? REMOTE_ON_AFTER_SIGN_IN : REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
+  if (enabled === "on_link_unknown") io.output(REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN)
+  else io.output(enabled === true ? REMOTE_ON_AFTER_SIGN_IN : REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
   return "on"
 }
 

@@ -10,6 +10,7 @@ import {
 } from "../device-service-core/src/index.ts"
 import { connectOrNotRunning } from "../device-service-core/src/hand-device-keys.ts"
 import { refuseIfLocalOnly } from "../device-service-core/src/local-only.ts"
+import { REFUSED_BEFORE_SENDING } from "../device-service-core/src/refused-before-sending.ts"
 import { resolveMemoryRoot } from "../memory-core/src/identity/layout"
 import { syncRequestHeaders } from "../memory-core/src/sync/contract-version"
 import { syncPinDir } from "../memory-core/src/sync/pin-dir"
@@ -38,9 +39,8 @@ const ACCOUNT_READ_LIMIT_MS = 10_000
 // The credential lock is held while this answer is awaited, and another credential command gives up on it after 15 s.
 const ADOPT_ANSWER_LIMIT_MS = 5_000
 
-/** The request may have reached the service although no answer came, so it may or may not hold the keys. */
-const unanswered = (error: unknown): boolean =>
-  error instanceof LocalApiError && (error.code === "request_timeout" || error.code === "closed")
+/** Only a refusal the service stated proves that it did not take keys that were sent to it. */
+const refused = (error: unknown): boolean => error instanceof LocalApiError && REFUSED_BEFORE_SENDING.has(error.code)
 
 const answeredInTime = <T>(sent: Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -93,6 +93,7 @@ export function cliDeviceServiceHandoff(options: {
     adopt: async (stored, renew, whileStored = (send) => send()) => {
       // No running service: nothing to hand over, so not even the account is asked for.
       if (!existsSync(deviceServiceEndpointPath(stateDir))) return
+      let dispatched = false
       try {
         // Only a sign-in that names no account needs its token, so only that one is renewed.
         const credentials = stored.accountId === undefined && renew !== undefined ? await renew() : stored
@@ -103,7 +104,11 @@ export function cliDeviceServiceHandoff(options: {
           connect,
           when: "always",
           log: options.log,
-          sending: (send) => whileStored(() => answeredInTime(send())),
+          sending: (send) =>
+            whileStored(() => {
+              dispatched = true
+              return answeredInTime(send())
+            }),
           credential: {
             device: { id: credentials.device.id, name: credentials.device.name },
             signingPrivateKey: credentials.signingPrivateKey,
@@ -115,7 +120,7 @@ export function cliDeviceServiceHandoff(options: {
         if (sent === "not_running") return "not_handed_over"
       } catch (error) {
         report("handing this sign-in to it")(error)
-        return unanswered(error) ? "unanswered" : "not_handed_over"
+        return dispatched && !refused(error) ? "unanswered" : "not_handed_over"
       }
     },
     machineDevice: async () => {
@@ -172,8 +177,8 @@ const linkSession = (api: string, store: LinkStore): Session => {
 
 /**
  * Links the device service with the stored sign-in; "signed_out" when there is none, or when it turned out to have
- * ended, "not_linked" when the sign-in is kept but did not reach the service, "link_unknown" when the service did not
- * answer the send. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
+ * ended, "not_linked" when the sign-in is kept but did not reach the service, "link_unknown" when the keys were sent
+ * and no valid answer came. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
  * read: it gives up at SESSION_READ_WAIT instead of waiting on an unanswered keychain approval (#11999).
  */
 export async function linkStoredSignIn(

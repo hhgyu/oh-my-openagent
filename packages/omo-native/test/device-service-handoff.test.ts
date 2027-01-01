@@ -9,6 +9,7 @@ import {
   connectDeviceService,
   type DeviceService,
   deviceServiceEndpointPath,
+  LocalApiError,
 } from "../../device-service-core/src/index.ts"
 import { startFakeOwner, type FakeOwner } from "../../device-service-core/test/local-api/conformance/fake-owner.ts"
 import { defaultWorld } from "../../device-service-core/test/local-api/conformance/world.ts"
@@ -371,7 +372,10 @@ describe("omo account verbs and the device service", () => {
         connect: async () => {
           const service = await s.connect()
           if (adoptRefusal === undefined) return service
-          return { ...service, adopt: async () => Promise.reject(new Error(adoptRefusal)) }
+          return {
+            ...service,
+            adopt: async () => Promise.reject(new LocalApiError("device_key_invalid", adoptRefusal)),
+          }
         },
         fetch: Object.assign(async () => Response.json({ account: { id: "acct_from_me" } }, { status: meStatus }), {
           preconnect: fetch.preconnect,
@@ -401,6 +405,44 @@ describe("omo account verbs and the device service", () => {
       expect(await linkStoredSignIn(api, handoff, store)).toBe("not_linked")
     },
   )
+
+  test.each([
+    ["the service answers something invalid", new LocalApiError("protocol_violation", "a bad answer")],
+    ["the service reports an internal failure", new LocalApiError("internal", "it failed")],
+    ["the connection breaks under the request", new Error("write EPIPE")],
+  ])("#given keys that were sent #when %s #then both answers say it is unknown", async (_name, failure) => {
+    const s = await runningService()
+    const api = "http://127.0.0.1:9"
+    const handoff = cliDeviceServiceHandoff({
+      api,
+      stateDir: s.stateDir,
+      connect: async () => ({ ...(await s.connect()), adopt: async () => Promise.reject(failure) }),
+      log: () => {},
+    })
+    const home = temp()
+    const store = { secrets: memorySecrets().api, lockProbe: async () => "unlocked" as const, notice: () => {}, home }
+    const replies: Record<string, unknown>[] = []
+
+    const code = await runAccountVerb(
+      {
+        api,
+        store: createCredentialStore(api, store),
+        home,
+        deviceService: handoff,
+        pinDir: () => join(home, "pins"),
+        readStdin: async () => JSON.stringify(signedIn("acct_42")),
+        output: (line) => replies.push(JSON.parse(line)),
+        error: () => {},
+      },
+      ["adopt"],
+    )
+
+    expect([code, replies]).toEqual([
+      ACCOUNT_EXIT.handOverFailed,
+      [expect.objectContaining({ adopted: true, handedOver: "unknown" })],
+    ])
+    expect(await linkStoredSignIn(api, handoff, store)).toBe("link_unknown")
+  })
 
   test("#given an endpoint file whose connection is refused #when adopting and linking #then both answers say it was not handed over", async () => {
     const stateDir = join(temp(), "ds")

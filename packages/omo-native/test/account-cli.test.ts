@@ -163,8 +163,40 @@ describe("omo account", () => {
     expect([result.code, current()]).toEqual([ACCOUNT_EXIT.conflict, stored])
   })
 
-  const adopted = credential("dev_a", -1_000)
   test.each([
+    ["without --replace", [], ACCOUNT_EXIT.conflict, ["acct_a", undefined, true]],
+    ["with --replace", ["--replace"], ACCOUNT_EXIT.ok, [undefined, "acct_b", false]],
+  ])(
+    "#given a sign-in stamped with one account #when another account's owner on the same keys is adopted %s #then no stored sign-in mixes them",
+    async (_name, flags, exit, [accountId, ownerAccount, generationKept]) => {
+      const store = memorySecrets().store("http://127.0.0.1:1")
+      await store.write({ ...credential("dev_a", -1_000), accountId: "acct_a" })
+      const before = await store.read()
+      const incoming = { ...credential("dev_a", 60_000, "rt-incoming"), owner: { ...owner, accountId: "acct_b" } }
+
+      const result = await run(store, ["adopt", ...flags], { stdin: JSON.stringify(incoming) })
+
+      const after = await store.read()
+      expect([result.code, after?.accountId, after?.owner?.accountId]).toEqual([exit, accountId, ownerAccount])
+      expect(after?.credentialGeneration === before?.credentialGeneration).toBe(generationKept ?? false)
+    },
+  )
+
+  test("#given a snapshot naming two accounts #when adopted #then it is invalid and nothing is written", async () => {
+    const { store, current } = memoryStore(null)
+    const incoming = { ...credential("dev_a", 60_000), accountId: "acct_b", owner }
+
+    const result = await run(store, ["adopt"], { stdin: JSON.stringify(incoming) })
+
+    expect([result.code, current()]).toEqual([ACCOUNT_EXIT.invalid, null])
+  })
+
+  const adopted = { ...credential("dev_a", -1_000), accountId: "acct_a" }
+  test.each([
+    [
+      "another account's owner on the same keys",
+      [{ ...credential("dev_a", -1_000), owner: { ...owner, accountId: "acct_b" } }],
+    ],
     ["another device's sign-in", [credential("dev_b", -1_000)]],
     ["the same device signed in with new keys", [{ ...adopted, signingPrivateKey: "bmV3" }]],
     ["the same sign-in after another came and went", [credential("dev_b", -1_000), adopted]],

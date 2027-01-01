@@ -11,7 +11,6 @@ import {
   sameCredentialIdentity,
   SecretServiceUnavailableError,
 } from "../omo-opencode/src/cli/service-auth/keystore"
-import { sameStableOwner } from "../omo-opencode/src/cli/service-auth/credential-owner"
 import {
   type Credentials,
   credentialSchema,
@@ -80,7 +79,9 @@ const parseInput = (text: string): Credentials | null => {
     // Local recovery markers are not fresh-adoption input. Keep service owner/proof fields
     // for the protocol-2 adoption adapter; they do not activate protocol 2 on their own.
     const { refreshState: _state, refreshAttempt: _attempt, ...credentials } = parsed.data
-    return credentials
+    const { accountId, owner } = credentials
+    // A snapshot naming two accounts is nobody's sign-in.
+    return accountId !== undefined && owner !== undefined && accountId !== owner.accountId ? null : credentials
   } catch {
     return null
   }
@@ -95,11 +96,6 @@ const fenceOf = (current: Credentials | null, incoming: Credentials) => {
     ...(refreshAttempt === undefined ? {} : { refreshAttempt }),
   }
 }
-
-/** One sign-in's snapshots: the same device keys and account, and the same service owner and family when both name one. */
-const oneSignIn = (current: Credentials, incoming: Credentials): boolean =>
-  sameCredentialIdentity(current, incoming) &&
-  (current.owner === undefined || incoming.owner === undefined || sameStableOwner(current.owner, incoming.owner))
 
 /**
  * Orders two snapshots of one sign-in by service generation, or by access expiry for one that names no owner. A fence
@@ -126,7 +122,7 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
   let storage: ReturnType<NonNullable<CredentialStore["storage"]>> | undefined
   const refused = await session.update(
     async (current) => {
-      const sameSignIn = current !== null && oneSignIn(current, incoming)
+      const sameSignIn = current !== null && sameCredentialIdentity(current, incoming)
       if (current !== null && !sameSignIn && !replace) {
         return reply(dependencies, { conflict: { device: deviceOf(current) } }, ACCOUNT_EXIT.conflict)
       }

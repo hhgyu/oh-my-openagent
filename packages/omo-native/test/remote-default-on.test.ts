@@ -7,6 +7,7 @@ import { cliDeviceServiceHandoff } from "../device-service-handoff"
 import {
   REMOTE_KEPT_OFF_AFTER_SIGN_IN,
   REMOTE_ON_AFTER_SIGN_IN,
+  REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN,
   REMOTE_ON_UNLINKED_AFTER_SIGN_IN,
   REMOTE_TURNING_ON_AFTER_SIGN_IN,
   runEnableVerb,
@@ -284,6 +285,15 @@ describe("omo login switches remote sessions on and says so", () => {
     const unlinked = { ...remote, linkDevice: async () => "not_linked" as const }
     expect(await runLoginSetup(io, testBootstrap(), unlinked, background)).toBe("on")
     expect(out).toContain(REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
+    expect(out).not.toContain(REMOTE_ON_AFTER_SIGN_IN)
+  })
+
+  test("a service that never answers the link: login says once that reachability is unknown", async () => {
+    const { out, io, remote, background } = await signedInDeviceWithSwitchOff(false)
+    const unanswered = { ...remote, linkDevice: async () => "link_unknown" as const }
+    expect(await runLoginSetup(io, testBootstrap(), unanswered, background)).toBe("on")
+    expect(out).toContain(REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN)
+    expect(out).not.toContain(REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
     expect(out).not.toContain(REMOTE_ON_AFTER_SIGN_IN)
   })
 
