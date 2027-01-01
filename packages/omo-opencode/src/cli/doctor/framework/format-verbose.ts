@@ -1,3 +1,4 @@
+import { escapeForDisplay } from "@oh-my-opencode/utils/escape-for-display"
 import color from "picocolors"
 import { PLUGIN_NAME } from "../../../shared"
 import type { DoctorResult } from "./types"
@@ -42,7 +43,7 @@ export function formatVerbose(result: DoctorResult): string {
       lines.push(`${color.bold(check.name)}`)
       lines.push(`${color.dim("\u2500".repeat(40))}`)
       for (const detail of check.details) {
-        lines.push(detail)
+        lines.push(escapeForDisplay(detail))
       }
       lines.push("")
     }
@@ -96,7 +97,7 @@ export function formatVerbose(result: DoctorResult): string {
     const count = tools.lspServers.length
     lines.push(`  ${formatStatusSymbol("pass")} LSP         ${count} server${count === 1 ? "" : "s"}`)
     for (const server of tools.lspServers) {
-      lines.push(`${" ".repeat(20)}${server.id} (${server.extensions.join(", ")})`)
+      lines.push(`${" ".repeat(20)}${escapeForDisplay(`${server.id} (${server.extensions.join(", ")})`)}`)
     }
   }
   lines.push(
@@ -122,7 +123,7 @@ export function formatVerbose(result: DoctorResult): string {
   if (tools.mcpUser.length > 0) {
     lines.push(`  ${color.cyan("+")} ${tools.mcpUser.length} user MCP(s):`)
     for (const mcp of tools.mcpUser) {
-      lines.push(`    ${formatStatusSymbol("pass")} ${mcp}`)
+      lines.push(`    ${formatStatusSymbol("pass")} ${escapeForDisplay(mcp)}`)
     }
   }
   lines.push("")
@@ -135,7 +136,7 @@ export function formatVerbose(result: DoctorResult): string {
     lines.push(`${color.bold(check.name)}`)
     lines.push(`${color.dim("\u2500".repeat(40))}`)
     for (const detail of check.details) {
-      lines.push(detail)
+      lines.push(escapeForDisplay(detail))
     }
     lines.push("")
   }
