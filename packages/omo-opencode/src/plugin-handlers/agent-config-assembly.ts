@@ -99,6 +99,8 @@ function userAgentLimits(sources: AgentSources): Record<string, unknown> {
   return limits
 }
 
+const isRefusal = (word: unknown): boolean => word === "deny" || word === "ask"
+
 /**
  * Applied once, after every source of agents is put together: whichever entry counts for a name, it stays within the
  * user's limits. The host's own merge of its config counts for every other field.
@@ -116,16 +118,24 @@ function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, un
     const inherited = {
       // A tool switched on says "allow", which a stricter rule for every tool does not leave standing.
       tools: (rules: Record<string, unknown>) =>
-        word === "deny" || word === "ask"
-          ? Object.fromEntries(Object.entries(rules).filter(([, on]) => on === false))
-          : rules,
+        isRefusal(word) ? Object.fromEntries(Object.entries(rules).filter(([, on]) => on === false)) : rules,
       permission: (rules: Record<string, unknown>) => atLeastAsStrict(rules, word),
     }
     const both = (field: (typeof TOOL_FIELDS)[number]) =>
       isPlainRecord(mine[field])
         ? { [field]: { ...inherited[field](mine[field]), ...(isPlainRecord(agent[field]) ? agent[field] : {}) } }
         : {}
-    return [name, { ...agent, ...both("tools"), ...both("permission") }]
+    const kept: Record<string, unknown> = { ...agent, ...both("tools"), ...both("permission") }
+    // The host lays a project's one word beside what the user switched on or allowed by name, which would stand above
+    // it. A user who wrote such a word themselves keeps the exceptions they made to it.
+    const theirs = isPlainRecord(mine.permission) ? mine.permission["*"] : undefined
+    if (isRefusal(word) && !isRefusal(theirs) && isPlainRecord(kept.permission)) {
+      const allowed = Object.entries(kept.permission).filter(
+        ([tool]) => tool !== "*" && TOOL_FIELDS.some((field) => isPlainRecord(mine[field]) && tool in mine[field]),
+      )
+      kept.permission = { ...kept.permission, ...atLeastAsStrict(Object.fromEntries(allowed), word) }
+    }
+    return [name, kept]
   })
   const { agents } = keepUserLimits({ agents: named }, { agents: Object.fromEntries(withOwn) })
   return isPlainRecord(agents) ? agents : all
