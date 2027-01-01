@@ -58,7 +58,7 @@ export async function runTaskCancel(manager: CancelManager, params: TaskCancelIn
         left !== undefined
           ? ` The process at pid ${left.pid} could not be proved to be this task's child and was left alone; end it yourself if it is yours.`
           : survived !== undefined
-            ? ` The process at pid ${survived.pid} survived SIGKILL and may still be running; end it yourself if it is yours.`
+            ? ` The process at pid ${survived.pid} ${survived.reason} and may still be running; end it yourself if it is yours.`
             : ""
       return toolResult(
         withDroppedSteeringNotice(

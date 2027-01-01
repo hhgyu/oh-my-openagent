@@ -190,7 +190,10 @@ export function createSteeringControls(
     }
     const fresh = port.store.load(record.task_id)
     const prefix = handle === undefined && record.child_start !== undefined
-    const leftPid = prefix && fresh?.pid !== undefined && !isHostSessionRecord(fresh) ? fresh.pid : undefined
+    // A live handle reports "alive" only for a process group it could not confirm gone.
+    const groupLeft = handle !== undefined && stop === "alive"
+    const leftPid =
+      (prefix || groupLeft) && fresh?.pid !== undefined && !isHostSessionRecord(fresh) ? fresh.pid : undefined
     return {
       kind: "cancelled",
       task_id: record.task_id,
@@ -199,7 +202,14 @@ export function createSteeringControls(
         ? {}
         : stop === "unreadable"
           ? { unproved_child: { pid: leftPid, reason: "left alone: child identity not provable" } }
-          : { survived_child: { pid: leftPid, reason: "survived SIGKILL" } }),
+          : {
+              survived_child: {
+                pid: leftPid,
+                reason: groupLeft
+                  ? "leads a process group with members never identified or signalled"
+                  : "survived SIGKILL",
+              },
+            }),
       ...((record.pending_steering?.length ?? 0) > 0 ? { undelivered_messages: record.pending_steering?.length } : {}),
     }
   }

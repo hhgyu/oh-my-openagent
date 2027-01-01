@@ -2,6 +2,7 @@ import { log } from "@oh-my-opencode/utils"
 
 import type { TaskRecord } from "../state"
 import { delay, nowIso, type LifecycleContext } from "./context"
+import { RpcGroupUnconfirmedError } from "../runners/rpc/terminate"
 import { stopRecordedChild, type ChildIdentityFields, type ChildStopOutcome } from "./child-identity"
 import { endClosingFallbackChild } from "./fallback-closing-child"
 import { clearHostSessionEnd, endHostSessionChild } from "./host-session-end"
@@ -90,7 +91,7 @@ export async function destroyResidentTask(
     const handle = context.registry.get(taskId)
     if (handle !== undefined) {
       try {
-        await teardownHandle(context, handle, cause === "cancel_without_abort")
+        if (await teardownHandle(context, handle, cause === "cancel_without_abort")) stopOutcome = "alive"
         context.failedTeardowns.delete(taskId)
       } catch (error) {
         context.failedTeardowns.add(taskId)
@@ -184,7 +185,7 @@ async function teardownHandle(
   context: LifecycleContext,
   handle: ResidentHandle,
   skipInProcessAbort: boolean,
-): Promise<void> {
+): Promise<boolean> {
   // The pre-dispose step (in-process abort / rpc terminate) is best-effort: an already-exited child
   // rejects it. DAG cancellation skips in-process abort only after the child's outcome has settled,
   // because Senpi can float retry rejections from both abort() and active-session dispose(). Dispose
@@ -192,19 +193,25 @@ async function teardownHandle(
   const target = { taskId: handle.task_id, pid: handle.pid }
   const bounded = (step: "abort" | "terminate" | "dispose", run: () => Promise<void>) =>
     withinTeardownBudget(context.teardownStepDeadline, target, step, run)
+  let rejection: unknown
   if (handle.kind === "in-process") {
     if (!skipInProcessAbort) await bestEffort(handle.task_id, "abort", () => bounded("abort", () => handle.abort()))
   } else {
-    await bestEffort(handle.task_id, "terminate", () => bounded("terminate", () => handle.terminate()))
+    rejection = await bestEffort(handle.task_id, "terminate", () => bounded("terminate", () => handle.terminate()))
   }
   await bounded("dispose", () => handle.dispose())
+  // True when the child's process group is known to still run.
+  return rejection instanceof RpcGroupUnconfirmedError
 }
 
-async function bestEffort(taskId: string, step: "abort" | "terminate", run: () => Promise<void>): Promise<void> {
+/** Logs a rejected step and hands the rejection back; teardown goes on either way. */
+async function bestEffort(taskId: string, step: "abort" | "terminate", run: () => Promise<void>): Promise<unknown> {
   try {
     await run()
+    return undefined
   } catch (error) {
     log("senpi-task teardown pre-dispose step rejected", { taskId, step, error: String(error) })
+    return error
   }
 }
 

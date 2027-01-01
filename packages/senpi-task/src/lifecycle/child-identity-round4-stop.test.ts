@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 
-import { seedRecord, tempStore } from "./__fixtures__/lifecycle-fakes"
+import { fakeHandle, FakeRegistry, seedRecord, settings, tempStore } from "./__fixtures__/lifecycle-fakes"
 import {
   addArtifact,
   bootField,
@@ -16,6 +16,11 @@ import {
   startOf,
   stamp,
 } from "./__fixtures__/round4-child-fakes"
+import { createTaskLifecycle } from "./create"
+import { NO_HOST_ENDPOINT } from "./host-session"
+import { makeFakeHandle } from "../steering/__fixtures__/steering-fakes"
+import { createSteeringEngine } from "../steering/engine"
+import { RpcGroupUnconfirmedError } from "../runners/rpc/terminate"
 import { runTaskCancel } from "../tools/control/cancel"
 import { childStartFields, childState } from "./child-identity"
 
@@ -163,6 +168,35 @@ describe("child identity round 4 — old records, unreadable identity and stop o
     expect(result.details).toMatchObject({ kind: "cancelled", survived_child: { pid } })
     expect(text).toContain("survived SIGKILL")
     expect(text).not.toContain("could not be proved")
+  })
+
+  test("(e) a live child whose group still runs unidentified members is reported, not plainly cancelled", async () => {
+    const store = tempStore()
+    const id = "st_14550013"
+    seedRecord(store, { task_id: id, status: "running", execution_mode: "process", pid: 700013 })
+    const registry = new FakeRegistry()
+    const handle = {
+      ...fakeHandle(id, "rpc", [], { pid: 700013 }),
+      terminate: async () => {
+        throw new RpcGroupUnconfirmedError(700013)
+      },
+    }
+    registry.add(handle)
+    const lifecycle = createTaskLifecycle({ hostEndpoint: NO_HOST_ENDPOINT, store, registry, config: settings() })
+    const engine = createSteeringEngine({
+      store,
+      liveHandle: () => ({ ...makeFakeHandle(id, "rpc").handle, terminate: handle.terminate }),
+      reserveForRevive: () => ({ ok: true, commit: () => undefined, release: () => undefined }),
+      dequeuePending: () => false,
+      destruction: lifecycle,
+      runStatsSnapshot: () => undefined,
+      now: () => Date.parse("2026-10-29T00:00:00.000Z"),
+    })
+    const manager = { cancelTask: engine.cancelTask, get: (taskId: string) => store.load(taskId) ?? undefined }
+
+    const result = await runTaskCancel(manager, { task_id: id })
+
+    expect(result.details).toMatchObject({ kind: "cancelled", survived_child: { pid: 700013 } })
   })
 
   test("(e) a child that outlives SIGTERM is observed gone after SIGKILL before the outcome", async () => {

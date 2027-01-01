@@ -15,6 +15,14 @@ const PROCESS_EXIT_OBSERVATION_TIMEOUT_MS = 2_000
 const PROCESS_EXIT_OBSERVATION_INTERVAL_MS = 10
 const spawnedRoots = new WeakMap<ChildProcess, bigint>()
 
+/** The child's process group still runs, and none of its members could be identified, so they were not signalled. */
+export class RpcGroupUnconfirmedError extends Error {
+  override readonly name = "RpcGroupUnconfirmedError"
+  constructor(group: number) {
+    super(`RPC child teardown unconfirmed: process group ${group} still runs members that were never identified`)
+  }
+}
+
 export function rememberRpcRoot(child: ChildProcess): void {
   if (child.pid === undefined) return
   const born = readProcessStartTime(child.pid)
@@ -77,9 +85,7 @@ async function terminatePosixProcessGroup(child: ChildProcess, pid: number, dela
   const deadline = performance.now() + PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   if (processGroupExists(pid)) {
     if (!signalGroupMembers(pid, identified, "SIGKILL") && hasRunningGroupMember(pid)) {
-      throw new Error(
-        `RPC child teardown unconfirmed: process group ${pid} still runs members that were never identified`,
-      )
+      throw new RpcGroupUnconfirmedError(pid)
     }
     await waitForCondition(() => processGroupExists(pid), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
   }
