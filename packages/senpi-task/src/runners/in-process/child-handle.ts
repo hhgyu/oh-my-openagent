@@ -196,7 +196,8 @@ function turnOutcome(
 // A prompt turn is a TRACKED async op: the promise is created and its rejection handled at the
 // call site, so steering can happen WHILE it runs and no rejection ever escapes. The same routine
 // drives the initial prompt and every later message to an idle resident session.
-// `settledBefore` is the result an idle child already holds: input that ran nothing keeps it.
+// `idle` is set for a message to a child running no turn: input that ran nothing keeps the result it already holds,
+// and a refusal goes to the message's sender.
 async function runTurn(
   session: ChildSession,
   text: string,
@@ -205,7 +206,7 @@ async function runTurn(
   completion: ChildCompletionPolicy,
   options: ChildPromptOptions & { readonly signal: AbortSignal },
   joined: () => Promise<void>,
-  settledBefore?: Promise<RunnerOutcome>,
+  idle?: { readonly settledBefore: Promise<RunnerOutcome>; refuse(error: unknown): void },
 ): Promise<RunnerOutcome> {
   let disposition: PromptDisposition | undefined
   const runEnded = Promise.withResolvers<undefined>()
@@ -235,6 +236,10 @@ async function runTurn(
     await joined()
   } catch (error) {
     if (isAborted()) return { status: "cancelled" }
+    if (idle !== undefined && disposition === undefined && !observation.ran) {
+      idle.refuse(error)
+      return idle.settledBefore
+    }
     if (error instanceof Error) {
       return {
         status: "error",
@@ -248,7 +253,7 @@ async function runTurn(
     }
   }
   if (isAborted()) return { status: "cancelled" }
-  if (settledBefore !== undefined && disposition === "handled" && !observation.ran) return settledBefore
+  if (idle !== undefined && disposition === "handled" && !observation.ran) return idle.settledBefore
   return turnOutcome(session, observation, completion)
 }
 
@@ -335,8 +340,8 @@ function createTrackedChildHandle(
     const admitted = Promise.withResolvers<undefined>()
     const promptDisposition = (): void => admitted.resolve(undefined)
     const options = { ...identity, ...message, signal: promptCancel.signal, promptDisposition }
-    const settledBefore = message === undefined ? undefined : running
-    const turn = runTurn(session, text, () => aborted, observation, completion, options, joined, settledBefore)
+    const idle = message === undefined ? undefined : { settledBefore: running, refuse: admitted.reject }
+    const turn = runTurn(session, text, () => aborted, observation, completion, options, joined, idle)
     track(turn)
     return Promise.race([admitted.promise, turn])
   }

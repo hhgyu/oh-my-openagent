@@ -8,6 +8,7 @@ type Prompt = {
   readonly expands: boolean | undefined
   readonly report: (disposition: "started" | "queued" | "handled") => void
   readonly finish: (reply?: string) => void
+  readonly refuse: (error: Error) => void
 }
 
 function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise<undefined>) {
@@ -30,6 +31,7 @@ function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise
         behavior: options?.streamingBehavior,
         expands: options?.expandPromptTemplates,
         report: (disposition) => options?.promptDisposition?.(disposition),
+        refuse: (error) => done.reject(error),
         finish: (reply) => {
           if (reply !== undefined) {
             last = reply
@@ -118,6 +120,37 @@ describe("in-process message to a child running no turn", () => {
     // then
     expect(fake.queued).toEqual([])
     expect(fake.prompts[1]).toMatchObject({ text: "/help", behavior: "followUp", expands: false })
+  })
+})
+
+describe("in-process message refused before a turn started", () => {
+  for (const send of ["steer", "followUp"] as const) {
+    test(`#given a child whose turn ended #when ${send} is refused #then the sender hears it and the result stays`, async () => {
+      // given
+      const { handle, prompts } = await settledChild()
+
+      // when
+      const sent = handle[send]("one more thing")
+      prompts[1]?.refuse(new Error("No API key configured"))
+
+      // then
+      await expect(sent).rejects.toThrow("No API key configured")
+      expect(await handle.waitForIdle()).toEqual({ status: "completed", finalResponse: "first" })
+    })
+  }
+
+  test("#given a message that started a turn #when the turn then throws #then the turn ends in that error", async () => {
+    // given
+    const { handle, prompts } = await settledChild()
+
+    // when
+    const sent = handle.steer("one more thing")
+    prompts[1]?.report("started")
+    await sent
+    prompts[1]?.refuse(new Error("provider failed"))
+
+    // then
+    expect(await handle.waitForIdle()).toMatchObject({ status: "error", failure: { kind: "child-prompt-failed" } })
   })
 })
 
