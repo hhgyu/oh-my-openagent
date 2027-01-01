@@ -769,10 +769,11 @@ and its unconnected providers - run `/login <provider>` to connect one, or pin
 `categories.<name>.model` (or `recall.category`) in `omo.json` to a connected model - and judging
 resumes by itself once a chain provider connects.
 
-The default category `quick` has one more step. If no provider serves it and you set no model for it,
-as with only OpenRouter or a custom endpoint connected, the sidecar runs on the model of your session, at
-low effort. This adds requests to that model, so the session says it once and names the model. To use a
-cheaper one, set `categories.quick.model`; to turn recall off, set `recall.enabled` to `false`.
+The default category `quick` has one more step, which is off unless you set
+`recall.session_model_fallback` to `true`. With it on, if no provider serves `quick` and you set no model
+for it, as with only OpenRouter or a custom endpoint connected, the sidecar runs on the model of your
+session, at low effort. This costs extra requests on your session's model, so the session says it once and
+names the model. To use a cheaper one, set `categories.quick.model` instead.
 
 When it does fire, you see a recollection in the transcript identified as Kibitzer advice: a
 single fixed `Kibitzer` title, then `recalled memory: <hint>`,
@@ -785,12 +786,13 @@ relying on it, and expanding the entry shows that caveat.
 | ------------------- | ------- | --------------------------------------------------------------- |
 | `recall.enabled`    | `true`  | Run the Kibitzer sidecar and surface recollections; `false` is the only off switch |
 | `recall.max_items`  | `2`     | Most memories one wake may surface (1-5)                        |
-| `recall.category` | `quick` | Model category the sidecar runs on. It never leaves that category's chain, except for the session's own model when `quick` has none |
+| `recall.category` | `quick` | Model category the sidecar runs on. It never leaves that category's chain, except as `recall.session_model_fallback` allows |
 | `recall.event_caps` | `tool_args: 400`, `result_head: 600`, `assistant: 1500`, `prompt: 4000` | Per-event character caps, applied after secret redaction |
 | `recall.sidecar_max_tokens` | `48000` | Sidecar context budget; the sidecar reseeds itself at 60% of it |
 | `recall.max_concurrent_wakes` | `2` | Machine-wide cap on wakes running at once |
 | `recall.tool_budget` | `8` | Read-only tool calls one wake may make before it is cut off |
 | `recall.query_expansion` | `false` | Let the sidecar add synonyms, keywords in your other languages and related terms to its own memory searches; each counts for less than a query word |
+| `recall.session_model_fallback` | `false` | Let your session's own model judge recall when `quick` has no connected model and you set none for it. Costs extra requests on that model |
 
 Like the other memory blocks, every recall option can be overridden per agent under
 `memory.agents.<name>.recall`; `event_caps` merges field by field.

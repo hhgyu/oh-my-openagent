@@ -283,8 +283,24 @@ describe("createKibitzerComposition", () => {
     expect(everything).not.toMatch(/PLANTED_(FOREIGN|OUTSIDE)/)
   })
 
-  test("#given a session whose only provider serves no recall category #when its hooks fire #then its own model judges and one notice says so", async () => {
-    const f = await harness({}, { categories: {}, sessionModel: { provider: "omo-mock", id: "mock-1" } })
+  const onlySessionModel = { categories: {}, sessionModel: { provider: "omo-mock", id: "mock-1" } }
+
+  test("#given a session whose only provider serves no recall category and no opt-in #when its hooks fire #then its model is not used", async () => {
+    const f = await harness({}, onlySessionModel)
+    f.script(SESSION_A, [K8S])
+
+    await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+    await f.composition.whenIdle()
+
+    expect(f.specs).toEqual([])
+    expect(f.pi.entries.filter((entry) => entry.customType === "omo-kibitzer:unavailable")).toEqual([
+      expect.objectContaining({ data: expect.not.objectContaining({ cause: "session_model" }) }),
+    ])
+  })
+
+  test("#given the same session with the fallback opted in #when its hooks fire #then its own model judges and one notice says so", async () => {
+    const recall = { ...memorySettings().recall, session_model_fallback: true }
+    const f = await harness({ recall }, onlySessionModel)
     f.script(SESSION_A, [K8S])
     const started = f.nextChild()
     await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)

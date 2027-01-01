@@ -4,8 +4,9 @@
 // that reads a live transcript must never land on an arbitrary, possibly frontier-priced model, so
 // the beyond-category ladder the reflection worker tolerates is refused here - the category's own
 // chain is the only fallback ladder, carried into the child where the engine rotates rungs. One
-// model outside it is not arbitrary: the one the user chose for this session. It answers when the
-// default category has no connected model and the user configured none for it, and says so once. The
+// model outside it is not arbitrary: the one the user chose for this session. With
+// `memory.recall.session_model_fallback` on, it answers when the default category has no connected
+// model and the user configured none for it, and says so once. The
 // ChildSpec is the normative tool registry: exactly the five read-only closures, bare envelopes
 // (the seed IS the first user message), and turn completion (a silent turn is a finished turn).
 

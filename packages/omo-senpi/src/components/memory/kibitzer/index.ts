@@ -214,7 +214,7 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
       modelRegistry: () => captured.registry,
-      sessionModel: () => captured.model,
+      sessionModel: () => (settings.sessionModelFallback ? captured.model : undefined),
       onSessionModel: (notice) => observe.onSessionModel(sessionId, notice),
       projectTrusted: () => captured.projectTrusted,
       ...(logger === undefined ? {} : { logger }),

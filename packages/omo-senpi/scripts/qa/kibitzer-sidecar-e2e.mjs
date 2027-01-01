@@ -18,8 +18,8 @@
 //                  fresh candidate seeds a replacement child whose first message is the reseed envelope
 //                  carrying the delivered path, followed by the wake for the new candidate.
 //   session-model  only `omo-mock` is connected and the recall category keeps its builtin chain, as after a
-//                  first setup with a custom endpoint: the session's own model judges, the nudge reaches the
-//                  parent, and exactly ONE notice names that model.
+//                  first setup with a custom endpoint, and `memory.recall.session_model_fallback` is on: the
+//                  session's own model judges, the nudge reaches the parent, and exactly ONE notice names it.
 //   category-unavailable
 //                  only `omo-mock` is connected and the user pinned the recall category to a model of an
 //                  unconnected provider: every wake is refused. The refusals are a
@@ -115,9 +115,9 @@ const FAST_ALIAS = { provider: "omo-codex-mock", base: "luna", alias: "luna-fast
 /** The pinned model the refused-pinned-model provider refuses, and the builtin quick rung it falls back to. */
 const REFUSED_MODEL = "refused-1"
 const BUILTIN_RUNG = { provider: "deepseek", id: "deepseek-flash" }
-/** Scenario-specific omo config on top of the lane's defaults; `{}` categories leaves recall to the session's model. */
+/** Scenario-specific omo config on top of the lane's defaults; `{}` categories with the opt-in leaves recall to the session's model. */
 const CONFIG = {
-  "session-model": { categories: {} },
+  "session-model": { categories: {}, recall: { session_model_fallback: true } },
   "category-unavailable": {
     categories: { quick: { description: "QA pin on an unconnected provider", models: ["openai/gpt-6-luna-fast"] } },
   },
