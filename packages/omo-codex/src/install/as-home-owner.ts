@@ -3,8 +3,8 @@ import { dirname } from "node:path"
 
 /**
  * Runs `work` on a Codex home with the rights of the person it belongs to, also when the installer runs as the superuser
- * under sudo. The person is the owner of the folder that holds the Codex home, or of the Codex home itself when only
- * that folder is the superuser's. The superuser's own home and every other user stay as they are.
+ * under sudo. The person is the owner of the folder that holds the Codex home. The superuser's own home and every other
+ * user stay as they are.
  *
  * The rights change for the whole process. `work` must therefore be synchronous, and nothing else may be reading or
  * writing files meanwhile. When `work` turns out to go on afterwards, or the superuser's rights cannot be put back, the
@@ -12,7 +12,7 @@ import { dirname } from "node:path"
  */
 export function asHomeOwner<T>(codexHome: string, work: () => T): T {
   if (process.getuid?.() !== 0) return work()
-  const { uid, gid } = ownerOf(codexHome)
+  const { uid, gid } = statSync(nearestFolder(dirname(codexHome)))
   if (uid === 0) return work()
   const identity = superuserIdentity(codexHome)
   let result: T
@@ -30,12 +30,6 @@ export function asHomeOwner<T>(codexHome: string, work: () => T): T {
     identity.restore()
   }
   return result
-}
-
-function ownerOf(codexHome: string) {
-  const folder = statSync(nearestFolder(dirname(codexHome)))
-  if (folder.uid !== 0) return folder
-  return statSync(codexHome, { throwIfNoEntry: false }) ?? folder
 }
 
 /** A custom Codex home may lie in a folder that is only about to be created. */

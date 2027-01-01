@@ -42,11 +42,6 @@ describe.skipIf(!sudo)("a person's Codex config changed by the superuser", () =>
           backup: "person 600",
           answer: "ok",
         },
-        "own link to the superuser's file in a folder of the superuser": {
-          config: "superuser 600",
-          unchanged: true,
-          answer: refused,
-        },
         "a project's own config": { config: "person 664", answer: "ok" },
         "a project's link to the superuser's file": { config: "superuser 644", unchanged: true, answer: refused },
         ...(name === "the installer" && { "first installation": { folder: "person 755", config: "person 600" } }),

@@ -154,15 +154,6 @@ try {
     file(join(codex, "config.toml.backup-2026-12-01T10-11-12-345Z"), 0, 0o644)
     fs.lchownSync(dirname(codex), 0, 0)
   })
-  check("own link to the superuser's file in a folder of the superuser", ({ codex, config, secret }) => {
-    ownFolder(codex)
-    const target = join(secret, "file")
-    file(target, 0, 0o600)
-    fs.symlinkSync(target, config)
-    own(config)
-    fs.lchownSync(dirname(codex), 0, 0)
-    return target
-  })
   check(
     "a project's own config",
     ({ codex, config }) => {
