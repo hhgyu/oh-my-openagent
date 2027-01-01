@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import type { ReflectionWorktree } from "@oh-my-opencode/memory-core"
 
-import { CHILD_CONFINEMENT_LOADED_FILENAME } from "./child-write-confinement"
+import { CHILD_CONFINEMENT_LOADED_FILENAME, CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const GIT_TIMEOUT_MS = 30_000
 const MAX_MESSAGE_CHARS = 16 * 1024
@@ -18,7 +18,8 @@ export type ChildEditsCommit =
  * commits what it left in its worktree before the completion gate validates the run. An emptied file is never a deletion
  * (#16207): an existing one gets its text back, a new one is left out. The message is the child's; the Agent-ID trailer is the
  * parent's to state. A clean worktree, or one whose git administration files the child changed, is left untouched
- * so the completion gate decides it: no git command runs against a tampered worktree.
+ * so the completion gate decides it: no git command runs against a tampered worktree. So is a run launched before
+ * the parent committed, which an upgrade can leave pending: it has no guard script and its child committed itself.
  */
 export async function commitReflectionChildEdits(
   worktree: ReflectionWorktree,
@@ -26,6 +27,8 @@ export async function commitReflectionChildEdits(
 ): Promise<ChildEditsCommit> {
   if (await gitAdministrationChanged(worktree)) return { status: "untouched" }
   if ((await readOptional(join(input.runDir, CHILD_CONFINEMENT_LOADED_FILENAME))) === null) {
+    if ((await readOptional(join(input.runDir, CHILD_WRITE_CONFINEMENT_FILENAME))) === null)
+      return { status: "untouched" }
     return failed("the child's guard", "it was not in force, so none of this run's edits are kept")
   }
   const status = await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])

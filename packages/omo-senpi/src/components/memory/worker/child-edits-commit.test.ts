@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { createReflectionWorktree, GitMemoryRepo } from "@oh-my-opencode/memory-core"
 
 import { commitReflectionChildEdits } from "./child-edits-commit"
-import { CHILD_CONFINEMENT_LOADED_FILENAME } from "./child-write-confinement"
+import { CHILD_CONFINEMENT_LOADED_FILENAME, CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const roots: string[] = []
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))))
@@ -46,6 +46,7 @@ test("#given a child whose guard was never in force #when its edits would be com
   await repo.init({ seedFiles: [{ relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" }] })
   const worktree = await createReflectionWorktree(repo, "run-1", join(root, "worktrees"))
   await writeFile(join(worktree.dir, "system", "brief.md"), "---\ndescription: Brief\n---\nlearned\n")
+  await writeFile(join(root, CHILD_WRITE_CONFINEMENT_FILENAME), "")
 
   const result = await commitReflectionChildEdits(worktree, {
     runDir: root,
@@ -56,4 +57,27 @@ test("#given a child whose guard was never in force #when its edits would be com
   expect(result.status).toBe("failed")
   const head = await worktree.exec.run(["rev-parse", "HEAD"], { cwd: worktree.dir, timeoutMs: 30_000 })
   expect(head.stdout.trim()).toBe(worktree.baseSha)
+})
+
+test("#given a run launched before the parent committed, whose child committed its own work #when it is finalized after the upgrade #then the commit is left for the completion gate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "child-edits-"))
+  roots.push(root)
+  const repo = new GitMemoryRepo({ dir: join(root, "repo"), agentId: "agent-test" })
+  await repo.init({ seedFiles: [{ relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" }] })
+  const worktree = await createReflectionWorktree(repo, "run-1", join(root, "worktrees"))
+  const git = (argv: readonly string[]) => worktree.exec.run(argv, { cwd: worktree.dir, timeoutMs: 30_000 })
+  await writeFile(join(worktree.dir, "system", "brief.md"), "---\ndescription: Brief\n---\nlearned\n")
+  await git(["add", "-A"])
+  await git(["commit", "-q", "-m", "chore(reflection): update memory"])
+  const own = (await git(["rev-parse", "HEAD"])).stdout
+
+  const result = await commitReflectionChildEdits(worktree, {
+    runDir: root,
+    agentId: "agent-test",
+    kind: "reflection",
+  })
+
+  expect(result).toEqual({ status: "untouched" })
+  expect((await git(["rev-parse", "HEAD"])).stdout).toBe(own)
+  expect(own.trim()).not.toBe(worktree.baseSha)
 })
