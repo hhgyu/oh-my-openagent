@@ -15,6 +15,7 @@ import {
   type MemoryIdentity,
 } from "@oh-my-opencode/memory-core"
 
+import { KEPT_WORKTREE_FILENAME } from "./child-edits-commit"
 import type { ReservationStatePort } from "./run-finalization"
 
 export interface ReflectionSweepLogger {
@@ -77,6 +78,11 @@ async function collectLiveRunIds(context: ReflectionOrphanSweepContext): Promise
   const runsDir = join(context.identity.paths.reflection, "runs")
   for (const runId of await runDirectoryNames(runsDir)) {
     const runDir = join(runsDir, runId)
+    // A run that could not commit its child's edits keeps its worktree after it has finished.
+    if (existsSync(join(runDir, KEPT_WORKTREE_FILENAME))) {
+      live.add(runId)
+      continue
+    }
     if (["final.json", "abandoned.json", "quarantined.json"].some((file) => existsSync(join(runDir, file)))) continue
     // prelaunch.json is written before the worktree exists, so it claims the directory early.
     if (!existsSync(join(runDir, "ledger.json")) && !existsSync(join(runDir, "prelaunch.json"))) continue

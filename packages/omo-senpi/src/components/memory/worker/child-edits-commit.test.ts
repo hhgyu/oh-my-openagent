@@ -5,10 +5,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createReflectionWorktree, GitMemoryRepo } from "@oh-my-opencode/memory-core"
+import { createReflectionWorktree, GitMemoryRepo, installHooks } from "@oh-my-opencode/memory-core"
 
-import { CHILD_COMMIT_MESSAGE_FILENAME, commitReflectionChildEdits } from "./child-edits-commit"
+import { CHILD_COMMIT_MESSAGE_FILENAME, commitReflectionChildEdits, KEPT_WORKTREE_FILENAME } from "./child-edits-commit"
 import { CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
+import { memoryHookChecker } from "./spawn-supervisor-support"
 
 const roots: string[] = []
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))))
@@ -169,3 +170,39 @@ for (const [what, plant] of [
     expect((await git(["diff", "--cached", "--name-only"])).stdout).toBe("")
   })
 }
+
+const DUPLICATE_KEY_NOTE = "---\ndescription: One\ndescription: Two\n---\nbad\n"
+
+test("#given one note the memory hooks refuse among good ones #when the child's edits are committed #then only that note is left out and the commit says so", async () => {
+  const { worktree, git, commit } = await runWorktree(async (repo) => {
+    await installHooks(repo.dir, { checker: memoryHookChecker() })
+  })
+  await writeFile(join(worktree.dir, "system", "good.md"), NOTE)
+  await writeFile(join(worktree.dir, "system", "bad.md"), DUPLICATE_KEY_NOTE)
+  await writeFile(join(worktree.dir, "system", "base.md"), DUPLICATE_KEY_NOTE)
+
+  const result = await commit()
+
+  expect(result).toEqual({ status: "committed" })
+  expect((await git(["show", "--name-only", "--format=", "HEAD"])).stdout.trim()).toBe("system/good.md")
+  const body = (await git(["log", "-1", "--format=%B"])).stdout
+  expect(body).toContain('Omo-Completion-Dropped: {"path":"system/bad.md"')
+  expect(body).toContain('Omo-Completion-Dropped: {"path":"system/base.md"')
+  expect((await git(["status", "--porcelain"])).stdout).toBe("")
+})
+
+test("#given a commit the hooks refuse whatever is in it #when the child's edits are committed #then the worktree is kept and the failure names it", async () => {
+  const { root, worktree, commit } = await runWorktree(async (repo) => {
+    await mkdir(join(repo.dir, ".git", "hooks"), { recursive: true })
+    await writeFile(join(repo.dir, ".git", "hooks", "prepare-commit-msg"), "#!/bin/sh\nexit 1\n")
+    await chmod(join(repo.dir, ".git", "hooks", "prepare-commit-msg"), 0o755)
+  })
+  await writeFile(join(worktree.dir, "system", "good.md"), NOTE)
+
+  const result = await commit()
+
+  expect(result.status).toBe("failed")
+  expect(result.status === "failed" ? result.detail : "").toContain(worktree.dir)
+  expect(await readFile(join(worktree.dir, "system", "good.md"), "utf8")).toBe(NOTE)
+  expect(existsSync(join(root, KEPT_WORKTREE_FILENAME))).toBe(true)
+})

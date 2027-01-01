@@ -16,7 +16,7 @@ import type { ReflectionWorktree } from "./worktree"
 const GIT_TIMEOUT_MS = 30_000
 
 export type { DroppedEntry }
-export { describeDroppedEntries, dropReasonOf, readDroppedTrailers } from "./completion-repair"
+export { describeDroppedEntries, dropReasonOf, droppedTrailerLine, readDroppedTrailers } from "./completion-repair"
 
 /**
  * `dropped` lists entries the gate removed so the valid ones could land; absent when nothing was dropped.

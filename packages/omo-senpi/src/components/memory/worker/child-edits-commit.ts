@@ -1,15 +1,18 @@
-import { lstat, readFile, unlink } from "@oh-my-opencode/memory-core/fs"
+import { lstat, readFile, rm, unlink, writeFile } from "@oh-my-opencode/memory-core/fs"
 import { basename, join } from "node:path"
 
-import type { ReflectionWorktree } from "@oh-my-opencode/memory-core"
+import { droppedTrailerLine, type DroppedEntry, type ReflectionWorktree } from "@oh-my-opencode/memory-core"
 
 import { childCommitEnvironment } from "./child-credential-env"
+import { dropRefusedNotes, type ChildGit } from "./child-edits-screen"
 import { CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const GIT_TIMEOUT_MS = 30_000
 const MAX_MESSAGE_CHARS = 16 * 1024
 
 export const CHILD_COMMIT_MESSAGE_FILENAME = "commit-message.txt"
+/** A run directory holding this file keeps its worktree: the child's edits in it could not be committed. */
+export const KEPT_WORKTREE_FILENAME = "worktree-kept"
 
 export type ChildEditsCommit =
   { readonly status: "untouched" | "committed" } | { readonly status: "failed"; readonly detail: string }
@@ -23,6 +26,7 @@ export type ChildEditsCommit =
  * the parent committed, which an upgrade can leave pending: it has no guard script and its child committed itself.
  * The text is the child's, so every change is checked before anything is staged, and git runs with no external
  * filter (the reflection worktree's git) and a minimal environment.
+ * A note the memory hooks refuse is left out and named in the commit; if they still refuse, the worktree is kept.
  */
 export async function commitReflectionChildEdits(
   worktree: ReflectionWorktree,
@@ -31,7 +35,10 @@ export async function commitReflectionChildEdits(
   if (await gitAdministrationChanged(worktree)) return { status: "untouched" }
   if ((await readOptional(join(input.runDir, CHILD_WRITE_CONFINEMENT_FILENAME))) === null)
     return { status: "untouched" }
-  const status = await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+  await rm(join(input.runDir, KEPT_WORKTREE_FILENAME), { force: true })
+  const git = childGit(worktree)
+  const failed = (step: string, stderr: string) => keepWorktree(worktree, input.runDir, step, stderr)
+  const status = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
   if (status.code !== 0) return failed("git status", status.stderr)
   const paths = porcelainPaths(status.stdout)
   if (paths.length === 0) return { status: "untouched" }
@@ -46,15 +53,26 @@ export async function commitReflectionChildEdits(
     if ((await settleEdit(join(worktree.dir, path), isNew)) === "emptied") emptied.push(path)
   }
   if (emptied.length > 0) {
-    const restored = await git(worktree, ["--literal-pathspecs", "checkout", "-q", "HEAD", "--", ...emptied])
+    const restored = await git(["--literal-pathspecs", "checkout", "-q", "HEAD", "--", ...emptied])
     if (restored.code !== 0) return failed("git checkout", restored.stderr)
   }
-  const added = await git(worktree, ["add", "-A", "--", "."])
+  const added = await git(["add", "-A", "--", "."])
   if (added.code !== 0) return failed("git add", added.stderr)
-  const staged = await git(worktree, ["diff", "--cached", "--quiet"])
+  const staged = await git(["diff", "--cached", "--quiet"])
   if (staged.code === 0) return { status: "untouched" }
   const message = await childMessage(input.runDir, input.kind)
-  const committed = await git(worktree, ["commit", "-q", "-F", "-", "--trailer", `Agent-ID: ${input.agentId}`], message)
+  const commit = (dropped: readonly DroppedEntry[]) => {
+    const trailers = [`Agent-ID: ${input.agentId}`, ...dropped.map(droppedTrailerLine)]
+    // A run whose every note was refused still commits, so the completion gate reports what was left out.
+    const empty = dropped.length > 0 ? ["--allow-empty"] : []
+    const argv = ["commit", "-q", ...empty, "-F", "-", ...trailers.flatMap((trailer) => ["--trailer", trailer])]
+    return git(argv, { stdin: message })
+  }
+  let committed = await commit([])
+  if (committed.code !== 0) {
+    const dropped = await dropRefusedNotes(worktree, git, input.runDir, message)
+    if (dropped.length > 0) committed = await commit(dropped)
+  }
   if (committed.code !== 0) return failed("git commit", committed.stderr || committed.stdout)
   return { status: "committed" }
 }
@@ -141,17 +159,25 @@ async function childMessage(runDir: string, kind: "reflection" | "dream"): Promi
   return `${message || `chore(${kind}): update memory`}\n`
 }
 
-function git(worktree: ReflectionWorktree, argv: readonly string[], stdin?: string) {
-  return worktree.exec.run(argv, {
-    cwd: worktree.dir,
-    timeoutMs: GIT_TIMEOUT_MS,
-    env: childCommitEnvironment(process.env),
-    ...(stdin === undefined ? {} : { stdin }),
-  })
+function childGit(worktree: ReflectionWorktree): ChildGit {
+  return (argv, options = {}) =>
+    worktree.exec.run(argv, {
+      cwd: worktree.dir,
+      timeoutMs: GIT_TIMEOUT_MS,
+      env: childCommitEnvironment(process.env),
+      ...options,
+    })
 }
 
-function failed(step: string, stderr: string): ChildEditsCommit {
-  return { status: "failed", detail: `${step} failed while committing the child's edits: ${stderr.trim()}` }
+async function keepWorktree(
+  worktree: ReflectionWorktree,
+  runDir: string,
+  step: string,
+  stderr: string,
+): Promise<ChildEditsCommit> {
+  const detail = `${step} failed while committing the child's edits: ${stderr.trim()}. The worktree is kept at ${worktree.dir}.`
+  await writeFile(join(runDir, KEPT_WORKTREE_FILENAME), `${detail}\n`)
+  return { status: "failed", detail }
 }
 
 function errorCode(error: unknown): string | undefined {
