@@ -2,8 +2,11 @@ import { realpathSync, writeFile } from "@oh-my-opencode/memory-core/fs"
 import { basename, dirname, join } from "node:path"
 
 export const CHILD_WRITE_CONFINEMENT_FILENAME = "write-confinement.mjs"
-/** The guard leaves this file in the run directory once it is in force; senpi only warns when an extension fails to load. */
-export const CHILD_CONFINEMENT_LOADED_FILENAME = "confinement-loaded"
+/**
+ * The flag the guard registers once it is in force and the parent passes to the child. senpi only warns when an
+ * extension fails to load, but exits on an unknown option before the session starts: no guard, no model request.
+ */
+export const CHILD_WRITE_CONFINEMENT_FLAG = "omo-write-confinement"
 
 /**
  * The reflection or dream child may write only inside its own worktree (MEMORY_DIR), outside its `.git`, plus the
@@ -40,7 +43,7 @@ export function writeChildWriteConfinement(
   const roots = {
     memoryDir: input.memoryDir,
     root: realpathSync.native(input.memoryDir),
-    loaded: join(realpathSync.native(dirname(input.commitMessage)), CHILD_CONFINEMENT_LOADED_FILENAME),
+    flag: CHILD_WRITE_CONFINEMENT_FLAG,
     inputs: [...input.inputs, input.commitMessage].map((path) =>
       join(realpathSync.native(dirname(path)), basename(path)),
     ),
@@ -429,7 +432,7 @@ export default function confineReflectionChild(pi) {
     }
     return undefined
   })
-  // Last: the parent keeps this run's edits only when the guard is in force.
-  if (policyApplied) writeFileSync(ROOTS.loaded, "", { mode: 0o600 })
+  // Last, so the child starts only once everything above is in force (CHILD_WRITE_CONFINEMENT_FLAG).
+  if (policyApplied) pi.registerFlag(ROOTS.flag, { type: "boolean" })
 }
 `

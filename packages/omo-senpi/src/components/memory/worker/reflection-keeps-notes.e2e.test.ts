@@ -134,7 +134,7 @@ async function reflect(
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  if (code !== 0 || requests.length !== calls.length + 1) {
+  if (options.brokenGuard !== true && (code !== 0 || requests.length !== calls.length + 1)) {
     throw new Error(`the child ended with ${code} after ${requests.length} requests: ${stdout}${stderr}`)
   }
 
@@ -150,7 +150,7 @@ async function reflect(
     .filter((message) => message.role === "tool")
     .map((message) => JSON.stringify(message.content))
   const log = await worktree.exec.run(["log", "-1", "--format=%s"], { cwd: worktree.dir, timeoutMs: 30_000 })
-  return { validation, landed, told, committed, subject: log.stdout.trim() }
+  return { validation, landed, told, code, requestCount: requests.length, stderr, subject: log.stdout.trim() }
 }
 
 describe("a reflection run (#16207)", () => {
@@ -306,15 +306,18 @@ describe("what a run may read", () => {
     })
   }
 
-  test("#given a guard that fails to load #when the run ends #then none of its edits is kept", async () => {
-    const { committed, validation } = await reflect(
+  test("#given a guard that fails to load #when the child starts #then no model request is made and no file changes", async () => {
+    const { code, requestCount, stderr, validation, landed } = await reflect(
       "reflection",
       { "reference/a.md": note(3) },
       [write("reference/new.md", note(1))],
       { brokenGuard: true },
     )
 
-    expect(committed.status).toBe("failed")
-    expect(validation.status).not.toBe("valid")
+    expect(requestCount).toBe(0)
+    expect(code).not.toBe(0)
+    expect(stderr).toContain("broken on purpose")
+    expect(await landed("reference/new.md")).toBeUndefined()
+    expect(validation.status).toBe("no_changes")
   })
 })

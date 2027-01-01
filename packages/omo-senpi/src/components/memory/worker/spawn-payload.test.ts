@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { GitMemoryRepo, createReflectionWorktree, discardReflectionWorktree } from "@oh-my-opencode/memory-core"
-import { CHILD_CONFINEMENT_LOADED_FILENAME } from "./child-write-confinement"
 import { prepareReflectionSpawn } from "./spawn-payload"
 import type { PrepareReflectionSpawnInput } from "./spawn-types"
 import { rmEfaultTolerant } from "../teardown.test-support"
@@ -50,7 +49,7 @@ async function payload(dream: boolean, options: { readonly loadExtensions?: true
       ...(options.loadExtensions === true ? { loadExtensions: true } : {}),
     }
     const prepared = await prepareReflectionSpawn(input)
-    return { prepared, parentRepo: repo.dir, prepareAgain: () => prepareReflectionSpawn(input) }
+    return { prepared, parentRepo: repo.dir }
   } finally {
     if (options.keepWorktree !== true) {
       await discardReflectionWorktree(repo, worktree.dir, worktree.branch)
@@ -133,16 +132,6 @@ test.skipIf(process.platform === "win32")(
   },
 )
 
-test("#given a run directory an earlier attempt used #when the next attempt is prepared #then the proof of the earlier guard is gone", async () => {
-  const { prepared, prepareAgain } = await payload(false, { keepWorktree: true })
-  const proof = join(prepared.paths.sessionDir, CHILD_CONFINEMENT_LOADED_FILENAME)
-  await writeFile(proof, "")
-
-  await prepareAgain()
-
-  expect(existsSync(proof)).toBe(false)
-})
-
 const realpathOf = (path: string) => join(realpathSync.native(dirname(path)), basename(path))
 
 test("#given a senpi whose walks ask no policy per entry #when the child uses its tools #then single files are readable and walks are refused", async () => {
@@ -170,6 +159,7 @@ const policies = []
 const handlers = []
 const pi = {
   registerTool() {},
+  registerFlag() {},
   on(event, handler) {
     if (event === "tool_call") handlers.push(handler)
   },

@@ -123,6 +123,7 @@ describe("SenpiSubprocessRunner integration", () => {
       "--no-extensions",
       "--extension",
       join(spawn?.paths.sessionDir ?? "", CHILD_WRITE_CONFINEMENT_FILENAME),
+      "--omo-write-confinement",
       "--no-skills",
       "--no-prompt-templates",
       "--no-context-files",

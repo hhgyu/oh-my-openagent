@@ -14,8 +14,8 @@ import type { PrepareReflectionSpawnInput, ReflectionSpawnArgs, ReflectionSpawnP
 import { withAdoptedEngineTrust } from "./child-engine-trust-env"
 import { CHILD_COMMIT_MESSAGE_FILENAME } from "./child-edits-commit"
 import {
-  CHILD_CONFINEMENT_LOADED_FILENAME,
   CHILD_WRITE_CONFINEMENT_FILENAME,
+  CHILD_WRITE_CONFINEMENT_FLAG,
   writeChildWriteConfinement,
 } from "./child-write-confinement"
 import { withoutRepositoryCredentials } from "./child-credential-env"
@@ -77,9 +77,8 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
       }
     }),
   )
-  // A retry reuses the run directory: an earlier attempt's message or proof of its guard must not count for this one.
+  // A retry reuses the run directory: an earlier attempt's message must not count for this one.
   await rm(commitMessage, { force: true })
-  await rm(join(sessionDir, CHILD_CONFINEMENT_LOADED_FILENAME), { force: true })
   await Promise.all([
     writeFile(
       transcript,
@@ -172,6 +171,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
     // Explicit, so it loads under --no-extensions too: writes stay inside MEMORY_DIR (#17576).
     "--extension",
     writeConfinement,
+    `--${CHILD_WRITE_CONFINEMENT_FLAG}`,
     "--no-skills",
     "--no-prompt-templates",
     "--no-context-files",
