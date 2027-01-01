@@ -1,8 +1,9 @@
 import { lstat, readFile, unlink } from "@oh-my-opencode/memory-core/fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import type { ReflectionWorktree } from "@oh-my-opencode/memory-core"
 
+import { childCommitEnvironment } from "./child-credential-env"
 import { CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const GIT_TIMEOUT_MS = 30_000
@@ -20,6 +21,8 @@ export type ChildEditsCommit =
  * parent's to state. A clean worktree, or one whose git administration files the child changed, is left untouched
  * so the completion gate decides it: no git command runs against a tampered worktree. So is a run launched before
  * the parent committed, which an upgrade can leave pending: it has no guard script and its child committed itself.
+ * The text is the child's, so every change is checked before anything is staged, and git runs with no external
+ * filter (the reflection worktree's git) and a minimal environment.
  */
 export async function commitReflectionChildEdits(
   worktree: ReflectionWorktree,
@@ -32,6 +35,12 @@ export async function commitReflectionChildEdits(
   if (status.code !== 0) return failed("git status", status.stderr)
   const paths = porcelainPaths(status.stdout)
   if (paths.length === 0) return { status: "untouched" }
+  for (const { path } of paths) {
+    const refusal = await unsafeChange(worktree.dir, path)
+    if (refusal !== undefined) {
+      return { status: "failed", detail: `The child's edits were not committed: ${path} ${refusal}.` }
+    }
+  }
   const emptied: string[] = []
   for (const { path, isNew } of paths) {
     if ((await settleEdit(join(worktree.dir, path), isNew)) === "emptied") emptied.push(path)
@@ -80,6 +89,26 @@ function porcelainPaths(stdout: string): { readonly path: string; readonly isNew
   return paths
 }
 
+/** Why this change may not be staged: it must be a deletion or a regular file reached through real folders. */
+async function unsafeChange(root: string, path: string): Promise<string | undefined> {
+  if (basename(path).toLowerCase() === ".gitattributes") return "would change how git reads memory files"
+  const parts = path.split("/").filter(Boolean)
+  let current = root
+  for (const [index, part] of parts.entries()) {
+    if (part.toLowerCase() === ".git") return "is inside git's own files"
+    current = join(current, part)
+    try {
+      const stats = await lstat(current)
+      if (stats.isSymbolicLink()) return "is or lies behind a link"
+      if (index === parts.length - 1 && !stats.isFile()) return "is not a regular file"
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT" && errorCode(error) !== "ENOTDIR") throw error
+      return undefined
+    }
+  }
+  return undefined
+}
+
 async function settleEdit(file: string, isNew: boolean): Promise<"kept" | "emptied"> {
   try {
     const stats = await lstat(file)
@@ -116,7 +145,7 @@ function git(worktree: ReflectionWorktree, argv: readonly string[], stdin?: stri
   return worktree.exec.run(argv, {
     cwd: worktree.dir,
     timeoutMs: GIT_TIMEOUT_MS,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: childCommitEnvironment(process.env),
     ...(stdin === undefined ? {} : { stdin }),
   })
 }

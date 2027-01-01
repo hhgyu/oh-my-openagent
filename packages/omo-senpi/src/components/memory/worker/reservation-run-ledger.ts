@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import {
   createNodeGitExec,
+  withoutExternalFilters,
   GitMemoryRepo,
   parseReservationRunLedger,
   type MemoryIdentity,
@@ -42,6 +43,6 @@ export function worktreeFromLedger(identity: MemoryIdentity, ledger: Reservation
     gitFileSnapshot: ledger.gitFileSnapshot,
     commonConfigPath: ledger.commonConfigPath,
     commonConfigSnapshot: ledger.commonConfigSnapshot,
-    exec: createNodeGitExec(),
+    exec: withoutExternalFilters(createNodeGitExec()),
   }
 }

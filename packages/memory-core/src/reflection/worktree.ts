@@ -1,7 +1,7 @@
 import { existsSync } from "../fs/resilient"
 import { mkdir, readFile, rm } from "../fs/resilient"
 import { basename, isAbsolute, join, resolve } from "node:path"
-import { GitMemoryRepo, createNodeGitExec, rememberObjectReads, type GitExec } from "../git"
+import { GitMemoryRepo, createNodeGitExec, rememberObjectReads, type GitExec, withoutExternalFilters } from "../git"
 import { describeDroppedEntries, pathsOutsideTarget, validateCompletion } from "./completion-validation"
 import { preflightReflectionDescriptions, type DescriptionPreflightWarn } from "./description-preflight"
 import { cleanupReflectionWorktree, integrateValidatedReflection } from "./worktree-integration"
@@ -88,7 +88,7 @@ export async function createReflectionWorktree(
       gitFileSnapshot,
       commonConfigPath,
       commonConfigSnapshot,
-      exec,
+      exec: withoutExternalFilters(exec),
     }
   } catch (error) {
     await removeWorktreeAndBranch(repo, dir, branch, exec)

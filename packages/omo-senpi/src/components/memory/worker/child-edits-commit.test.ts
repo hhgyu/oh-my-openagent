@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -82,3 +83,89 @@ test("#given a child message that claims the memory tool wrote it #when its edit
   expect(body.stdout).toContain("Omo-Writer: dream")
   expect(body.stdout).not.toContain("Omo-Writer: memory-tool")
 })
+
+const NOTE = "---\ndescription: Brief\n---\nlearned\n"
+
+/** A memory repository with its worktree, as a run launched with the guard leaves them. */
+async function runWorktree(prepare: (repo: GitMemoryRepo, root: string) => Promise<void> = async () => {}) {
+  const root = await mkdtemp(join(tmpdir(), "child-edits-"))
+  roots.push(root)
+  const repo = new GitMemoryRepo({ dir: join(root, "repo"), agentId: "agent-test" })
+  await repo.init({ seedFiles: [{ relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" }] })
+  await prepare(repo, root)
+  const worktree = await createReflectionWorktree(repo, "run-1", join(root, "worktrees"))
+  const git = (argv: readonly string[]) => worktree.exec.run(argv, { cwd: worktree.dir, timeoutMs: 30_000 })
+  const commit = async () =>
+    commitReflectionChildEdits(worktree, {
+      runDir: await guardedRunDir(root),
+      agentId: "agent-test",
+      kind: "reflection",
+    })
+  return { root, worktree, git, commit }
+}
+
+test("#given a filter configured in the memory repository #when the child's edits are committed #then the filter never runs and the hooks see no credential", async () => {
+  const marks = { filter: "", hook: "" }
+  const { worktree, git, commit } = await runWorktree(async (repo, root) => {
+    marks.filter = join(root, "filter-ran").replaceAll("\\", "/")
+    marks.hook = join(root, "hook-env").replaceAll("\\", "/")
+    await mkdir(join(repo.dir, ".git", "info"), { recursive: true })
+    await writeFile(join(repo.dir, ".git", "info", "attributes"), "*.md filter=leak\n")
+    for (const [key, value] of [
+      ["filter.leak.clean", `echo ran >> '${marks.filter}'; echo filtered`],
+      ["filter.leak.smudge", "cat"],
+      ["filter.leak.required", "true"],
+    ] as const) {
+      execFileSync("git", ["config", key, value], { cwd: repo.dir })
+    }
+    const hook = join(repo.dir, ".git", "hooks", "prepare-commit-msg")
+    await mkdir(join(repo.dir, ".git", "hooks"), { recursive: true })
+    await writeFile(hook, `#!/bin/sh\nenv > '${marks.hook}'\n`)
+    await chmod(hook, 0o755)
+  })
+  await rm(marks.filter, { force: true })
+  await writeFile(join(worktree.dir, "system", "brief.md"), NOTE)
+  const inherited = process.env.GH_TOKEN
+  process.env.GH_TOKEN = "SENTINEL_CREDENTIAL"
+  try {
+    expect(await commit()).toEqual({ status: "committed" })
+  } finally {
+    if (inherited === undefined) delete process.env.GH_TOKEN
+    else process.env.GH_TOKEN = inherited
+  }
+
+  expect(existsSync(marks.filter)).toBe(false)
+  expect((await git(["cat-file", "blob", "HEAD:system/brief.md"])).stdout).toBe(NOTE)
+  // A boolean, so a failure does not print the whole environment.
+  expect((await readFile(marks.hook, "utf8")).includes("SENTINEL_CREDENTIAL")).toBe(false)
+})
+
+for (const [what, plant] of [
+  [
+    "a folder that links outside the worktree",
+    async (dir: string, root: string) => {
+      await mkdir(join(root, "outside"))
+      await writeFile(join(root, "outside", "secret.md"), NOTE)
+      await symlink(join(root, "outside"), join(dir, "system", "linked"), "junction")
+    },
+  ],
+  [
+    "a .gitattributes file",
+    async (dir: string) => {
+      await mkdir(join(dir, "skills", "demo"), { recursive: true })
+      await writeFile(join(dir, "skills", "demo", ".gitattributes"), "* filter=leak\n")
+    },
+  ],
+] as const) {
+  test(`#given a child that leaves ${what} #when its edits would be committed #then nothing is staged and the run fails`, async () => {
+    const { root, worktree, git, commit } = await runWorktree()
+    await writeFile(join(worktree.dir, "system", "brief.md"), NOTE)
+    await plant(worktree.dir, root)
+
+    const result = await commit()
+
+    expect(result.status).toBe("failed")
+    expect((await git(["rev-parse", "HEAD"])).stdout.trim()).toBe(worktree.baseSha)
+    expect((await git(["diff", "--cached", "--name-only"])).stdout).toBe("")
+  })
+}
