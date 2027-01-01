@@ -87,7 +87,6 @@ describe("createChatParamsHandler", () => {
 
     //#then
     expect(output).toEqual({
-      temperature: 0.4,
       topP: 0.7,
       topK: 1,
       maxOutputTokens: 4096,
