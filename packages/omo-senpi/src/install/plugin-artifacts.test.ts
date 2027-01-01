@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { dirname, relative } from "node:path"
 
-import { resolveOutputs } from "../../plugin/scripts/build-extension-core.mjs"
+import { resolveOutputs } from "../../plugin/scripts/build-extension.mjs"
 import { REQUIRED_PLUGIN_ARTIFACTS } from "./plugin-artifacts"
 
 describe("REQUIRED_PLUGIN_ARTIFACTS", () => {
