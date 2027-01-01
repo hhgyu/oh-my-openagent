@@ -1,15 +1,31 @@
-pub(super) const fn restore_target(
+use std::time::{Duration, Instant};
+
+/// How long a reorder gets to show in the window order once it is asked for.
+const ORDER_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// Who holds the front after a takeover, as far as giving it back goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Front {
+    /// The window to give it back to already has it.
+    Previous,
+    /// The raised target, or a window it owns, still has it.
+    Target,
+    /// The user moved on to another window.
+    Other,
+}
+
+pub(super) const fn front(
     previous: usize,
     target: usize,
     current: usize,
     current_owner: usize,
-) -> Option<usize> {
+) -> Front {
     if current == previous {
-        None
+        Front::Previous
     } else if current == target || current_owner == target {
-        Some(previous)
+        Front::Target
     } else {
-        None
+        Front::Other
     }
 }
 
@@ -37,8 +53,9 @@ pub(super) trait Stack {
     fn windows(&mut self) -> Vec<Self::Window>;
     /// Asks for `window` to stand right below `above`.
     fn put_behind(&mut self, window: Self::Window, above: Self::Window);
-    /// Waits a moment for a reorder; `false` once its time is up.
-    fn wait(&mut self) -> bool;
+    fn now(&mut self) -> Instant;
+    /// Waits a moment for a reorder to show.
+    fn pause(&mut self);
 }
 
 /// What an activation disturbed: the window it raised and the order before.
@@ -56,19 +73,30 @@ impl<T: Copy + PartialEq> Takeover<T> {
     pub(super) fn put_back(&self, stack: &mut impl Stack<Window = T>) {
         if let Some(above) = passed(&self.before, &stack.windows(), self.target) {
             stack.put_behind(self.target, above);
-            while passed(&self.before, &stack.windows(), self.target).is_some() && stack.wait() {}
+            let deadline = stack.now() + ORDER_TIMEOUT;
+            while passed(&self.before, &stack.windows(), self.target).is_some()
+                && stack.now() < deadline
+            {
+                stack.pause();
+            }
         }
     }
 }
 
-/// Gives the front back with `raise`, then puts the window the takeover raised
-/// where it stood.
+/// Gives the front back with `raise` unless it is already there, then puts the
+/// window the takeover raised where it stood. A front the user moved on to is
+/// left alone, and so is the order.
 pub(super) fn give_front_back<S: Stack, E>(
     takeover: Option<&Takeover<S::Window>>,
+    front: Front,
     stack: &mut S,
     raise: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), E> {
-    raise()?;
+    match front {
+        Front::Previous => {}
+        Front::Target => raise()?,
+        Front::Other => return Ok(()),
+    }
     if let Some(takeover) = takeover {
         takeover.put_back(stack);
     }
@@ -77,14 +105,20 @@ pub(super) fn give_front_back<S: Stack, E>(
 
 #[cfg(test)]
 mod tests {
-    use super::{give_front_back, passed, restore_target, Stack, Takeover};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use super::{front, give_front_back, passed, Front, Stack, Takeover, ORDER_TIMEOUT};
 
     /// A desktop whose reorder shows only after `delay` reads of the order.
     struct Desk {
         order: Vec<usize>,
         asked: Option<(usize, usize)>,
         delay: usize,
-        waits_left: usize,
+        start: Instant,
+        /// Virtual time since `start`, shared so that a `raise` can spend some.
+        elapsed: Rc<Cell<Duration>>,
     }
 
     impl Desk {
@@ -93,7 +127,8 @@ mod tests {
                 order: order.to_vec(),
                 asked: None,
                 delay,
-                waits_left: 20,
+                start: Instant::now(),
+                elapsed: Rc::default(),
             }
         }
     }
@@ -119,9 +154,13 @@ mod tests {
             self.asked = Some((window, above));
         }
 
-        fn wait(&mut self) -> bool {
-            self.waits_left = self.waits_left.saturating_sub(1);
-            self.waits_left > 0
+        fn now(&mut self) -> Instant {
+            self.start + self.elapsed.get()
+        }
+
+        fn pause(&mut self) {
+            self.elapsed
+                .set(self.elapsed.get() + Duration::from_millis(5));
         }
     }
 
@@ -147,24 +186,60 @@ mod tests {
 
         takeover().put_back(&mut desk);
 
-        assert_eq!(desk.waits_left, 0);
+        assert_eq!(desk.elapsed.get(), ORDER_TIMEOUT);
     }
 
     #[test]
     fn lowers_the_raised_window_when_the_front_is_given_back_later() {
         let mut desk = Desk::new(&[10, 20, 30, 40], 0);
 
-        let raised = give_front_back(Some(&takeover()), &mut desk, || Ok::<(), ()>(()));
+        let raised = give_front_back(Some(&takeover()), Front::Target, &mut desk, || {
+            Ok::<(), ()>(())
+        });
 
         assert_eq!(raised, Ok(()));
         assert_eq!(desk.windows(), [10, 30, 20, 40]);
     }
 
     #[test]
+    fn gives_the_reorder_its_full_time_after_a_slow_focus_return() {
+        let mut desk = Desk::new(&[10, 20, 30, 40], 3);
+        let elapsed = Rc::clone(&desk.elapsed);
+
+        let raised = give_front_back(Some(&takeover()), Front::Target, &mut desk, || {
+            elapsed.set(elapsed.get() + Duration::from_secs(1));
+            Ok::<(), ()>(())
+        });
+
+        assert_eq!(raised, Ok(()));
+        assert_eq!(desk.order, [10, 30, 20, 40]);
+    }
+
+    #[test]
+    fn finishes_the_reorder_when_the_original_window_is_already_in_front() {
+        let mut desk = Desk::new(&[10, 20, 30, 40], 3);
+
+        let raised = give_front_back(Some(&takeover()), Front::Previous, &mut desk, || Err(()));
+
+        assert_eq!(raised, Ok(()));
+        assert_eq!(desk.order, [10, 30, 20, 40]);
+    }
+
+    #[test]
+    fn leaves_the_front_and_the_order_once_the_user_moved_on() {
+        let mut desk = Desk::new(&[10, 20, 30, 40], 0);
+
+        let raised = give_front_back(Some(&takeover()), Front::Other, &mut desk, || Err(()));
+
+        assert_eq!(raised, Ok(()));
+        assert_eq!(desk.windows(), [10, 20, 30, 40]);
+    }
+
+    #[test]
     fn leaves_the_order_when_the_front_cannot_be_given_back() {
         let mut desk = Desk::new(&[10, 20, 30, 40], 0);
 
-        let raised = give_front_back(Some(&takeover()), &mut desk, || Err(()));
+        let raised = give_front_back(Some(&takeover()), Front::Target, &mut desk, || Err(()));
 
         assert_eq!(raised, Err(()));
         assert_eq!(desk.windows(), [10, 20, 30, 40]);
@@ -185,13 +260,18 @@ mod tests {
     }
 
     #[test]
-    fn preserves_a_new_unrelated_foreground_window() {
-        assert_eq!(restore_target(10, 20, 30, 30), None);
+    fn takes_an_unrelated_front_window_as_the_user_having_moved_on() {
+        assert_eq!(front(10, 20, 30, 30), Front::Other);
     }
 
     #[test]
-    fn restores_after_the_target_or_its_owned_modal_remains_frontmost() {
-        assert_eq!(restore_target(10, 20, 20, 20), Some(10));
-        assert_eq!(restore_target(10, 20, 21, 20), Some(10));
+    fn takes_the_target_or_its_owned_modal_in_front_as_still_to_give_back() {
+        assert_eq!(front(10, 20, 20, 20), Front::Target);
+        assert_eq!(front(10, 20, 21, 20), Front::Target);
+    }
+
+    #[test]
+    fn tells_the_original_window_in_front_from_the_user_moving_on() {
+        assert_eq!(front(10, 20, 10, 10), Front::Previous);
     }
 }
