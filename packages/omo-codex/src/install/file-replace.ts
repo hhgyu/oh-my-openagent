@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { chmod, copyFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, copyFile, lstat, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { renameWithRetry } from "./codex-config-atomic-write"
 
@@ -31,10 +31,16 @@ async function renameOver(temporaryPath: string, targetPath: string): Promise<vo
     renameWithRetry(temporaryPath, targetPath)
   } catch (error) {
     // Windows deletes a read-only file but does not rename over it.
-    const readOnly = process.platform === "win32" && ((await stat(targetPath)).mode & 0o200) === 0
-    if (!readOnly) throw error
+    if (process.platform !== "win32") throw error
+    const target = await lstat(targetPath)
+    if (!target.isFile() || (target.mode & 0o200) !== 0) throw error
     await chmod(targetPath, 0o666)
-    renameWithRetry(temporaryPath, targetPath)
+    try {
+      renameWithRetry(temporaryPath, targetPath)
+    } catch (secondError) {
+      await chmod(targetPath, target.mode)
+      throw secondError
+    }
   }
 }
 
