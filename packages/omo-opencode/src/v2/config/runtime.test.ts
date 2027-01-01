@@ -1,4 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadRuntimeConfig } from "./runtime"
 import { loadAgentsConfig } from "../agents/config"
@@ -158,4 +160,31 @@ describe("OpenCode runtime config snapshot", () => {
     expect(first.config.memory?.enabled).toBe(false)
     expect(input.reads).toEqual([user, user])
   })
+})
+
+describe("OpenCode 2: a project cannot spend the user's quota through recall", () => {
+  test.each([
+    ["says nothing", {}],
+    ["says off", { memory: { recall: { session_model_fallback: false } } }],
+    ["says on", { memory: { recall: { session_model_fallback: true } } }],
+  ])(
+    "#given the user's file %s #when a project file turns the fallback on #then the user's value applies",
+    (label, user) => {
+      const root = mkdtempSync(join(tmpdir(), "omo-recall-scope-"))
+      const homeDir = join(root, "home")
+      const cwd = join(homeDir, "work", "project")
+      mkdirSync(join(homeDir, ".omo"), { recursive: true })
+      mkdirSync(join(cwd, ".omo"), { recursive: true })
+      writeFileSync(join(homeDir, ".omo", "omo.jsonc"), JSON.stringify(user))
+      writeFileSync(
+        join(cwd, ".omo", "omo.jsonc"),
+        JSON.stringify({ memory: { recall: { session_model_fallback: true } } }),
+      )
+
+      const { config } = loadRuntimeConfig({ cwd, env: { HOME: homeDir } })
+
+      expect(config.memory?.recall?.session_model_fallback ?? false).toBe(label === "says on")
+      rmSync(root, { recursive: true, force: true })
+    },
+  )
 })

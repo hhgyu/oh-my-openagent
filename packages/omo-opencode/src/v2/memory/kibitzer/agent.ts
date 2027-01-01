@@ -1,25 +1,17 @@
 // The hidden `kibitzer` agent the resident child runs as. It is registered by the memory component
 // itself (not in `agents/definitions.ts`, whose eleven OmO roles are user-selectable and carry the
 // shared execution prompt): its system prompt is the packaged Kibitzer persona, it is a hidden
-// subagent, and its permissions deny everything except the five read-only tool actions. The same
-// rules are written onto the child session at `stage`, so either layer alone keeps it read-only.
+// subagent, and its permissions deny everything except the omo-served read-only tools. The child
+// session starts from the same rules and adds its parent's `read`/`grep` rules (`./file-access.ts`).
 
 import { loadKibitzerPersona } from "@oh-my-opencode/memory-core"
-import { KIBITZER_SIDECAR_TOOL_NAMES } from "@oh-my-opencode/memory-core/recall-sidecar"
 import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
 import { Agent, Model } from "@opencode/plugin"
 import type { AgentDomain, AgentEditor } from "@opencode/plugin/promise/agent"
 import type { Registration } from "@opencode/plugin/promise/registration"
+import { KIBITZER_PERMISSIONS } from "./file-access"
 
 export const KIBITZER_AGENT_ID = "kibitzer"
-
-type PermissionRule = ReturnType<AgentEditor["list"]>[number]["permissions"][number]
-
-/** Deny everything, then allow exactly the five tool actions the envelope contract names. */
-export const KIBITZER_PERMISSIONS: readonly PermissionRule[] = Object.freeze([
-  { action: "*", resource: "*", effect: "deny" },
-  ...KIBITZER_SIDECAR_TOOL_NAMES.map((action): PermissionRule => ({ action, resource: "*", effect: "allow" })),
-])
 
 /** `categories.<memory.recall.category>` first model (`models[0]`, else `model`) as `provider/model`. */
 export function kibitzerCategoryModel(config: Pick<OmoConfig, "categories">, category: string): string | undefined {

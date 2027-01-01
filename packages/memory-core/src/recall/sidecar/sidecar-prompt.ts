@@ -11,7 +11,7 @@
 //   2. every embedded body has a cap, so no transcript, tool argument or tool result is ever
 //      pushed whole;
 //   3. the envelope states the read-only contract (no memory write, nudge-only output) and the
-//      exact five tools the child may call - the child's registry and its instructions can never
+//      exact tools the child may call - the child's registry and its instructions can never
 //      disagree.
 //
 // The shared blocks (contract, task line, field primitives) live in `sidecar-prompt-blocks`, the
@@ -88,6 +88,8 @@ export interface KibitzerSidecarEnvelopeInput {
   readonly taskSummary?: string
   /** `memory.recall.tool_budget`: tool calls this wake may spend. */
   readonly toolBudget?: number
+  /** Whether the child has `read` and `grep`; the contract names only the tools it has. */
+  readonly fileAccess?: boolean
   readonly caps?: Partial<KibitzerFieldCaps>
   readonly eventWindow?: number
 }
@@ -126,7 +128,7 @@ function renderEnvelope(tag: "kibitzer-seed" | "kibitzer-wake", input: KibitzerS
             ["cursor-to", Math.max(...cursors)],
           ] as const)),
     ]),
-    renderContract(),
+    renderContract(input.fileAccess),
     ...(input.taskSummary === undefined ? [] : [renderTask(input.taskSummary, caps)]),
     ...(input.digest === undefined ? [] : [renderDigest(input.digest, caps)]),
     renderEvents(kept, ordered.length - kept.length, caps),

@@ -18,6 +18,14 @@ describe("isOrderedSubsequence", () => {
 })
 
 describe("mergeInsertions (sync-design §3 insert-only adoption)", () => {
+  test("#given long texts that differ in one added line #when only the difference fits the cell budget #then no shared line is doubled", () => {
+    const shared = Array.from({ length: 20 }, (_, i) => `line ${i}\n`)
+    const base = shared.join("")
+    const incoming = [...shared.slice(0, 10), "added\n", ...shared.slice(10)].join("")
+
+    expect(mergeInsertions(base, incoming, 50)).toBe(incoming)
+  })
+
   const cases: readonly (readonly [string, string, string])[] = [
     ["", "", ""],
     ["abc", "abc", "abc"],
