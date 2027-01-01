@@ -1124,6 +1124,8 @@ To configure custom language servers, create `.opencode/lsp.json`, `.omo/lsp.jso
 `packages/lsp-tools-mcp` vendored package (upstream:
 [code-yeongyu/lsp-tools-mcp](https://github.com/code-yeongyu/lsp-tools-mcp)).
 
+An `initialization` block for a built-in server is merged into the built-in options group by group: an option you set wins, lists and single values replace, and the options you leave out keep their built-in values.
+
 To disable the LSP MCP entirely:
 
 ```json
