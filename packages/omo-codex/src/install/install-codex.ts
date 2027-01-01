@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import {
   installCachedPlugin,
@@ -10,6 +10,7 @@ import {
 } from "./codex-cache"
 import { writeCachedMarketplaceManifest } from "./codex-cached-marketplace-manifest"
 import { shouldBuildSourcePackages } from "./codex-package-layout"
+import { asHomeOwner } from "./as-home-owner"
 import { updateCodexConfig } from "./codex-config-toml"
 import { trustedHookStatesForPlugin } from "./codex-hook-trust"
 import { prepareGitBashForInstall, resolveGitBashForCurrentProcess } from "./git-bash"
@@ -63,6 +64,10 @@ export async function runCodexInstaller(options: CodexInstallOptions = {}): Prom
     marketplacePath: join(codexPackageRoot, "marketplace.json"),
   })
   const distributionManifest = await readDistributionManifest(repoRoot)
+
+  // Under sudo the first folder made in a new Codex home would make it the superuser's, and its person could not write
+  // the config.
+  asHomeOwner(codexHome, () => mkdirSync(codexHome, { recursive: true }))
 
   const installed: InstalledPlugin[] = []
   const pluginSources: MarketplaceSnapshotPluginSource[] = []

@@ -34,6 +34,36 @@ async function installerChange() {
   }
 }
 
+/** What a whole first installation leaves of a person who had no Codex home. */
+async function firstInstallation() {
+  const { runCodexInstaller } = await import("../install-codex.ts")
+  const { createRepoWithBuiltComponentBins } = await import("../install-codex-test-fixtures.ts")
+  const home = join(root, "newcomer")
+  const codexHome = join(home, ".codex")
+  const repoRoot = await createRepoWithBuiltComponentBins()
+  fs.mkdirSync(home)
+  own(home)
+  // sudo drops what the test setup put in the environment.
+  process.env.OMO_CODEX_DISABLE_POSTHOG = "1"
+  try {
+    await runCodexInstaller({
+      codexHome,
+      binDir: join(home, "bin"),
+      projectDirectory: home,
+      homeDirectory: home,
+      repoRoot,
+      env: { HOME: home },
+      astGrepInstaller: async () => ({ kind: "skipped", reason: "test" }),
+      runCommand: async () => undefined,
+    })
+    return { folder: state(codexHome), config: state(join(codexHome, "config.toml")) }
+  } catch (error) {
+    return { answer: error.message }
+  } finally {
+    fs.rmSync(repoRoot, { recursive: true, force: true })
+  }
+}
+
 const own = (path) => fs.lchownSync(path, PERSON, PERSON)
 const state = (path) => {
   const stats = fs.statSync(path)
@@ -144,6 +174,7 @@ try {
     },
     true,
   )
+  if (!hook) results["first installation"] = await firstInstallation()
   results.rights = process.geteuid() === 0 && process.getegid() === 0 ? "superuser" : "changed"
   console.log(JSON.stringify(results))
 } finally {
