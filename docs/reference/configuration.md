@@ -773,7 +773,8 @@ The default category `quick` has one more step, which is off unless you set
 `recall.session_model_fallback` to `true`. With it on, if no provider serves `quick` and you set no model
 for it, as with only OpenRouter or a custom endpoint connected, the sidecar runs on the model of your
 session, at low effort. This costs extra requests on your session's model, so the session says it once and
-names the model. To use a cheaper one, set `categories.quick.model` instead.
+names the model. To use a cheaper one, set `categories.quick.model` instead. Because it spends your quota, only
+your own files under `~/.omo` can set this key; a project's `omo.json` is read without it.
 
 When it does fire, you see a recollection in the transcript identified as Kibitzer advice: a
 single fixed `Kibitzer` title, then `recalled memory: <hint>`,

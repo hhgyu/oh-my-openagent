@@ -25,6 +25,7 @@ import {
   type OmoConfigReadFileSystem,
   type OmoConfigSource,
 } from "./types"
+import { dropUserOnlyRecall } from "./user-only-recall"
 
 type JsoncParseResult<T> = {
   readonly data: T | null
@@ -143,6 +144,15 @@ function legacyHarnessDiagnostic(path: string, renames: readonly LegacyHarnessRe
   }
 }
 
+function userOnlyDiagnostic(path: string, issuePaths: readonly string[]): OmoConfigDiagnostic {
+  return {
+    kind: "invalid-value",
+    message: `${issuePaths.join(", ")} ignored in ${path}: only your own settings can set it`,
+    path,
+    issuePaths,
+  }
+}
+
 export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfigResult {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM
   const cwd = options.cwd ?? process.cwd()
@@ -175,8 +185,13 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
       if (harnessCanonicalized.renames.length > 0) {
         diagnostics.push(legacyHarnessDiagnostic(candidate.path, harnessCanonicalized.renames))
       }
-      layers.push({ config: harnessCanonicalized.document, source: loaded.source })
-      merged = mergeOmoConfigRecords(merged, harnessCanonicalized.document)
+      const { document, dropped } =
+        candidate.scope === "project"
+          ? dropUserOnlyRecall(harnessCanonicalized.document)
+          : { document: harnessCanonicalized.document, dropped: [] }
+      if (dropped.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, dropped))
+      layers.push({ config: document, source: loaded.source })
+      merged = mergeOmoConfigRecords(merged, document)
     }
   }
 

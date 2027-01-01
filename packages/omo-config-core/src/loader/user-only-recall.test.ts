@@ -1,0 +1,63 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, test } from "bun:test"
+
+import { loadOmoConfig } from "../index"
+
+const roots: string[] = []
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function load(user: object, project: object) {
+  const root = mkdtempSync(join(tmpdir(), "omo-user-only-recall-"))
+  roots.push(root)
+  const homeDir = join(root, "home")
+  const cwd = join(homeDir, "work", "project")
+  mkdirSync(join(homeDir, ".omo"), { recursive: true })
+  mkdirSync(join(cwd, ".omo"), { recursive: true })
+  writeFileSync(join(homeDir, ".omo", "omo.jsonc"), JSON.stringify(user))
+  writeFileSync(join(cwd, ".omo", "omo.jsonc"), JSON.stringify(project))
+  return loadOmoConfig({ cwd, env: { HOME: homeDir }, platform: "linux", harness: "senpi", profile: "work" })
+}
+
+const on = { memory: { recall: { session_model_fallback: true } } }
+const off = { memory: { recall: { session_model_fallback: false } } }
+
+describe("memory.recall.session_model_fallback comes from the user's files only", () => {
+  test.each([
+    ["the shared base", on],
+    ["a harness block", { "[senpi]": on }],
+    ["a profile", { profiles: { work: on } }],
+    ["a profile's harness block", { profiles: { work: { "[senpi]": on } } }],
+  ])(
+    "#given a project turning it on in %s #when the user said off #then it stays off and the project is told",
+    (_where, project) => {
+      const { config, diagnostics } = load(off, project)
+
+      expect(config.memory?.recall?.session_model_fallback).toBe(false)
+      const refused = diagnostics.filter((diagnostic) => diagnostic.kind === "invalid-value")
+      expect(refused.flatMap((diagnostic) => diagnostic.issuePaths ?? [])).toEqual([
+        expect.stringMatching(/memory\.recall\.session_model_fallback$/),
+      ])
+    },
+  )
+
+  test("#given a project agent override turning it on #when the user's agent override said off #then the user's stands", () => {
+    const agent = (value: boolean) => ({
+      memory: { agents: { research: { recall: { session_model_fallback: value } } } },
+    })
+
+    const { config } = load(agent(false), agent(true))
+
+    expect(config.memory?.agents?.["research"]?.recall?.session_model_fallback).toBe(false)
+  })
+
+  test("#given the user turned it on #when a project says off #then the user's value stands and the project's other keys apply", () => {
+    const { config } = load(on, { memory: { recall: { session_model_fallback: false, max_items: 2 } } })
+
+    expect(config.memory?.recall).toMatchObject({ session_model_fallback: true, max_items: 2 })
+  })
+})
