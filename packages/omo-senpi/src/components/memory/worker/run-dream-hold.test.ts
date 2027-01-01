@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { readReflectionHealth } from "./health"
 import { emitReflectionHealthAlert } from "./health-alert"
+import { updateRunLedger } from "./run-artifacts"
 import { pending } from "./run-dream-disabled.test-support"
 import { cleanupFinalizationFixtures } from "./run-finalization.test-support"
 import { reconcileReflectionRuns } from "./run-reconciliation"
@@ -169,3 +170,32 @@ for (const change of ["disabled", "disabled while git status is read", "broken",
     }
   })
 }
+
+test("#given a merged dream #when its system/ size cannot be measured #then the merge is still recorded", async () => {
+  // given
+  const item = await pending("idle")
+  await updateRunLedger(join(item.runDir, "ledger.json"), { systemTokenBudget: 100, systemTokenTarget: 80 })
+  const base = await item.repo.head()
+  const lsTreeBlobs = GitMemoryRepo.prototype.lsTreeBlobs
+  // Only the measurement of the merge commit fails; the reads that lead to the merge are left alone.
+  const measure = spyOn(GitMemoryRepo.prototype, "lsTreeBlobs").mockImplementation(async function (
+    this: GitMemoryRepo,
+    revision: string,
+  ) {
+    if (revision !== base && revision === (await this.head())) throw new Error("git timed out")
+    return lsTreeBlobs.call(this, revision)
+  })
+  // when
+  try {
+    await reconcileReflectionRuns({
+      identity: item.identity,
+      reservation: item.store,
+      automaticDream: item.runtime.runner.automaticDream,
+    })
+  } finally {
+    measure.mockRestore()
+  }
+  // then
+  expect(await item.final()).toMatchObject({ outcome: "merged", integrationSha: await item.repo.head() })
+  expect((await item.store.readState()).active).toBeUndefined()
+})

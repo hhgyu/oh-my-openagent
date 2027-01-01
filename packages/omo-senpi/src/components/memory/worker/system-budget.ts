@@ -28,7 +28,14 @@ export async function validateSystemBudget(
 ): Promise<Pick<DurableFinalizationDecision, "reason" | "detail">> {
   if (ledger.kind !== "dream" || ledger.origin === undefined || ledger.systemTokenTarget === undefined) return {}
   if (ledger.targetDoc !== undefined) return {}
-  const estimate = await estimateCommittedSystemTokens(worktree.parent, revision, context.now())
+  let estimate: Awaited<ReturnType<typeof estimateCommittedSystemTokens>>
+  try {
+    estimate = await estimateCommittedSystemTokens(worktree.parent, revision, context.now())
+  } catch (error) {
+    // The dream's work is already settled here: an unknown size must not keep it from being checkpointed.
+    console.warn("Could not measure system/ after a dream", error)
+    return {}
+  }
   const validation = validateDreamTokenBudget({
     origin: ledger.origin,
     totalTokens: estimate.totalTokens,
