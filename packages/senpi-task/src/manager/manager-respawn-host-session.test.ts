@@ -5,6 +5,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { isHostSessionHandle } from "../runners/rpc-host"
 import type { FakeHost } from "../runners/rpc-host/__fixtures__/fake-host"
 import { childSpec, hostRunnerHarness } from "../runners/rpc-host.test-support"
+import { HostSessionClient } from "../runners/rpc-host/session-client"
+import { childOpenInput } from "../runners/rpc-host/session-client.test-support"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import { createTaskRecord, type HostSessionIdentity, type TaskRecord } from "../state"
 import { cleanupProjects, makeHandle, tempProject } from "./__fixtures__/manager-fakes"
@@ -384,6 +386,34 @@ describe("respawn of a daemon-hosted child", () => {
     const [handle] = started.handles
     expect(handle !== undefined && isHostSessionHandle(handle) ? handle.openDisposition : undefined).toBe("reopened")
     expect(host.commands.filter((command) => command.type === "switch_session")).toHaveLength(0)
+  })
+
+  test("#given a transcript that records a narrower deny #when respawn reopens it under the wider one #then it is unrecoverable and says to start the task again", async () => {
+    // given - the host recorded ["write"], and the rebuilt record also denies apply_patch
+    const project = tempProject()
+    const transcript = join(project, "recorded.jsonl")
+    const host = await harness.fakeHost({ transcripts: true })
+    const before = new HostSessionClient({ socketPath: host.socketPath, keyRoot: host.keyRoot })
+    await before.open({ ...childOpenInput(transcript), persona: { excludeTools: ["write"] } })
+    await before.detach()
+
+    // when
+    const result = await respawnManagedTask({
+      beforeLaunch: () => undefined,
+      record: { ...hostRecord(project, realIdentity(host, transcript), REAL_MODEL), tool_deny: ["write"] },
+      sessionPath: transcript,
+      stateDir: project,
+      runners: unusedManagedRunners(),
+      rpcRunner: recordingRunner(host),
+    })
+
+    // then
+    expect(result).toMatchObject({
+      ok: false,
+      disposition: "unrecoverable",
+      reason: expect.stringContaining("start the task again"),
+    })
+    expect(host.commands.map((command) => command.type)).not.toContain("close_session")
   })
 
   test("#given a real host that still holds the live session #when respawn re-joins it #then the handle reports attached and no continuation is sent", async () => {

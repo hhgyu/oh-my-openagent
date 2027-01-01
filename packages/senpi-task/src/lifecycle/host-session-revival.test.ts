@@ -1,6 +1,9 @@
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
-import type { RespawnResult } from "./port"
+import { resolveChildSessionDir } from "../runners/rpc/spawn"
+import { getLifecycleDetachedRevival, type RespawnResult } from "./port"
 import { createTaskLifecycle } from "./create"
 import { createHostSessionProbe } from "./host-session"
 import { hostLifecycleDeps, hostSession, hostSessionRecordInput } from "./__fixtures__/host-session-fakes"
@@ -141,6 +144,38 @@ describe("host-session revival: attach by session path, drain deferral, daemon-l
     // then
     expect(fixture.respawned).toEqual([{ task_id: "st_0b000002", sessionPath: identity.session_path }])
     expect(store.load("st_0b000002")?.status).not.toBe("lost")
+  })
+
+  test("#given a finished host child whose respawn can never succeed #when a send revives it #then the refusal's own words reach the sender", async () => {
+    // given
+    const store = tempStore()
+    const identity = hostSession("st_0b00000f")
+    const reason = "the child's transcript records another tool policy; start the task again"
+    const fixture = hostLifecycleDeps({
+      store,
+      hostPid: HOST_PID,
+      respawn: () => Promise.resolve({ ok: false, disposition: "unrecoverable", code: "session_unavailable", reason }),
+    })
+    seedRecord(store, {
+      ...hostSessionRecordInput("st_0b00000f", identity),
+      spawn_spec: { version: 1, cwd: store.stateDir, prompt: "host child" },
+      status: "completed",
+      residency_state: "rpc_detached",
+    })
+    const sessionDir = resolveChildSessionDir(join(store.stateDir, "children", "st_0b00000f"), "st_0b00000f")
+    mkdirSync(sessionDir, { recursive: true })
+    writeFileSync(join(sessionDir, "child.jsonl"), "")
+    createTaskLifecycle(fixture.deps)
+
+    // when
+    const revived = await getLifecycleDetachedRevival(store)?.("st_0b00000f", {
+      commit: () => undefined,
+      release: () => undefined,
+    })
+
+    // then
+    expect(revived).toEqual({ ok: false, reason })
+    expect(store.load("st_0b00000f")).toMatchObject({ status: "completed", residency_state: "rpc_detached" })
   })
 
   test("#given a draining old generation #when revival hits session_path_in_use twice #then it waits the advertised delay and attaches on the retry", async () => {

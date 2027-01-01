@@ -45,6 +45,8 @@ export type ReconcileOutcome = {
   readonly kind: ReconcileOutcomeKind
   readonly reason?: string
   readonly permanent?: boolean
+  /** The refusal's own words, when no later attempt can succeed. */
+  readonly detail?: string
 }
 
 export type ReconcileResult = {

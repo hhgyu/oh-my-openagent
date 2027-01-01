@@ -1,3 +1,5 @@
+import { createReadStream } from "node:fs"
+import { createInterface } from "node:readline"
 import type { RpcTransportGoneError } from "@code-yeongyu/senpi"
 import { log } from "@oh-my-opencode/utils"
 import { loadSenpiBarrel } from "../../lazy/senpi-barrel"
@@ -15,7 +17,7 @@ import {
   type HostRpcClientFactory,
   type HostSessionOpenInput,
 } from "./session-transport"
-import { HostSessionOpenError, isPersonaMismatch, toOpenFailure } from "./session-wire"
+import { HostSessionOpenError, isPersonaMismatch, RecordedPersonaError, toOpenFailure } from "./session-wire"
 
 interface SessionOpeningPorts {
   readonly socketPath: string
@@ -92,6 +94,8 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
   const open = () =>
     client.openSession(wire).catch(async (error: unknown) => {
       if (!isPersonaMismatch(error)) throw error
+      // Closing cannot help a persona the transcript holds: the reopen reads the same record and is refused again.
+      if (await recordsPersona(input.sessionPath)) throw new RecordedPersonaError(input.sessionPath)
       await closeSessionUnderAnotherPersona(client, input.sessionPath)
       return client.openSession(wire)
     })
@@ -108,6 +112,34 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     throw toOpenFailure(error, input.sessionPath)
   })
   return { opened, identity }
+}
+
+/** Whether the transcript holds the engine's durable `session-persona` entry. */
+async function recordsPersona(sessionPath: string): Promise<boolean> {
+  const transcript = createReadStream(sessionPath, "utf8")
+  try {
+    for await (const line of createInterface({ input: transcript, crlfDelay: Number.POSITIVE_INFINITY })) {
+      if (line.includes('"session-persona"') && isPersonaEntry(line)) return true
+    }
+    return false
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false
+    throw error
+  } finally {
+    transcript.destroy()
+  }
+}
+
+function isPersonaEntry(line: string): boolean {
+  const entry: unknown = JSON.parse(line)
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    "type" in entry &&
+    entry.type === "custom" &&
+    "customType" in entry &&
+    entry.customType === "session-persona"
+  )
 }
 
 /**

@@ -1,5 +1,12 @@
 import type { RespawnFailureCode, RespawnResult } from "../lifecycle/port"
 import { RunnerError } from "../runners/in-process/runner-error"
+import { RecordedPersonaError } from "../runners/rpc-host/session-wire"
+
+// No later attempt can open this transcript under the policy the record now asks for, and the sender has to hear why.
+export function recordedPersonaRefusal(error: unknown): RespawnResult | undefined {
+  if (!RunnerError.is(error) || !(error.failure.cause instanceof RecordedPersonaError)) return undefined
+  return failure("unrecoverable", "session_unavailable", error.failure.message)
+}
 
 export function classifyResumeFailure(error: unknown): RespawnResult {
   if (RunnerError.is(error)) {
