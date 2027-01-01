@@ -85,6 +85,27 @@ describe.each([
     expect((await hostOpenRequest(spec)).persona).toEqual({ excludeTools: ["write", "apply_patch"] })
   })
 
+  test.each(["write", "edit"])(
+    "#given a record from before apply_patch followed a %s deny #when respawned #then the child is denied apply_patch too",
+    async (denied) => {
+      // given / when
+      const spec = await respawnedSpec({ tool_deny: [denied] }, sessionPath)
+
+      // then
+      const args = buildChildArgs(spec)
+      expect(args[args.indexOf("--exclude-tools") + 1]).toBe(`${denied},apply_patch`)
+      expect((await hostOpenRequest(spec)).persona).toEqual({ excludeTools: [denied, "apply_patch"] })
+    },
+  )
+
+  test("#given a record with no denied list #when respawned #then none is made up", async () => {
+    // given / when
+    const spec = await respawnedSpec({}, sessionPath)
+
+    // then
+    expect(spec.toolDenylist).toBeUndefined()
+  })
+
   test.each([
     { allow: ["read", "grep"], argv: ["--tools", "read,grep"], tools: ["read", "grep"] },
     // An empty allowlist is the strictest policy there is, not the absence of one.

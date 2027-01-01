@@ -41,7 +41,7 @@ const PLAN: ResolvedChildPlan = {
   promptAppend: "PLANNER APPEND",
   instructions: "planner instructions",
   toolAllowlist: ["read", "bash"],
-  toolDenylist: ["write", "edit"],
+  toolDenylist: ["write", "edit", "apply_patch"],
 }
 
 function fullPlanner(): ChildPlanner {
@@ -233,7 +233,7 @@ describe("buildRespawnManagedSpec", () => {
       agentType: "explore",
       instructions: "planner instructions",
       toolAllowlist: ["read", "bash"],
-      toolDenylist: ["write", "edit"],
+      toolDenylist: ["write", "edit", "apply_patch"],
       includeTaskTools: true,
       memberScopedToolNames: ["alpha_read"],
     })
