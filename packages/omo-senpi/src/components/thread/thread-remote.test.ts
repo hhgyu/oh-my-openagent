@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { COMMAND_UNCERTAIN_REASONS } from "../../../../device-service-core/src/local-api/vocabulary"
 import type { ThreadToolResult } from "@oh-my-opencode/thread-core/contracts"
 import type { RemoteSessionRow } from "@oh-my-opencode/thread-core/remote/ports"
@@ -400,6 +400,35 @@ describe("SC-R8: from this device on another (create, list, open, status, prompt
     expect(message).toContain("Retry")
     expect(message).not.toContain("No engine on device")
     expect(a.sent.filter((entry) => entry.rpc?.["type"] === "open_session")).toEqual([])
+  })
+
+  test("#given the fallback budget runs out before b's serving engine is asked #when thread_create reopens b's closed thread #then the search says it is incomplete, never that no engine can find it", async () => {
+    const a = account({
+      rows: [{ ...B_ROW, state: "ended" }],
+      engines: { keys: ["primary", "old", "shard"], serving: ["shard"], primary: "primary" },
+    })
+    const { endpointCommand } = a.remote.sessions
+    if (endpointCommand === undefined) throw new Error("the fixture serves endpoint commands")
+    const { run } = surface({
+      ...a.remote,
+      sessions: {
+        ...a.remote.sessions,
+        endpointCommand: async (device, rpc, options) => {
+          const outcome = await endpointCommand(device, rpc, options)
+          if (options?.endpoint === "old") setSystemTime(new Date(Date.now() + 60_000))
+          return outcome
+        },
+      },
+    })
+    try {
+      const result = await run("thread_create", { thread: "dur-on-b" })
+      expect(result).toMatchObject({ kind: "error", error: { code: "unsupported" } })
+      const message = result.kind === "error" ? result.error.message : ""
+      expect(message).toContain("could not be asked completely")
+      expect(message).not.toContain("No engine on device")
+    } finally {
+      setSystemTime()
+    }
   })
 
   test("#given many engines b lists #when thread_create reopens b's closed thread #then each fallback call carries a wait budget no larger than the fallback total (#14271 review L1)", async () => {

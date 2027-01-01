@@ -98,7 +98,7 @@ async function findSession(remote: RemoteThreadSurface, device: string, thread: 
     if (!absent && endpoint === listed.primary) continue
     const remaining = deadline - Date.now()
     if (remaining <= 0) {
-      uncertain ||= absent
+      uncertain = true
       break
     }
     const outcome = await remote.sessions.endpointCommand(device, rpc, { endpoint, waitMs: remaining })
@@ -167,7 +167,7 @@ export async function sessionFileOf(
     return refusal(
       "unsupported",
       uncertain
-        ? `Device ${row.device} could not be asked completely: an engine it lists did not answer the find_session lookup (a timeout or an error), so the session file of closed thread ${thread} could not be found. Retry.`
+        ? `Device ${row.device} could not be asked completely: an engine it lists did not answer the find_session lookup (a timeout or an error) or was not asked in time, so the session file of closed thread ${thread} could not be found. Retry.`
         : listed
           ? `No engine on device ${row.device} that it lists can find the session file of closed thread ${thread} by its id (find_session): its primary engine is older than that lookup (for example an older desktop app runtime running its default host), so the thread cannot be opened from here.`
           : `Device ${row.device} could not list its engines to try another, so only its primary engine could be asked, and that engine does not serve the find_session lookup; the session file of closed thread ${thread} cannot be found from here.`,
