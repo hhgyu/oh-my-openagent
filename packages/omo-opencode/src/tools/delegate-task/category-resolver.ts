@@ -41,6 +41,8 @@ function resolveCategoryPromptAppendForModel(
 }
 
 export interface CategoryResolutionResult {
+  /** The category whose settings apply: the current name for a retired one. */
+  category?: string
   agentToUse: string
   categoryModel: DelegatedModelConfig | undefined
   categoryPromptAppend: string | undefined
@@ -313,6 +315,7 @@ Available categories: ${categoryNames.join(", ")}`)
   }
 
   return {
+    category: categoryName,
     agentToUse: SISYPHUS_JUNIOR_AGENT,
     categoryModel,
     categoryPromptAppend,

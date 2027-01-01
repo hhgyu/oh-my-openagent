@@ -61,6 +61,7 @@ type CapturedModel = {
 }
 
 type CapturedLaunchInput = {
+  readonly category?: string
   readonly agent?: string
   readonly model?: CapturedModel
   readonly fallbackChain?: unknown
@@ -623,6 +624,77 @@ describe("sisyphus-task", () => {
 
         // then
         expect(requireCapturedLaunchInput(launchInput).agent).toBe("Sisyphus-Junior")
+      },
+      { timeout: 10000 },
+    )
+
+    test(
+      "launches a retired category name under the current one",
+      async () => {
+        // given
+        const { createDelegateTask } = require("./tools")
+
+        let launchInput: CapturedLaunchInput | undefined
+        const mockManager = {
+          launch: async (input: CapturedLaunchInput) => {
+            launchInput = input
+            return {
+              id: "task-123",
+              status: "pending",
+              description: "Test task",
+              agent: "sisyphus-junior",
+              sessionID: "test-session",
+            }
+          },
+        }
+        const mockClient = {
+          app: { agents: async () => ({ data: [] }) },
+          config: { get: async () => ({}) },
+          provider: { list: async () => ({ data: { connected: ["openai"] } }) },
+          model: { list: async () => ({ data: [{ provider: "openai", id: "gpt-5.5" }] }) },
+          session: {
+            create: async () => ({ data: { id: "test-session" } }),
+            prompt: async () => ({ data: {} }),
+            promptAsync: async () => ({ data: {} }),
+            messages: async () => ({ data: [] }),
+            status: async () => ({ data: {} }),
+          },
+        }
+
+        const tool = createDelegateTask({
+          manager: mockManager,
+          client: mockClient,
+          connectedProvidersOverride: TEST_CONNECTED_PROVIDERS,
+          availableModelsOverride: createTestAvailableModels(),
+        })
+
+        const toolContext = {
+          sessionID: "parent-session",
+          messageID: "parent-message",
+          agent: "sisyphus",
+          abort: new AbortController().signal,
+        }
+
+        const args: {
+          description: string
+          prompt: string
+          category: string
+          run_in_background: boolean
+          load_skills: string[]
+          subagent_type?: string
+        } = {
+          description: "Retired category test",
+          prompt: "Do something",
+          category: "deep",
+          run_in_background: true,
+          load_skills: [],
+        }
+
+        // when
+        await tool.execute(args, toolContext)
+
+        // then
+        expect(requireCapturedLaunchInput(launchInput).category).toBe("deep-low")
       },
       { timeout: 10000 },
     )
