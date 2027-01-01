@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:f1ddc784f5ba2b7f01bd5d204cedc68325fb32d7d34e3db1258741f982897eb4:6f64c0f9379273dcfdc286d323ba92a791272281b53aec177a0861ac8d302c64
+// omo-codex-install:e0cd7f443f1abdbd429bfeff1f8d8093c44d984c725aecd8023888f077007666:f12b81d4785ee0d981b85a2343189f0fe24d3f974a3b056c6e0a1b866d6eaa38
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -20885,6 +20885,91 @@ function resolveOmoConfigView(options) {
   };
 }
 
+// packages/omo-config-core/src/loader/user-caps.ts
+var lower = (value) => typeof value === "number" ? value : Number.POSITIVE_INFINITY;
+var zeroIsUnlimited = (value) => typeof value === "number" && value > 0 ? value : Number.POSITIVE_INFINITY;
+var offIsStricter = (value) => value === false ? 0 : 1;
+var CAPS = [
+  { at: "telemetry", rank: offIsStricter },
+  { at: "telemetry.enabled", rank: offIsStricter },
+  { at: "telemetry.rawTurnSampleRate", rank: lower },
+  { at: "session_wake.wake_limit", rank: zeroIsUnlimited },
+  { at: "memory.runtime.max_bytes", rank: zeroIsUnlimited },
+  { at: "memory.agents.*.runtime.max_bytes", rank: zeroIsUnlimited, otherwise: "memory.runtime.max_bytes" },
+  { at: "task.default_concurrency", rank: zeroIsUnlimited },
+  { at: "task.global_concurrency", rank: zeroIsUnlimited },
+  { at: "task.provider_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
+  { at: "task.model_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
+  { at: "task.residency_max_children", rank: lower },
+  { at: "task.max_depth", rank: lower },
+  { at: "task.team.max_members", rank: lower },
+  { at: "task.team.max_parallel_members", rank: lower },
+  { at: "task.team.max_wall_clock_minutes", rank: lower },
+  { at: "task.dag.max_nodes_per_run", rank: lower },
+  { at: "task.dag.max_runs_per_session", rank: lower },
+  { at: "agents.*.max_depth", rank: lower, otherwise: "task.max_depth" },
+  { at: "background_task.defaultConcurrency", rank: zeroIsUnlimited },
+  {
+    at: "background_task.providerConcurrency.*",
+    rank: zeroIsUnlimited,
+    otherwise: "background_task.defaultConcurrency"
+  },
+  { at: "background_task.modelConcurrency.*", rank: zeroIsUnlimited, otherwise: "background_task.defaultConcurrency" },
+  { at: "background_task.maxDepth", rank: lower },
+  { at: "background_task.maxLiveDescendantsPerRoot", rank: zeroIsUnlimited },
+  { at: "background_task.maxToolCalls", rank: lower },
+  { at: "background_task.circuitBreaker.maxToolCalls", rank: lower, otherwise: "background_task.maxToolCalls" }
+];
+var OWN_LANES = {
+  "task.model_concurrency.*": "task.provider_concurrency",
+  "background_task.modelConcurrency.*": "background_task.providerConcurrency"
+};
+function valueAt(document, path) {
+  return path.reduce((node, key) => isPlainRecord2(node) && Object.hasOwn(node, key) ? node[key] : undefined, document);
+}
+function places(document, pattern, path = [], name = "") {
+  const [head, ...rest] = pattern;
+  if (head === undefined)
+    return [[path, name]];
+  if (!isPlainRecord2(document))
+    return [];
+  const keys = head === "*" ? Object.keys(document) : Object.hasOwn(document, head) ? [head] : [];
+  return keys.flatMap((key) => places(document[key], rest, [...path, key], head === "*" ? key : name));
+}
+function withValue(document, path, value) {
+  const [head = "", ...rest] = path;
+  const copy = { ...document };
+  const child = copy[head];
+  if (rest.length > 0)
+    copy[head] = withValue(isPlainRecord2(child) ? child : {}, rest, value);
+  else if (value === undefined)
+    delete copy[head];
+  else
+    copy[head] = value;
+  return copy;
+}
+function cappedPaths(document) {
+  return CAPS.flatMap(({ at }) => at.startsWith("agents.") ? [] : places(document, at.split(".")).map(([path]) => path).filter((path) => !isPlainRecord2(valueAt(document, path))));
+}
+function keepUserCaps(own, merged) {
+  let kept = { ...merged };
+  for (const { at, rank, otherwise } of CAPS) {
+    const lanes = OWN_LANES[at];
+    for (const [path, name] of places(merged, at.split("."))) {
+      const set = valueAt(own, path);
+      const provider = name.split("/")[0] ?? name;
+      if (set === undefined && lanes !== undefined && valueAt(own, [...lanes.split("."), provider]) !== undefined) {
+        kept = withValue(kept, path, undefined);
+        continue;
+      }
+      const ceiling = set ?? (otherwise === undefined ? undefined : valueAt(own, otherwise.split(".").map((key) => key === "*" ? name : key)));
+      if (ceiling !== undefined && rank(valueAt(kept, path)) > rank(ceiling))
+        kept = withValue(kept, path, ceiling);
+    }
+  }
+  return kept;
+}
+
 // packages/omo-config-core/src/loader/user-limits.ts
 import { isDeepStrictEqual } from "node:util";
 
@@ -20892,7 +20977,7 @@ import { isDeepStrictEqual } from "node:util";
 var SAME_TOOLS = [
   ["edit", "write", "patch", "multiedit", "apply_patch"],
   ["bash", "shell"],
-  ["task", "agent", "subagent", "call_omo_agent"]
+  ["task", "delegate_task", "agent", "subagent", "call_omo_agent"]
 ];
 var sameTool = (name) => SAME_TOOLS.find((names) => names.includes(name.toLowerCase())) ?? [name];
 var isPattern = (name) => /[*?]/.test(name);
@@ -20914,6 +20999,12 @@ var LIMIT_FIELDS = [
   "max_depth",
   "max_turns"
 ];
+function inUsersOrder(user, entries) {
+  if (!isPlainRecord2(user))
+    return entries;
+  const names = [...Object.keys(user).filter((name) => Object.hasOwn(entries, name)), ...Object.keys(entries)];
+  return Object.fromEntries(names.map((name) => [name, entries[name]]));
+}
 function keepPermission(user, merged, floor) {
   if (user === undefined)
     return merged;
@@ -20933,11 +21024,12 @@ function keepPermission(user, merged, floor) {
       ...Object.entries(user).map(([pattern, value]) => [pattern, stricter(value, merged)])
     ]);
   }
-  return Object.fromEntries(Object.entries(merged).flatMap(([pattern, value]) => {
+  const kept = Object.entries(merged).flatMap(([pattern, value]) => {
     if (Object.hasOwn(user, pattern))
       return [[pattern, stricter(user[pattern], value)]];
     return strictness(value) >= floor ? [[pattern, value]] : [];
-  }));
+  });
+  return inUsersOrder(user, Object.fromEntries(kept));
 }
 function withoutLooser(value, floor) {
   if (!isPlainRecord2(value))
@@ -20971,7 +21063,7 @@ function keepWorkerLimits(user, merged, options) {
     ...rules.map((rule) => strictness(rule["effect"]))
   ]);
   const limited = strictestLimit > 0;
-  const isAllowlist = options.toolAllowlist === true && isPlainRecord2(tools) && tools["*"] !== true && Object.entries(tools).some(([name, value]) => value === true && !isPattern(name));
+  const isAllowlist = options.toolAllowlist === true && isPlainRecord2(tools);
   const isDisallowed = (tool) => disallowed.some((entry) => nameCovers(entry, tool));
   const ruleLevel = (name) => strictest(rules.flatMap(({ action, effect }) => typeof action === "string" && sameTool(name).some((tool) => nameCovers(action, tool)) ? [strictness(effect)] : []));
   const level = (name) => strictest([
@@ -20992,7 +21084,7 @@ function keepWorkerLimits(user, merged, options) {
       kept[field] = typeof value === "number" ? Math.min(own, value) : own;
   }
   if (isPlainRecord2(merged["tools"]))
-    kept["tools"] = Object.fromEntries(Object.entries(merged["tools"]).flatMap(([name, value]) => {
+    kept["tools"] = inUsersOrder(tools, Object.fromEntries(Object.entries(merged["tools"]).flatMap(([name, value]) => {
       if (isPlainRecord2(tools) && isOwn(tools, name))
         return [[name, tools[name] === false ? false : value]];
       if (value === false)
@@ -21002,11 +21094,11 @@ function keepWorkerLimits(user, merged, options) {
       if (forbids(name))
         return [[name, false]];
       return level(name) > 0 || isAllowlist ? [] : [[name, value]];
-    }));
+    })));
   else if (isPlainRecord2(tools))
     kept["tools"] = tools;
   if (isPlainRecord2(merged["permission"]))
-    kept["permission"] = Object.fromEntries(Object.entries(merged["permission"]).flatMap(([name, value]) => {
+    kept["permission"] = inUsersOrder(permission, Object.fromEntries(Object.entries(merged["permission"]).flatMap(([name, value]) => {
       if (isPlainRecord2(permission) && isOwn(permission, name))
         return [[name, keepPermission(permission[name], value, level(name))]];
       if (strictness(value) === DENY)
@@ -21019,7 +21111,7 @@ function keepWorkerLimits(user, merged, options) {
       const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value);
       const left = withoutLooser(within, ruleLevel(name));
       return left === undefined ? [] : [[name, left]];
-    }));
+    })));
   else if (isPlainRecord2(permission))
     kept["permission"] = permission;
   if (Array.isArray(merged["permissions"])) {
@@ -21041,6 +21133,24 @@ function keepWorkerLimits(user, merged, options) {
     kept["allowed_subagents"] = Array.isArray(merged["allowed_subagents"]) ? strings(merged["allowed_subagents"]).filter((name) => allowed.includes(name)) : allowed;
   }
   return kept;
+}
+function withoutDepthBypass(user, section, merged) {
+  if (!isPlainRecord2(merged))
+    return merged;
+  const own = user[section];
+  const task = user["task"];
+  const taskCapped = isPlainRecord2(task) && typeof task["max_depth"] === "number";
+  return Object.fromEntries(Object.entries(merged).map(([name, value]) => {
+    if (!isPlainRecord2(value) || !Object.hasOwn(value, "allowed_subagents"))
+      return [name, value];
+    const entries = isPlainRecord2(own) ? Object.entries(own) : [];
+    const mine = entries.find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+    const set = isPlainRecord2(mine) ? mine : {};
+    if (Array.isArray(set["allowed_subagents"]) || !(taskCapped || typeof set["max_depth"] === "number"))
+      return [name, value];
+    const { allowed_subagents: _bypass, ...rest } = value;
+    return [name, rest];
+  }));
 }
 function withOwnLimits(user, merged) {
   if (!isPlainRecord2(user) || !isPlainRecord2(merged))
@@ -21069,12 +21179,16 @@ function keepUserLimits(user, merged, options = {}) {
       return [name, keepWorkerLimits(own[other], withOwnLimits(own[other], value), options)];
     }));
   }
-  return kept;
+  for (const section of ["agents", "categories"]) {
+    if (kept[section] !== undefined)
+      kept[section] = withoutDepthBypass(user, section, kept[section]);
+  }
+  return keepUserCaps(user, kept);
 }
 
 // packages/omo-config-core/src/loader/limited-view.ts
 var mergeLayers = (layers) => layers.reduce((merged, layer) => mergeOmoConfigRecords(merged, layer.config), {});
-function valueAt(document, path) {
+function valueAt2(document, path) {
   return path.reduce((node, key) => isPlainRecord2(node) && Object.hasOwn(node, key) ? node[key] : undefined, document);
 }
 function isLifted(merged, kept) {
@@ -21088,13 +21202,13 @@ function isLifted(merged, kept) {
 }
 function liftedPaths(merged, kept) {
   return ["agents", "categories"].flatMap((section) => {
-    const all = valueAt(merged, [section]);
+    const all = valueAt2(merged, [section]);
     if (all === undefined)
       return [];
     if (!isPlainRecord2(all))
-      return isDeepStrictEqual2(all, valueAt(kept, [section])) ? [] : [[section]];
+      return isDeepStrictEqual2(all, valueAt2(kept, [section])) ? [] : [[section]];
     return Object.entries(all).flatMap(([name, worker]) => {
-      const left = valueAt(kept, [section, name]);
+      const left = valueAt2(kept, [section, name]);
       if (!isPlainRecord2(worker))
         return isDeepStrictEqual2(worker, left) ? [] : [[section, name]];
       return LIMIT_FIELDS.flatMap((field) => {
@@ -21103,8 +21217,8 @@ function liftedPaths(merged, kept) {
         if (value === undefined)
           return [];
         if (!isPlainRecord2(value))
-          return isLifted(value, valueAt(left, [field])) ? [path] : [];
-        return Object.entries(value).flatMap(([key, entry]) => isLifted(entry, valueAt(left, [field, key])) ? [[...path, key]] : []);
+          return isLifted(value, valueAt2(left, [field])) ? [path] : [];
+        return Object.entries(value).flatMap(([key, entry]) => isLifted(entry, valueAt2(left, [field, key])) ? [[...path, key]] : []);
       });
     });
   });
@@ -21124,15 +21238,16 @@ function resolveLimitedOmoConfigView(options) {
   const resolved = view(layers);
   const own = view(layers.filter((layer) => layer.source.scope === "user")).config;
   const config = keepUserLimits(own, resolved.config, limits);
-  const lifted = liftedPaths(resolved.config, config);
+  const capped = cappedPaths(resolved.config).filter((path) => !isDeepStrictEqual2(valueAt2(resolved.config, path), valueAt2(config, path)));
+  const lifted = [...liftedPaths(resolved.config, config), ...capped];
   const prefixes = viewPrefixes(harness, resolved.profile);
   const reason = "it would lift a limit in your own settings";
   const ignored = layers.flatMap(({ config: file, source }) => {
     if (source.scope === "user")
       return [];
     const issuePaths = lifted.flatMap((path) => prefixes.flatMap((prefix) => {
-      const value = valueAt(file, [...prefix, ...path]);
-      return value === undefined || !isLifted(value, valueAt(config, path)) ? [] : [[...prefix, ...path].join(".")];
+      const value = valueAt2(file, [...prefix, ...path]);
+      return value === undefined || !isLifted(value, valueAt2(config, path)) ? [] : [[...prefix, ...path].join(".")];
     }));
     if (issuePaths.length === 0)
       return [];
