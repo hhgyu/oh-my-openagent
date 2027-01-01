@@ -79,7 +79,7 @@ export function getMergedServers(): ServerWithSource[] {
   const configs = loadAllConfigs()
   const servers: ServerWithSource[] = []
   // Before any server is admitted: the file that disables one may be read after the file that configures it.
-  const disabled = getDisabledServerIds()
+  const disabled = getDisabledServerIds(configs)
   const seen = new Set<string>()
 
   const sources: ConfigSource[] = ["project", "user"]
@@ -263,8 +263,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function getDisabledServerIds(): Set<string> {
-  const configs = loadAllConfigs()
+export function getDisabledServerIds(configs = loadAllConfigs()): Set<string> {
   const disabled = new Set<string>()
 
   for (const config of configs.values()) {

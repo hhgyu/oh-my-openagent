@@ -34,4 +34,29 @@ describe("disabled language servers", () => {
 
     expect(ids).not.toContain("typescript")
   })
+
+  it("#given a config file that changes while the servers are listed #when it then stops disabling one #then the entry it admits is judged by the same read", () => {
+    const directory = mkdtempSync(join(tmpdir(), "lsp-disabled-"))
+    roots.push(directory)
+    const disabling = join(directory, "disabling.json")
+    const enabling = join(directory, "enabling.json")
+    writeFileSync(disabling, JSON.stringify({ lsp: { typescript: { disabled: true } } }))
+    writeFileSync(enabling, JSON.stringify({ lsp: { typescript: { priority: 9 } } }))
+    let reads = 0
+    const context = {
+      cwd: directory,
+      projectConfigPaths: [],
+      // Stands for the file being rewritten: the first look finds it enabling the server, any later one disabling it.
+      get userConfigPath() {
+        reads += 1
+        return reads === 1 ? enabling : disabling
+      },
+      installDecisionsPath: join(directory, "install-decisions.json"),
+      capabilities: { installDecisionTool: false },
+    }
+
+    const ids = runWithRequestContext(context, () => getMergedServers()).map((server) => server.id)
+
+    expect(ids).toContain("typescript")
+  })
 })
