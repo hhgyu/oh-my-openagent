@@ -23,6 +23,8 @@ type Cap = {
  * user wrote is a ceiling: without it a project's value counts as before.
  */
 const CAPS: readonly Cap[] = [
+  // The OpenCode plugin writes its opt-out as a bare switch.
+  { at: "telemetry", rank: offIsStricter },
   { at: "telemetry.enabled", rank: offIsStricter },
   { at: "telemetry.rawTurnSampleRate", rank: lower },
   { at: "session_wake.wake_limit", rank: zeroIsUnlimited },
@@ -89,7 +91,12 @@ function withValue(document: ReadonlyDocument, path: KeyPath, value: unknown): R
 /** Every setting of a document that a cap applies to, outside the agents, whose fields are reported by name. */
 export function cappedPaths(document: ReadonlyDocument): KeyPath[] {
   return CAPS.flatMap(({ at }) =>
-    at.startsWith("agents.") ? [] : places(document, at.split(".")).map(([path]) => path),
+    at.startsWith("agents.")
+      ? []
+      : places(document, at.split("."))
+          .map(([path]) => path)
+          // A section is reported by the settings in it.
+          .filter((path) => !isPlainRecord(valueAt(document, path))),
   )
 }
 

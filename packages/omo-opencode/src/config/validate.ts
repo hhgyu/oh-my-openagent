@@ -56,6 +56,13 @@ function schemaMessages(
   return [...validationMessages, ...unknownKeyMessages]
 }
 
+/** The keys of a view that are valid on their own, as written: schema defaults come after the views are merged. */
+function validKeys(rawConfig: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(rawConfig).filter(([key, value]) => OhMyOpenCodeConfigSchema.safeParse({ [key]: value }).success),
+  )
+}
+
 function parseConfig(rawConfig: Record<string, unknown>): Partial<OhMyOpenCodeConfig> {
   let config: Partial<OhMyOpenCodeConfig> = {}
   for (const [key, value] of Object.entries(rawConfig)) {
@@ -70,27 +77,29 @@ function parseConfig(rawConfig: Record<string, unknown>): Partial<OhMyOpenCodeCo
 function parseConfigView(view: OmoOpenCodeConfigView, homeDir: string | undefined): LoadedConfigView {
   const pruned = prunePluginView({ config: view.config, homeDir, keyPrefix: view.keyPrefix, path: view.path })
   return {
-    config: parseConfig(pruned.config),
+    config: validKeys(pruned.config),
     messages: schemaMessages(view.path, view.config, pruned.issues),
     path: view.path,
     warnings: pruned.warnings,
   }
 }
 
-function mergeViews(views: readonly LoadedConfigView[]): OhMyOpenCodeConfig {
-  let config = OhMyOpenCodeConfigSchema.parse({})
-  for (const view of views) {
-    config = mergeConfigs(config, view.config)
-  }
-  return config
+function mergeViews(views: readonly LoadedConfigView[]): Record<string, unknown> {
+  return views.reduce<Record<string, unknown>>((merged, view) => mergeConfigs(merged, view.config), {})
+}
+
+function withDefaults(written: Record<string, unknown>): OhMyOpenCodeConfig {
+  return { ...OhMyOpenCodeConfigSchema.parse({}), ...parseConfig(written) }
 }
 
 /**
- * What a project's block says about other keys replaces these sections as a whole; the values only the user sets, and
- * the limits they set for an agent, stay.
+ * The user's floor, applied once to everything the files say: the limits the user set hold whatever a project writes,
+ * and the values only the user sets stay theirs.
  */
-function keepUserSettings(config: OhMyOpenCodeConfig, own: OhMyOpenCodeConfig): OhMyOpenCodeConfig {
-  const kept: OhMyOpenCodeConfig = {
+function keepUserSettings(merged: Record<string, unknown>, ownWritten: Record<string, unknown>): OhMyOpenCodeConfig {
+  const config = withDefaults(keepUserLimits(ownWritten, merged))
+  const own = withDefaults(ownWritten)
+  return {
     ...config,
     git_master: { ...config.git_master, git_env_prefix: own.git_master.git_env_prefix },
     ...(config.monitor === undefined
@@ -99,14 +108,6 @@ function keepUserSettings(config: OhMyOpenCodeConfig, own: OhMyOpenCodeConfig): 
     ...(config.model_capabilities === undefined
       ? {}
       : { model_capabilities: { ...config.model_capabilities, source_url: own.model_capabilities?.source_url } }),
-  }
-  const { agents, categories } = keepUserLimits(own, kept)
-  return {
-    ...kept,
-    ...parseConfig({
-      ...(agents === undefined ? {} : { agents }),
-      ...(categories === undefined ? {} : { categories }),
-    }),
   }
 }
 

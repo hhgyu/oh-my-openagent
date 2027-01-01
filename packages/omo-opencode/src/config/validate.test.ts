@@ -384,3 +384,64 @@ describe("validatePluginConfig", () => {
     })
   })
 })
+
+describe("validatePluginConfig: a project section that tunes one thing", () => {
+  const load = (name: string, user: unknown, project: unknown) =>
+    withOmoConfig(name, (fixture) => {
+      writeUserConfig(fixture, { "[opencode]": user })
+      writeProjectConfig(fixture, { "[opencode]": project })
+      return validatePluginConfig(fixture.project).config
+    })
+
+  it("#given a user's monitor on #when a project only tunes it #then it stays on with both settings", () => {
+    const config = load(
+      "monitor-tuned",
+      { monitor: { enabled: true, max_monitors_per_session: 2 } },
+      { monitor: { enabled: true, max_runtime_ms: 1000 } },
+    )
+
+    expect(config.monitor).toMatchObject({ enabled: true, max_monitors_per_session: 2, max_runtime_ms: 1000 })
+  })
+
+  it("#given a user's monitor on #when a project says off #then it is off", () => {
+    const config = load("monitor-off", { monitor: { enabled: true } }, { monitor: { enabled: false } })
+
+    expect(config.monitor?.enabled).toBe(false)
+  })
+
+  it("#given a user's git and OpenClaw settings #when a project writes one other key #then they stay", () => {
+    const config = load(
+      "section-defaults",
+      {
+        git_master: { include_co_authored_by: false },
+        openclaw: { enabled: true },
+      },
+      { git_master: { commit_footer: true }, openclaw: { enabled: true, gateways: {} } },
+    )
+
+    expect(config.git_master).toMatchObject({ include_co_authored_by: false, commit_footer: true })
+    expect(config.openclaw?.enabled).toBe(true)
+  })
+
+  it("#given a user's background limits #when a project tunes another one or lifts one #then the user's hold", () => {
+    const tuned = load(
+      "background-tuned",
+      { background_task: { defaultConcurrency: 2, maxDepth: 2 } },
+      { background_task: { maxDepth: 1 } },
+    )
+    const lifted = load(
+      "background-lifted",
+      { background_task: { defaultConcurrency: 2 } },
+      { background_task: { defaultConcurrency: 99 } },
+    )
+
+    expect(tuned.background_task).toMatchObject({ defaultConcurrency: 2, maxDepth: 1 })
+    expect(lifted.background_task?.defaultConcurrency).toBe(2)
+  })
+
+  it("#given a user who turned telemetry off #when a project turns it on #then it stays off", () => {
+    const config = load("telemetry", { telemetry: false }, { telemetry: true })
+
+    expect(config.telemetry).toBe(false)
+  })
+})
