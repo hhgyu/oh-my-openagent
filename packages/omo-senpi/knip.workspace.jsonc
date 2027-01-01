@@ -149,8 +149,8 @@
         "scripts/qa/memory-skill-startup-e2e.mjs",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
         "scripts/qa/memory-write-visual-qa.mjs",
-        // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
-        "scripts/qa/mock-completions-server.mjs",
+        // types for mock-completions-server.mjs: tsc reads them, knip resolves the import to the .mjs
+        "scripts/qa/mock-completions-server.d.mts",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
         "scripts/qa/model-profile-e2e-mock-provider.ts",
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs
