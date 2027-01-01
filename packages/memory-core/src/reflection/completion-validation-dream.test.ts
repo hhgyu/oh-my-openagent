@@ -250,6 +250,27 @@ describe("a new note of a dream that had notes put back", () => {
 })
 
 describe("a dream that loses no text lands whole", () => {
+  test.each([
+    [
+      "a line after an indented backtick line, which is no fence",
+      "Write this:\n\n    ```\n\n  - keep the receipts",
+      "Write this:\n\n    ```\n\n- keep the receipts",
+    ],
+    [
+      "a line after a tab and backticks, which is no fence",
+      "Write this:\n\n\t```\n\n  - keep the receipts",
+      "Write this:\n\n\t```\n\n- keep the receipts",
+    ],
+    [
+      "nothing but the closing fence that was missing",
+      "Run:\n```\n    npm ci\n\n- then  tell me",
+      "Run:\n```\n    npm ci\n```\n\n- then  tell me",
+    ],
+  ])("#given a note #when the dream changes %s #then nothing is put back", async (_, before, after) => {
+    const { putBack } = await rewrite(before, after)
+    expect(putBack).toEqual([])
+  })
+
   test("#given a line #when the dream moves it to another note #then nothing is put back", async () => {
     const { putBack, changed } = await dream(
       {

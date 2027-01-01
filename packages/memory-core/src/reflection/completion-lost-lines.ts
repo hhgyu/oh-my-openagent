@@ -1,6 +1,6 @@
 import { parseCatFileBatch } from "../git/repo-tree"
 import { FRONTMATTER_RE } from "../memfs/frontmatter-scalar"
-import { noteLines } from "./completion-note-text"
+import { countedAsBefore, noteLines, type NoteLine } from "./completion-note-text"
 
 type Git = (
   argv: readonly string[],
@@ -8,7 +8,9 @@ type Git = (
 ) => Promise<{ readonly stdout: string; readonly stdoutBytes?: Buffer }>
 
 interface Note {
+  /** Each line as it counts. */
   readonly lines: readonly string[]
+  readonly written: readonly NoteLine[]
   /** The notes its links lead to. */
   readonly links: ReadonlySet<string>
 }
@@ -116,22 +118,28 @@ export async function findLostLines(
   const ids = new Set([...tip.values(), ...changed.map(([, oid]) => oid)])
   const batch = await git(["cat-file", "--batch"], [...ids].join("\n") + "\n")
   const blobs = parseCatFileBatch(batch.stdoutBytes ?? Buffer.from(batch.stdout))
-  function read(from: string, oid: string): Note {
+  function read(from: string, oid: string, old?: Note): Note {
     const content = blobs.get(oid)
     if (content === undefined) throw new Error(`Cannot read memory blob ${oid}`)
     const links = new Set<string>()
-    const lines = noteLines(from, FRONTMATTER_RE.exec(content)?.[2] ?? content, (target, wiki) => {
+    const written = noteLines(from, FRONTMATTER_RE.exec(content)?.[2] ?? content, (target, wiki) => {
       const note = wiki && !known(target) && known(`${target}.md`) ? `${target}.md` : target
       const to = moved.get(note) ?? note
       links.add(to)
       return to
     })
-    return { lines, links }
+    const lines = old === undefined ? written.map((line) => line.counted) : countedAsBefore(written, old.written)
+    return { lines, written, links }
   }
 
   // A moved note's relative links are read from where they were written, as the link repair reads them.
-  const after = new Map([...tip].map(([path, oid]) => [path, read(movedFrom.get(path) ?? path, oid)]))
   const before = new Map(changed.map(([path, oid]) => [path, read(path, oid)]))
+  const after = new Map(
+    [...tip].map(([path, oid]) => {
+      const from = movedFrom.get(path) ?? path
+      return [path, read(from, oid, before.get(from))]
+    }),
+  )
   const [was, now] = [new Copies(), new Copies()]
   for (const path of base.keys()) was.add(path, (before.get(path) ?? after.get(path))?.lines ?? [], 1)
   for (const [path, note] of after) now.add(path, note.lines, 1)
