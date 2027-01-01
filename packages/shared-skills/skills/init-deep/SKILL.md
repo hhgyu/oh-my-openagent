@@ -158,6 +158,8 @@ for each background task ID (`bg_...`): background_output(task_id="bg_...")
 | Export count | 2x | >10 exports | LSP/cg |
 | Reference centrality | 3x | >20 refs | LSP/cg |
 
+Score = the sum of the Weights of every factor that meets its High Threshold (0 to 17).
+
 ### Decision Rules
 
 | Score | Action |
@@ -191,7 +193,7 @@ NEVER use Write to overwrite an existing file. ALWAYS check existence first via 
 
 ### Root AGENTS.md (Full Treatment)
 
-```markdown
+````markdown
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** {TIMESTAMP}
@@ -234,7 +236,7 @@ NEVER use Write to overwrite an existing file. ALWAYS check existence first via 
 
 ## NOTES
 {Gotchas}
-```
+````
 
 **Quality gates**: 50-150 lines, no generic advice, no obvious info.
 
