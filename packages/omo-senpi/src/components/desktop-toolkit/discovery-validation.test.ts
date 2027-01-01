@@ -1,6 +1,6 @@
 /// <reference types="bun-types" />
 
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 
 import { cleanup, content, execute, mcp, schema, setup } from "./thread-tools-test-support"
 
@@ -122,13 +122,33 @@ describe("desktop thread tool discovery validation", () => {
   }
 
   it("#given a discovery limit shorter than the call limit #when listing the toolkit never answers #then discovery ends at its own limit", async () => {
+    // given the discovery deadline in the test's hands, so it can only expire while tools/list is held
+    const discoveryTimeoutMs = 5_000
+    const deadlines: AbortController[] = []
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      if (ms !== discoveryTimeoutMs) return realTimeout(ms)
+      const deadline = new AbortController()
+      deadlines.push(deadline)
+      return deadline.signal
+    })
     const held = Promise.withResolvers<void>()
-    const stub = await mcp({ holdList: held.promise })
-    const host = await setup({ timeoutMs: 60_000, discoveryTimeoutMs: 20, reply: () => ({ grant: stub.grant }) })
-    await host.start()
-    expect(host.tools()).toEqual([])
-    expect(host.failureCount()).toBe(1)
-    held.resolve()
+    try {
+      const stub = await mcp({ holdList: held.promise })
+      const host = await setup({ timeoutMs: 60_000, discoveryTimeoutMs, reply: () => ({ grant: stub.grant }) })
+      const starting = host.start()
+      await stub.listStarted
+      expect(deadlines).toHaveLength(1)
+      // when
+      deadlines[0]?.abort(new DOMException("discovery limit reached", "TimeoutError"))
+      await starting
+      // then
+      expect(host.tools()).toEqual([])
+      expect(host.failureCount()).toBe(1)
+    } finally {
+      held.resolve()
+      timeout.mockRestore()
+    }
   })
 
   it("#given DELETE redirects #when discovery and a call succeed #then cleanup failure does not replace their results", async () => {
