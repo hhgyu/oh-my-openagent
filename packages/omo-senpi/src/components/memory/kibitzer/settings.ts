@@ -20,8 +20,6 @@ export interface KibitzerSidecarSettings {
   readonly eventCaps: KibitzerEventCaps
   /** `memory.recall.query_expansion`: whether the memory tool's search accepts added terms. Off by default. */
   readonly queryExpansion: boolean
-  /** `memory.recall.session_model_fallback`: whether the session's own model may judge. Off by default. */
-  readonly sessionModelFallback: boolean
 }
 
 export function resolveKibitzerSidecarSettings(recall: OmoMemoryRecall): KibitzerSidecarSettings {
@@ -37,6 +35,5 @@ export function resolveKibitzerSidecarSettings(recall: OmoMemoryRecall): Kibitze
       prompt: recall.event_caps.prompt,
     },
     queryExpansion: recall.query_expansion,
-    sessionModelFallback: recall.session_model_fallback,
   }
 }

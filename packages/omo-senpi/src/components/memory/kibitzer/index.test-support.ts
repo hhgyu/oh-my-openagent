@@ -20,10 +20,11 @@ export const SESSION_A = "main-session-a"
 export const SESSION_B = "main-session-b"
 
 const model: SenpiModelPort = { provider: "omo-mock", id: "mock-1" }
+const models: SenpiModelPort[] = [model, { provider: "omo-mock", id: "mock-2" }]
 export const registry = {
-  getAvailable: () => [model],
+  getAvailable: () => models,
   find: (provider: string, modelId: string) =>
-    provider === model.provider && modelId === model.id ? model : undefined,
+    models.find((entry) => entry.provider === provider && entry.id === modelId),
   getProviderAuth: () => undefined,
 }
 

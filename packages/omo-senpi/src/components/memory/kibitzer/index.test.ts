@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { acquireRecallWakeLease, RecallLedger, RecallWakeBusyError } from "@oh-my-opencode/memory-core"
+import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
 import type { ChildSpec, RunnerOutcome } from "@oh-my-opencode/senpi-task"
 import type { MemoryIdentityContext } from "../context"
 import { memorySettings } from "../memory.test-support"
@@ -314,6 +315,62 @@ describe("createKibitzerComposition", () => {
         data: expect.objectContaining({ category: "quick", cause: "session_model", model: "omo-mock/mock-1" }),
       }),
     ])
+  })
+
+  function fallbackSession() {
+    const recall = { ...memorySettings().recall, session_model_fallback: true }
+    const host = { categories: {} as OmoConfig["categories"], sessionModel: { provider: "omo-mock", id: "mock-1" } }
+    return { recall, host }
+  }
+
+  test.each([
+    ["the parent moved to another model", ["omo-mock/mock-1", "omo-mock/mock-2"]],
+    ["quick became available", ["omo-mock/mock-1", "omo-mock/mock-2"]],
+    ["the fallback was turned off", ["omo-mock/mock-1"]],
+  ])(
+    "#given a resident judge on the session's model #when %s #then the next wake does not run on the old one",
+    async (change, models) => {
+      const { recall, host } = fallbackSession()
+      const f = await harness({ recall }, host)
+      f.script(SESSION_A, [K8S])
+      const started = f.nextChild()
+      await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+      const first = await started
+      first.settle(completed)
+      await f.composition.whenIdle()
+
+      if (change === "the parent moved to another model") host.sessionModel = { provider: "omo-mock", id: "mock-2" }
+      if (change === "quick became available") host.categories = { quick: { model: "omo-mock/mock-2" } }
+      if (change === "the fallback was turned off") recall.session_model_fallback = false
+      f.script(SESSION_A, [HELM])
+      const replacement = models.length > 1 ? f.nextChild() : undefined
+      await f.dispatch("tool_call", { toolName: "read", input: { path: "deploy/values.yaml" } }, SESSION_A, 2)
+      ;(await replacement)?.settle(completed)
+      await f.composition.whenIdle()
+
+      expect(f.specs.map((spec) => spec.selectedModel)).toEqual(models)
+      expect(first.followUps).toEqual([])
+      expect(first.disposed).toBe(true)
+    },
+  )
+
+  test("#given a running judge on the session's model #when the parent moved to another model #then the next candidates go to a fresh judge", async () => {
+    const { recall, host } = fallbackSession()
+    const f = await harness({ recall }, host)
+    f.script(SESSION_A, [K8S])
+    const started = f.nextChild()
+    await f.dispatch("before_agent_start", prompt("how do we handle kubernetes rollouts"), SESSION_A, 1)
+    const first = await started
+
+    host.sessionModel = { provider: "omo-mock", id: "mock-2" }
+    f.script(SESSION_A, [HELM])
+    const replacement = f.nextChild()
+    await f.dispatch("tool_call", { toolName: "read", input: { path: "deploy/values.yaml" } }, SESSION_A, 2)
+    ;(await replacement).settle(completed)
+    await f.composition.whenIdle()
+
+    expect(f.specs.map((spec) => spec.selectedModel)).toEqual(["omo-mock/mock-1", "omo-mock/mock-2"])
+    expect(first.steers).toEqual([])
   })
 
   test("#given recall disabled or an unbound session #when hooks fire #then no sidecar is created and nothing is collected", async () => {

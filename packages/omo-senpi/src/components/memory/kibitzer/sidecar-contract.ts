@@ -52,6 +52,8 @@ export interface KibitzerSidecarChildInput {
   readonly maxItems: number
   /** Called when the factory drops an unprompted child and builds its replacement itself. */
   readonly replacingChild?: () => void
+  /** Registers how to tell, before each later wake, that the child may still take it. */
+  readonly currentWhile?: (holds: () => boolean) => void
 }
 
 /** The sidecar-owned half of the tool input: live nudge sets and the current wake's budget. */

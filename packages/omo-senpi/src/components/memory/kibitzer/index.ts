@@ -214,7 +214,12 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
       modelRegistry: () => captured.registry,
-      sessionModel: () => (settings.sessionModelFallback ? captured.model : undefined),
+      // Read again each time: turning the setting off has to reach a judge that is already resident.
+      sessionModel: () =>
+        resolveAgentRecallSettings(options.loadConfig({ cwd: options.cwd() }).config.memory, context.identity)
+          .session_model_fallback
+          ? captured.model
+          : undefined,
       onSessionModel: (notice) => observe.onSessionModel(sessionId, notice),
       projectTrusted: () => captured.projectTrusted,
       ...(logger === undefined ? {} : { logger }),

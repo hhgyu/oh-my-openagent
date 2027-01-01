@@ -299,12 +299,14 @@ export function createKibitzerSidecarChildStarter(
   const refusedModels = new Set<string>()
   return async (input) => {
     const registry = options.modelRegistry()
-    const resolution = resolveKibitzerSidecarModel({
-      ...(options.category === undefined ? {} : { category: options.category }),
-      config: options.loadConfig(),
-      registry,
-      sessionModel: options.sessionModel?.(),
-    })
+    const resolveNow = (): KibitzerSidecarModelResolution =>
+      resolveKibitzerSidecarModel({
+        ...(options.category === undefined ? {} : { category: options.category }),
+        config: options.loadConfig(),
+        registry: options.modelRegistry(),
+        sessionModel: options.sessionModel?.(),
+      })
+    const resolution = resolveNow()
     if (resolution.kind === "unavailable") {
       throw new KibitzerSidecarStartError(
         resolution.cause,
@@ -374,8 +376,13 @@ export function createKibitzerSidecarChildStarter(
     for (const candidate of kibitzerStartLadder(resolution, refusedModels)) {
       try {
         const child = await startAtCurrentTrust(candidate)
-        if (resolution.sessionModelFor !== undefined)
+        if (resolution.sessionModelFor !== undefined) {
+          input.currentWhile?.(() => {
+            const now = resolveNow()
+            return now.kind === "resolved" && now.sessionModelFor !== undefined && now.model === candidate.model
+          })
           options.onSessionModel?.({ ...resolution.sessionModelFor, model: candidate.model })
+        }
         return child
       } catch (error) {
         lastError = error

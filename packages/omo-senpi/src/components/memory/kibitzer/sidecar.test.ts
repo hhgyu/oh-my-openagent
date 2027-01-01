@@ -832,7 +832,6 @@ describe("KibitzerSidecar wake governance", () => {
       maxConcurrentWakes: 1,
       eventCaps: { toolArgs: 400, resultHead: 600, assistant: 1500, prompt: 12 },
       queryExpansion: false,
-      sessionModelFallback: false,
     })
     const harness = sidecarHarness({
       toolBudget: settings.toolBudget,
