@@ -93,7 +93,8 @@ describe("linkCachedPluginAgents", () => {
     expect(await readFile(join(agentsDir, "explorer.toml"), "utf8")).toBe('name = "explorer"\n')
   })
 
-  test.skipIf(process.platform === "win32")(
+  // The superuser may read a file without any permission.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "#given an installed agent #when copying the bundled replacement fails #then the installed file is still there",
     async () => {
       // given
