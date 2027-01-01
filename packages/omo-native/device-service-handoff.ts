@@ -135,7 +135,8 @@ type LinkStore = Omit<NonNullable<Parameters<typeof createCredentialStore>[1]>, 
 
 /** Refreshes the sign-in under the session read deadline; a refused one retires its sync pin. */
 const linkSession = (api: string, store: LinkStore): Session => {
-  const log = (line: string): void => void process.stderr.write(`${escapeForDisplay(line, { keepLineFeeds: true })}\n`)
+  const log = (line: string): void =>
+    void process.stderr.write(`${line.split("\n").map(escapeForDisplay).join("\n")}\n`)
   return createSession({
     api,
     store: createCredentialStore(api, { ...store, wait: SESSION_READ_WAIT }),
