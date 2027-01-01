@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { ChildProcess } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -188,6 +188,7 @@ describe("neutral formatter required host port", () => {
     const f = fixture()
     const timeoutMs = 20
     const kill = spyOn(ChildProcess.prototype, "kill").mockReturnValue(true)
+    jest.useFakeTimers()
     try {
       await createFormatterStep({
         markers: () => ["biome.json"],
@@ -195,10 +196,10 @@ describe("neutral formatter required host port", () => {
         resolveBinary: () => join(f.root, "not-an-installed-formatter"),
         config: { timeoutMs },
       })({ toolName: "write", input: { path: f.a } }, f.root)
-      // A timer of the same length that starts later fires after the formatter's own.
-      await new Promise((resolve) => setTimeout(resolve, timeoutMs))
+      jest.advanceTimersByTime(timeoutMs)
       expect(kill).not.toHaveBeenCalled()
     } finally {
+      jest.useRealTimers()
       kill.mockRestore()
     }
   })
