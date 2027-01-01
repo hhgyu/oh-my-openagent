@@ -46,6 +46,14 @@ function describePinnedSubmodules() {
 const CI_ATTEMPT_LIMIT_MS = 120_000
 const CI_STOP_GRACE_MS = 10_000
 
+function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error
+  }
+}
+
 async function updateSubmodules(attempt) {
   // git clones all of them before it fills the first folder. If an attempt ends in between, the next one finds the right
   // commit already there and leaves that folder empty, unless it is forced. Outside of CI a folder may hold changes.
@@ -76,9 +84,10 @@ async function updateSubmodules(attempt) {
         const killArgs = windowsTreeKillArgs(pid)
         if (killArgs.length > 0) spawnSync("taskkill", killArgs, { stdio: "ignore", windowsHide: true })
       } else {
-        process.kill(-pid, "SIGTERM")
-        const force = setTimeout(() => process.kill(-pid, "SIGKILL"), CI_STOP_GRACE_MS)
-        await ended.finally(() => clearTimeout(force))
+        signalGroup(pid, "SIGTERM")
+        await Promise.race([ended, sleep(CI_STOP_GRACE_MS, undefined, { ref: false })])
+        // Also for what git left behind: a download can outlive it.
+        signalGroup(pid, "SIGKILL")
       }
     }
     await ended
