@@ -1,4 +1,4 @@
-import { inheritedRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
+import { childRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, sep } from "node:path"
@@ -265,7 +265,7 @@ export function buildRpcSpawn(spec: RpcSpawnSpec, runtime?: Partial<RpcSpawnRunt
   }
   return {
     command: resolved.execPath,
-    args: [...inheritedRuntimeArgs(), resolved.resolveRpcEntry(), ...childArgs, ...ancestryArgs],
+    args: [...childRuntimeArgs(resolved.execPath), resolved.resolveRpcEntry(), ...childArgs, ...ancestryArgs],
     cwd: spec.cwd,
     env,
   }
@@ -286,5 +286,10 @@ export function buildRpcModelCatalogSpawn(spec: RpcSpawnSpec, runtime?: Partial<
     }
   }
   const cliEntry = join(dirname(resolved.resolveRpcEntry()), "cli.js")
-  return { command: resolved.execPath, args: [...inheritedRuntimeArgs(), cliEntry, ...childArgs], cwd: spec.cwd, env }
+  return {
+    command: resolved.execPath,
+    args: [...childRuntimeArgs(resolved.execPath), cliEntry, ...childArgs],
+    cwd: spec.cwd,
+    env,
+  }
 }

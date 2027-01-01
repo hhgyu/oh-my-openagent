@@ -1,4 +1,4 @@
-import { inheritedRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
+import { childRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
@@ -171,7 +171,7 @@ function normalizeSenpiLauncher(executable: string, runtime: RpcSpawnRuntime): S
   ].find((candidate) => existsSync(join(candidate, "package.json")))
   if (packageRoot === undefined) return null
   const cliPath = declaredSenpiCli(packageRoot)
-  return { command: runtime.execPath, prefixArgs: [...inheritedRuntimeArgs(), cliPath] }
+  return { command: runtime.execPath, prefixArgs: [...childRuntimeArgs(runtime.execPath), cliPath] }
 }
 
 /**
