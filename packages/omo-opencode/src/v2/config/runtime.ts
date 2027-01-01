@@ -37,8 +37,8 @@ export function loadRuntimeConfig(options: LoadOmoConfigOptions = {}): RuntimeCo
   const { config: resolved, own } = resolveLimitedOmoConfigView({
     layers: loaded.layers,
     harness: "opencode",
+    // The host reads an agent's `tools` as one permission rule per name, unlike the Native task view above.
     profile: loaded.profile,
-    toolAllowlist: true,
   })
   const ownAgents = z.record(z.string(), z.unknown()).catch({}).parse(own.agents)
   const agents: Record<string, AgentOverride> = Object.create(null)

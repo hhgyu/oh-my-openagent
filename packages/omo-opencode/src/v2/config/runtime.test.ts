@@ -176,6 +176,16 @@ describe("OpenCode runtime config snapshot", () => {
     }
   })
 
+  it("#given a user's empty list of tools #when a project grants one #then only the Native task view takes the list as closed", () => {
+    const input = fixture({
+      [user]: { "[opencode]": { agents: { explore: { tools: {} } } } },
+      [project]: { "[opencode]": { agents: { explore: { tools: { bash: true } } } } },
+    })
+    const snapshot = loadRuntimeConfig(input.options)
+    expect({ ...snapshot.agents.agents.explore }).toMatchObject({ tools: { bash: true } })
+    expect(snapshot.config.agents?.explore?.tools).toEqual({})
+  })
+
   it("rereads independent snapshots without mutating caller fixtures", () => {
     const files = { [user]: { memory: { enabled: false } } }
     const input = fixture(files)
