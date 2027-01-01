@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:f5cc07bb05d2bc524efdedebd2a63fcdbf1b68b51cb7f9004f133e82c2f70d15:423190e40d5469074e28b550f3170012cc422130a70ede0d6f0953e217a9c8c4
+// omo-codex-install:3fe30496a93183f45f3efe0500c9c0ac88fe529d7934413f7d38a8ce3162ecea:22ce744bc2e1219d85a2a91b247a5f21119cf0540bb429017f9f8401e9f47972
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -10515,7 +10515,7 @@ function wrapNodeProcess(proc) {
     stdin: proc.stdin ?? emptyWritableStream(),
     pid: proc.pid,
     kill(signal) {
-      if (proc.killed || exitCode !== null)
+      if (proc.pid === undefined || proc.killed || exitCode !== null)
         return;
       proc.kill(signal);
     },
