@@ -871,6 +871,7 @@ describe("createTaskChildPlanner category tools", () => {
   const categories = {
     quick: { model: "openai/gpt-5.5", tools: { bash: false, write: false, read: true } },
     deep: { model: "openai/gpt-5.5", tools: { read: true } },
+    patchless: { model: "openai/gpt-5.5", tools: { edit: false } },
   }
   const planner = createTaskChildPlanner({ categories }, {}, () => registry([model("openai", "gpt-5.5")]))
 
@@ -879,8 +880,16 @@ describe("createTaskChildPlanner category tools", () => {
       planner({ prompt: "Look only.", parent_session_id: "parent-1", depth: 0, category: "quick" }),
     )
 
-    expect(resolved.plan.toolDenylist).toEqual(["bash", "write"])
+    expect(resolved.plan.toolDenylist).toEqual(["bash", "write", "apply_patch"])
     expect(resolved.plan.toolAllowlist).toBeUndefined()
+  })
+
+  test("#given a category that switches editing off #when planned #then the patch tool is denied with it", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Read only.", parent_session_id: "parent-1", depth: 0, category: "patchless" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["edit", "apply_patch"])
   })
 
   test("#given a category that switches nothing off #when planned #then its child keeps every tool", () => {
