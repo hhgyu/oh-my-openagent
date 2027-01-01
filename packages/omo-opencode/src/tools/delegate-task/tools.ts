@@ -195,6 +195,7 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         if (resolution.error) {
           return resolution.error
         }
+        delegateTaskArgs.category = resolution.category
         agentToUse = resolution.agentToUse
         categoryModel = resolution.categoryModel
         categoryPromptAppend = resolution.categoryPromptAppend
