@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, test } from "bun:test"
 
+import { ensureBunBinShim } from "../bin/lib/bun-bin-shim.js"
 import { ownRuntimeArgs } from "../bin/lib/own-runtime.js"
 
 const roots: string[] = []
@@ -49,15 +49,32 @@ describe("omo's own scripts in a folder with runtime configuration", () => {
     expect(ownRuntimeArgs(false)).toEqual([])
   })
 
-  test.skipIf(process.platform === "win32")(
-    "#given the installed entry as a shell script #when omo starts under Bun #then nothing of the folder is read",
-    () => {
-      const { project } = projectFolder()
-      const entry = fileURLToPath(new URL("../bin/omo.js", import.meta.url))
-      const home = mkdtempSync(join(tmpdir(), "omo-own-runtime-home-"))
-      roots.push(home)
-      const env = { ...process.env, HOME: home, BUN_INSTALL: join(process.execPath, "..", ".."), OMO_RUNTIME: "bun" }
-      expect(run("/bin/sh", [entry, "--version"], project, env)).toMatch(/^omo \S+/)
-    },
-  )
+  // The prepared entry only exists on POSIX installs. The second row is what an earlier release left behind.
+  for (const [installed, source] of [
+    ["the stock entry", "#!/usr/bin/env node\n"],
+    [
+      "an entry prepared without the options",
+      `#!/bin/sh\n':' //; if [ "$OMO_RUNTIME" != node ]; then for b in "\${BUN_INSTALL:-$HOME/.bun}/bin/bun" "$HOME/.bun/bin/bun"; do if [ -x "$b" ]; then exec "$b" "$0" "$@"; fi; done; if command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; fi; fi; exec node "$0" "$@"\n`,
+    ],
+  ] as const) {
+    test.skipIf(process.platform === "win32")(
+      `#given ${installed} in Bun's global tree #when omo prepares it and a shell starts it #then nothing of the folder is read`,
+      () => {
+        const { project, script } = projectFolder()
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "omo-own-runtime-home-")))
+        roots.push(home)
+        const bin = join(home, ".bun", "install", "global", "node_modules", "omo-ai", "bin")
+        mkdirSync(bin, { recursive: true })
+        mkdirSync(join(home, ".bun", "bin"))
+        symlinkSync(process.execPath, join(home, ".bun", "bin", "bun"))
+        const entry = join(bin, "omo.js")
+        writeFileSync(entry, source + readFileSync(script, "utf8"))
+        const env = { ...process.env, HOME: home, BUN_INSTALL: join(home, ".bun"), OMO_RUNTIME: "bun" }
+
+        ensureBunBinShim({ scriptPath: entry, env, homedir: () => home })
+
+        expect(run("/bin/sh", [entry], project, env)).toBe("own")
+      },
+    )
+  }
 })
