@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { extractZip as extractZipBase } from "../../shared"
@@ -120,7 +121,8 @@ export async function downloadAndInstallRipgrep(): Promise<string> {
 
   const filename = `ripgrep-${RG_VERSION}-${config.platform}.${config.extension}`
   const url = `https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${filename}`
-  const archivePath = join(installDir, filename)
+  // A name of its own: another install that runs at the same time removes only its own archive.
+  const archivePath = join(installDir, `${randomUUID()}-${filename}`)
 
   try {
     await downloadArchive(url, archivePath, config.sha256)

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 
@@ -51,7 +52,8 @@ export async function downloadCommentCheckerBinary(
   if (existsSync(binaryPath) && isCachedCommentCheckerCurrent(cacheDir)) return binaryPath
 
   const { url, sha256 } = options.resolveSource?.(asset) ?? asset
-  const archivePath = join(cacheDir, asset.assetName)
+  // A name of its own: another install that runs at the same time removes only its own archive.
+  const archivePath = join(cacheDir, `${randomUUID()}-${asset.assetName}`)
   options.logger.info(`${logLabel}: downloading release v${COMMENT_CHECKER_RELEASE_VERSION}`, { url, cacheDir })
   try {
     archive.ensureCacheDir(cacheDir)
