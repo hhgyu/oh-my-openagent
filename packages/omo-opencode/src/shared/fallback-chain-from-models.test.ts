@@ -114,6 +114,19 @@ describe("parseFallbackModelEntry (extended)", () => {
     })
   })
 
+  it.each([
+    { entry: "openai/gpt-5.5:max", provider: "openai", model: "gpt-5.5" },
+    { entry: "gpt-5.5:max", provider: "quotio", model: "gpt-5.5" },
+    { entry: "gpt-5.5:MAX", provider: "quotio", model: "gpt-5.5" },
+    { entry: "openrouter/openai/gpt-5.5:max", provider: "openrouter", model: "openai/gpt-5.5" },
+  ])("parses the :max level of $entry", ({ entry, provider, model }) => {
+    expect(parseFallbackModelEntry(entry, "quotio")).toEqual({ providers: [provider], model, variant: "max" })
+  })
+
+  it("keeps a model name that only ends in max", () => {
+    expect(parseFallbackModelEntry("qwen/qwen3-max", undefined)).toEqual({ providers: ["qwen"], model: "qwen3-max" })
+  })
+
   it("returns undefined for empty string", () => {
     expect(parseFallbackModelEntry("", undefined)).toBeUndefined()
     expect(parseFallbackModelEntry("  ", undefined)).toBeUndefined()
