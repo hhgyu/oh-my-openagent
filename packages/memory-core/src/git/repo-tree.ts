@@ -54,7 +54,18 @@ export async function readCatFileBatch(
   const argv = ["cat-file", "--batch"]
   const run = await git.result(argv, `${names.join("\n")}\n`)
   if (run.code !== 0) throw commandError(argv, run)
-  const output = run.stdoutBytes ?? Buffer.from(run.stdout, "utf8")
+  return parseCatFileRecords(run.stdoutBytes ?? Buffer.from(run.stdout, "utf8"))
+}
+
+/** The text of every blob in `git cat-file --batch` output, by object id; an id git does not have is absent. */
+export function parseCatFileBatch(output: Buffer): Map<string, string> {
+  const blobs = new Map<string, string>()
+  for (const { oid, type, content } of parseCatFileRecords(output))
+    if (type === "blob" && content !== undefined) blobs.set(oid, content)
+  return blobs
+}
+
+function parseCatFileRecords(output: Buffer): CatFileRecord[] {
   const records: CatFileRecord[] = []
   let offset = 0
   while (offset < output.length) {

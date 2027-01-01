@@ -44,7 +44,9 @@ export async function decideReflection(input: {
   await preflightReflectionDescriptions(worktree, worktree.baseSha, worktree.exec, (message, fields) => {
     input.warn(message, { ...fields })
   })
-  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
+    kind: run.request.trigger === "dream" ? "dream" : "reflection",
+  })
   const droppedNote =
     validation.status === "valid" || validation.status === "no_changes"
       ? validation.dropped?.length

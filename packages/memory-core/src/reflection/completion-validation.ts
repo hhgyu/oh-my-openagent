@@ -67,11 +67,17 @@ export function validateDreamTokenBudget(input: {
   }
 }
 
+export interface CompletionValidationOptions {
+  /** Which kind of run wrote the commits; each kind has its own rules for existing notes. Default: reflection. */
+  readonly kind?: "reflection" | "dream"
+  readonly beforeDrop?: (entries: readonly DroppedEntry[]) => Promise<void>
+}
+
 export async function validateCompletion(
   worktree: ReflectionWorktree,
   recordedBase: string,
   exec: GitExec = createNodeGitExec(),
-  beforeDrop?: (entries: readonly DroppedEntry[]) => Promise<void>,
+  options: CompletionValidationOptions = {},
 ): Promise<CompletionValidation> {
   try {
     const gitFile = await readFile(worktree.gitFilePath, "utf8")
@@ -99,7 +105,7 @@ export async function validateCompletion(
     const { applyLinkRepair, recognizeLinkRepair } = await import("#memory-completion-links")
     const prior = await recognizeLinkRepair(exec, worktree.dir, recordedBase, tipSha)
     if (prior !== undefined) await git(exec, worktree.dir, ["reset", "-q", "--hard", prior.runTip])
-    const screened = await screenEntries(exec, worktree, recordedBase, prior?.runTip ?? tipSha, beforeDrop)
+    const screened = await screenEntries(exec, worktree, recordedBase, prior?.runTip ?? tipSha, options)
     if (screened.status !== "valid") return screened
     const dropped = (screened.dropped ?? []).map((entry) => entry.path)
     const repair = await applyLinkRepair(exec, worktree.dir, recordedBase, screened.tipSha, dropped, prior)
@@ -134,7 +140,7 @@ const MAX_REPAIR_ROUNDS = 3
  * the dropped paths), also when a caller only probes eligibility, and also on a later failure: a run that then
  * fails is discarded, so the rewrite is never merged. The squashed commit carries one
  * `Omo-Completion-Dropped` trailer per dropped entry, so validating the same tip again reports them. Each round collects
- * every per-entry failure (secret-like content or name, invalid frontmatter); when there are any,
+ * every per-entry failure (secret-like content or name, invalid frontmatter, a note a reflection cut down); when there are any,
  * the branch is rewritten without those entries and screened again. Structural refusals (a path
  * escaping the repository, no changed paths) still fail the whole run.
  */
@@ -143,7 +149,7 @@ async function screenEntries(
   worktree: ReflectionWorktree,
   recordedBase: string,
   startTip: string,
-  beforeDrop?: (entries: readonly DroppedEntry[]) => Promise<void>,
+  { kind = "reflection", beforeDrop }: CompletionValidationOptions,
 ): Promise<CompletionValidation> {
   const dir = worktree.dir
   const dropped = new Map<string, string>()
@@ -176,30 +182,45 @@ async function screenEntries(
       }
     }
     const secrets = await findSecretLikeFailures((argv, stdin) => run(exec, dir, argv, stdin), recordedBase, tipSha)
-    const frontmatter = await findFrontmatterFailures(exec, dir, recordedBase, tipSha, changedPaths)
-    if (secrets.length === 0 && frontmatter.size === 0 && changedPaths.length === 0) {
+    const refused = await findFrontmatterFailures(exec, dir, recordedBase, tipSha, changedPaths)
+    for (const [path, reason] of await findNoteLosses(exec, dir, recordedBase, tipSha, kind))
+      if (!refused.has(path)) refused.set(path, reason)
+    if (secrets.length === 0 && refused.size === 0 && changedPaths.length === 0) {
       return { status: "failed", detail: "Reflection commits contain no changed paths" }
     }
-    if (secrets.length === 0 && frontmatter.size === 0) {
+    if (secrets.length === 0 && refused.size === 0) {
       return { status: "valid", tipSha, changedPaths, ...droppedList() }
     }
     if (round >= MAX_REPAIR_ROUNDS) {
       return {
         status: "failed",
-        detail: secrets[0]?.detail ?? [...frontmatter.values()][0] ?? "completion validation failed",
+        detail: secrets[0]?.detail ?? [...refused.values()][0] ?? "completion validation failed",
       }
     }
     // A secret in an earlier commit may be gone from the tip, so a multi-commit branch is first
-    // squashed with only the tip-level frontmatter failures removed; the squashed commit is then
+    // squashed with only the tip-level failures removed; the squashed commit is then
     // scanned and whatever still fails is a real entry to drop.
     const multiCommit = (await commitCount(exec, dir, recordedBase, tipSha)) > 1
-    const now = new Map<string, string>(frontmatter)
+    const now = new Map<string, string>(refused)
     if (!multiCommit) for (const { path, detail } of secrets) now.set(path, detail)
     for (const [path, reason] of now) if (!dropped.has(path)) dropped.set(path, reason)
     const entries = droppedList().dropped ?? []
     if (entries.length > 0) await beforeDrop?.(entries)
     tipSha = await squashWithoutPaths(exec, dir, recordedBase, tipSha, new Set(now.keys()), entries)
   }
+}
+
+/** Existing notes the run may not leave as it did, with the reason. */
+async function findNoteLosses(
+  exec: GitExec,
+  dir: string,
+  baseSha: string,
+  tipSha: string,
+  kind: "reflection" | "dream",
+): Promise<Map<string, string>> {
+  if (kind === "dream") return new Map()
+  const { findShrunkNotes } = await import("#memory-completion-links")
+  return findShrunkNotes((argv, stdin) => git(exec, dir, argv, stdin), baseSha, tipSha)
 }
 
 export async function listReflectionChangedPaths(
@@ -270,8 +291,8 @@ async function readOptional(path: string): Promise<string | null> {
   }
 }
 
-async function git(exec: GitExec, cwd: string, argv: readonly string[]) {
-  const result = await run(exec, cwd, argv)
+async function git(exec: GitExec, cwd: string, argv: readonly string[], stdin?: string) {
+  const result = await run(exec, cwd, argv, stdin)
   if (result.code !== 0) throw new Error(result.stderr.trim() || `git ${argv.join(" ")} failed`)
   return result
 }

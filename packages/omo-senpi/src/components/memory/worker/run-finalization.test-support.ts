@@ -31,7 +31,11 @@ export interface TargetedDreamSetup {
 }
 
 /** A settled reflection run: committed worktree, published outcome, and (by default) a landed merge. */
-export async function finalizationFixture(integrate = true, dream?: TargetedDreamSetup) {
+export async function finalizationFixture(
+  integrate = true,
+  dream?: TargetedDreamSetup,
+  seedFiles: Readonly<Record<string, string>> = dream?.seedFiles ?? {},
+) {
   const root = await mkdtemp(join(tmpdir(), "run-finalization-"))
   roots.push(root)
   const identity: MemoryIdentity = {
@@ -43,7 +47,7 @@ export async function finalizationFixture(integrate = true, dream?: TargetedDrea
   await repo.init({
     seedFiles: [
       { relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" },
-      ...Object.entries(dream?.seedFiles ?? {}).map(([relativePath, content]) => ({ relativePath, content })),
+      ...Object.entries(seedFiles).map(([relativePath, content]) => ({ relativePath, content })),
     ],
   })
   const journal = new TranscriptJournal({ journalDir: join(identity.paths.transcripts, "conversation-a") })

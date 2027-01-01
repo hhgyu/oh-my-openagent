@@ -27,9 +27,12 @@ import { withReflectionWriterLock } from "./reflection-writer-lock"
 export async function validateRunTip(context: RunFinalizationContext, runDir: string, ledger: ReservationRunLedger) {
   const worktree = worktreeFromLedger(context.identity, ledger)
   await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
-  return validateCompletion(worktree, ledger.baseSha, worktree.exec, async (entries) => {
-    // A rejected final entry leaves no Git trailer after the branch returns to base.
-    await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+  return validateCompletion(worktree, ledger.baseSha, worktree.exec, {
+    kind: ledger.kind,
+    beforeDrop: async (entries) => {
+      // A rejected final entry leaves no Git trailer after the branch returns to base.
+      await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+    },
   })
 }
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { ReflectionRequest } from "@oh-my-opencode/memory-core"
+import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-my-opencode/memory-core"
 import { createScriptedFactsPorts } from "./facts.test-support"
 import { createManualTimers, flush } from "./kibitzer/test-support"
 import { createReflectionChildHosting } from "./reflection-child"
@@ -137,6 +137,51 @@ describe("reflection runner", () => {
       runId: "run-a",
       outcome: "merged",
     })
+  })
+
+  test("#given a reflection that cuts a long note and adds another #when the run finishes #then the addition merges, the note keeps its text and the detail names it", async () => {
+    // given
+    const { bound, ports, tool, run } = setup()
+    const long = Array.from({ length: 20 }, (_, index) => `- Release step ${index} needs its own check.\n`).join("")
+    const guide = join(bound.paths.repo, "reference", "guide.md")
+    const before = `---\ndescription: Guide\n---\n\n${long}`
+    await initMemoryWithSeeds(new GitMemoryRepo({ dir: bound.paths.repo, agentId: bound.identity }), {
+      authorName: bound.identity,
+    })
+    mkdirSync(join(bound.paths.repo, "reference"), { recursive: true })
+    writeFileSync(guide, before)
+    git(bound.paths.repo, "add", "-A")
+    git(
+      bound.paths.repo,
+      ...["-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "seed", "--no-verify"],
+    )
+
+    // when
+    const running = run({ trigger: "step-count" })
+    const child = await ports.started(1)
+    const edit = tool(REFLECTION_MEMORY_TOOL_NAME)
+    await runTool(
+      edit,
+      {
+        command: "str_replace",
+        reason: "chore(reflection): trim",
+        file_path: "reference/guide.md",
+        old_string: long.trimEnd(),
+        new_string: "Shortened.",
+      },
+      toolContext(child.sessionID),
+    )
+    await runTool(edit, createInput, toolContext(child.sessionID))
+    child.finish()
+    const report = await running
+
+    // then
+    expect(report.status === "finished" ? report.runs[0] : undefined).toMatchObject({
+      outcome: "merged",
+      detail: expect.stringContaining("reference/guide.md"),
+    })
+    expect(readFileSync(guide, "utf8")).toBe(before)
+    expect(existsSync(join(bound.paths.repo, "reference", "tabs.md"))).toBe(true)
   })
 
   test("#given a child that committed and then failed #when the run finishes #then nothing merges, the worktree is removed and the failure is parked like Senpi's", async () => {

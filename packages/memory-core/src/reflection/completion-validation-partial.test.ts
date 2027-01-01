@@ -246,14 +246,18 @@ describe("reflection completion keeps valid notes when one entry fails validatio
     const { worktree } = await fixture()
     await commit(worktree.dir, { "reference/bare.md": "missing frontmatter\n" }, "bare note")
     await commit(worktree.dir, { "reference/leak.md": `${GOOD}${PEM}` }, "leak")
-    const interrupted = await validateCompletion(worktree, worktree.baseSha, worktree.exec, async (entries) => {
-      if (entries.length === 2) throw new Error("interrupted before second rewrite")
+    const interrupted = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
+      beforeDrop: async (entries) => {
+        if (entries.length === 2) throw new Error("interrupted before second rewrite")
+      },
     })
     expect(interrupted).toMatchObject({ status: "failed", detail: "interrupted before second rewrite" })
 
     let recorded: string[] = []
-    const resumed = await validateCompletion(worktree, worktree.baseSha, worktree.exec, async (entries) => {
-      recorded = entries.map((entry) => entry.path)
+    const resumed = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
+      beforeDrop: async (entries) => {
+        recorded = entries.map((entry) => entry.path)
+      },
     })
 
     const paths = ["reference/bare.md", "reference/leak.md"]
