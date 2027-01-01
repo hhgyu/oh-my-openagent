@@ -18,6 +18,7 @@ export function fakeUlwLoopHost() {
   const hooks = new Map<string, Callback>()
   const synthetic: Record<string, unknown>[] = []
   const emitted: unknown[] = []
+  const notices: unknown[] = []
   const skills: { name: string }[] = []
   const pending: Event[] = []
   const sessions = new Map<string, FakeSessionInfo>()
@@ -50,7 +51,9 @@ export function fakeUlwLoopHost() {
     },
     rpc: {
       register: async () => ({
-        events: { emit: async (_name: string, data: unknown) => void emitted.push(data) },
+        events: {
+          emit: async (name: string, data: unknown) => void (name === "notice" ? notices : emitted).push(data),
+        },
         dispose: async () => {},
       }),
     },
@@ -78,11 +81,14 @@ export function fakeUlwLoopHost() {
     host,
     synthetic,
     emitted,
+    notices,
     skills,
     sessions,
     sessionReads,
     idle: (sessionID: string, background: readonly unknown[] = []) =>
       call("experimental.idle", { sessionID, background }),
+    toolRan: (sessionID: string, tool: string, outcome: Readonly<Record<string, unknown>> = {}) =>
+      call("tool.execute.after", { sessionID, tool, input: {}, status: "completed", result: {}, ...outcome }),
     prompt: async (sessionID: string, text: string, metadata?: Record<string, unknown>) => {
       const input = {
         sessionID,

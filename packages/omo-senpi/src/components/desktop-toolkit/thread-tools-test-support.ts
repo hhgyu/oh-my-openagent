@@ -26,6 +26,7 @@ export async function setup(
     hostToolNames?: string
     reply?: (request: Record<string, unknown>) => Record<string, unknown> | undefined
     timeoutMs?: number
+    discoveryTimeoutMs?: number
     withRpc?: boolean
     withRegisterTool?: boolean
     deferred?: boolean
@@ -96,7 +97,12 @@ export async function setup(
   }
   if (options.withRpc !== false) pi.rpc = rpc
   if (options.withRegisterTool === false) Object.defineProperty(pi, "registerTool", { value: undefined })
-  const component = options.component ?? createDesktopToolkitComponent({ timeoutMs: options.timeoutMs ?? 1_000 })
+  const component =
+    options.component ??
+    createDesktopToolkitComponent({
+      timeoutMs: options.timeoutMs ?? 1_000,
+      ...(options.discoveryTimeoutMs === undefined ? {} : { discoveryTimeoutMs: options.discoveryTimeoutMs }),
+    })
   await component.register(pi, ctx)
   const dispatchStart = (id = "A") => pi.dispatch("session_start", { type: "session_start" }, session(id))
   const flushStartup = async () => {
