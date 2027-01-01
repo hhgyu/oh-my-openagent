@@ -321,6 +321,11 @@ export type LiveThreadSurface = ThreadHost &
     readonly gateway: GatewayEndpointPort
   }
 
+/** An endpoint that is no longer there, coded as the refusal it is; one that is there but unusable carries no code. */
+function goneEndpoint(socket: string): Error {
+  return Object.assign(new Error(`host_unavailable:${socket}`), { code: "ENOENT" })
+}
+
 function isConnectRefusal(error: unknown): boolean {
   const code = record(error) ? error.code : undefined
   return code === "ENOENT" || code === "ECONNREFUSED"
@@ -385,7 +390,7 @@ export function createLiveThreadSurface(
     let dial = connect
     let secret: Uint8Array | undefined
     if (tui) {
-      if (!exists(socket)) throw new Error(`host_unavailable:${socket}`)
+      if (!exists(socket)) throw goneEndpoint(socket)
       try {
         secret = readSecret(socket)
       } catch {
@@ -393,8 +398,9 @@ export function createLiveThreadSurface(
       }
     } else {
       const transport = await resolveRpcSocketTransport(socket)
-      if (transport === undefined || (process.platform !== "win32" && !exists(socket)))
-        throw new Error(`host_unavailable:${socket}`)
+      // A Windows endpoint is a pipe named through its secret file, so that file is what disappears with it.
+      if (process.platform === "win32" ? !exists(`${socket}.secret`) : !exists(socket)) throw goneEndpoint(socket)
+      if (transport === undefined) throw new Error(`host_unavailable:${socket}`)
       secret = transport.secret
       if (transport.address !== socket) dial = () => connect(transport.address)
     }
@@ -880,7 +886,6 @@ export function createLiveThreadSurface(
       )
       return "routable"
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("host_unavailable:")) return "dead"
       return isConnectRefusal(error) ? "dead" : "live_unresponsive"
     }
   }

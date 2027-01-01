@@ -4,7 +4,6 @@ import type { ThreadHost, ThreadHostSession, ThreadHostView } from "../thread/to
 import { handleOf } from "./seams"
 import type { DeviceRow, SessionRow } from "./types"
 
-const HOST_UNAVAILABLE = "host_unavailable:"
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined)
 
 const updatedMs = (session: ThreadHostSession): number => {
@@ -16,11 +15,9 @@ const updatedMs = (session: ThreadHostSession): number => {
 
 export type LocalSessionListing = { readonly rows: readonly SessionRow[]; readonly complete: boolean }
 
-/** An engine that did not answer and may hold sessions: one that is dead or has no socket here holds none. */
+/** An engine that did not answer and may hold sessions: a dead one, which includes a gone socket, holds none. */
 export const mayHoldUnlisted = (engine: ThreadHostView["hosts"][number]): boolean =>
-  engine.alive === false &&
-  engine.reason !== "dead" &&
-  !(typeof engine.error === "string" && engine.error.startsWith(HOST_UNAVAILABLE))
+  engine.alive === false && engine.reason !== "dead"
 
 /**
  * This device's sessions as listing rows, read from its own operator endpoint (#13787): the service's listing does not
@@ -46,7 +43,7 @@ export async function localSessionRows(
     }
   } catch (error) {
     // No operator endpoint running here holds no session; any other failure leaves this device unanswered.
-    return { rows: [], complete: error instanceof Error && error.message.startsWith(HOST_UNAVAILABLE) }
+    return { rows: [], complete: error instanceof Error && "code" in error && error.code === "ENOENT" }
   }
   const rows = sessions.map((session): SessionRow => {
     const durable = session.durableSessionId ?? session.sessionId

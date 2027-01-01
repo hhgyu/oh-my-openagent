@@ -1150,7 +1150,13 @@ describe("an open on this device", () => {
 
   test.each([
     ["did not answer the listing", { reason: "live_unresponsive" }, "host_unavailable", "listing_incomplete"],
-    ["has no socket", { reason: null, error: "host_unavailable:silent.sock" }, "not_found", undefined],
+    ["has no socket", { reason: "dead", error: "host_unavailable:silent.sock" }, "not_found", undefined],
+    [
+      "could not be read",
+      { reason: null, error: "host_unavailable:silent.sock" },
+      "host_unavailable",
+      "listing_incomplete",
+    ],
   ] as const)(
     "#given an engine of this device that %s #when close addresses a session none of the others holds #then it answers by whether that engine may hold it",
     async (_scenario, silent, code, reason) => {
