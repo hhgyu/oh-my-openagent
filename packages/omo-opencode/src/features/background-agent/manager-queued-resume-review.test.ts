@@ -17,6 +17,7 @@ type Internals = {
   concurrencyManager: ConcurrencyManager
   pendingByParent: Map<string, Set<string>>
   startResumedTask: (...args: unknown[]) => Promise<BackgroundTask>
+  pruneStaleTasksAndNotifications: () => void
   updateBackgroundTaskMarker: (parentSessionID: string | undefined) => void
 }
 
@@ -167,6 +168,27 @@ describe("queued resume review regressions", () => {
     await settleAdmission()
     // then
     expect(log.mock.calls.some((call) => JSON.stringify(call).includes("admission-dispatch-failure"))).toBe(true)
+  })
+
+  test("keeps the finished attempt when a queued continuation expires before admission", async () => {
+    // given
+    const { internals, task } = createResumeFixture()
+    const finished = { attemptId: "att_done", attemptNumber: 1, status: "completed" as const, completedAt: new Date() }
+    task.attempts = [finished]
+    task.currentAttemptID = finished.attemptId
+    await internals.concurrencyManager.acquire("explore")
+    await fixtures[0]?.manager.resume({
+      sessionId: "child",
+      prompt: "latest",
+      parentSessionId: "new-parent",
+      parentMessageId: "new-message",
+    })
+    task.queuedAt = new Date(1)
+    // when
+    internals.pruneStaleTasksAndNotifications()
+    // then
+    expect(task.status).toBe("error")
+    expect(task.attempts).toEqual([finished])
   })
 
   test("refuses a second continuation while one is queued", async () => {

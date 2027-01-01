@@ -3215,7 +3215,8 @@ The task was re-queued on a fallback model after a retryable failure.
                 : 0) / 1000,
             ) + "s",
         })
-        if (task.currentAttemptID) {
+        // A queued resume has no attempt of its own yet: the current one is the finished run before it.
+        if (task.currentAttemptID && !task.pendingResume) {
           finalizeAttempt(task, task.currentAttemptID, "error", errorMessage)
         } else {
           task.status = "error"
