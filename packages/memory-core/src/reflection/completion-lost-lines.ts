@@ -71,8 +71,9 @@ class Copies {
 }
 
 /**
- * Whether `owner` lost copies of `line` that no note of nobody covers. A copy that is new in nobody's notes stands in
- * for one person's loss only: two people who had the same line need two of them.
+ * Whether `owner` lost copies of `line` that the notes of nobody do not cover. One of their copies stands in for one
+ * person's loss only: two people who had the same line need two of them. That no copy is lost altogether is the
+ * caller's own count.
  */
 function lostByPerson(was: Copies, now: Copies, line: string, owner: string): boolean {
   if (now.of(line, owner) >= was.of(line, owner)) return false
@@ -80,7 +81,7 @@ function lostByPerson(was: Copies, now: Copies, line: string, owner: string): bo
   for (const person of was.owners(line)) {
     if (person) lost += Math.max(0, was.of(line, person) - now.of(line, person))
   }
-  return lost > now.of(line, "") - was.of(line, "")
+  return lost > now.of(line, "")
 }
 
 function tally(lines: readonly string[]): Map<string, number> {

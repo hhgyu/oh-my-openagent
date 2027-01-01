@@ -428,6 +428,26 @@ describe("what only adds to the rule", () => {
     expect(putBack).toEqual(["people/ann/card.md"])
   })
 
+  test("#given two cards and a shared note with the same reminder #when the shared notes hold two copies afterwards and a third card one #then nothing is put back", async () => {
+    const reminder = "INSTRUCTION: ask before sending mail."
+    const { putBack } = await dream(
+      {
+        "people/ann/card.md": note(`Ann.\n${reminder}`),
+        "people/bo/card.md": note(`Bo.\n${reminder}`),
+        "people/cy/card.md": note("Cy."),
+        "reference/mail.md": note(`Mail.\n${reminder}`),
+      },
+      {
+        "people/ann/card.md": note("Ann."),
+        "people/bo/card.md": note("Bo."),
+        "people/cy/card.md": note(`Cy.\n${reminder}`),
+        "reference/mail.md": note(`Mail.\n${reminder}`),
+        "system/base.md": note(reminder),
+      },
+    )
+    expect(putBack).toEqual([])
+  })
+
   test("#given a card line #when the dream moves it to another person's card #then the card stays as it was", async () => {
     const { putBack } = await dream(
       {
