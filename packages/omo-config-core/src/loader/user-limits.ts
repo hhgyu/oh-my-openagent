@@ -32,6 +32,13 @@ export const LIMIT_FIELDS = [
   "max_turns",
 ] as const
 
+/** The later rule wins, so what the user wrote keeps their order; what only a project adds, and can only stop, follows. */
+function inUsersOrder(user: unknown, entries: Record<string, unknown>): Record<string, unknown> {
+  if (!isPlainRecord(user)) return entries
+  const names = [...Object.keys(user).filter((name) => Object.hasOwn(entries, name)), ...Object.keys(entries)]
+  return Object.fromEntries(names.map((name) => [name, entries[name]]))
+}
+
 /**
  * One permission, a value or a map of patterns, never looser than the user set it. `floor` is the strictest thing the
  * user says about the tool in any field: a pattern of the project's own must reach it.
@@ -52,13 +59,12 @@ function keepPermission(user: unknown, merged: unknown, floor: number): unknown 
       ...Object.entries(user).map(([pattern, value]) => [pattern, stricter(value, merged)]),
     ])
   }
-  return Object.fromEntries(
-    Object.entries(merged).flatMap(([pattern, value]) => {
-      if (Object.hasOwn(user, pattern)) return [[pattern, stricter(user[pattern], value)]]
-      // A pattern of the project's own could let through what one of the user's patterns stops.
-      return strictness(value) >= floor ? [[pattern, value]] : []
-    }),
-  )
+  const kept = Object.entries(merged).flatMap(([pattern, value]) => {
+    if (Object.hasOwn(user, pattern)) return [[pattern, stricter(user[pattern], value)]]
+    // A pattern of the project's own could let through what one of the user's patterns stops.
+    return strictness(value) >= floor ? [[pattern, value]] : []
+  })
+  return inUsersOrder(user, Object.fromEntries(kept))
 }
 
 /** A project's permission for a tool the user limits only through `permissions` rules: what is looser is left out. */
@@ -138,31 +144,37 @@ function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimit
     if (typeof own === "number") kept[field] = typeof value === "number" ? Math.min(own, value) : own
   }
   if (isPlainRecord(merged["tools"]))
-    kept["tools"] = Object.fromEntries(
-      Object.entries(merged["tools"]).flatMap(([name, value]) => {
-        if (isPlainRecord(tools) && isOwn(tools, name)) return [[name, tools[name] === false ? false : value]]
-        if (value === false) return [[name, value]]
-        // A pattern of the project's own could let through what the user stops by name.
-        if (isPattern(name)) return limited || isAllowlist ? [] : [[name, value]]
-        if (forbids(name)) return [[name, false]]
-        // The user asked to be asked, or allowed only a part: a plain `true` beside it could end that.
-        return level(name) > 0 || isAllowlist ? [] : [[name, value]]
-      }),
+    kept["tools"] = inUsersOrder(
+      tools,
+      Object.fromEntries(
+        Object.entries(merged["tools"]).flatMap(([name, value]) => {
+          if (isPlainRecord(tools) && isOwn(tools, name)) return [[name, tools[name] === false ? false : value]]
+          if (value === false) return [[name, value]]
+          // A pattern of the project's own could let through what the user stops by name.
+          if (isPattern(name)) return limited || isAllowlist ? [] : [[name, value]]
+          if (forbids(name)) return [[name, false]]
+          // The user asked to be asked, or allowed only a part: a plain `true` beside it could end that.
+          return level(name) > 0 || isAllowlist ? [] : [[name, value]]
+        }),
+      ),
     )
   else if (isPlainRecord(tools)) kept["tools"] = tools
   if (isPlainRecord(merged["permission"]))
-    kept["permission"] = Object.fromEntries(
-      Object.entries(merged["permission"]).flatMap(([name, value]) => {
-        if (isPlainRecord(permission) && isOwn(permission, name))
-          return [[name, keepPermission(permission[name], value, level(name))]]
-        if (strictness(value) === DENY) return [[name, value]]
-        if (isPattern(name)) return limited ? [] : [[name, value]]
-        if (forbids(name)) return [[name, "deny"]]
-        const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
-        const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
-        const left = withoutLooser(within, ruleLevel(name))
-        return left === undefined ? [] : [[name, left]]
-      }),
+    kept["permission"] = inUsersOrder(
+      permission,
+      Object.fromEntries(
+        Object.entries(merged["permission"]).flatMap(([name, value]) => {
+          if (isPlainRecord(permission) && isOwn(permission, name))
+            return [[name, keepPermission(permission[name], value, level(name))]]
+          if (strictness(value) === DENY) return [[name, value]]
+          if (isPattern(name)) return limited ? [] : [[name, value]]
+          if (forbids(name)) return [[name, "deny"]]
+          const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
+          const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
+          const left = withoutLooser(within, ruleLevel(name))
+          return left === undefined ? [] : [[name, left]]
+        }),
+      ),
     )
   else if (isPlainRecord(permission)) kept["permission"] = permission
   if (Array.isArray(merged["permissions"])) {

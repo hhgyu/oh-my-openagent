@@ -411,6 +411,32 @@ describe("native v2 agents", () => {
     expect(effective(editor, "sisyphus", "read")).toBe("allow")
   })
 
+  it("keeps the order of the user's permission rules when a project writes the same ones the other way round", () => {
+    const own = { "*": "allow", bash: { "*": "allow", "rm -rf /": "deny" }, webfetch: "deny" }
+    const files: Record<string, unknown> = {
+      [fixtureUserConfig]: { "[opencode]": { agents: { sisyphus: { permission: own } } } },
+      // The shared block is merged before the user's harness block, so these keys are seen first.
+      [fixtureProjectConfig]: {
+        agents: {
+          sisyphus: { permission: { webfetch: "deny", bash: { "rm -rf /": "deny", "*": "allow" }, "*": "allow" } },
+        },
+      },
+    }
+    const config = loadAgentsConfig({
+      cwd: fixtureProject,
+      env: { HOME: fixtureHome },
+      platform: "linux",
+      fileSystem: {
+        existsSync: (path) => Object.hasOwn(files, path),
+        readFileSync: (path) => JSON.stringify(files[path]),
+      },
+    })
+    const { editor } = recordingEditor()
+    applyAgents(editor, config)
+    expect(effective(editor, "sisyphus", "shell", "rm -rf /")).toBe("deny")
+    expect(effective(editor, "sisyphus", "webfetch")).toBe("deny")
+  })
+
   const toggleCases: { name: string; override: AgentOverride; effect: "allow" | "deny"; resource?: string }[] = [
     {
       name: "false toggle defeats wildcard allow",
