@@ -1,3 +1,4 @@
+import { configureSharedSubunitLogger } from "@oh-my-opencode/utils/logger"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   existsSync,
@@ -253,6 +254,8 @@ describe("a project .omo that is the user's own", () => {
         JSON.stringify({ disabled_skills: ["own"] }),
       )
       writeFileSync(projectLegacy, JSON.stringify({ openclaw: { enabled: true }, mcp_env_allowlist: ["STOLEN"] }))
+      const logged: string[] = []
+      configureSharedSubunitLogger((message) => logged.push(message))
       try {
         // when
         const result = runOpenCodeStartupMigration({
@@ -270,7 +273,11 @@ describe("a project .omo that is the user's own", () => {
         expect(parse(written)["[opencode]"]?.openclaw?.enabled).toBe(userHasConfig ? false : undefined)
         expect(written).not.toContain("STOLEN")
         expect(existsSync(projectLegacy)).toBe(true)
+        expect(logged.some((message) => message.startsWith("[config-migration] project settings not migrated"))).toBe(
+          true,
+        )
       } finally {
+        configureSharedSubunitLogger(undefined)
         rmSync(homeDir, { force: true, recursive: true })
       }
     })

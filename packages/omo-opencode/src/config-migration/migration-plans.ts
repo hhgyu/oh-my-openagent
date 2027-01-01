@@ -1,7 +1,7 @@
 import type { MigrationSourceDescriptor, MigrationTransform } from "@oh-my-opencode/omo-config-core"
 
 import { discoverLegacyConfigGroups, CONFIG_JSONC_MIGRATION_ID, OPENCODE_CONFIG_MIGRATION_ID } from "./discovery"
-import { log } from "../shared/logger"
+import { log } from "@oh-my-opencode/utils/logger"
 import { canonicalPath, discoveryFileSystem, hostPathOperations, pathKey, projectDirectories } from "./discovery-paths"
 import { mergeRecords } from "./record-values"
 import { transformConfigJsoncSources } from "./transform-config-jsonc"
