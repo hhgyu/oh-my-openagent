@@ -40,6 +40,7 @@ export async function linkCachedPluginAgents(input: {
   readonly preservedServiceTier?: ReadonlyMap<string, string | null>
   readonly defaultRoleEnabled?: boolean
   readonly agentOverrides?: ReadonlyMap<string, CodexAgentOverride>
+  readonly log?: (message: string) => void
 }): Promise<readonly LinkedAgent[]> {
   const bundledAgents = await discoverBundledAgents(input.pluginRoot)
   await purgeRetiredManagedAgentFiles({ codexHome: input.codexHome })
@@ -75,6 +76,7 @@ export async function linkCachedPluginAgents(input: {
       codexHome: input.codexHome,
       worker,
       enabled: input.defaultRoleEnabled !== false,
+      log: input.log,
     })
     if (fallback !== null) linked.push(fallback)
   }

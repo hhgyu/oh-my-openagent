@@ -12,7 +12,13 @@ import { repairProjectLocalCodexArtifactsBestEffort } from "./codex-project-loca
 import type { SkippedCleanupPath } from "./codex-cleanup-safety"
 import type { ProjectLocalCodexCleanupResult } from "./codex-project-local-cleanup"
 import { removeAgentModelReceipts } from "./agent-model-overrides"
-import { defaultAgentRoleOwner, defaultAgentRolePath, removeDefaultAgentRole } from "./default-agent-role"
+import { readCodexConfig } from "./codex-config-atomic-write"
+import {
+  defaultAgentRoleOwner,
+  defaultAgentRolePath,
+  extendsDefaultAgentRole,
+  removeDefaultAgentRole,
+} from "./default-agent-role"
 
 const INSTALLED_AGENTS_MANIFEST = ".installed-agents.json"
 
@@ -51,7 +57,10 @@ export async function cleanupCodexLight(input: CodexCleanupOptions = {}): Promis
   const agentPaths = await collectInstalledAgentPaths(codexHome, configPath)
   // Decided before the config changes: a default role of the user keeps its registration.
   const atRoot = codexHomeResolvesToFilesystemRoot(codexHome)
-  const defaultRoleOwner = atRoot ? "nobody" : await defaultAgentRoleOwner(codexHome)
+  const roleFileOwner = atRoot ? "nobody" : await defaultAgentRoleOwner(codexHome)
+  // A registration a person added to makes the role theirs: taking its file away would break what they wrote.
+  const defaultRoleOwner =
+    roleFileOwner === "installer" && extendsDefaultAgentRole(readCodexConfig(configPath) ?? "") ? "user" : roleFileOwner
   const configCleanup = await cleanupCodexConfig(configPath, input.now, {
     ownsDefaultRole: defaultRoleOwner === "installer",
   })

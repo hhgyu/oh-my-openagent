@@ -94,6 +94,25 @@ describe("uninstall and the default agent role (#17952)", () => {
     },
   )
 
+  test.each([
+    ["a key of their own", 'description = "mine"\n'],
+    ["a table of their own", '\n[agents.default.extra]\nnote = "mine"\n'],
+  ])(
+    "#given a person added %s to our registration #when cleanup runs #then both stay and the role is reported",
+    async (_, added) => {
+      const config = `${OTHERS}\n${REGISTERED}${added}`
+      const home = await installed(config)
+
+      const result = await home.uninstall()
+
+      expect(result.skippedAgentLinks).toEqual([home.role])
+      expect(result.removedAgentLinks).not.toContain(home.role)
+      expect(existsSync(home.role)).toBe(true)
+      expect(existsSync(home.receipt)).toBe(true)
+      expect(await home.config()).toBe(config)
+    },
+  )
+
   test("#given our role but a registration that points elsewhere #when cleanup runs #then only the role goes", async () => {
     const foreign = '[agents.default]\nconfig_file = "/other/default.toml"\n'
     const home = await installed(foreign)

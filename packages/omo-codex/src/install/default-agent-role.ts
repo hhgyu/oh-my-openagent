@@ -7,6 +7,9 @@ import { parseAgentHeaderName, splitTomlSections } from "./codex-config-toml-sec
 import type { LinkedAgent } from "./link-cached-plugin-agents"
 
 const REGISTRATION = { name: "default", configFile: "./agents/default.toml" }
+// The only lines our registration consists of, besides blank ones and comments.
+const REGISTRATION_LINE =
+  /^\s*(\[\s*agents\s*\.\s*(default|"default")\s*\]|config_file\s*=\s*"\.\/agents\/default\.toml")?\s*(#.*)?$/
 
 export const defaultAgentRolePath = (codexHome: string): string => join(codexHome, "agents", "default.toml")
 const receiptPath = (codexHome: string): string => join(codexHome, "agents", ".lazycodex-default.sha256")
@@ -26,11 +29,22 @@ export async function defaultAgentRoleOwner(codexHome: string): Promise<"nobody"
   return digest === hash(await readFile(defaultAgentRolePath(codexHome), "utf8")) ? "installer" : "user"
 }
 
+const isDefaultRoleHeader = (header: string | null): boolean =>
+  header !== null && parseAgentHeaderName(header) === REGISTRATION.name
+
+/** Whether a person added to our registration of the default role. Taking it away would lose what they added. */
+export function extendsDefaultAgentRole(config: string): boolean {
+  if (hasForeignAgentRegistration(config, REGISTRATION)) return false
+  return splitTomlSections(config)
+    .filter((section) => isDefaultRoleHeader(section.header))
+    .some((section) => section.text.split(/\r?\n/).some((line) => !REGISTRATION_LINE.test(line)))
+}
+
 /** The config without our registration of the default role. One that names another file is not ours. */
 export function withoutDefaultAgentRole(config: string): string {
   if (hasForeignAgentRegistration(config, REGISTRATION)) return config
   return splitTomlSections(config)
-    .filter((section) => section.header === null || parseAgentHeaderName(section.header) !== REGISTRATION.name)
+    .filter((section) => !isDefaultRoleHeader(section.header))
     .map((section) => section.text)
     .join("")
 }
@@ -45,6 +59,7 @@ export async function installDefaultAgentRole(input: {
   readonly codexHome: string
   readonly worker: LinkedAgent
   readonly enabled: boolean
+  readonly log?: (message: string) => void
 }): Promise<LinkedAgent | null> {
   const target = defaultAgentRolePath(input.codexHome)
   const configPath = join(input.codexHome, "config.toml")
@@ -52,7 +67,9 @@ export async function installDefaultAgentRole(input: {
   const owner = await defaultAgentRoleOwner(input.codexHome)
 
   if (!input.enabled) {
-    if (owner === "installer") {
+    if (owner === "installer" && extendsDefaultAgentRole(config)) {
+      input.log?.(`Warning: kept ${target} and agents.default, which holds settings of your own`)
+    } else if (owner === "installer") {
       const next = withoutDefaultAgentRole(config)
       if (next !== config) writeCodexConfig(configPath, next)
       await removeDefaultAgentRole(input.codexHome)
