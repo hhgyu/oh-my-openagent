@@ -101,8 +101,10 @@ type Harness = {
   setConsent(value: boolean): void
   /** The next flushes the component runs fail before sending anything, leaving the queue intact. */
   failNextFlush(count?: number): void
-  /** Failures asked for with failNextFlush that no flush has used yet. */
+  /** How many of the requested failures no flush has taken yet. */
   readonly failuresLeft: () => number
+  /** Settles once the component has handled the outcome of its latest flush, as its handlers were attached first. */
+  readonly latestFlushHandled: () => Promise<void>
 }
 
 function startSession(agentDir: string, sink: Sink): Harness {
@@ -115,6 +117,7 @@ function startSession(agentDir: string, sink: Sink): Harness {
   let clock = 1_000_000
   let nativeTransport: TelemetryTransport | undefined
   let failingFlushes = 0
+  let latestFlush: Promise<void> = Promise.resolve()
   const diagnostics: DiagnosticRecord[] = []
   const factory: TelemetryTransportFactory = (apiKey, options) => {
     // Only the native queue is under test. The legacy daily-active ping runs fire-and-forget and can
@@ -129,12 +132,12 @@ function startSession(agentDir: string, sink: Sink): Harness {
         if (sink.isOpen()) transport.capture(message)
       },
       shutdown: () => transport.shutdown(),
-      flush: async () => {
+      flush: () => {
         if (failingFlushes > 0) {
           failingFlushes -= 1
-          throw new Error("flush failed before sending")
-        }
-        await transport.flush?.()
+          latestFlush = Promise.reject(new Error("flush failed before sending"))
+        } else latestFlush = Promise.resolve(transport.flush?.())
+        return latestFlush
       },
     }
   }
@@ -169,6 +172,11 @@ function startSession(agentDir: string, sink: Sink): Harness {
       failingFlushes += count
     },
     failuresLeft: () => failingFlushes,
+    latestFlushHandled: () =>
+      latestFlush.then(
+        () => undefined,
+        () => undefined,
+      ),
   }
 }
 
@@ -300,12 +308,14 @@ describe("omo-native queued events after a consent withdrawal (#10226 M1)", () =
         const drains = () => 100 - session.failuresLeft()
         const pass = async (ms: number) => {
           jest.advanceTimersByTime(ms)
-          for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+          // The next retry timer exists only after the failure of this one was handled.
+          await session.latestFlushHandled()
         }
         jest.useFakeTimers()
         try {
           session.setConsent(false)
           await session.pi.dispatch("turn_end", turnEnd(), context("no-drain"))
+          await session.latestFlushHandled()
 
           // when
           const counts = [drains()]

@@ -165,13 +165,13 @@ describe("OTLP retry policy", () => {
       expect(calls.length).toBe(TRIES)
 
       // when / then
-      await passTime(50_000)
+      await passTime(30_000)
       expect(calls.length).toBe(TRIES)
       await passTime(20_000)
       expect(calls.length).toBe(2 * TRIES)
-      await passTime(100_000)
+      await passTime(70_000)
       expect(calls.length).toBe(2 * TRIES)
-      await passTime(30_000)
+      await passTime(10_000)
       expect(calls.length).toBe(3 * TRIES)
       expect(spoolNames(dir).length).toBe(1)
     })
@@ -208,7 +208,7 @@ describe("OTLP retry policy", () => {
       await passTime(10_000)
 
       // when
-      await passTime(50_000)
+      await passTime(30_000)
       const duringPause = calls.length
       await transport.flush()
 

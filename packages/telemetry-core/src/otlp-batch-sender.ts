@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { maxSendMs, postWithRetry, type AttemptGate, type OtlpFetch } from "./otlp-http"
+import { BACKOFF_MS, maxSendMs, postWithRetry, type AttemptGate, type OtlpFetch } from "./otlp-http"
 import { createSpoolNotBefore } from "./otlp-spool-not-before"
 import {
   claimBatch,
@@ -30,9 +30,12 @@ export type BatchSenderInput = {
   readonly report: (event: TelemetryDiagnosticEvent, error?: unknown) => void
 }
 
-/** How long the timers' sends wait once a batch used up its retries; the wait doubles until the collector answers. */
-const OUTAGE_PAUSE_MS = 60_000
-const MAX_OUTAGE_PAUSE_MS = 15 * 60_000
+/**
+ * The timers' first wait after a failed batch is as long as its whole retry schedule, so a collector that is down
+ * is being sent to at most half the time. The wait doubles up to a cap on how late a recovered one gets the backlog.
+ */
+const OUTAGE_PAUSE_MS = BACKOFF_MS.reduce((total, ms) => total + ms, 0)
+const MAX_OUTAGE_PAUSE_MS = 10 * 60_000
 
 /**
  * Sends sealed batches oldest first, one file per request, each under a renamed claim with a lease.
