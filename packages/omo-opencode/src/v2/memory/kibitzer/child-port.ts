@@ -46,7 +46,12 @@ export function createKibitzerChildPort(deps: KibitzerChildPortDeps): KibitzerCh
     async start(input) {
       const choice = input.model
       if (choice === undefined) throw new Error("Kibitzer child refused: no recall category model was resolved")
-      const child = await port.start({ generation: input.generation, prompt: input.prompt, model: stageModel(choice) })
+      const child = await port.start({
+        generation: input.generation,
+        prompt: input.prompt,
+        model: stageModel(choice),
+        permissions: input.permissions.map((rule) => ({ ...rule })),
+      })
       return {
         ...child,
         async waitForIdle() {

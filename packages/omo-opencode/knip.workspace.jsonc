@@ -687,8 +687,8 @@
     "packages/omo-opencode/src/shared/live-server-route.ts": ["isLiveParentWakeRoutingDisabled"],
     // pre-existing at origin dev 4686e425b5: unused export(s) BUILTIN_AGENT_NAMES, MODEL_TO_CATEGORY_MAP, shouldDeleteAgentConfig, HOOK_NAME_MAP, getSidecarPath, readAppliedMigrations, writeAppliedMigrations, MODEL_VERSION_MAP
     "packages/omo-opencode/src/shared/migration.ts": ["BUILTIN_AGENT_NAMES", "MODEL_TO_CATEGORY_MAP", "shouldDeleteAgentConfig", "HOOK_NAME_MAP", "getSidecarPath", "readAppliedMigrations", "writeAppliedMigrations", "MODEL_VERSION_MAP"],
-    // pre-existing at origin dev 4686e425b5: unused export(s) buildModelCapabilitiesSnapshotFromModelsDev, readModelCapabilitiesCache, hasModelCapabilitiesCache, writeModelCapabilitiesCache
-    "packages/omo-opencode/src/shared/model-capabilities-cache.ts": ["buildModelCapabilitiesSnapshotFromModelsDev", "readModelCapabilitiesCache", "hasModelCapabilitiesCache", "writeModelCapabilitiesCache"],
+    // pre-existing at origin dev 4686e425b5: unused export(s) buildModelCapabilitiesSnapshotFromModelsDev, hasModelCapabilitiesCache, writeModelCapabilitiesCache
+    "packages/omo-opencode/src/shared/model-capabilities-cache.ts": ["buildModelCapabilitiesSnapshotFromModelsDev", "hasModelCapabilitiesCache", "writeModelCapabilitiesCache"],
     // pre-existing at origin dev 4686e425b5: unused export(s) getBundledModelCapabilitiesSnapshotForRuntime, getBundledModelCapabilitiesSnapshotForShared, getBundledModelCapabilitiesSnapshot
     "packages/omo-opencode/src/shared/model-capabilities/index.ts": ["getBundledModelCapabilitiesSnapshotForRuntime", "getBundledModelCapabilitiesSnapshotForShared", "getBundledModelCapabilitiesSnapshot"],
     // pre-existing at origin dev 4686e425b5: unused export(s) selectFallbackProviderWithCache

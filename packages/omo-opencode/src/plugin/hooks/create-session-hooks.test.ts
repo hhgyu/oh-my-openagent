@@ -1,7 +1,12 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { OhMyOpenCodeConfig } from "../../config"
 import type { BackgroundManager } from "../../features/background-agent"
 import type { ModelCacheState } from "../../plugin-state"
+import {
+  OPENCODE_NATIVE_AGENTS_INJECTION_VERSION,
+  resetVersionCache,
+  setVersionCache,
+} from "../../shared/opencode-version"
 import type { PluginContext } from "../types"
 import { createSessionHooks } from "./create-session-hooks"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
@@ -23,6 +28,14 @@ const mockModelCacheState = {} as ModelCacheState
 const mockBackgroundManager = unsafeTestValue<BackgroundManager>({})
 
 describe("createSessionHooks", () => {
+  beforeEach(() => {
+    setVersionCache(null)
+  })
+
+  afterEach(() => {
+    resetVersionCache()
+  })
+
   it("keeps model fallback disabled when config is unset", () => {
     // given
     const pluginConfig = {} as OhMyOpenCodeConfig
@@ -138,5 +151,26 @@ describe("createSessionHooks", () => {
 
     // then
     expect(result.astGrepSgProvision).not.toBeNull()
+  })
+
+  const hephaestusAgentsMdHookOn = (version: string | null) => {
+    setVersionCache(version)
+    return createSessionHooks({
+      ctx: mockContext,
+      pluginConfig: unsafeTestValue<OhMyOpenCodeConfig>({}),
+      modelCacheState: mockModelCacheState,
+      backgroundManager: mockBackgroundManager,
+      isHookEnabled: (hookName) => hookName === "hephaestus-agents-md-injector",
+      safeHookEnabled: true,
+    }).hephaestusAgentsMdInjector
+  }
+
+  it("leaves AGENTS.md to OpenCode from the release that adds the file itself", () => {
+    expect(hephaestusAgentsMdHookOn(OPENCODE_NATIVE_AGENTS_INJECTION_VERSION)).toBeNull()
+  })
+
+  it("adds AGENTS.md itself on an older OpenCode and when the version cannot be read", () => {
+    expect(hephaestusAgentsMdHookOn("1.1.36")).not.toBeNull()
+    expect(hephaestusAgentsMdHookOn(null)).not.toBeNull()
   })
 })

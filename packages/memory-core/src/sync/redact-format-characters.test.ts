@@ -278,3 +278,18 @@ describe("scanSecretLikeMaterial / redactSecretLikeMaterial with format and cont
     })
   })
 })
+
+describe("every character the scan normalises", () => {
+  const normalised: string[] = []
+  for (let code = 0; code <= 0x10ffff; code += 1) {
+    const char = String.fromCodePoint(code)
+    const control = code < 0x20 && code !== 0x09 && code !== 0x0a
+    if (code === 0x00a0 || control || /\p{Cf}/u.test(char)) normalised.push(char)
+  }
+
+  it("#given a credential key split by any one of them #when redacted #then the value is masked", () => {
+    const missed = normalised.filter((char) => redactSecretLikeMaterial(`to${char}ken=hunter2hunter2`).includes("hunter2"))
+
+    expect(missed.map((char) => char.codePointAt(0))).toEqual([])
+  })
+})

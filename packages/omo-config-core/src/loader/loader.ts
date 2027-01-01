@@ -25,6 +25,7 @@ import {
   type OmoConfigReadFileSystem,
   type OmoConfigSource,
 } from "./types"
+import { userOnlyRecallPaths, withUserRecallChoice } from "./user-only-recall"
 
 type JsoncParseResult<T> = {
   readonly data: T | null
@@ -143,10 +144,20 @@ function legacyHarnessDiagnostic(path: string, renames: readonly LegacyHarnessRe
   }
 }
 
+function userOnlyDiagnostic(path: string, issuePaths: readonly string[]): OmoConfigDiagnostic {
+  return {
+    kind: "invalid-value",
+    message: `${issuePaths.join(", ")} ignored in ${path}: only your own settings can set it`,
+    path,
+    issuePaths,
+  }
+}
+
 export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfigResult {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM
   const cwd = options.cwd ?? process.cwd()
   let merged: Record<string, unknown> = {}
+  let userMerged: Record<string, unknown> = {}
   const diagnostics: OmoConfigDiagnostic[] = []
   const layers: OmoConfigRawLayer[] = []
   const sources: OmoConfigSource[] = []
@@ -175,8 +186,14 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
       if (harnessCanonicalized.renames.length > 0) {
         diagnostics.push(legacyHarnessDiagnostic(candidate.path, harnessCanonicalized.renames))
       }
-      layers.push({ config: harnessCanonicalized.document, source: loaded.source })
-      merged = mergeOmoConfigRecords(merged, harnessCanonicalized.document)
+      const { document } = harnessCanonicalized
+      if (candidate.scope === "user") userMerged = mergeOmoConfigRecords(userMerged, document)
+      else {
+        const ignored = userOnlyRecallPaths(document)
+        if (ignored.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, ignored))
+      }
+      layers.push({ config: document, source: loaded.source })
+      merged = mergeOmoConfigRecords(merged, document)
     }
   }
 
@@ -184,12 +201,15 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.profile === undefined ? {} : { profile: options.profile }),
   })
-  const resolved = resolveOmoConfigView({
-    config: merged,
+  const view = {
     ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(requestedProfile === undefined ? {} : { profile: requestedProfile }),
-  })
-  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, resolved.config)
+  }
+  const resolved = resolveOmoConfigView({ config: merged, ...view })
+  const finalInput = mergeOmoConfigRecords(
+    DEFAULT_RAW_CONFIG,
+    withUserRecallChoice(resolved.config, resolveOmoConfigView({ config: userMerged, ...view }).config),
+  )
   const finalConfig = OmoConfigSchema.safeParse(finalInput)
   // The generic merge lets a later array replace an earlier one; the model denylist is a union.
   const excludeModels = collectExcludedModels({

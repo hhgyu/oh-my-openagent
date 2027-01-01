@@ -72,6 +72,11 @@ export function createUlwLoopStatusRpc() {
       else state.goal = goal
       if (changed) emit(sessionID)
     },
+    notify(sessionID: string, text: string): void {
+      void events?.emit("notice", { sessionID, text }).catch((error: unknown) => {
+        console.warn("[oh-my-openagent/v2] ulw-loop notice skipped", sessionID, String(error))
+      })
+    },
     forget(sessionID: string): void {
       states.delete(sessionID)
     },

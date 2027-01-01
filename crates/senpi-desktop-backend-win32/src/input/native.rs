@@ -13,9 +13,9 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, VkKeyScanW, MAPVK_VK_TO_VSC};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChildWindowFromPointEx, EnumChildWindows, GetAncestor, GetClassLongW, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsChild, IsWindow, SetCursorPos,
-    SetForegroundWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GA_ROOT,
-    GA_ROOTOWNER, GCL_STYLE, GUITHREADINFO,
+    EnumWindows, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsChild, IsWindow, IsWindowVisible, SetCursorPos,
+    SetForegroundWindow, SetWindowPos, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GA_ROOT,
+    GA_ROOTOWNER, GCL_STYLE, GUITHREADINFO, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 
 use super::char_sink;
@@ -273,6 +273,33 @@ pub(crate) fn foreground_window_id() -> Option<(String, Option<u32>)> {
 pub(super) fn set_foreground(window: Window) -> bool {
     // SAFETY: [FFI] the HWND is an opaque value Win32 validates itself.
     unsafe { SetForegroundWindow(window.hwnd()) != 0 }
+}
+
+/// The visible top-level windows, topmost first.
+pub(super) fn z_order() -> Vec<Window> {
+    unsafe extern "system" fn collect(hwnd: HWND, windows: isize) -> i32 {
+        // SAFETY: [FFI] `windows` is the vector `z_order` lends for the whole
+        // enumeration, which runs on this thread.
+        let windows = unsafe { &mut *(windows as *mut Vec<Window>) };
+        // SAFETY: [FFI] the HWND comes from the running enumeration.
+        if unsafe { IsWindowVisible(hwnd) } != 0 {
+            windows.extend(Window::from_hwnd(hwnd));
+        }
+        1
+    }
+    let mut windows = Vec::new();
+    // SAFETY: [FFI] the callback only runs during this call.
+    unsafe { EnumWindows(Some(collect), (&raw mut windows) as isize) };
+    windows
+}
+
+/// Moves `window` right below `above` in the z-order without activating,
+/// moving or resizing it. Asynchronous, so a hung application cannot hold the
+/// engine; best effort, like the front restore it follows.
+pub(super) fn put_behind(window: Window, above: Window) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    // SAFETY: [FFI] Win32 validates both handles.
+    unsafe { SetWindowPos(window.hwnd(), above.hwnd(), 0, 0, 0, 0, flags) };
 }
 
 /// How the active keyboard layout types `character`.

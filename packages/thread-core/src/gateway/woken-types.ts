@@ -72,6 +72,8 @@ export type WokenSessionStore = {
   readonly retryLater: (request: WokenSessionFence) => Promise<WakeRetryOutcome>
   /** The person's wait ended before its 30 minutes (A3.2.6): the first time it was seen is forgotten. */
   readonly clearWaiting: (request: WokenSessionFence) => Promise<{ readonly kind: "ok" } | LostLease>
+  /** Gives the lease up in one write: the row returns to `requested` with its request time and attempts. */
+  readonly handBack: (request: WokenSessionFence) => Promise<{ readonly kind: "handed_back" } | LostLease>
   readonly end: (request: WokenSessionFence) => Promise<{ readonly kind: "ended" } | LostLease>
   /** True only for an `opening` row whose lease is live: the later drain admits nothing for such a session (A3.1.5). */
   readonly gated: (request: WokenSessionKey) => Promise<boolean>

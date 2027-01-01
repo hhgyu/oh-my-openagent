@@ -17,6 +17,7 @@ use senpi_desktop_core::error::{CoreResult, DesktopError};
 use senpi_desktop_core::keys::KeyName;
 use senpi_desktop_core::types::{DesktopPoint, Target};
 
+use super::focus_policy::Takeover;
 use super::held::{Held, HeldKey, Route};
 use super::keys::{chord_virtual_keys, named_virtual_key, Stroke, VK_MENU};
 use super::native::{self, Window};
@@ -46,7 +47,7 @@ pub(crate) struct Win32Input {
     pub(super) enigo: Enigo,
     pub(super) held: Held,
     pub(super) integrity: IntegrityRid,
-    pub(super) last_takeover_target: Option<Window>,
+    pub(super) last_takeover: Option<Takeover<Window>>,
 }
 
 impl Win32Input {
@@ -64,7 +65,7 @@ impl Win32Input {
             enigo,
             held: Held::default(),
             integrity,
-            last_takeover_target: None,
+            last_takeover: None,
         })
     }
 

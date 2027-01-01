@@ -33,6 +33,6 @@ export interface SenpiCommentCheckerDownloadOptions {
   readonly platform?: NodeJS.Platform
   readonly arch?: string
   readonly cacheDir?: string
-  /** Tests point the pinned asset at a local server; production downloads from the release URL. */
-  readonly resolveAssetUrl?: (asset: CommentCheckerReleaseAsset) => string
+  /** Tests replace the pinned archive by one of a local server; production downloads the release. */
+  readonly resolveSource?: (asset: CommentCheckerReleaseAsset) => Pick<CommentCheckerReleaseAsset, "url" | "sha256">
 }
