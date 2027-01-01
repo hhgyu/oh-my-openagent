@@ -690,7 +690,6 @@
     "packages/model-core/src/index.ts",
     "packages/model-core/src/latest-models.ts",
     "packages/model-core/src/model-availability.ts",
-    "packages/model-core/src/model-capabilities-snapshot.ts",
     "packages/model-core/src/model-capabilities/index.ts",
     "packages/model-core/src/model-capability-aliases.ts",
     "packages/model-core/src/model-capability-guardrails.ts",
