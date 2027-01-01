@@ -211,7 +211,7 @@ async function replaceSymlink(linkPath: string, targetPath: string): Promise<voi
 
 async function replaceCommandShim(linkPath: string, targetPath: string): Promise<void> {
   if (await existingNonShim(linkPath)) throw new Error(`${linkPath} already exists and is not a command shim`)
-  await writeFile(linkPath, windowsCommandShim(targetPath))
+  await replaceFileWithContent(linkPath, windowsCommandShim(targetPath))
 }
 
 async function replaceRuntimeWrapper(linkPath: string, content: string, mode?: number): Promise<void> {

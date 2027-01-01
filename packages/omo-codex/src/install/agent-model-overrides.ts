@@ -1,7 +1,8 @@
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import type { CodexAgentOverride } from "./codex-agent-config"
 import { isPlainRecord } from "./codex-cache-fs"
+import { replaceFileWithContent } from "./file-replace"
 import { readTextIfExists, replaceTopLevelStringSetting } from "./preserved-agent-settings"
 
 const RECEIPT_FILE = ".lazycodex-agent-models.json"
@@ -42,7 +43,7 @@ export async function writeAgentModelReceipts(
     await rm(path, { force: true })
     return
   }
-  await writeFile(path, `${JSON.stringify(Object.fromEntries(receipts), null, "\t")}\n`)
+  await replaceFileWithContent(path, `${JSON.stringify(Object.fromEntries(receipts), null, "\t")}\n`)
 }
 
 export async function applyAgentOverride(input: {
@@ -59,7 +60,7 @@ export async function applyAgentOverride(input: {
       insertIfMissing: true,
     }).content
   }
-  await writeFile(input.linkPath, content)
+  await replaceFileWithContent(input.linkPath, content)
 }
 
 function receiptPath(codexHome: string): string {
