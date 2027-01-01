@@ -62,8 +62,9 @@ const DEVICE_ACCOUNT_SIDECAR = join(packageRoot, "plugin", "extensions", "omo-de
 async function bootsWithMemorySyncClaim(args, env) {
   try {
     const { claimsMemorySyncAtBoot } = await import(pathToFileURL(DEVICE_ACCOUNT_SIDECAR).href)
-    // spawnNode starts the engine entry on this runtime without exec arguments; engine-boot.js checks again in-process.
-    return launchClaimsMemorySyncAtBoot(args, env, claimsMemorySyncAtBoot, { execArgv: [], versions: process.versions })
+    // The facts of the engine entry spawnSenpi starts, which engine-boot.js checks again in-process.
+    const engine = { execArgv: ownRuntimeArgs(), versions: process.versions }
+    return launchClaimsMemorySyncAtBoot(args, env, claimsMemorySyncAtBoot, engine)
   } catch (error) {
     // Without the sidecar the memory component's registration still selects once when the first session opens.
     process.stderr.write(

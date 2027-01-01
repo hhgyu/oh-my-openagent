@@ -101,6 +101,10 @@ export function senpiEnvironment(senpiRoot, overrides = {}) {
   // This launcher already decided which runtime the product runs on, possibly by re-execing itself
   // under bun. Handing that answer down stops the engine from making its own, conflicting choice.
   env.SENPI_RUNTIME = process.versions.bun ? "bun" : "node"
+  // On Bun this launcher starts the engine with its own runtime options (own-runtime.js), and senpi's CLI re-runs
+  // itself in a child when it sees any. Marked as that child, the engine stays in one process and the memory-sync claim
+  // made at boot keeps its descriptor. An inherited inspector still gets senpi's own re-run.
+  if (process.versions.bun && !env.NODE_OPTIONS?.includes("--inspect")) env.SENPI_CLI_ISOLATED_CHILD = "1"
   env.SENPI_BRAND = JSON.stringify(brandProfile())
   const binDir = nearestNodeBin(senpiRoot)
   if (binDir) {

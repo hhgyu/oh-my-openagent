@@ -524,6 +524,28 @@ await runLauncher(["say", "hi"])
       })
     })
 
+    describe("#when a launcher on Bun starts the engine with its own runtime options", () => {
+      const bun = runtimeInterpreter("bun")
+      for (const [title, nodeOptions, marker] of [
+        ["marks it as already isolated, so senpi keeps it in one process", "", "1"],
+        ["leaves an inherited inspector to senpi's own re-run", "--inspect=127.0.0.1:0", undefined],
+      ] as const) {
+        test.skipIf(!bun)(`#then it ${title}`, () => {
+          const fixture = createFixture()
+          const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            CAPTURE_FILE: fixture.captureFile,
+            OMO_RUNTIME: "bun",
+            NODE_OPTIONS: nodeOptions,
+          }
+          delete env.SENPI_CLI_ISOLATED_CHILD
+          const result = spawnSync(bun ?? process.execPath, [fixture.launcher, "say", "hi"], { encoding: "utf8", env })
+          expect(result.status, result.stderr).toBe(0)
+          expect(capture(fixture).env.SENPI_CLI_ISOLATED_CHILD).toBe(marker)
+        })
+      }
+    })
+
     describe("#when the version is requested on its own", () => {
       test("#then the product version is reported with its engine version, without spawning senpi", () => {
         const fixture = createFixture()
