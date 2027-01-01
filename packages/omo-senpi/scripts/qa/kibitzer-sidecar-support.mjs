@@ -165,6 +165,7 @@ export function prepareSandbox(pluginRoot, baseUrl) {
  * `recall` merges over the lane's defaults; `max_items: 1` makes the nudge closure end a wake on its
  * first accept. `categories` replaces the lane's mock quick pin - `{}` leaves the recall category on
  * its builtin chain, whose providers this sandbox never connects (only `omo-mock` is authenticated).
+ * `session_model_fallback` goes to the sandbox user's file: a project's file cannot set it.
  */
 export function writeOmoConfig(
   sandbox,
@@ -174,6 +175,14 @@ export function writeOmoConfig(
     categories = { quick: { description: "QA mock quick category", model: "omo-mock/mock-1" } },
   },
 ) {
+  const { session_model_fallback, ...projectRecall } = recall
+  if (session_model_fallback !== undefined) {
+    mkdirSync(join(sandbox.homeDir, ".omo"), { recursive: true })
+    writeFileSync(
+      join(sandbox.homeDir, ".omo", "omo.json"),
+      `${JSON.stringify({ memory: { recall: { session_model_fallback } } }, null, 2)}\n`,
+    )
+  }
   writeFileSync(
     join(sandbox.cwd, ".omo", "omo.json"),
     `${JSON.stringify(
@@ -181,7 +190,7 @@ export function writeOmoConfig(
         categories,
         memory: {
           enabled: true,
-          recall: { enabled: recallEnabled, max_items: 1, ...recall },
+          recall: { enabled: recallEnabled, max_items: 1, ...projectRecall },
           reflection: { trigger: { step_count: 0, on_compaction: false } },
           facts: { enabled: false },
         },
