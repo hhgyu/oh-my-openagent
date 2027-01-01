@@ -199,6 +199,25 @@ describe("OTLP retry policy", () => {
       expect(spoolNames(dir)).toEqual([])
     })
 
+    test("#given a server error #when the timers run #then the batch waits out the pause, and a flush still sends it", async () => {
+      // given
+      const dir = root()
+      const { calls, transport, passTime } = start(dir, () => 500)
+      await transport.ready
+      capture(transport, "feature_used", { feature: "a" })
+      await passTime(10_000)
+
+      // when
+      await passTime(50_000)
+      const duringPause = calls.length
+      await transport.flush()
+
+      // then
+      expect(duringPause).toBe(1)
+      expect(calls.length).toBe(2)
+      expect(spoolNames(dir).length).toBe(1)
+    })
+
     test("#given one batch the collector never takes #when the timers run #then the batches behind it still go out", async () => {
       // given
       const dir = root()

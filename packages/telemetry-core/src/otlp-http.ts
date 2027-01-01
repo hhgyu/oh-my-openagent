@@ -112,7 +112,8 @@ async function exchange(deps: PostDeps, signal: Signal, body: Uint8Array, abort:
       throttled: response.status === 429,
     }
   }
-  return { kind: "done", outcome: { kind: "retry_later" } }
+  // Any other server error is not worth retrying within this send, but the timers must pause as for an outage.
+  return { kind: "done", outcome: { kind: response.status >= 500 ? "unavailable" : "retry_later" } }
 }
 
 /**
