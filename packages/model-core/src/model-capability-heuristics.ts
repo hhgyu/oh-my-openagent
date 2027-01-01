@@ -80,10 +80,18 @@ export const HEURISTIC_MODEL_FAMILY_REGISTRY: ReadonlyArray<HeuristicModelFamily
     supportsTemperature: false,
   },
   {
+    // The chat models of the family do not reason, so they take a temperature.
+    family: "gpt-5",
+    pattern: /gpt-5(?:-\d+)?-chat/,
+    variants: ["low", "medium", "high", "xhigh"],
+    reasoningEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  },
+  {
     family: "gpt-5",
     includes: ["gpt-5"],
     variants: ["low", "medium", "high", "xhigh"],
     reasoningEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    supportsTemperature: false,
   },
   {
     family: "gpt-legacy",

@@ -91,20 +91,47 @@ function mergeSnapshotEntries(
           ...incoming.modalities,
         }
       : undefined
-  const mergedLimit =
-    existing.limit || incoming.limit
-      ? {
-          ...existing.limit,
-          ...incoming.limit,
-        }
-      : undefined
 
   return {
     ...existing,
     ...incoming,
     ...(mergedModalities ? { modalities: mergedModalities } : {}),
-    ...(mergedLimit ? { limit: mergedLimit } : {}),
   }
+}
+
+type SnapshotLimit = NonNullable<ModelCapabilitiesSnapshotEntry["limit"]>
+
+/** The value most providers give; of two equally common ones, the smaller. Zero stands for an unknown limit. */
+function commonValue(values: readonly (number | undefined)[]): { value: number; given: number } | undefined {
+  const counts = new Map<number, number>()
+  for (const value of values) if (value !== undefined && value > 0) counts.set(value, (counts.get(value) ?? 0) + 1)
+  const [best] = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])
+  return best && { value: best[0], given: [...counts.values()].reduce((total, count) => total + count, 0) }
+}
+
+/**
+ * Providers disagree about the limits of a model they share, and a single one may be far off, so the common value of
+ * each limit counts. An input limit is the exception of a few providers: it counts only when most of them have one.
+ */
+function commonLimit(limits: readonly (SnapshotLimit | undefined)[]): SnapshotLimit | undefined {
+  const context = commonValue(limits.map((limit) => limit?.context))?.value
+  const input = commonValue(limits.map((limit) => limit?.input))
+  const output = commonValue(limits.map((limit) => limit?.output))
+  const withinContext = (value: number) => Math.min(value, context ?? value)
+  const common = {
+    ...(context !== undefined && { context }),
+    ...(input && input.given * 2 > limits.length && { input: withinContext(input.value) }),
+    ...(output && { output: withinContext(output.value) }),
+  }
+  return Object.keys(common).length > 0 ? common : undefined
+}
+
+/** The providers that allow less output than `output`, which a request to them must respect. */
+function lowerOutputLimits(limits: ReadonlyMap<string, SnapshotLimit | undefined>, output: number | undefined) {
+  const lower = [...limits].flatMap(([provider, limit]) =>
+    limit?.output && output !== undefined && limit.output < output ? [[provider, limit.output] as const] : [],
+  )
+  return lower.length > 0 ? Object.fromEntries(lower) : undefined
 }
 
 export function buildModelCapabilitiesSnapshotFromModelsDev(
@@ -112,9 +139,11 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(
   includeModel?: IncludeModel,
 ): ModelCapabilitiesSnapshot {
   const models: Record<string, ModelCapabilitiesSnapshotEntry> = {}
+  // By model, the limit each provider gives it.
+  const limits = new Map<string, Map<string, SnapshotLimit | undefined>>()
   const providers = isRecord(raw) ? raw : {}
 
-  for (const providerValue of Object.values(providers)) {
+  for (const [providerID, providerValue] of Object.entries(providers)) {
     if (!isRecord(providerValue)) {
       continue
     }
@@ -131,11 +160,22 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(
         continue
       }
 
-      models[normalizedEntry.id.toLowerCase()] = mergeSnapshotEntries(
-        models[normalizedEntry.id.toLowerCase()],
-        normalizedEntry,
-      )
+      const key = normalizedEntry.id.toLowerCase()
+      const { limit, ...entry } = normalizedEntry
+      models[key] = mergeSnapshotEntries(models[key], entry)
+      const given = limits.get(key) ?? new Map<string, SnapshotLimit | undefined>()
+      limits.set(key, given.set(providerID, limit ?? given.get(providerID)))
     }
+  }
+  for (const [key, given] of limits) {
+    const entry = models[key]
+    if (!entry) continue
+    // A router lists "vertex/model" with limits of its own, but the name is looked up for the provider it names.
+    const slash = key.indexOf("/")
+    const named = slash > 0 ? limits.get(key.slice(slash + 1))?.get(key.slice(0, slash)) : undefined
+    const limit = named ?? commonLimit([...given.values()])
+    const lower = lowerOutputLimits(given, limit?.output)
+    models[key] = { ...entry, ...(limit && { limit }), ...(lower && { lowerOutputLimits: lower }) }
   }
 
   return {
