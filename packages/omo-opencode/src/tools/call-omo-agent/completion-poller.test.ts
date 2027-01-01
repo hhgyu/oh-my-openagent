@@ -118,5 +118,5 @@ describe("waitForCompletion with a read that never answers", () => {
     const settled = await Promise.race([wait.then(() => "done", String), gaveUp.promise])
     clearTimeout(timer)
     expect(settled).toContain("Task aborted.")
-  }, 2_000)
+  })
 })

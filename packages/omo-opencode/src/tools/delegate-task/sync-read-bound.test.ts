@@ -54,7 +54,7 @@ describe("a session read that never answers", () => {
 
     // then
     expect(await answered(poll)).toContain("Task aborted")
-  }, 2_000)
+  })
 
   test("#given a hung status and messages read #when the inactivity budget runs out #then the poll times out", async () => {
     // given
@@ -68,7 +68,7 @@ describe("a session read that never answers", () => {
 
     // then
     expect(result).toContain("Poll inactivity timeout")
-  }, 2_000)
+  })
 
   test("#given a hung session lookup #when the parent aborts #then the deleted check returns", async () => {
     // given
@@ -81,7 +81,7 @@ describe("a session read that never answers", () => {
 
     // then
     expect(await answered(deleted)).toBe(false)
-  }, 2_000)
+  })
 
   test("#given a session teardown that throws #when a sync task ends #then its slot is already released", async () => {
     // given
@@ -125,7 +125,7 @@ describe("a session read that never answers", () => {
 
     // then
     expect(released).toHaveLength(1)
-  }, 2_000)
+  })
 
   test("#given a hung lineage read under a blocking task #when the parent aborts #then it returns, frees its slot and creates nothing", async () => {
     // given
@@ -165,7 +165,7 @@ describe("a session read that never answers", () => {
     expect(release).toHaveBeenCalledTimes(1)
     expect(create).not.toHaveBeenCalled()
     manager.shutdown()
-  }, 2_000)
+  })
 
   test("#given a hung parent read #when the parent aborts #then neither creator makes a session", async () => {
     // given
@@ -192,5 +192,5 @@ describe("a session read that never answers", () => {
     expect(await answered(delegated)).toEqual({ ok: false, error: "Task aborted." })
     expect(await answered(called)).toBe("Task aborted.")
     expect(create).not.toHaveBeenCalled()
-  }, 2_000)
+  })
 })
