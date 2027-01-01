@@ -1,5 +1,16 @@
-import { closeSync, fstatSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "../fs/resilient"
+import {
+  closeSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "../fs/resilient"
 import type { Stats } from "../fs/resilient"
+import { randomUUID } from "node:crypto"
 import { dirname } from "node:path"
 
 import { getPidLiveness, getProcessStartIdentity } from "../locks"
@@ -151,9 +162,9 @@ async function writeOwner(lockPath: string, fd: number): Promise<void> {
 }
 
 /**
- * Whether the lock or reclaim claim at `path` was left behind: a dead pid (ESRCH), a live pid whose
- * recorded start identity no longer matches (pid reuse), or a payload-free file older than the
- * acquisition wait, whose creator died between open and write.
+ * Whether the lock at `path` was left behind: a dead pid (ESRCH), a live pid whose recorded start
+ * identity no longer matches (pid reuse), or a payload-free file older than the acquisition wait,
+ * whose creator died between open and write.
  */
 async function isAbandoned(path: string): Promise<boolean> {
   const snapshot = readRawIfPresent(path)
@@ -165,28 +176,40 @@ async function isAbandoned(path: string): Promise<boolean> {
   return abandoned && readRawIfPresent(path) === snapshot
 }
 
+/** A claim is abandoned only when the process it names is proven gone; its age says nothing. */
+async function isClaimAbandoned(claimPath: string): Promise<boolean> {
+  const owner = parseOwner(readRawIfPresent(claimPath) ?? "")
+  return owner !== null && (await isOwnerDead(owner))
+}
+
 /**
- * Makes this contender the only one that may remove the stale lock, on every system: a claim file created with `wx`.
- * A claim whose owner died is never removed, so that no two contenders can take its place; the next one is numbered
- * one higher. Returns the claim to remove afterwards, or null while another contender holds one.
+ * Makes this contender the only one that may remove the stale lock, on every system. The claim is written aside and
+ * hard-linked to its name, so it is never seen empty or partial. A claim whose owner died is never removed, so that no
+ * two contenders can take its place; the next one is numbered one higher. Returns the claim to remove afterwards, or
+ * null while another contender holds one.
  */
 async function claimReclaim(lockPath: string): Promise<string | null> {
-  for (let attempt = 0; ; attempt += 1) {
-    const claimPath = `${lockPath}.reclaim.${attempt}`
-    let fd: number
-    try {
-      fd = openSync(claimPath, "wx", 0o600)
-    } catch (error) {
-      const code = errorCode(error)
-      // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
-      if (code === "EPERM" || code === "EACCES") return null
-      if (code !== "EEXIST") throw error
-      if (await isAbandoned(claimPath)) continue
-      return null
+  const draft = `${lockPath}.claim-${randomUUID()}`
+  const fd = openSync(draft, "wx", 0o600)
+  await writeOwner(draft, fd)
+  try {
+    fsyncSync(fd)
+    for (let attempt = 0; ; attempt += 1) {
+      const claimPath = `${lockPath}.reclaim.${attempt}`
+      try {
+        linkSync(draft, claimPath)
+        return claimPath
+      } catch (error) {
+        const code = errorCode(error)
+        // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
+        if (code === "EPERM" || code === "EACCES") return null
+        if (code !== "EEXIST") throw error
+        if (!(await isClaimAbandoned(claimPath))) return null
+      }
     }
-    await writeOwner(claimPath, fd)
+  } finally {
     closeQuietly(fd)
-    return claimPath
+    unlinkIfPresent(draft)
   }
 }
 
