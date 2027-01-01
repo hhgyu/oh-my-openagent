@@ -11,7 +11,11 @@ type Prompt = {
   readonly refuse: (error: Error) => void
 }
 
-function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise<undefined>) {
+function fakeSession(
+  streaming: () => boolean = () => false,
+  queueHeld?: Promise<undefined>,
+  compacting: () => boolean = () => false,
+) {
   const prompts: Prompt[] = []
   const queued: string[] = []
   const listeners = new Set<ChildSessionListener>()
@@ -19,6 +23,21 @@ function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise
     for (const listener of [...listeners]) listener(event)
   }
   let last: string | undefined
+  const work = Promise.withResolvers<undefined>()
+  const run = (reply: string): void => {
+    last = reply
+    emit({ type: "agent_start" })
+    emit({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: reply }], stopReason: "stop" },
+    })
+    emit({ type: "agent_end" })
+  }
+  /** Ends the work the engine owns, after the run it made out of its queue, if it made one. */
+  const settleEngine = (reply?: string): void => {
+    if (reply !== undefined) run(reply)
+    work.resolve(undefined)
+  }
   const session: ChildSession = {
     sessionId: "child-session-1",
     get isStreaming() {
@@ -33,15 +52,7 @@ function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise
         report: (disposition) => options?.promptDisposition?.(disposition),
         refuse: (error) => done.reject(error),
         finish: (reply) => {
-          if (reply !== undefined) {
-            last = reply
-            emit({ type: "agent_start" })
-            emit({
-              type: "message_end",
-              message: { role: "assistant", content: [{ type: "text", text: reply }], stopReason: "stop" },
-            })
-            emit({ type: "agent_end" })
-          }
+          if (reply !== undefined) run(reply)
           done.resolve(undefined)
         },
       })
@@ -57,6 +68,10 @@ function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise
       return "handled"
     },
     async abort() {},
+    get isCompacting() {
+      return compacting()
+    },
+    waitForSettledSessionWork: () => (compacting() ? work.promise : Promise.resolve()),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -64,11 +79,11 @@ function fakeSession(streaming: () => boolean = () => false, queueHeld?: Promise
     getLastAssistantText: () => last,
     dispose() {},
   }
-  return { session, prompts, queued }
+  return { session, prompts, queued, settleEngine }
 }
 
-async function settledChild() {
-  const fake = fakeSession()
+async function settledChild(compacting?: () => boolean) {
+  const fake = fakeSession(undefined, undefined, compacting)
   const handle = createChildHandle({ taskId: "st_1", session: fake.session, promptText: "work" })
   fake.prompts[0]?.finish("first")
   await handle.waitForIdle()
@@ -185,4 +200,57 @@ describe("in-process message held by an input handler that hangs", () => {
       if (!running) expect(await handle.waitForIdle()).toEqual({ status: "cancelled" })
     },
   )
+})
+
+describe("in-process message to a child whose engine is compacting", () => {
+  test("#given an idle child #when the engine runs the queued input later #then that run is the next result", async () => {
+    // given
+    const { handle, prompts, queued, settleEngine } = await settledChild(() => true)
+
+    // when
+    await handle.followUp("more")
+    const next = handle.waitForIdle()
+    settleEngine("second")
+
+    // then
+    expect(await next).toEqual({ status: "completed", finalResponse: "second" })
+    expect(queued).toEqual(["more"])
+    expect(prompts).toHaveLength(1)
+  })
+
+  test("#given an idle child #when the engine starts no run for it #then the settled result stays", async () => {
+    // given
+    const { handle, settleEngine } = await settledChild(() => true)
+
+    // when
+    await handle.steer("more")
+    const next = handle.waitForIdle()
+    settleEngine()
+
+    // then
+    expect(await next).toEqual({ status: "completed", finalResponse: "first" })
+  })
+
+  test("#given a running turn #when it ends before the queued run #then the turn waits for that run", async () => {
+    // given
+    let compacting = false
+    const fake = fakeSession(
+      () => true,
+      undefined,
+      () => compacting,
+    )
+    const handle = createChildHandle({ taskId: "st_1", session: fake.session, promptText: "work" })
+    compacting = true
+
+    // when
+    await handle.followUp("more")
+    const turn = handle.waitForIdle()
+    fake.prompts[0]?.finish("first")
+    // Every microtask of the ended prompt has run by the next turn of the event loop.
+    await new Promise((resolve) => setImmediate(resolve))
+    fake.settleEngine("second")
+
+    // then
+    expect(await turn).toEqual({ status: "completed", finalResponse: "second" })
+  })
 })

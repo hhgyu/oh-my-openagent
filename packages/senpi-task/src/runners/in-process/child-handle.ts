@@ -205,6 +205,7 @@ async function runTurn(
   observation: TurnObservation,
   completion: ChildCompletionPolicy,
   options: ChildPromptOptions & { readonly signal: AbortSignal },
+  enter: ChildSession["prompt"],
   joined: () => Promise<void>,
   idle?: { readonly settledBefore: Promise<RunnerOutcome>; refuse(error: unknown): void },
 ): Promise<RunnerOutcome> {
@@ -222,7 +223,7 @@ async function runTurn(
   )
   observation.onRunEnd = endRun
   try {
-    const prompted = session.prompt(text, {
+    const prompted = enter(text, {
       ...options,
       promptDisposition: (next) => {
         disposition = next
@@ -313,6 +314,33 @@ function createTrackedChildHandle(
     }
   }
 
+  // An input handler that hangs must not hold the end of a stopped turn.
+  const hold = (work: Promise<void>, signal: AbortSignal): void => {
+    const stopped = Promise.withResolvers<undefined>()
+    signal.addEventListener("abort", () => stopped.resolve(undefined), { once: true })
+    const settled = Promise.race([work, stopped.promise])
+    joining.add(settled)
+    const leave = (): boolean => joining.delete(settled)
+    void settled.then(leave, leave)
+  }
+
+  const prompt: ChildSession["prompt"] = (text, options) => session.prompt(text, options)
+  // While the engine compacts, prompt() is refused and the engine runs what is queued when the compaction ends.
+  // That run is its own work: the turn lasts until it has settled.
+  const queueForEngine = (behavior: MessageBehavior, identity?: InputIdentity): ChildSession["prompt"] => {
+    return (text, options) => {
+      const queue = behavior === "steer" ? session.steer : session.followUp
+      const queued = queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition)
+      if (options?.signal)
+        hold(
+          queued.then(() => session.waitForSettledSessionWork?.()),
+          options.signal,
+        )
+      // "handled": no run is owed to this call, so only a run the engine starts replaces the settled result.
+      return queued.then(() => options?.promptDisposition?.("handled"))
+    }
+  }
+
   // waitForIdle() always returns the CURRENT turn, so a later message re-arms it to the new turn
   // instead of a stale resolved one.
   const track = (turn: Promise<RunnerOutcome>): void => {
@@ -325,7 +353,12 @@ function createTrackedChildHandle(
   }
 
   /** Resolves once the session has accepted the text, or the turn it started has already ended. */
-  const beginTurn = (text: string, identity?: InputIdentity, behavior?: MessageBehavior): Promise<unknown> => {
+  const beginTurn = (
+    text: string,
+    identity?: InputIdentity,
+    behavior?: MessageBehavior,
+    enter = prompt,
+  ): Promise<unknown> => {
     aborted = false
     observation.text = undefined
     observation.stopReason = undefined
@@ -341,7 +374,7 @@ function createTrackedChildHandle(
     const promptDisposition = (): void => admitted.resolve(undefined)
     const options = { ...identity, ...message, signal: promptCancel.signal, promptDisposition }
     const idle = message === undefined ? undefined : { settledBefore: running, refuse: admitted.reject }
-    const turn = runTurn(session, text, () => aborted, observation, completion, options, joined, idle)
+    const turn = runTurn(session, text, () => aborted, observation, completion, options, enter, joined, idle)
     track(turn)
     return Promise.race([admitted.promise, turn])
   }
@@ -372,22 +405,18 @@ function createTrackedChildHandle(
       promptDisposition: () => admitted.resolve(undefined),
     })
     void call.then(() => admitted.resolve(undefined), admitted.reject)
-    // An input handler that hangs must not hold the end of a stopped turn.
-    const stopped = Promise.withResolvers<undefined>()
-    signal.addEventListener("abort", () => stopped.resolve(undefined), { once: true })
-    const settled = Promise.race([call, stopped.promise])
-    joining.add(settled)
-    const leave = (): boolean => joining.delete(settled)
-    void settled.then(leave, leave)
+    hold(call, signal)
     return admitted.promise
   }
 
   // Every message reaches a turn: queued into a run in progress, or starting one on an idle child.
   const deliver = async (text: string, behavior: MessageBehavior, identity?: InputIdentity): Promise<void> => {
-    // prompt() is refused during a compaction; the engine's queue is drained when it ends.
     if (session.isCompacting === true) {
-      const queue = behavior === "steer" ? session.steer : session.followUp
-      return unlessStopped(queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition))
+      const enter = queueForEngine(behavior, identity)
+      // beginTurn arms a fresh stop signal, so it must run before unlessStopped reads it.
+      return unlessStopped(
+        turnActive ? enter(text, { signal: promptCancel.signal }) : beginTurn(text, identity, behavior, enter),
+      )
     }
     // beginTurn arms a fresh stop signal, so it must run before unlessStopped reads it.
     const accepted = turnActive ? join(text, behavior, identity) : beginTurn(text, identity, behavior)
