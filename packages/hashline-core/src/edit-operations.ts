@@ -10,7 +10,7 @@ import {
   applySetLine,
   type ReplacedAnchor,
 } from "./edit-operation-primitives"
-import { validateLineRefs } from "./validation"
+import { parseLineRef, validateLineRefs } from "./validation"
 
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false
@@ -18,6 +18,16 @@ function arraysEqual(a: string[], b: string[]): boolean {
     if (a[i] !== b[i]) return false
   }
   return true
+}
+
+/** The lines as they were read, without those an edit replaces: only a surviving line can be echoed by a replacement. */
+function linesNoEditReplaces(lines: string[], edits: HashlineEdit[]): (string | undefined)[] {
+  const surviving: (string | undefined)[] = [...lines]
+  for (const edit of edits) {
+    if (edit.op !== "replace") continue
+    surviving.fill(undefined, parseLineRef(edit.pos).line - 1, parseLineRef(edit.end ?? edit.pos).line)
+  }
+  return surviving
 }
 
 export interface HashlineApplyReport {
@@ -55,11 +65,13 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   const overlapError = detectOverlappingRanges(dedupeResult.edits)
   if (overlapError) throw new Error(overlapError)
 
+  const neighbours = linesNoEditReplaces(lines, sortedEdits)
+
   for (const edit of sortedEdits) {
     switch (edit.op) {
       case "replace": {
         const next = edit.end
-          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true })
+          ? applyReplaceLines(lines, edit.pos, edit.end, edit.lines, { skipValidation: true, neighbours })
           : applySetLine(lines, edit.pos, edit.lines, { skipValidation: true })
         if (arraysEqual(next, lines)) {
           noopEdits += 1

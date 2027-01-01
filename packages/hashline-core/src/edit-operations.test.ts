@@ -683,6 +683,58 @@ describe("hashline edit operations", () => {
     expect(result).toBe(expected.join("\n"))
   })
 
+  it.each<{ shape: string; edits: (lines: string[]) => HashlineEdit[]; expected: string[] }>([
+    {
+      shape: "a replacement that ends like the insert after it",
+      edits: (lines) => [
+        { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 2), lines: ["a", "}"] },
+        { op: "prepend", pos: anchorFor(lines, 3), lines: ["}", "b"] },
+      ],
+      expected: ["one", "a", "}", "}", "b", "three", "four"],
+    },
+    {
+      shape: "a replacement that ends like the replacement after it",
+      edits: (lines) => [
+        { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 2), lines: ["a", "}"] },
+        { op: "replace", pos: anchorFor(lines, 3), lines: "}" },
+      ],
+      expected: ["one", "a", "}", "}", "four"],
+    },
+    {
+      shape: "a line that moves down into the next replacement",
+      edits: (lines) => [
+        { op: "replace", pos: anchorFor(lines, 1), lines: "zero" },
+        { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 2), lines: ["one", "a"] },
+      ],
+      expected: ["zero", "one", "a", "three", "four"],
+    },
+    {
+      shape: "a replacement that repeats the surviving line behind the insert after it",
+      edits: (lines) => [
+        { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 2), lines: ["a", "three"] },
+        { op: "prepend", pos: anchorFor(lines, 3), lines: "x" },
+      ],
+      expected: ["one", "a", "x", "three", "four"],
+    },
+    {
+      shape: "an insert before a deleted end of the file",
+      edits: (lines) => [
+        { op: "replace", pos: anchorFor(lines, 3), end: anchorFor(lines, 4), lines: [] },
+        { op: "prepend", pos: anchorFor(lines, 3), lines: ["x", "y"] },
+      ],
+      expected: ["one", "two", "x", "y"],
+    },
+  ])("applies neighbouring edits with $shape", ({ edits, expected }) => {
+    //#given
+    const lines = ["one", "two", "three", "four"]
+
+    //#when
+    const result = applyHashlineEdits(lines.join("\n"), edits(lines))
+
+    //#then
+    expect(result).toBe(expected.join("\n"))
+  })
+
   it("numbers the refused edits in the order they were sent", () => {
     //#given
     const edits = [
