@@ -78,7 +78,8 @@ function loadFirstJsonFile(paths: readonly string[]): ConfigJson | null {
 export function getMergedServers(): ServerWithSource[] {
   const configs = loadAllConfigs()
   const servers: ServerWithSource[] = []
-  const disabled = new Set<string>()
+  // Before any server is admitted: the file that disables one may be read after the file that configures it.
+  const disabled = getDisabledServerIds()
   const seen = new Set<string>()
 
   const sources: ConfigSource[] = ["project", "user"]
@@ -89,13 +90,7 @@ export function getMergedServers(): ServerWithSource[] {
 
     for (const [id, rawEntry] of Object.entries(config.lsp)) {
       const entry = parseLspEntry(rawEntry)
-      if (!entry) continue
-      if (entry.disabled) {
-        disabled.add(id)
-        continue
-      }
-
-      if (seen.has(id)) continue
+      if (!entry || disabled.has(id) || seen.has(id)) continue
       const server = createServerFromEntry(id, entry, source)
       if (!server) continue
 
