@@ -751,6 +751,9 @@ a stored memory would change the next step (a constraint being ignored, a past f
 approach, an answer about to be re-derived). Silence is the default. Most turns produce nothing,
 and a sidecar that finds nothing leaves no trace.
 
+On OpenCode the judge runs only on hosts `>=2.2.6 <2.3.0`. OpenCode 2.3 reports every child turn to
+the parent session and wakes it, so on 2.3 and later the judge stays off and recall says nothing.
+
 The sidecar only spends a model turn (a "wake") when a prompt or tool call surfaces a memory
 candidate it has not judged yet in its lifetime; unchanged candidates never wake it. Wakes are
 admitted through a lease held as lock files under the memory identity's runtime directory, shared
@@ -773,9 +776,11 @@ resumes by itself once a chain provider connects.
 The default category `quick` has one more step, which is off unless you set
 `recall.session_model_fallback` to `true`. With it on, if no provider serves `quick` and you set no model
 for it, as with only OpenRouter or a custom endpoint connected, the sidecar runs on the model of your
-session, at low effort. This costs extra requests on your session's model, so the session says it once and
+session, asking for low effort (on OpenCode only when that model has such a variant; otherwise the
+model's default effort applies). This costs extra requests on your session's model, so the session says it once and
 names the model. To use a cheaper one, set `categories.quick.model` instead. Because it spends your quota, only
-your own files under `~/.omo` can set this key; a project's `omo.json` is read without it.
+your own files under `~/.omo` decide this key, per-agent entries included; nothing in a project's
+`omo.json` can set or erase it.
 
 When it does fire, you see a recollection in the transcript identified as Kibitzer advice: a
 single fixed `Kibitzer` title, then `recalled memory: <hint>`,
