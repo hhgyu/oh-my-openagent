@@ -26,6 +26,7 @@ import {
   type ReflectionReservationPort,
   type ReflectionSessionModel,
 } from "./worker"
+import { DreamFinalizationHeldError } from "./worker/runner-finalization-result"
 import type { ReflectionSpawnArgs } from "./worker"
 export { resolveMemorySettings } from "./reflection-settings"
 
@@ -191,6 +192,8 @@ export function createIdentityRuntime(
         if (result.launch !== undefined) void launch(result.launch)
       })
       .catch((error: unknown) => {
+        // Not a failure: the run keeps its reservation and the runner has told the person why.
+        if (error instanceof DreamFinalizationHeldError) return
         deps.logger?.warn("memory reflection launch failed", { error: describe(error) })
       })
       .finally(() => inFlight.delete(tracked))

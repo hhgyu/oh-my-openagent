@@ -7,6 +7,8 @@ import { readReflectionHealth } from "./health"
 import { emitReflectionHealthAlert } from "./health-alert"
 import { updateRunLedger } from "./run-artifacts"
 import { pending } from "./run-dream-disabled.test-support"
+import { createRunnerHarness } from "./runner.test-support"
+import { DreamFinalizationHeldError } from "./runner-finalization-result"
 import { cleanupFinalizationFixtures } from "./run-finalization.test-support"
 import { reconcileReflectionRuns } from "./run-reconciliation"
 
@@ -198,4 +200,37 @@ test("#given a merged dream #when its system/ size cannot be measured #then the 
   // then
   expect(await item.final()).toMatchObject({ outcome: "merged", integrationSha: await item.repo.head() })
   expect((await item.store.readState()).active).toBeUndefined()
+})
+
+test("#given a live idle dream whose setting cannot be read when it finishes #when launched #then it stays reserved and unfailed", async () => {
+  // given
+  const harness = await createRunnerHarness({ childMode: "commit", dream: true })
+  const held = spyOn(harness.runner.automaticDream, "disabled").mockReturnValue("hold")
+  // when
+  const launched = harness.runner.launch(harness.run)
+  // then
+  try {
+    await expect(launched).rejects.toBeInstanceOf(DreamFinalizationHeldError)
+    expect((await harness.store.readState()).active?.runId).toBe(harness.run.runId)
+  } finally {
+    held.mockRestore()
+  }
+})
+
+test("#given a launch that ends held #when the identity runtime observes it #then no launch failure is logged", async () => {
+  // given
+  const item = await pending("idle")
+  const active = (await item.store.readState()).active
+  if (!active) throw new Error("Expected an active run")
+  const launch = spyOn(item.runtime.runner, "launch").mockRejectedValue(new DreamFinalizationHeldError(active.runId))
+  // when
+  try {
+    await item.runtime.launch(active)
+    // then
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(item.logs.filter((entry) => JSON.stringify(entry).includes("launch failed"))).toEqual([])
+    expect((await item.store.readState()).active?.runId).toBe(active.runId)
+  } finally {
+    launch.mockRestore()
+  }
 })
