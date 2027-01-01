@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { identifyDirectory } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 
 import { TeamModeConfigSchema } from "../../../config/schema/team-mode"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
@@ -62,6 +63,11 @@ export async function createFixture(options?: { status?: RuntimeState["status"] 
   const config = createConfig(baseDir)
   const worktreeRoot = path.join(baseDir, "fixture-worktrees")
   const teamRunId = createUuid(fixtureCounter)
+  const madeByTeam = async (name: string) => {
+    const worktreePath = path.join(worktreeRoot, name)
+    await mkdir(worktreePath, { recursive: true })
+    return { worktreePath, worktreeCreated: worktreePath, worktreeIdentity: await identifyDirectory(worktreePath) }
+  }
   const runtimeState: RuntimeState = {
     version: 1,
     teamRunId,
@@ -77,16 +83,14 @@ export async function createFixture(options?: { status?: RuntimeState["status"] 
         agentType: "general-purpose",
         status: "pending",
         pendingInjectedMessageIds: [],
-        worktreePath: path.join(worktreeRoot, "member-a"),
-        worktreeCreated: path.join(worktreeRoot, "member-a"),
+        ...(await madeByTeam("member-a")),
       },
       {
         name: "member-b",
         agentType: "general-purpose",
         status: "pending",
         pendingInjectedMessageIds: [],
-        worktreePath: path.join(worktreeRoot, "member-b"),
-        worktreeCreated: path.join(worktreeRoot, "member-b"),
+        ...(await madeByTeam("member-b")),
       },
     ],
     shutdownRequests: [],

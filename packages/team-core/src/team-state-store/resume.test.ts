@@ -11,6 +11,7 @@ import type { TeamModeConfig } from "../config"
 import type { TeamSessionContext } from "../session-client"
 import { getInboxDir, resolveBaseDir } from "../team-registry/paths"
 import type { TeamSpec } from "../types"
+import { identifyDirectory } from "./member-worktrees"
 import { resumeAllTeams } from "./resume"
 import { createRuntimeState, loadRuntimeState, saveRuntimeState, transitionRuntimeState } from "./store"
 
@@ -142,12 +143,13 @@ describe("resumeAllTeams", () => {
     const runtimeState = await createRuntimeState(createSpec(), "ses_lead", "user", config)
     const worktreePath = path.join(baseDir, "worktrees", runtimeState.teamRunId, "worker")
     const worktreeCreated = await mkdir(worktreePath, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(worktreePath)
     await saveRuntimeState(
       {
         ...runtimeState,
         createdAt: Date.now() - 40 * 60 * 1000,
         members: runtimeState.members.map((member) =>
-          member.name === "worker" ? { ...member, worktreePath, worktreeCreated } : member,
+          member.name === "worker" ? { ...member, worktreePath, worktreeCreated, worktreeIdentity } : member,
         ),
       },
       config,
@@ -214,6 +216,7 @@ describe("resumeAllTeams", () => {
     for (const status of ["creating", "deleting"] as const) {
       const worktreePath = path.join(baseDir, status) + path.sep + "."
       const worktreeCreated = await mkdir(worktreePath, { recursive: true })
+      const worktreeIdentity = await identifyDirectory(worktreePath)
       await rm(path.join(baseDir, status), { recursive: true })
       await writeFile(path.join(baseDir, status), "somebody's file")
       const runtimeState = await createRuntimeState(createSpec(), "ses_lead", "user", config)
@@ -223,7 +226,7 @@ describe("resumeAllTeams", () => {
           status,
           createdAt: Date.now() - 40 * 60 * 1000,
           members: runtimeState.members.map((member) =>
-            member.name === "worker" ? { ...member, worktreePath, worktreeCreated } : member,
+            member.name === "worker" ? { ...member, worktreePath, worktreeCreated, worktreeIdentity } : member,
           ),
         },
         config,
@@ -247,9 +250,11 @@ describe("resumeAllTeams", () => {
     for (const status of ["creating", "deleting"] as const) {
       const direct = path.join(baseDir, status) + path.sep + "."
       const directCreated = await mkdir(direct, { recursive: true })
+      const directIdentity = await identifyDirectory(direct)
       await writeFile(path.join(baseDir, status, "note.txt"), "somebody's work")
       const nested = path.join(baseDir, status + "-wt", "a")
       const nestedCreated = await mkdir(nested, { recursive: true })
+      const nestedIdentity = await identifyDirectory(nested)
       await rm(nested, { recursive: true })
       const runtimeState = await createRuntimeState(createSpec(), "ses_lead", "user", config)
       const [first, ...rest] = runtimeState.members
@@ -260,8 +265,13 @@ describe("resumeAllTeams", () => {
           status,
           createdAt: Date.now() - 40 * 60 * 1000,
           members: [
-            { ...first, worktreePath: nested, worktreeCreated: nestedCreated },
-            ...rest.map((member) => ({ ...member, worktreePath: direct, worktreeCreated: directCreated })),
+            { ...first, worktreePath: nested, worktreeCreated: nestedCreated, worktreeIdentity: nestedIdentity },
+            ...rest.map((member) => ({
+              ...member,
+              worktreePath: direct,
+              worktreeCreated: directCreated,
+              worktreeIdentity: directIdentity,
+            })),
           ],
         },
         config,
@@ -712,11 +722,12 @@ describe("resumeAllTeams", () => {
     )
     const worktreePath = path.join(baseDir, "worktrees", runtimeState.teamRunId, "worker")
     const worktreeCreated = await mkdir(worktreePath, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(worktreePath)
     await saveRuntimeState(
       {
         ...(await loadRuntimeState(runtimeState.teamRunId, config)),
         members: runtimeState.members.map((member) =>
-          member.name === "worker" ? { ...member, worktreePath, worktreeCreated } : member,
+          member.name === "worker" ? { ...member, worktreePath, worktreeCreated, worktreeIdentity } : member,
         ),
       },
       config,

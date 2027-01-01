@@ -4,14 +4,20 @@ import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { removeMemberWorktrees } from "./member-worktrees"
+import { identifyDirectory, removeMemberWorktrees } from "./member-worktrees"
+import { removeRecoveredWorktrees } from "./runtime-cleanup"
 
 describe("removeMemberWorktrees", () => {
   let root: string
   const at = (...segments: string[]) => path.join(root, ...segments)
   const member = async (...segments: string[]) => {
     const worktreeCreated = await mkdir(at(...segments), { recursive: true })
-    return { worktreePath: at(...segments), ...(worktreeCreated === undefined ? {} : { worktreeCreated }) }
+    if (worktreeCreated === undefined) return { worktreePath: at(...segments) }
+    return {
+      worktreePath: at(...segments),
+      worktreeCreated,
+      worktreeIdentity: await identifyDirectory(at(...segments)),
+    }
   }
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), "omo-member-worktrees-"))
@@ -77,6 +83,7 @@ describe("removeMemberWorktrees", () => {
   test("#given a record that cannot be right #when the team goes #then nothing is removed", async () => {
     await member("kept", "inner")
     const worktreePath = at("kept", "inner")
+    const worktreeIdentity = await identifyDirectory(worktreePath)
 
     for (const worktreeCreated of [
       "",
@@ -86,7 +93,7 @@ describe("removeMemberWorktrees", () => {
       at("kept", "inner", "below"),
       [root, "kept", "..", "kept"].join(path.sep),
     ])
-      expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated }])).removed).toEqual([])
+      expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated, worktreeIdentity }])).removed).toEqual([])
 
     expect(existsSync(worktreePath)).toBe(true)
   })
@@ -96,7 +103,9 @@ describe("removeMemberWorktrees", () => {
     await writeFile(at("own", "note.txt"), "foreign")
     const worktreePath = [root, "missing", "..", "own"].join(path.sep)
 
-    expect(await removeMemberWorktrees([{ worktreePath, worktreeCreated: at("own") }])).toEqual({
+    const worktreeIdentity = await identifyDirectory(at("own"))
+
+    expect(await removeMemberWorktrees([{ worktreePath, worktreeCreated: at("own"), worktreeIdentity }])).toEqual({
       removed: [],
       kept: [worktreePath],
       errors: [],
@@ -120,7 +129,11 @@ describe("removeMemberWorktrees", () => {
     const worktreePath = at("wt", "a") + path.sep + "."
     const worktreeCreated = await mkdir(worktreePath, { recursive: true })
 
-    expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated }])).removed).toEqual([worktreePath])
+    const worktreeIdentity = await identifyDirectory(worktreePath)
+
+    expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated, worktreeIdentity }])).removed).toEqual([
+      worktreePath,
+    ])
 
     expect(existsSync(at("wt"))).toBe(false)
   })
@@ -155,5 +168,50 @@ describe("removeMemberWorktrees", () => {
     const rollback = await removeMemberWorktrees([failing, later])
     expect(rollback.errors).toHaveLength(1)
     expect(rollback.removed).toEqual([later.worktreePath])
+  })
+
+  test("#given a parent that already existed was replaced by a link to a folder holding the same name #when the team goes #then the foreign folder stays and is named", async () => {
+    await mkdir(at("parent"))
+    const mine = await member("parent", "a")
+    await rename(at("parent"), at("moved"))
+    await mkdir(at("elsewhere", "a"), { recursive: true })
+    await writeFile(at("elsewhere", "a", "note.txt"), "foreign")
+    await symlink(at("elsewhere"), at("parent"), "junction")
+
+    expect(await removeMemberWorktrees([mine])).toEqual({ removed: [], kept: [mine.worktreePath], errors: [] })
+
+    expect(existsSync(at("elsewhere", "a", "note.txt"))).toBe(true)
+  })
+
+  test("#given another directory took the place of the made one #when the team goes #then it stays", async () => {
+    const mine = await member("a")
+    await rename(at("a"), at("moved"))
+    await mkdir(at("a"))
+    await writeFile(at("a", "note.txt"), "foreign")
+
+    expect((await removeMemberWorktrees([mine])).kept).toEqual([mine.worktreePath])
+
+    expect(existsSync(at("a", "note.txt"))).toBe(true)
+  })
+
+  test("#given a record with no identity of the made directory #when the team goes #then it stays and is named", async () => {
+    const worktreePath = at("a")
+    const worktreeCreated = await mkdir(worktreePath, { recursive: true })
+
+    expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated }])).kept).toEqual([worktreePath])
+
+    expect(existsSync(worktreePath)).toBe(true)
+  })
+
+  test("#given an empty directory that took the place of the made one #when an interrupted team is recovered #then it stays", async () => {
+    await mkdir(at("parent"))
+    const mine = await member("parent", "a")
+    await rename(at("parent"), at("moved"))
+    await mkdir(at("elsewhere", "a"), { recursive: true })
+    await symlink(at("elsewhere"), at("parent"), "junction")
+
+    await removeRecoveredWorktrees({ teamRunId: "run", members: [mine] })
+
+    expect(existsSync(at("elsewhere", "a"))).toBe(true)
   })
 })

@@ -1,4 +1,7 @@
-import { removeMemberWorktrees } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
+import {
+  removeMemberWorktrees,
+  type WorktreeIdentity,
+} from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
 import type { BackgroundManager } from "../../background-agent/manager"
 import type { TmuxSessionManager } from "../../tmux-subagent/manager"
@@ -12,6 +15,7 @@ type SpawnedMemberResource = {
   taskId?: string
   worktreePath?: string
   worktreeCreated?: string
+  worktreeIdentity?: WorktreeIdentity
 }
 
 function normalizeError(error: unknown): Error {

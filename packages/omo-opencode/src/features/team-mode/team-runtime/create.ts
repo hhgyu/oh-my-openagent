@@ -1,6 +1,7 @@
 import { access, mkdir } from "node:fs/promises"
 import path from "node:path"
 
+import { identifyDirectory, type WorktreeIdentity } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
 import { QUESTION_DENIED_SESSION_PERMISSION } from "../../../shared/question-denied-session-permission"
 import type { ExecutorContext } from "../../../tools/delegate-task/executor-types"
@@ -31,6 +32,7 @@ type SpawnedMemberResource = {
   taskId?: string
   worktreePath?: string
   worktreeCreated?: string
+  worktreeIdentity?: WorktreeIdentity
 }
 
 type CreateTeamRunOptions = {
@@ -93,12 +95,13 @@ async function findExistingRuntime(
 async function createMemberWorktree(
   memberWorktreePath: string,
   projectRoot: string,
-): Promise<{ path: string; created?: string }> {
+): Promise<{ path: string; created?: string; identity?: WorktreeIdentity }> {
   const absolutePath = path.isAbsolute(memberWorktreePath)
     ? memberWorktreePath
     : path.resolve(projectRoot, memberWorktreePath)
   const created = await mkdir(absolutePath, { recursive: true })
-  return created === undefined ? { path: absolutePath } : { path: absolutePath, created }
+  if (created === undefined) return { path: absolutePath }
+  return { path: absolutePath, created, identity: await identifyDirectory(absolutePath) }
 }
 
 async function waitForTaskSessionId(
@@ -221,6 +224,7 @@ export async function createTeamRun(
               const worktree = await createMemberWorktree(member.worktreePath, ctx.directory)
               resource.worktreePath = worktree.path
               if (worktree.created !== undefined) resource.worktreeCreated = worktree.created
+              if (worktree.identity !== undefined) resource.worktreeIdentity = worktree.identity
             }
             if (reusesCallerLeadSession && member.name === spec.leadAgentId) {
               if (resource.worktreePath) {
@@ -231,6 +235,7 @@ export async function createTeamRun(
                     ...currentMember,
                     worktreePath: resource.worktreePath,
                     ...(resource.worktreeCreated ? { worktreeCreated: resource.worktreeCreated } : {}),
+                    ...(resource.worktreeIdentity ? { worktreeIdentity: resource.worktreeIdentity } : {}),
                   }),
                   config,
                 )
@@ -304,6 +309,7 @@ export async function createTeamRun(
                 status: "running",
                 worktreePath: resource.worktreePath,
                 ...(resource.worktreeCreated ? { worktreeCreated: resource.worktreeCreated } : {}),
+                ...(resource.worktreeIdentity ? { worktreeIdentity: resource.worktreeIdentity } : {}),
                 subagent_type: resolvedMember.agentToUse,
                 ...(member.kind === "category" ? { category: member.category } : {}),
                 ...(persistedModel ? { model: persistedModel } : {}),

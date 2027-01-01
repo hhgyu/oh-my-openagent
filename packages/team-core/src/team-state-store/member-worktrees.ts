@@ -1,7 +1,20 @@
-import { lstat, rm, rmdir } from "node:fs/promises"
+import { lstat, realpath, rm, rmdir } from "node:fs/promises"
 import path from "node:path"
 
+/** What tells the directory `mkdir` made from another one that took its place. */
+export interface WorktreeIdentity {
+  readonly realPath: string
+  readonly dev: string
+  readonly ino: string
+}
+
+export async function identifyDirectory(directory: string): Promise<WorktreeIdentity> {
+  const stats = await lstat(directory, { bigint: true })
+  return { realPath: await realpath(directory), dev: String(stats.dev), ino: String(stats.ino) }
+}
+
 export interface MemberWorktree {
+  readonly worktreeIdentity?: WorktreeIdentity
   readonly worktreePath?: string
   /** The topmost directory `mkdir` made for `worktreePath`; absent when the path already existed. */
   readonly worktreeCreated?: string
@@ -23,15 +36,39 @@ function madeDirectories(own: string, top: string): string[] {
   }
 }
 
-/** Whether each is still a directory or gone. A file or a link in the place of one is somebody else's. */
-async function areDirectories(directories: readonly string[]): Promise<boolean> {
-  for (const directory of directories) {
-    const stats = await lstat(directory).catch((error: unknown) => {
-      if (codeOf(error) === "ENOENT") return undefined
-      if (codeOf(error) === "ENOTDIR") return "below a file"
+/**
+ * The one ownership check, for teardown and recovery. "owned" is a real directory that is still the one with the
+ * recorded identity, at the recorded real path. Anything else that sits there, or a record without an identity, is
+ * "foreign": nobody can tell that it is the team's, so it stays.
+ */
+export async function ownershipOf(
+  directory: string,
+  identity: WorktreeIdentity | undefined,
+): Promise<"owned" | "gone" | "foreign"> {
+  const stats = await lstat(directory, { bigint: true }).catch((error: unknown) => {
+    if (codeOf(error) === "ENOENT") return "gone"
+    if (codeOf(error) === "ENOTDIR") return "foreign"
+    throw error
+  })
+  if (typeof stats === "string") return stats
+  if (!identity || !stats.isDirectory()) return "foreign"
+  if (String(stats.dev) !== identity.dev || String(stats.ino) !== identity.ino) return "foreign"
+  return (await realpath(directory)) === identity.realPath ? "owned" : "foreign"
+}
+
+/** A parent made with the member's directory has no identity of its own: it has to lie where the recorded one says. */
+async function areMadeParents(parents: readonly string[], identity: WorktreeIdentity | undefined): Promise<boolean> {
+  let expected = identity?.realPath
+  for (const parent of parents) {
+    const stats = await lstat(parent).catch((error: unknown) => {
+      if (codeOf(error) === "ENOENT") return "gone"
+      if (codeOf(error) === "ENOTDIR") return "foreign"
       throw error
     })
-    if (stats === "below a file" || stats?.isDirectory() === false) return false
+    if (stats === "gone") return true
+    if (stats === "foreign" || !expected || !stats.isDirectory()) return false
+    expected = path.dirname(expected)
+    if ((await realpath(parent)) !== expected) return false
   }
   return true
 }
@@ -51,22 +88,33 @@ export async function removeMemberWorktrees(
   const kept: string[] = []
   const errors: Error[] = []
   const parents = new Set<string>()
-  for (const { worktreePath, worktreeCreated } of members) {
+  for (const { worktreePath, worktreeCreated, worktreeIdentity } of members) {
     if (!worktreePath || !worktreeCreated) continue
     try {
       const isPlain = isPlainAbsolute(worktreePath) && isPlainAbsolute(worktreeCreated)
-      // A record from before is trusted only when both paths are the same text; `rm` then runs on it as it always did.
+      // A record from before is trusted only when both paths are the same text.
       if (worktreePath === worktreeCreated || (isPlain && spelling(worktreePath) === spelling(worktreeCreated))) {
-        if (!path.isAbsolute(worktreeCreated) || !(await areDirectories([worktreeCreated]))) {
+        const ownership = path.isAbsolute(worktreeCreated)
+          ? await ownershipOf(worktreeCreated, worktreeIdentity)
+          : "foreign"
+        if (ownership === "foreign") {
           kept.push(worktreePath)
           continue
         }
-        await rm(worktreeCreated, { recursive: true, force: true })
+        if (ownership === "owned" && worktreeIdentity) {
+          await rm(worktreeIdentity.realPath, { recursive: true, force: true })
+        }
         removed.push(worktreePath)
         continue
       }
       const [own, ...above] = isPlain ? madeDirectories(worktreePath, worktreeCreated) : []
-      if (own === undefined || !(await areDirectories([own, ...above])) || !(await removeEmpty(own))) {
+      const ownership = own === undefined ? "foreign" : await ownershipOf(own, worktreeIdentity)
+      if (
+        own === undefined ||
+        ownership === "foreign" ||
+        !(await areMadeParents(above, worktreeIdentity)) ||
+        (ownership === "owned" && !(await removeEmpty(own)))
+      ) {
         kept.push(worktreePath)
         continue
       }

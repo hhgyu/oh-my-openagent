@@ -3,8 +3,7 @@ import { rm, stat } from "node:fs/promises"
 import type { TeamModeConfig } from "../config"
 import { log } from "../logger"
 import { getRuntimeStateDir, resolveBaseDir } from "../team-registry/paths"
-import type { RuntimeState } from "../types"
-import { removeEmpty } from "./member-worktrees"
+import { type MemberWorktree, ownershipOf, removeEmpty } from "./member-worktrees"
 
 function isEnoentError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
@@ -30,10 +29,19 @@ export async function removeRuntimeDirectory(teamRunId: string, config: TeamMode
  * After an interruption nobody knows what happened to a member's directory since, so recovery removes only that
  * directory, and only when it is empty. It has nobody to answer to, so what it leaves is named in the log.
  */
-export async function removeRecoveredWorktrees({ teamRunId, members }: RuntimeState): Promise<void> {
+export async function removeRecoveredWorktrees({
+  teamRunId,
+  members,
+}: {
+  readonly teamRunId: string
+  readonly members: readonly MemberWorktree[]
+}): Promise<void> {
   const kept: string[] = []
-  for (const { worktreePath, worktreeCreated } of members) {
-    if (worktreePath && worktreeCreated && !(await removeEmpty(worktreePath))) kept.push(worktreePath)
+  for (const { worktreePath, worktreeCreated, worktreeIdentity } of members) {
+    if (!worktreePath || !worktreeCreated) continue
+    const ownership = await ownershipOf(worktreePath, worktreeIdentity)
+    if (ownership === "foreign" || (ownership === "owned" && !(await removeEmpty(worktreePath))))
+      kept.push(worktreePath)
   }
   if (kept.length > 0) log("team recovery kept member directories", { teamRunId, kept })
 }

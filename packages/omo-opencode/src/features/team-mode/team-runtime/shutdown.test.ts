@@ -5,6 +5,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 import { sendMessage } from "../team-mailbox/send"
+import { identifyDirectory } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import { getRuntimeStateDir, resolveBaseDir } from "../team-registry/paths"
 import * as runtimeStateStore from "../team-state-store/store"
 import { loadRuntimeState, transitionRuntimeState } from "../team-state-store/store"
@@ -245,13 +246,14 @@ describe("team-runtime shutdown", () => {
     temporaryDirectories.push(fixture.baseDir)
     const nested = path.join(fixture.baseDir, "wt", "a")
     const worktreeCreated = await mkdir(nested, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(nested)
     await writeFile(path.join(nested, "result.txt"), "result")
     await transitionRuntimeState(
       fixture.teamRunId,
       (runtimeState) => ({
         ...runtimeState,
         members: runtimeState.members.map((member) =>
-          member.name === "member-a" ? { ...member, worktreePath: nested, worktreeCreated } : member,
+          member.name === "member-a" ? { ...member, worktreePath: nested, worktreeCreated, worktreeIdentity } : member,
         ),
       }),
       fixture.config,
@@ -391,19 +393,20 @@ describe("team-runtime shutdown", () => {
     const fixture = await createFixture()
     temporaryDirectories.push(fixture.baseDir)
     const leadWorktreePath = path.join(fixture.baseDir, "fixture-worktrees", "lead")
+    await mkdir(leadWorktreePath, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(leadWorktreePath)
     await transitionRuntimeState(
       fixture.teamRunId,
       (runtimeState) => ({
         ...runtimeState,
         members: runtimeState.members.map((member) =>
           member.name === "lead"
-            ? { ...member, worktreePath: leadWorktreePath, worktreeCreated: leadWorktreePath }
+            ? { ...member, worktreePath: leadWorktreePath, worktreeCreated: leadWorktreePath, worktreeIdentity }
             : member,
         ),
       }),
       fixture.config,
     )
-    await mkdir(leadWorktreePath, { recursive: true })
     await Promise.all(
       fixture.worktreePaths.map(async (worktreePath) => {
         await mkdir(worktreePath, { recursive: true })
