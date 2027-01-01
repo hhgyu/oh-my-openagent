@@ -40,7 +40,11 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
   const pendingSends = new Map<string, number>()
   const coldRevivals = new Set<string>()
   const deliveries = createRunDeliveries()
-  const { enqueuePending, clearPersistedQueue, notifyStarted, isDraining } = createPendingSteering(port, tryLoad)
+  const { enqueuePending, clearPersistedQueue, notifyStarted, isDraining } = createPendingSteering(
+    port,
+    tryLoad,
+    deliveries,
+  )
 
   const { isInterrupting, ...controls } = createSteeringControls(port, resolve, (taskId) => {
     clearPersistedQueue(taskId, undefined, "cancelled")

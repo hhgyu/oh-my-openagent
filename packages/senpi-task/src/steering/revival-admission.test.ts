@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import { InputUncertainError } from "../runners/input-effects"
 import { HostSessionUnresponsiveError } from "../runners/rpc-host/session-wire"
+import { bounded } from "../lifecycle/__fixtures__/live-parent-clock"
 import { cleanupSteering, makeFakeHandle, makeHarness } from "./__fixtures__/steering-fakes"
 
 afterEach(cleanupSteering)
@@ -138,6 +139,46 @@ describe("a refused first message of a revival with a second send behind it", ()
     // then
     expect(run.record()).toMatchObject({ status: "running", notification: { run_epoch: 1 } })
     expect(run.harness.reviveCalls).toEqual([run.task_id])
+  })
+})
+
+describe("a queued message still draining into a revived run", () => {
+  test("#given an entry left over from the previous run #when the first message is refused and the entry then accepted #then the run keeps its slot", async () => {
+    // given
+    const harness = makeHarness({ slots: 1 })
+    const { task_id } = harness.seedRecord()
+    harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
+    harness.store.transition(task_id, { type: "complete", timestamp: new Date().toISOString(), final_response: "done" })
+    harness.store.mutate(task_id, (record) => ({
+      ...record,
+      pending_steering: [{ id: "ps-left", message: "left over", deliver_as: "followUp" as const }],
+    }))
+    const first = Promise.withResolvers<undefined>()
+    const leftOver = Promise.withResolvers<undefined>()
+    const draining = Promise.withResolvers<undefined>()
+    let followUps = 0
+    const child = makeFakeHandle(task_id, "in-process", {
+      followUpGates: [first.promise, leftOver.promise],
+      onFollowUpStart: () => {
+        if (++followUps === 2) draining.resolve(undefined)
+      },
+    })
+    harness.setLive(task_id, child.handle)
+    const revival = harness.engine.sendToTask({ idOrName: task_id, message: "one" })
+    const drain = harness.engine.notifyStarted(task_id)
+    await bounded(draining.promise)
+    const waiter = harness.waitForSlot()
+    first.reject(new Error("No API key configured"))
+    expect(await revival).toMatchObject({ kind: "not_continuable" })
+
+    // when
+    leftOver.resolve(undefined)
+    await drain
+
+    // then
+    expect(waiter.taken).toBe(false)
+    expect(child.abortCalls).toEqual([])
+    expect(harness.store.load(task_id)).toMatchObject({ status: "running", notification: { run_epoch: 1 } })
   })
 })
 
