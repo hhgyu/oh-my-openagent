@@ -105,7 +105,11 @@ describe("desktop thread tool discovery validation", () => {
   for (const ending of ["abort", "timeout"] as const) {
     it(`#given an open MCP call #when ${ending} occurs #then DELETE uses a fresh signal`, async () => {
       const stub = await mcp({ holdCall: true })
-      const host = await setup({ timeoutMs: ending === "timeout" ? 100 : 1_000, reply: () => ({ grant: stub.grant }) })
+      const host = await setup({
+        timeoutMs: ending === "timeout" ? 100 : 1_000,
+        discoveryTimeoutMs: 1_000,
+        reply: () => ({ grant: stub.grant }),
+      })
       await host.start()
       expect(stub.closedSessions()).toBe(1)
       const controller = new AbortController()
@@ -116,6 +120,16 @@ describe("desktop thread tool discovery validation", () => {
       expect(stub.closedSessions()).toBe(2)
     })
   }
+
+  it("#given a discovery limit shorter than the call limit #when listing the toolkit never answers #then discovery ends at its own limit", async () => {
+    const held = Promise.withResolvers<void>()
+    const stub = await mcp({ holdList: held.promise })
+    const host = await setup({ timeoutMs: 60_000, discoveryTimeoutMs: 20, reply: () => ({ grant: stub.grant }) })
+    await host.start()
+    expect(host.tools()).toEqual([])
+    expect(host.failureCount()).toBe(1)
+    held.resolve()
+  })
 
   it("#given DELETE redirects #when discovery and a call succeed #then cleanup failure does not replace their results", async () => {
     const stub = await mcp({ deleteFailure: true })
