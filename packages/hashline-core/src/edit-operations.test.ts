@@ -224,6 +224,19 @@ describe("hashline edit operations", () => {
     expect(result).toBe(expected)
   })
 
+  it("keeps the indent that was sent when one unsplit line replaces several", () => {
+    // given
+    const lines = ["function f() {", "  const a = 1", "  return a", "}"]
+
+    // when
+    const result = applyHashlineEdits(lines.join("\n"), [
+      { op: "replace", pos: anchorFor(lines, 2), end: anchorFor(lines, 3), lines: "// removed" },
+    ])
+
+    // then
+    expect(result).toBe("function f() {\n// removed\n}")
+  })
+
   it("keeps an append after the whole replacement of its anchor line", () => {
     //#given
     const lines = ["line 1", "line 2", "line 3"]

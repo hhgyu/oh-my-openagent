@@ -58,10 +58,11 @@ export function applyReplaceLines(
   const originalRange = lines.slice(startLine - 1, endLine)
   const stripped = stripRangeBoundaryEcho(options?.neighbours ?? lines, startLine, endLine, toNewLines(newText))
   const corrected = autocorrectReplacementLines(originalRange, stripped)
-  const restored = corrected.map((entry, idx) => {
-    if (idx !== 0) return entry
-    return restoreLeadingIndent(lines[startLine - 1] ?? "", entry)
-  })
+  // One sent line keeps its own indent: it comes back either untouched or split with each old indent on it.
+  const restored =
+    stripped.length === 1
+      ? corrected
+      : corrected.map((entry, idx) => (idx === 0 ? restoreLeadingIndent(lines[startLine - 1] ?? "", entry) : entry))
   result.splice(startLine - 1, endLine - startLine + 1, ...restored)
   return result
 }
