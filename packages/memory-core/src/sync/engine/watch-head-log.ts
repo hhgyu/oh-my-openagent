@@ -11,6 +11,13 @@ export type WatchFile = (
 export type WatchCreated = (target: string, onCreated: () => void, onError: (error: unknown) => void) => () => void
 /** Runs `run` once after the window in which a fresh watch can miss a change; answers the cancel. */
 export type AfterWatchWindow = (run: () => void) => () => void
+/** Which file is at `path`, `undefined` for none. A watch stays on the file it was armed on when another replaces it. */
+export type FileIdentity = (path: string) => string | undefined
+
+const fileIdentity: FileIdentity = (path) => {
+  const stats = statSync(path, { bigint: true, throwIfNoEntry: false })
+  return stats === undefined ? undefined : `${stats.dev}:${stats.ino}`
+}
 
 const afterRecheckDelay: AfterWatchWindow = (run) => {
   const timer = setTimeout(run, WATCH_RECHECK_MS)
@@ -35,6 +42,7 @@ export function watchHeadLog(
   watchFile: WatchFile = watch,
   watchCreated: WatchCreated = (target, onCreated, onError) => watchPathCreated(target, onCreated, watch, onError),
   afterWatchWindow: AfterWatchWindow = afterRecheckDelay,
+  identify: FileIdentity = fileIdentity,
 ): () => void {
   const headLogPath = join(gitDir, "logs", "HEAD")
   let stopped = false
@@ -45,11 +53,7 @@ export function watchHeadLog(
   let recovering = false
   let rearmsWithoutEvent = 0
 
-  // Which file is at the path: a watch stays on the file it was armed on when another one replaces it.
-  const reflogIdentity = (): string | undefined => {
-    const stats = statSync(headLogPath, { bigint: true, throwIfNoEntry: false })
-    return stats === undefined ? undefined : `${stats.dev}:${stats.ino}`
-  }
+  const reflogIdentity = (): string | undefined => identify(headLogPath)
 
   const closeDirect = (): void => {
     cancelWindowCheck?.()
@@ -114,14 +118,33 @@ export function watchHeadLog(
     return true
   }
 
+  // The direct watch cannot be relied on (arming it, reading the file under it or the watch itself
+  // failed): close it, look at the state again and act on what is there, retrying once before warning.
+  const recover = (error: unknown): void => {
+    closeDirect()
+    if (!existsSync(headLogPath)) {
+      recovering = false
+      if (!armWaitingForCreation() && !stopped) cannotWatch(error)
+      return
+    }
+    if (!recovering) {
+      recovering = true
+      armDirect(true)
+      return
+    }
+    recovering = false
+    cannotWatch(error)
+  }
+
   const armDirect = (appeared: boolean): void => {
     if (stopped) return
     if (!tryRearm()) return
     closeDirect()
     closeCreated()
-    const before = reflogIdentity()
+    let before: string | undefined
     let watcher: FSWatcher
     try {
+      before = reflogIdentity()
       watcher = watchFile(headLogPath, { persistent: false }, (eventType) => {
         if (stopped) return
         rearmsWithoutEvent = 0
@@ -133,20 +156,7 @@ export function watchHeadLog(
         if (eventType === "rename") arm(true)
       })
     } catch (error) {
-      if (stopped) return
-      // A direct watch could not be armed: look at the state again and act on what is there.
-      if (!existsSync(headLogPath)) {
-        recovering = false
-        if (!armWaitingForCreation() && !stopped) cannotWatch(error)
-        return
-      }
-      if (!recovering) {
-        recovering = true
-        armDirect(true)
-        return
-      }
-      recovering = false
-      cannotWatch(error)
+      if (!stopped) recover(error)
       return
     }
     if (stopped) {
@@ -156,24 +166,17 @@ export function watchHeadLog(
     directWatcher = watcher
     watcher.on("error", (error) => {
       if (stopped || directWatcher !== watcher) return
-      closeDirect()
-      // The direct watch stopped: look at the state again and act on what is there.
-      if (existsSync(headLogPath)) {
-        if (!recovering) {
-          recovering = true
-          armDirect(true)
-          return
-        }
-        recovering = false
-        cannotWatch(error)
-        return
-      }
-      recovering = false
-      if (!armWaitingForCreation() && !stopped) cannotWatch(error)
+      recover(error)
     })
     // After arming the direct watch, look at the state again: a reflog that vanished while
     // arming is awaited again instead of watching an unlinked inode.
-    const armed = reflogIdentity()
+    let armed: string | undefined
+    try {
+      armed = reflogIdentity()
+    } catch (error) {
+      recover(error)
+      return
+    }
     if (armed === undefined) {
       closeDirect()
       recovering = false
@@ -188,7 +191,12 @@ export function watchHeadLog(
     }
     cancelWindowCheck = afterWatchWindow(() => {
       cancelWindowCheck = null
-      if (!stopped && reflogIdentity() !== armed) arm(true)
+      if (stopped) return
+      try {
+        if (reflogIdentity() !== armed) arm(true)
+      } catch (error) {
+        recover(error)
+      }
     })
     if (appeared) onChange()
   }

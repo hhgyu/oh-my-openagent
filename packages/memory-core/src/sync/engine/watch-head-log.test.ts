@@ -590,3 +590,67 @@ test("#17183: watchHeadLog arms before logs/HEAD exists and notices real git com
     stop()
   }
 })
+
+function identityWatch(identify: (call: number) => string) {
+  const root = join(tmpdir(), `omo-watch-stat-${process.pid}-${dirs.length}`)
+  dirs.push(root)
+  const gitDir = join(root, ".git")
+  mkdirSync(join(gitDir, "logs"), { recursive: true })
+  writeFileSync(join(gitDir, "logs", "HEAD"), "0000 1111 commit 1\n")
+  const warnings: string[] = []
+  const watchers: ReturnType<typeof trackedWatcher>[] = []
+  const windows: (() => void)[] = []
+  let calls = 0
+  const stop = watchHeadLog(
+    gitDir,
+    () => undefined,
+    (message) => warnings.push(message),
+    () => {
+      const watcher = trackedWatcher()
+      watchers.push(watcher)
+      return watcher as unknown as FSWatcher
+    },
+    undefined,
+    (run) => {
+      windows.push(run)
+      return () => undefined
+    },
+    () => identify(++calls),
+  )
+  return { warnings, watchers, windows, stop, open: () => watchers.filter((watcher) => watcher.closed() === 0).length }
+}
+
+const denied = (): never => {
+  throw Object.assign(new Error("EACCES: permission denied, stat"), { code: "EACCES" })
+}
+
+test("#given the reflog cannot be read right after arming #when it reads again #then the watch is closed and armed anew", () => {
+  // call 1 is before arming, call 2 right after
+  const watch = identityWatch((call) => (call === 2 ? denied() : "file"))
+
+  expect(watch.watchers).toHaveLength(2)
+  expect(watcherAt(watch.watchers, 0).closed()).toBe(1)
+  expect(watch.open()).toBe(1)
+  expect(watch.warnings).toEqual([])
+  watch.stop()
+})
+
+test("#given the reflog stays unreadable after arming #when the watch starts #then no handle stays open and it warns", () => {
+  const watch = identityWatch((call) => (call === 1 ? "file" : denied()))
+
+  expect(watch.open()).toBe(0)
+  expect(watch.warnings).toEqual([expect.stringContaining("EACCES")])
+  watch.stop()
+})
+
+test("#given the reflog becomes unreadable #when the delayed check runs #then it does not throw, closes the watch and warns", () => {
+  let readable = true
+  const watch = identityWatch(() => (readable ? "file" : denied()))
+  readable = false
+
+  expect(() => watch.windows.shift()?.()).not.toThrow()
+
+  expect(watch.open()).toBe(0)
+  expect(watch.warnings).toEqual([expect.stringContaining("EACCES")])
+  watch.stop()
+})
