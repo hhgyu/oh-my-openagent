@@ -41,6 +41,7 @@ import { createKibitzerChildPort, KIBITZER_JOURNAL_FILENAME, type IssuedKibitzer
 import type { KibitzerChildPort, KibitzerOfferResult, KibitzerSidecarTimers } from "./contract"
 import { contentText } from "./events"
 import {
+  isFileAction,
   KIBITZER_PERMISSIONS,
   type KibitzerChildAccess,
   kibitzerClosedRoots,
@@ -48,6 +49,7 @@ import {
   NO_FILE_ACCESS,
   type ParentSessionPort,
   resolveKibitzerAccess,
+  sameAccess,
 } from "./file-access"
 import { createKibitzerWakeRecorder } from "./observe"
 import type { KibitzerModelResolution } from "./model"
@@ -127,6 +129,13 @@ export interface KibitzerComponent {
     readonly result?: unknown
     readonly error?: unknown
   }): void
+  /** Denies a child's `read` or `grep` once the parent's rules differ from the ones the child was staged with. */
+  onPermission(evaluation: {
+    readonly sessionID: string
+    readonly action: string
+    effect: "allow" | "deny" | "ask"
+    message?: string
+  }): Promise<void>
   /** Returns true when the request belongs to a Kibitzer child (its tools were narrowed; nothing else applies). */
   onContext(
     value: Pick<SessionContext, "sessionID" | "tools" | "messages"> & Partial<Pick<SessionContext, "agent" | "model">>,
@@ -160,7 +169,10 @@ export function kibitzerHostCapable(host: KibitzerHost): boolean {
 export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerComponent {
   const scopes = createSessionScopes()
   const records = new Map<string, Promise<SessionRecord | undefined>>()
-  const children = new Map<string, { readonly sidecar: KibitzerSidecar; readonly lease: SessionLease }>()
+  const children = new Map<
+    string,
+    { readonly sidecar: KibitzerSidecar; readonly lease: SessionLease; readonly bound: BoundMemorySession }
+  >()
   const chains = new Map<string, Promise<unknown>>()
   const requestAgents = new Map<string, string>()
   const requestModels = new Map<string, string>()
@@ -207,7 +219,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
       scopes,
       sessionModel: () => parentModel(sessionID),
       onIssued: (child) => {
-        children.set(child.sessionID, { sidecar, lease: child.lease })
+        children.set(child.sessionID, { sidecar, lease: child.lease, bound })
       },
       onRetired: (childID) => {
         children.delete(childID)
@@ -383,6 +395,20 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
       capture(event.sessionID, (sidecar) => {
         sidecar.events.onToolResult(event.tool, event.id, isError, isError ? event.error : event.result)
       })
+    },
+    async onPermission(evaluation) {
+      const child = children.get(evaluation.sessionID)
+      if (child === undefined || !isFileAction(evaluation.action)) return
+      const current = await childAccess(child.bound).catch((error: unknown) => {
+        deps.logger.warn("kibitzer sidecar file access unknown; the call is denied", {
+          sessionID: child.bound.sessionID,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return NO_FILE_ACCESS
+      })
+      if (sameAccess(current, child.sidecar.stagedAccess())) return
+      evaluation.effect = "deny"
+      evaluation.message = "The session being judged no longer allows this file access"
     },
     narrowTools,
     onContext(value) {

@@ -30,7 +30,7 @@ interface Parent {
   readonly directory?: string
 }
 
-async function harness(initial: Parent) {
+async function harness(initial: Parent, beforeSlot: () => void = () => {}) {
   const root = await mkdtemp(join(tmpdir(), "omo-kibitzer-access-"))
   roots.push(root)
   let parent = initial
@@ -69,7 +69,16 @@ async function harness(initial: Parent) {
     corpusCache: new RecallCorpusCache(),
     logger: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as never,
     now: () => 0,
-    createWakeSlot: () => createCountingSlot(),
+    createWakeSlot: () => {
+      const slot = createCountingSlot()
+      return {
+        ...slot,
+        acquire: async (signal: AbortSignal) => {
+          beforeSlot()
+          return slot.acquire(signal)
+        },
+      }
+    },
     createPort: (request) => {
       requests.push(request)
       const scripted = createScriptedPort(request)
@@ -99,6 +108,11 @@ async function harness(initial: Parent) {
       return component.offer(bound(), [candidate], new Set(), recall)
     },
     settled: () => component.whenIdle(),
+    async judged(childID: string, action: string) {
+      const evaluation = { sessionID: childID, action, effect: "allow" as "allow" | "deny" | "ask" }
+      await component.onPermission(evaluation)
+      return evaluation.effect
+    },
     close: () => component.close(),
   }
 }
@@ -157,6 +171,50 @@ describe("kibitzer child file access (OpenCode 2)", () => {
     expect(fileRules(f.starts[1]).filter((rule) => rule.effect !== "deny")).toEqual([])
     await f.close()
   })
+
+  test("#given a running child #when the parent loses file access #then the child's next file call is denied", async () => {
+    const f = await harness({})
+    await f.wake()
+    const child = await f.port()!.started(1)
+    expect(await f.judged(child.sessionID, "read")).toBe("allow")
+
+    f.reparent({ sessionRules: [{ action: "read", resource: "*", effect: "deny" }] })
+
+    expect(await f.judged(child.sessionID, "read")).toBe("deny")
+    expect(await f.judged(child.sessionID, "grep")).toBe("deny")
+    expect(await f.judged(child.sessionID, "nudge")).toBe("allow")
+    expect(await f.judged("ses_parent", "read")).toBe("allow")
+    child.finish()
+    await f.close()
+  })
+
+  test.each([
+    ["a first child", false],
+    ["a follow-up", true],
+  ])(
+    "#given %s waiting for its machine slot #when the parent loses file access meanwhile #then the turn runs without it",
+    async (_name, resident) => {
+      let loseAccess = false
+      let reparent = () => {}
+      const f = await harness({}, () => {
+        if (loseAccess) reparent()
+      })
+      reparent = () => f.reparent({ sessionRules: [{ action: "*", resource: "*", effect: "deny" }] })
+      if (resident) {
+        await f.wake()
+        ;(await f.port()!.started(1)).finish()
+        await f.settled()
+      }
+
+      loseAccess = true
+      await f.wake()
+
+      expect(f.starts).toHaveLength(resident ? 2 : 1)
+      expect(fileRules(f.starts.at(-1)).filter((rule) => rule.effect !== "deny")).toEqual([])
+      expect(f.starts.at(-1)?.prompt).not.toContain('name="grep"')
+      await f.close()
+    },
+  )
 
   test("#given a parent request on some model #when the judge's port asks for the session's model #then it gets that model", async () => {
     const f = await harness({})

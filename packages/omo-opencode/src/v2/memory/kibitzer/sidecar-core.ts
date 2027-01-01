@@ -19,7 +19,7 @@ import {
   type KibitzerSidecarState,
   type KibitzerSidecarTimers,
 } from "./contract"
-import type { KibitzerChildAccess } from "./file-access"
+import { type KibitzerChildAccess, NO_FILE_ACCESS } from "./file-access"
 import {
   createKibitzerEventStream,
   type KibitzerEvent,
@@ -44,8 +44,6 @@ export interface Envelope {
 
 export interface Child {
   readonly handle: KibitzerChild
-  /** What the child was staged with; a later turn must still match it. */
-  readonly access: KibitzerChildAccess
   readonly generation: number
   /** Corpus-verified paths the child found through `memory` search; nudge-eligible for its lifetime. */
   readonly searched: Set<string>
@@ -101,6 +99,8 @@ export interface SidecarCore {
   /** A skipped wake already warned that no model resolves; cleared once one does. */
   modelUnavailableWarned: boolean
   sessionModelWarned: boolean
+  /** What the current child was staged with; a later turn and each of its file calls must still match it. */
+  access: KibitzerChildAccess
   closing: boolean
   admission: AbortController | undefined
   pendingReseed: Omit<KibitzerReseedInput, "maxItems" | "toolBudget"> | undefined
@@ -157,6 +157,7 @@ export function createSidecarCore(options: KibitzerSidecarOptions): SidecarCore 
     backoffTimer: undefined,
     modelUnavailableWarned: false,
     sessionModelWarned: false,
+    access: NO_FILE_ACCESS,
     closing: false,
     admission: undefined,
     pendingReseed: undefined,

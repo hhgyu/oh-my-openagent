@@ -33,6 +33,11 @@ export const NO_FILE_ACCESS: KibitzerChildAccess = Object.freeze({
   permissions: KIBITZER_PERMISSIONS,
 })
 
+export const isFileAction = (action: string): boolean => (FILE_ACTIONS as readonly string[]).includes(action)
+
+export const sameAccess = (left: KibitzerChildAccess, right: KibitzerChildAccess): boolean =>
+  JSON.stringify(left) === JSON.stringify(right)
+
 export interface ParentSessionPort {
   get(input: { sessionID: string }): Promise<{
     readonly model?: { readonly providerID: string; readonly id: string }

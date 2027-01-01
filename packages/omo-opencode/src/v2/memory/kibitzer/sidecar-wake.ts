@@ -10,7 +10,7 @@ import {
   renderKibitzerWakePrompt,
 } from "@oh-my-opencode/memory-core/recall-sidecar"
 import type { KibitzerChild, KibitzerChildTurnReport, KibitzerModelPick, KibitzerOfferResult } from "./contract"
-import { type KibitzerChildAccess, NO_FILE_ACCESS } from "./file-access"
+import { type KibitzerChildAccess, NO_FILE_ACCESS, sameAccess } from "./file-access"
 import { classifyWakeEnd, startFailureEnd } from "./outcome"
 import { describe, type Child, type Envelope, type Payload, type SidecarCore, type Turn } from "./sidecar-core"
 import { envelopeInput, merge, payloadOf } from "./sidecar-envelope"
@@ -90,9 +90,10 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
       return { action: "buffered", reason: "model_unavailable" }
     }
     core.modelUnavailableWarned = false
-    const access = await currentAccess()
     const admitted = await turns.admit()
     if (admitted.status !== "acquired") return turns.refused(admitted, core.generations + 1, maxItems, fresh.length)
+    // Asked with the slot held: the wait for it can be long.
+    const access = await currentAccess()
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
     core.carry = []
     const wakeText =
@@ -116,6 +117,7 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
       void abandonPendingStart(turn)
     })
     let handle: KibitzerChild
+    core.access = access
     try {
       handle = await core.options.port.start({
         sessionId: core.sessionId,
@@ -153,7 +155,7 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     core.generations = generation
     core.pendingReseed = undefined
     turns.offerPaths(fresh, turn.wake)
-    const created: Child = { handle, access, generation, searched: new Set(), usageTokens: undefined, charsSent: 0 }
+    const created: Child = { handle, generation, searched: new Set(), usageTokens: undefined, charsSent: 0 }
     core.child = created
     beginTurn(created, turn, { text: prompt, payload, steered: false, consumed: true })
     return { action: "seeded", wake: turn.wake }
@@ -164,16 +166,18 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     fresh: readonly RecallCandidate[],
     maxItems: number,
   ): Promise<KibitzerOfferResult> {
-    // A child keeps the rules it was staged with, so a changed parent gets a fresh one.
-    if (JSON.stringify(await currentAccess()) !== JSON.stringify(current.access)) {
+    const admitted = await turns.admit()
+    if (admitted.status !== "acquired") return turns.refused(admitted, current.generation, maxItems, fresh.length)
+    // A child keeps the rules it was staged with, so a changed parent gets a fresh one. Asked with the
+    // slot held, because the wait for it can be long.
+    if (!sameAccess(await currentAccess(), core.access)) {
+      await admitted.lease.release()
       turns.disposeChild()
       return seed(fresh, maxItems)
     }
-    const admitted = await turns.admit()
-    if (admitted.status !== "acquired") return turns.refused(admitted, current.generation, maxItems, fresh.length)
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
     core.carry = []
-    const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false, current.access.fileAccess))
+    const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false, core.access.fileAccess))
     const turn = turns.newTurn(current.generation, maxItems, payload.candidates.length)
     turn.lease = admitted.lease
     turn.slotWaitMs = admitted.waitedMs
@@ -212,7 +216,7 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     maxItems: number,
   ): Promise<KibitzerOfferResult> {
     const payload = payloadOf(core.stream.drain(), fresh)
-    const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false, current.access.fileAccess))
+    const text = renderKibitzerWakePrompt(envelopeInput(core, payload, maxItems, false, core.access.fileAccess))
     turns.offerPaths(fresh, turn.wake)
     turn.candidateCount += fresh.length
     turn.envelopes.push({ text, payload, steered: true, consumed: false })
