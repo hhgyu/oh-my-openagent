@@ -12,12 +12,15 @@ export function inheritedRuntimeArgs(execArgv: readonly string[] = process.execA
 }
 
 /**
- * The runtime options for starting `command` on a script in the user's folder: the inherited ones, else, when `command`
- * is Bun, the null device in place of each configuration file. Node refuses these options and gets none.
+ * The runtime options for starting `command` on a script in the user's folder: the inherited ones and, when `command`
+ * is Bun, the null device in place of each configuration file they leave unnamed. Node refuses these options and gets none.
  */
 export function childRuntimeArgs(command: string, execArgv: readonly string[] = process.execArgv): string[] {
   const inherited = inheritedRuntimeArgs(execArgv)
-  if (inherited.length > 0 || !BUN_EXECUTABLE.test(command)) return inherited
+  if (!BUN_EXECUTABLE.test(command)) return inherited
   const nothing = process.platform === "win32" ? "\\\\.\\NUL" : "/dev/null"
-  return [`--config=${nothing}`, "--no-env-file", `--tsconfig-override=${nothing}`]
+  const isolation = [`--config=${nothing}`, "--no-env-file", `--tsconfig-override=${nothing}`]
+  const option = (argument: string) => argument.split("=", 1)[0]
+  const named = new Set(inherited.map(option))
+  return [...inherited, ...isolation.filter((argument) => !named.has(option(argument)))]
 }
