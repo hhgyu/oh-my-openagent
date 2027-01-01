@@ -4,6 +4,7 @@ import { log } from "@oh-my-opencode/utils"
 import { TEARDOWN_STEP_BUDGET_MS } from "../../lifecycle/teardown-budget"
 
 import type { ChildEventListener, RpcEntriesResult, RpcSwitchSessionResult } from "../types"
+import { createJsonlLines } from "../rpc-host/jsonl-lines"
 import { createChildExtensionEvents } from "../child-extension-events"
 import { RpcRequestTimeout } from "./errors"
 import { commandError, isHarmlessRpcShutdownError } from "./protocol-errors"
@@ -49,7 +50,7 @@ export class RpcProtocolClient {
   private readonly pending = new Map<string, PendingRequest>()
   private readonly eventListeners = new Set<ChildEventListener>()
   private readonly exitListeners = new Set<(error?: Error) => void>()
-  private stdoutBuffer = ""
+  private readonly stdoutLines = createJsonlLines()
   private stderrBuffer = ""
   private nextRequestId = 0
   private isExited = false
@@ -215,18 +216,7 @@ export class RpcProtocolClient {
   }
 
   private ingest(chunk: string): void {
-    this.stdoutBuffer += chunk
-    for (;;) {
-      const newlineIndex = this.stdoutBuffer.indexOf("\n")
-      if (newlineIndex === -1) {
-        break
-      }
-      const line = this.stdoutBuffer.slice(0, newlineIndex).trim()
-      this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1)
-      if (line) {
-        this.handleLine(line)
-      }
-    }
+    for (const line of this.stdoutLines(chunk)) this.handleLine(line.trim())
   }
 
   private handleLine(line: string): void {

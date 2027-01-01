@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { createConnection, type Socket } from "node:net"
-import { StringDecoder } from "node:string_decoder"
 import {
   type AttachEnd,
   type CommandResult,
@@ -10,6 +9,7 @@ import {
 } from "@oh-my-opencode/device-service-core/device-service"
 import {
   authenticateRpcHost,
+  createJsonlLines,
   resolveRpcSocketTransport,
   type RpcObject,
 } from "@oh-my-opencode/senpi-task/rpc-socket-client"
@@ -80,13 +80,9 @@ async function connectEndpoint(
     string,
     { readonly resolve: (reply: JsonObject) => void; readonly reject: (error: Error) => void }
   >()
-  const decoder = new StringDecoder("utf8")
-  let buffer = ""
+  const lines = createJsonlLines()
   socket.on("data", (chunk: Buffer) => {
-    buffer += decoder.write(chunk)
-    for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
-      const raw = buffer.slice(0, newline)
-      buffer = buffer.slice(newline + 1)
+    for (const raw of lines(chunk)) {
       let line: unknown
       try {
         line = JSON.parse(raw)

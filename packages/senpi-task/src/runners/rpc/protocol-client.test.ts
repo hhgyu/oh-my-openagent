@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import type { AgentSessionEvent } from "@code-yeongyu/senpi"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 
 import { RpcProcessRunner } from "../rpc-process"
 import { spawnFakeChild } from "./__fixtures__/spawn-fake"
@@ -142,6 +142,32 @@ describe("RpcProtocolClient", () => {
       extensions: ["/tmp/inherited-extension.ts"],
       memberEnv: { SENPI_TASK_MEMBER: "run-1::alpha" },
     })
+  })
+
+  test("#given one event split over many chunks #when it is read #then each character is searched once, not once per later chunk", () => {
+    // given
+    const child = track(spawnFakeChild())
+    const events = collectEvents(new RpcProtocolClient({ child }))
+    const record = `${JSON.stringify({ type: "session_info_changed", name: "x".repeat(64 * 1024) })}\n`
+    const indexOf = String.prototype.indexOf
+    let searched = 0
+    const search = spyOn(String.prototype, "indexOf").mockImplementation(function (this: string, needle, from = 0) {
+      const at = indexOf.call(this, needle, from)
+      if (needle === "\n") searched += (at < 0 ? this.length : at + needle.length) - from
+      return at
+    })
+
+    // when
+    try {
+      for (let at = 0; at < record.length; at += 1024) child.stdout?.emit("data", record.slice(at, at + 1024))
+    } finally {
+      search.mockRestore()
+    }
+
+    // then: below the record's length, the reader searches by a means this count does not see
+    expect(events).toHaveLength(1)
+    expect(searched).toBeGreaterThanOrEqual(record.length)
+    expect(searched).toBeLessThanOrEqual(2 * record.length)
   })
 
   test("#given two in-flight requests answered out of order #when correlating #then each promise resolves by id", async () => {
