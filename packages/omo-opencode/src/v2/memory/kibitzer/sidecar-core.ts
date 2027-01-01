@@ -49,6 +49,8 @@ export interface Child {
   readonly searched: Set<string>
   usageTokens: number | undefined
   charsSent: number
+  /** The session's own model this child runs on, when the recall category had none. */
+  readonly sessionModel: string | undefined
 }
 
 /** Per-wake tool budget; every call id is charged once whichever path sees it first. */

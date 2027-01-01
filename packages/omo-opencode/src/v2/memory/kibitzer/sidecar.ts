@@ -74,6 +74,8 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
       })
       if (!decision.wake) return { action: "buffered", reason: decision.reason }
       if (input.taskSummary !== undefined) core.taskSummary = input.taskSummary
+      // Asked again before each wake: a child on the session's model goes once that answer changes.
+      if (!(await wake.modelHolds())) await wake.replace()
       const current = core.child
       switch (core.state) {
         case "turn_running": {

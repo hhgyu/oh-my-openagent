@@ -21,6 +21,10 @@ export interface WakeTransitions {
   followUp(current: Child, fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult>
   steer(current: Child, turn: Turn, fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult>
   settle(turn: Turn, report: KibitzerChildTurnReport): Promise<void>
+  /** False once a child on the session's own model would no longer be started on that model. */
+  modelHolds(): Promise<boolean>
+  /** Drops the resident child, cutting a running turn off; the next wake reseeds its successor. */
+  replace(): Promise<void>
 }
 
 export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): WakeTransitions {
@@ -67,6 +71,30 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     }
   }
 
+  /** False once a child on the session's own model would no longer be started on that model. */
+  async function modelHolds(): Promise<boolean> {
+    const model = core.child?.sessionModel
+    if (model === undefined) return true
+    const pick = await pickModel()
+    return pick?.kind === "resolved" && pick.sessionModelFor !== undefined && pick.model.model === model
+  }
+
+  /** Drops the resident child, cutting a running turn off; the next wake reseeds its successor. */
+  async function replace(): Promise<void> {
+    const current = core.child
+    if (current === undefined) return
+    const turn = core.activeTurn
+    if (turn !== undefined) {
+      turn.abort = "replaced"
+      turns.clearDeadline(turn)
+      await turns.abortChild(current, "replaced")
+      await settle(turn, { status: "cancelled", userTexts: [] })
+      return
+    }
+    turns.prepareReseed(core.wakeSeq)
+    turns.disposeChild()
+  }
+
   /** A parent that cannot be read gives the child no file tools. */
   async function currentAccess(): Promise<KibitzerChildAccess> {
     try {
@@ -77,23 +105,33 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     }
   }
 
-  async function seed(fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult> {
-    const pick = await pickModel()
-    if (pick?.kind === "unavailable") {
-      if (!core.modelUnavailableWarned) {
-        core.modelUnavailableWarned = true
-        core.warn("kibitzer wake skipped: no model resolves inside the recall category", {
-          category: pick.category,
-          detail: pick.detail,
-        })
-      }
-      return { action: "buffered", reason: "model_unavailable" }
+  function skipped(pick: Extract<KibitzerModelPick, { kind: "unavailable" }>): KibitzerOfferResult {
+    if (!core.modelUnavailableWarned) {
+      core.modelUnavailableWarned = true
+      core.warn("kibitzer wake skipped: no model resolves inside the recall category", {
+        category: pick.category,
+        detail: pick.detail,
+      })
     }
+    return { action: "buffered", reason: "model_unavailable" }
+  }
+
+  async function seed(fresh: readonly RecallCandidate[], maxItems: number): Promise<KibitzerOfferResult> {
+    let pick = await pickModel()
+    if (pick?.kind === "unavailable") return skipped(pick)
     core.modelUnavailableWarned = false
     const admitted = await turns.admit()
     if (admitted.status !== "acquired") return turns.refused(admitted, core.generations + 1, maxItems, fresh.length)
     // Asked with the slot held: the wait for it can be long.
     const access = await currentAccess()
+    // So can the session have moved, and with it the model a child on the session's own one gets.
+    if (pick?.sessionModelFor !== undefined) {
+      pick = await pickModel()
+      if (pick?.kind === "unavailable") {
+        await admitted.lease.release()
+        return skipped(pick)
+      }
+    }
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
     core.carry = []
     const wakeText =
@@ -155,7 +193,14 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     core.generations = generation
     core.pendingReseed = undefined
     turns.offerPaths(fresh, turn.wake)
-    const created: Child = { handle, generation, searched: new Set(), usageTokens: undefined, charsSent: 0 }
+    const created: Child = {
+      handle,
+      generation,
+      searched: new Set(),
+      usageTokens: undefined,
+      charsSent: 0,
+      sessionModel: pick?.sessionModelFor === undefined ? undefined : pick.model.model,
+    }
     core.child = created
     beginTurn(created, turn, { text: prompt, payload, steered: false, consumed: true })
     return { action: "seeded", wake: turn.wake }
@@ -168,11 +213,11 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
   ): Promise<KibitzerOfferResult> {
     const admitted = await turns.admit()
     if (admitted.status !== "acquired") return turns.refused(admitted, current.generation, maxItems, fresh.length)
-    // A child keeps the rules it was staged with, so a changed parent gets a fresh one. Asked with the
-    // slot held, because the wait for it can be long.
-    if (!sameAccess(await currentAccess(), core.access)) {
+    // A child keeps the rules and model it was staged with, so a changed parent gets a fresh one. Asked
+    // with the slot held, because the wait for it can be long.
+    if (!sameAccess(await currentAccess(), core.access) || !(await modelHolds())) {
       await admitted.lease.release()
-      turns.disposeChild()
+      await replace()
       return seed(fresh, maxItems)
     }
     const payload = merge([...core.carry, payloadOf(core.stream.drain(), fresh)])
@@ -256,12 +301,11 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
       core.cooldown.charge()
     }
     // A dead child judged nothing it was sent; a live one may have missed steers that landed late.
-    const unread =
-      end.status === "failed"
-        ? turn.envelopes
-        : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
+    // A replaced child is cut off like a failed one: what it was sent goes to its successor.
+    const lost = end.status === "failed" || (end.status === "cancelled" && end.cause === "replaced")
+    const unread = lost ? turn.envelopes : turn.envelopes.filter((envelope) => envelope.steered && !envelope.consumed)
     core.carry.push(...unread.map((envelope) => envelope.payload))
-    if (end.status === "failed") {
+    if (lost) {
       for (const path of turn.envelopes.flatMap((envelope) =>
         envelope.payload.candidates.map((candidate) => candidate.path),
       )) {
@@ -274,8 +318,9 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     turns.report(turn, end, nudges, current)
     switch (end.status) {
       case "cancelled":
+        if (end.cause === "replaced") turns.prepareReseed(turn.wake)
         turns.disposeChild()
-        core.state = "disposed"
+        core.state = end.cause === "replaced" ? "reseeding" : "disposed"
         return
       case "failed":
         turns.disposeChild()
@@ -303,5 +348,5 @@ export function createWakeTransitions(core: SidecarCore, turns: TurnLifecycle): 
     }
   }
 
-  return { seed, followUp, steer, settle }
+  return { seed, followUp, steer, settle, modelHolds, replace }
 }
