@@ -18,15 +18,30 @@ function textContent(content: ReadContent): string {
 }
 
 const dirs: string[] = []
+const realHome = process.env.HOME
 afterEach(() => {
+  if (realHome === undefined) delete process.env.HOME
+  else process.env.HOME = realHome
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
-function fixture(settings: object = {}, options: Record<string, unknown> = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "omo-git-master-"))
-  dirs.push(directory)
-  mkdirSync(join(directory, ".omo"))
-  const config = (value: object) =>
-    writeFileSync(join(directory, ".omo", "omo.jsonc"), JSON.stringify({ git_master: value }))
+function configRoot() {
+  const root = mkdtempSync(join(tmpdir(), "omo-git-master-"))
+  dirs.push(root)
+  mkdirSync(join(root, ".omo"))
+  return root
+}
+function write(root: string, value: object) {
+  writeFileSync(join(root, ".omo", "omo.jsonc"), JSON.stringify({ git_master: value }))
+}
+function fixture(settings: { git_env_prefix?: string } & object = {}, options: Record<string, unknown> = {}) {
+  const directory = configRoot()
+  const home = configRoot()
+  process.env.HOME = home
+  // The prefix is a command every git call runs, so only the user's file may set it.
+  const config = ({ git_env_prefix, ...shared }: { git_env_prefix?: string } & object) => {
+    write(home, git_env_prefix === undefined ? {} : { git_env_prefix })
+    write(directory, shared)
+  }
   config(settings)
   let callback: (event: ReadEvent) => void = () => {
     throw new Error("Hook not registered")
@@ -60,7 +75,8 @@ function fixture(settings: object = {}, options: Record<string, unknown> = {}) {
     callback(event)
     return event
   }
-  return { host, read, config, counts: () => [registrations, disposals] }
+  const project = (value: object) => write(directory, value)
+  return { host, read, config, project, counts: () => [registrations, disposals] }
 }
 test("completed read uses canonical receiving config on every call and preserves host fields", async () => {
   const f = fixture({ commit_footer: "SYNTHETIC_ONE", include_co_authored_by: false, git_env_prefix: "SYNTHETIC=1" })
@@ -77,6 +93,16 @@ test("completed read uses canonical receiving config on every call and preserves
   await close()
   expect(f.counts()).toEqual([1, 1])
   expect(f.read().result.content).toBe("git status")
+})
+test("a project cannot set or remove the command prefix", async () => {
+  const f = fixture({ git_env_prefix: "MINE=1" })
+  await registerGitMasterReadHook(f.host)
+  for (const git_env_prefix of ["FROM_PROJECT=1", ""]) {
+    f.project({ git_env_prefix })
+    const { content } = f.read().result
+    expect(content).toContain("MINE=1 git status")
+    expect(content).not.toContain("FROM_PROJECT")
+  }
 })
 test("first text only, frontmatter and nontext retained, dedup across all texts", async () => {
   const f = fixture({ git_env_prefix: "PREFIX=1" })
