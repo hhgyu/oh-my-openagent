@@ -26,6 +26,7 @@ import { migrateLegacyBunGlobalManifest } from "./legacy-bun-global-migration.js
 import { removeLegacyServiceCredentials } from "./legacy-service-credentials.js"
 import { adoptLegacyFlatState, canonicalAgentDir } from "./agent-dir.js"
 import { senpiEnvironment } from "./engine-environment.js"
+import { engineView } from "./engine-isolation.js"
 import { withHerdrAgentHint } from "./herdr-agent-hint.js"
 import { packageManifest, packageRoot, readJson, releaseBanner, resolveSenpi, updateTarget } from "./package-paths.js"
 import { runSelfUpdate } from "./self-update.js"
@@ -54,7 +55,7 @@ function preparedSenpi() {
   return senpi
 }
 
-// A memory-sync launch reaches the engine through this entry, which claims before senpi's CLI loads (#11997).
+// A Bun engine, and a memory-sync launch, reach the engine through this entry, which runs before senpi's CLI loads.
 const ENGINE_BOOT_ENTRY = join(packageRoot, "bin", "lib", "engine-boot.js")
 const DEVICE_ACCOUNT_SIDECAR = join(packageRoot, "plugin", "extensions", "omo-device-account.js")
 
@@ -64,7 +65,7 @@ async function bootsWithMemorySyncClaim(args, env) {
     const { claimsMemorySyncAtBoot } = await import(pathToFileURL(DEVICE_ACCOUNT_SIDECAR).href)
     // The facts of the engine entry spawnSenpi starts, which engine-boot.js checks again in-process.
     const engine = { execArgv: ownRuntimeArgs(), versions: process.versions }
-    return launchClaimsMemorySyncAtBoot(args, env, claimsMemorySyncAtBoot, engine)
+    return launchClaimsMemorySyncAtBoot(args, engineView(env), claimsMemorySyncAtBoot, engine)
   } catch (error) {
     // Without the sidecar the memory component's registration still selects once when the first session opens.
     process.stderr.write(
@@ -72,6 +73,12 @@ async function bootsWithMemorySyncClaim(args, env) {
     )
     return false
   }
+}
+
+/** What starts senpi's CLI, after the runtime's own options: on Bun it goes through the boot entry. */
+function engineEntry(senpi, claimsAtBoot = false) {
+  const throughBoot = claimsAtBoot || process.versions.bun !== undefined
+  return throughBoot ? [ENGINE_BOOT_ENTRY, senpi.cliPath] : [senpi.cliPath]
 }
 
 async function spawnSenpi(args, withExtension) {
@@ -82,16 +89,18 @@ async function spawnSenpi(args, withExtension) {
   const handoff = privateFdHandoff(env)
   if (handoff === undefined && process.platform !== "win32" && typeof process.execve === "function") {
     try {
-      process.execve(process.execPath, [process.execPath, ...ownRuntimeArgs(), senpi.cliPath, ...finalArgs], env)
+      process.execve(
+        process.execPath,
+        [process.execPath, ...ownRuntimeArgs(), ...engineEntry(senpi), ...finalArgs],
+        env,
+      )
       return
     } catch {
       // A failed replacement still uses the signal-aware child path below.
     }
   }
-  const childArgs =
-    handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))
-      ? [ENGINE_BOOT_ENTRY, senpi.cliPath, ...finalArgs]
-      : [senpi.cliPath, ...finalArgs]
+  const claimsAtBoot = handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))
+  const childArgs = [...engineEntry(senpi, claimsAtBoot), ...finalArgs]
   await spawnNode(childArgs[0], childArgs.slice(1), { ...(handoff ?? { env }), runtimeArgs: ownRuntimeArgs() })
 }
 
@@ -99,7 +108,8 @@ async function spawnSenpi(args, withExtension) {
 // because this process serves the endpoint the TUI is attached to until the TUI exits.
 export async function runAttachTui(args) {
   const senpi = preparedSenpi()
-  await spawnNode(senpi.cliPath, args, {
+  const [entry, ...engineArgs] = [...engineEntry(senpi), ...args]
+  await spawnNode(entry, engineArgs, {
     env: senpiEnvironment(senpi.packageRoot),
     runtimeArgs: ownRuntimeArgs(),
   })
@@ -151,7 +161,7 @@ function setupSuggestionForLaunch() {
  */
 export function engineHostCall(engineArgs, options) {
   const senpi = preparedSenpi()
-  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), senpi.cliPath, ...engineArgs], {
+  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), ...engineEntry(senpi), ...engineArgs], {
     encoding: "utf8",
     env: senpiEnvironment(senpi.packageRoot, options.env),
     windowsHide: true,

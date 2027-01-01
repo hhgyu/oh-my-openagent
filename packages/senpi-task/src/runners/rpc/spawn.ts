@@ -189,6 +189,8 @@ function buildChildProfile(
 ): { readonly env: NodeJS.ProcessEnv; readonly spec: RpcSpawnSpec } {
   const env: NodeJS.ProcessEnv = { ...resolved.parentEnv }
   for (const name of [...MEMBER_PROCESS_ENV_NAMES, ...WORKPOOL_PROCESS_ENV_NAMES]) delete env[name]
+  // Senpi marks the process it re-ran itself in and never clears it: true of the parent, never of this child.
+  delete env.SENPI_CLI_ISOLATED_CHILD
   Object.assign(env, spec.memberEnv)
   env[SESSION_DIR_ENV] = resolveChildSessionDir(spec.state_dir, spec.task_id)
   env[OMO_SENPI_TASK_RPC_CHILD] = "1"

@@ -263,6 +263,7 @@ await runLauncher(["say", "hi", "-e", "/user/plugin"])
         `--config=${own}.toml`,
         "--no-env-file",
         `--tsconfig-override=${own}.json`,
+        join(fixture.packageRoot, "bin", "lib", "engine-boot.js"),
         join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi", "dist", "cli.js"),
         "--extension",
         join(fixture.packageRoot, "plugin"),
@@ -527,21 +528,42 @@ await runLauncher(["say", "hi"])
     describe("#when a launcher on Bun starts the engine with its own runtime options", () => {
       const bun = runtimeInterpreter("bun")
       for (const [title, nodeOptions, marker] of [
-        ["marks it as already isolated, so senpi keeps it in one process", "", "1"],
-        ["leaves an inherited inspector to senpi's own re-run", "--inspect=127.0.0.1:0", undefined],
+        ["marks the engine as already isolated for its own read and for no child", "", "1"],
+        ["leaves an inherited inspector to senpi's own re-run", "--inspect=127.0.0.1:0", null],
       ] as const) {
         test.skipIf(!bun)(`#then it ${title}`, () => {
           const fixture = createFixture()
-          const env: NodeJS.ProcessEnv = {
-            ...process.env,
-            CAPTURE_FILE: fixture.captureFile,
-            OMO_RUNTIME: "bun",
-            NODE_OPTIONS: nodeOptions,
-          }
-          delete env.SENPI_CLI_ISOLATED_CHILD
-          const result = spawnSync(bun ?? process.execPath, [fixture.launcher, "say", "hi"], { encoding: "utf8", env })
+          // Reads the marker as senpi's CLI does, once, then starts a child the way a task runner does.
+          writeFileSync(
+            join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi", "dist", "cli.js"),
+            `import { spawnSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
+const read = () => process.env.SENPI_CLI_ISOLATED_CHILD ?? null
+const engine = read()
+const later = read()
+const script = "process.stdout.write(String(process.env.SENPI_CLI_ISOLATED_CHILD))"
+const child = spawnSync(process.execPath, ["-e", script], { env: { ...process.env }, encoding: "utf8" }).stdout
+writeFileSync(process.env.CAPTURE_FILE, JSON.stringify({ argv: process.argv.slice(2), engine, later, child }))
+`,
+          )
+          const result = spawnSync(bun ?? process.execPath, [fixture.launcher, "say", "hi"], {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              CAPTURE_FILE: fixture.captureFile,
+              OMO_RUNTIME: "bun",
+              NODE_OPTIONS: nodeOptions,
+              // A copy left in the environment by an engine that started this launcher.
+              SENPI_CLI_ISOLATED_CHILD: "1",
+            },
+          })
           expect(result.status, result.stderr).toBe(0)
-          expect(capture(fixture).env.SENPI_CLI_ISOLATED_CHILD).toBe(marker)
+          expect(JSON.parse(readFileSync(fixture.captureFile, "utf8"))).toEqual({
+            argv: ["--extension", join(fixture.packageRoot, "plugin"), "say", "hi"],
+            engine: marker,
+            later: null,
+            child: "undefined",
+          })
         })
       }
     })

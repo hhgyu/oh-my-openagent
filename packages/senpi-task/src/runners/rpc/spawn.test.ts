@@ -57,6 +57,21 @@ describe("detectBunBinary", () => {
   })
 })
 
+describe("buildRpcSpawn isolation marker", () => {
+  test("#given a parent marked as senpi's isolated child #when spawning #then the child does not inherit the marker", () => {
+    // when
+    const descriptor = buildRpcSpawn(baseSpec, {
+      ...noExecutable,
+      parentEnv: { SENPI_CLI_ISOLATED_CHILD: "1", KEPT: "yes" },
+      resolveRpcEntry: () => "/rpc-entry.js",
+    })
+
+    // then
+    expect(descriptor.env.SENPI_CLI_ISOLATED_CHILD).toBeUndefined()
+    expect(descriptor.env.KEPT).toBe("yes")
+  })
+})
+
 describe("resolveChildSessionDir", () => {
   test("#given a state dir and task id #when resolving #then the session dir nests under sessions/<id>/", () => {
     // when

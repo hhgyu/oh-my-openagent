@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { canonicalAgentDir, ensureAgentDir } from "./agent-dir.js"
 import { OMO_BRAND_LOGO } from "./brand-logo.generated.js"
+import { ISOLATED_CHILD_ENV } from "./engine-isolation.js"
 import { HERDR_AGENT_MARKER } from "./herdr-agent-hint.js"
 import {
   nearestNodeBin,
@@ -101,10 +102,6 @@ export function senpiEnvironment(senpiRoot, overrides = {}) {
   // This launcher already decided which runtime the product runs on, possibly by re-execing itself
   // under bun. Handing that answer down stops the engine from making its own, conflicting choice.
   env.SENPI_RUNTIME = process.versions.bun ? "bun" : "node"
-  // On Bun this launcher starts the engine with its own runtime options (own-runtime.js), and senpi's CLI re-runs
-  // itself in a child when it sees any. Marked as that child, the engine stays in one process and the memory-sync claim
-  // made at boot keeps its descriptor. An inherited inspector still gets senpi's own re-run.
-  if (process.versions.bun && !env.NODE_OPTIONS?.includes("--inspect")) env.SENPI_CLI_ISOLATED_CHILD = "1"
   env.SENPI_BRAND = JSON.stringify(brandProfile())
   const binDir = nearestNodeBin(senpiRoot)
   if (binDir) {
@@ -126,5 +123,7 @@ export function senpiEnvironment(senpiRoot, overrides = {}) {
   // or from a caller's overrides: the plugin would treat it as the launcher's and could remove a
   // HERDR_AGENT the user set (#10448).
   delete merged[HERDR_AGENT_MARKER]
+  // A copy left by whatever started this launcher says nothing about the engine started now (engine-isolation.js).
+  delete merged[ISOLATED_CHILD_ENV]
   return merged
 }
