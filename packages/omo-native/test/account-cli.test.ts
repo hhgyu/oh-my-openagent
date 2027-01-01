@@ -164,11 +164,11 @@ describe("omo account", () => {
   })
 
   test.each([
-    ["without --replace", [], ACCOUNT_EXIT.conflict, ["acct_a", undefined, true]],
-    ["with --replace", ["--replace"], ACCOUNT_EXIT.ok, [undefined, "acct_b", false]],
+    ["without --replace", [], ACCOUNT_EXIT.conflict, "acct_a", undefined, true],
+    ["with --replace", ["--replace"], ACCOUNT_EXIT.ok, undefined, "acct_b", false],
   ])(
     "#given a sign-in stamped with one account #when another account's owner on the same keys is adopted %s #then no stored sign-in mixes them",
-    async (_name, flags, exit, [accountId, ownerAccount, generationKept]) => {
+    async (_name, flags, exit, accountId, ownerAccount, generationKept) => {
       const store = memorySecrets().store("http://127.0.0.1:1")
       await store.write({ ...credential("dev_a", -1_000), accountId: "acct_a" })
       const before = await store.read()
@@ -178,7 +178,7 @@ describe("omo account", () => {
 
       const after = await store.read()
       expect([result.code, after?.accountId, after?.owner?.accountId]).toEqual([exit, accountId, ownerAccount])
-      expect(after?.credentialGeneration === before?.credentialGeneration).toBe(generationKept ?? false)
+      expect(after?.credentialGeneration === before?.credentialGeneration).toBe(generationKept)
     },
   )
 
