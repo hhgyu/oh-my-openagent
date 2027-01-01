@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import fsPromises from "node:fs/promises"
+import fs from "node:fs"
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
@@ -1301,12 +1301,45 @@ test(
 
 // Named imports of a built-in follow a mocked method only after a sync.
 function mockFs(t, method, implementation) {
-  t.mock.method(fsPromises, method, implementation)
+  t.mock.method(fs, method, implementation)
   syncBuiltinESMExports()
   t.after(() => {
     t.mock.restoreAll()
     syncBuiltinESMExports()
   })
+}
+
+/**
+ * The superuser in a folder of the superuser's own, such as /srv/codex, where the owner of each file has to be kept.
+ * Returns the owner that was given to the new config and to other files.
+ */
+function superuserBeside(t, folder, file) {
+  const owners = new Map()
+  const real = { statSync: fs.statSync, fstatSync: fs.fstatSync }
+  const asOwnFile = (stats) =>
+    file === undefined || stats.isDirectory()
+      ? stats
+      : Object.assign(stats, { uid: 0, gid: 0, nlink: file.nlink, mode: (stats.mode & ~0o777) | file.mode })
+  for (const method of ["getuid", "geteuid"]) t.mock.method(process, method, () => 0)
+  mockFs(t, "statSync", (path) => {
+    const stats = real.statSync(path)
+    return path === dirname(folder) ? Object.assign(stats, { uid: 0 }) : asOwnFile(stats)
+  })
+  mockFs(t, "fstatSync", (open) => asOwnFile(real.fstatSync(open)))
+  mockFs(t, "lchownSync", (path, ...owner) => {
+    owners.set(path.startsWith(join(folder, ".tmp-config.toml")) ? "config" : path, owner)
+  })
+  mockFs(t, "fchownSync", (open, ...owner) => {
+    const { ino } = real.fstatSync(open)
+    owners.set(
+      fs
+        .readdirSync(folder)
+        .map((name) => join(folder, name))
+        .find((path) => fs.lstatSync(path).ino === ino),
+      owner,
+    )
+  })
+  return owners
 }
 
 const NEEDS_CHANGE = 'model = "gpt-5.5"\n\n[features.multi_agent_v2]\nenabled = true\n'
@@ -1319,15 +1352,11 @@ test(
     t.after(() => rm(home.root, { recursive: true, force: true }))
     await writeFile(home.configPath, NEEDS_CHANGE)
     const { uid, gid } = await stat(home.configPath)
-    const owned = []
-    t.mock.method(process, "getuid", () => 0)
-    mockFs(t, "lchown", async (path, ...owner) => {
-      owned.push([path.startsWith(join(dirname(home.configPath), ".tmp-config.toml")), ...owner])
-    })
+    const owners = superuserBeside(t, dirname(home.configPath))
 
     await home.migrate()
 
-    assert.deepEqual(owned, [[true, uid, gid]])
+    assert.deepEqual([...owners], [["config", [uid, gid]]])
   },
 )
 
@@ -1339,15 +1368,46 @@ test(
     t.after(() => rm(home.root, { recursive: true, force: true }))
     await writeFile(home.configPath, NEEDS_CHANGE)
     const created = []
-    const original = fsPromises.writeFile
-    mockFs(t, "writeFile", async (path, ...rest) => {
-      await original(path, ...rest)
-      if (path.includes(".tmp-config.toml")) created.push((await stat(path)).mode & 0o777)
+    const original = fs.writeFileSync
+    mockFs(t, "writeFileSync", (path, ...rest) => {
+      original(path, ...rest)
+      if (String(path).includes(".tmp-config.toml")) created.push(fs.statSync(path).mode & 0o777)
     })
 
     await home.migrate()
 
     assert.deepEqual(created, [0o600])
+  },
+)
+
+test(
+  "#given a backup that another program replaces meanwhile #when migrating #then no other file's mode changes",
+  POSIX_MODES,
+  async (t) => {
+    const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
+    t.after(() => rm(home.root, { recursive: true, force: true }))
+    const backup = join(dirname(home.configPath), "config.toml.backup-2026-12-01T10-11-12-345Z")
+    const outside = join(home.root, "elsewhere.toml")
+    for (const path of [backup, outside]) {
+      await writeFile(path, NEEDS_CHANGE)
+      await chmod(path, 0o644)
+    }
+    const original = fs.lstatSync
+    let swapped = false
+    mockFs(t, "lstatSync", (path, ...rest) => {
+      const stats = original(path, ...rest)
+      if (path === backup && !swapped) {
+        swapped = true
+        fs.rmSync(backup)
+        fs.symlinkSync(outside, backup)
+      }
+      return stats
+    })
+
+    await home.migrate()
+
+    assert.equal(swapped, true)
+    assert.equal((await stat(outside)).mode & 0o777, 0o644)
   },
 )
 
@@ -1368,19 +1428,7 @@ for (const { nlink, mode, handedOver, backup: outcome } of [
       await writeFile(home.configPath, NEEDS_CHANGE)
       await writeFile(backup, NEEDS_CHANGE)
       const { uid, gid } = await stat(folder)
-      const owners = new Map()
-      t.mock.method(process, "getuid", () => 0)
-      for (const method of ["stat", "lstat"]) {
-        const original = fsPromises[method]
-        mockFs(t, method, async (path) => {
-          const stats = await original(path)
-          if (path === folder) return stats
-          return Object.assign(stats, { uid: 0, gid: 0, nlink, mode: (stats.mode & ~0o777) | mode })
-        })
-      }
-      mockFs(t, "lchown", async (path, ...owner) => {
-        owners.set(path.includes(".tmp-") ? "config" : path, owner)
-      })
+      const owners = superuserBeside(t, folder, { nlink, mode })
 
       await home.migrate()
 
@@ -1433,15 +1481,18 @@ test(
     t.after(() => rm(home.root, { recursive: true, force: true }))
     await home.migrate()
     await writeFile(`${home.configPath}.backup-2026-12-01T10-11-12-345Z`, "", { mode: 0o644 })
-    const refused = []
-    mockFs(t, "chmod", async (path) => {
-      refused.push(path)
+    const backup = `${home.configPath}.backup-2026-12-01T10-11-12-345Z`
+    const original = fs.openSync
+    let refused = 0
+    mockFs(t, "openSync", (path, ...rest) => {
+      if (path !== backup) return original(path, ...rest)
+      refused += 1
       throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
     })
 
     await home.migrate()
 
-    assert.deepEqual(refused, [`${home.configPath}.backup-2026-12-01T10-11-12-345Z`])
+    assert.equal(refused, 1)
   },
 )
 
@@ -1449,7 +1500,7 @@ test("#given a Codex home that cannot be listed #when migrating #then the config
   const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
   t.after(() => rm(home.root, { recursive: true, force: true }))
   await writeFile(home.configPath, NEEDS_CHANGE)
-  mockFs(t, "readdir", async () => {
+  mockFs(t, "readdirSync", () => {
     throw Object.assign(new Error("EPERM"), { code: "EPERM" })
   })
 
@@ -1462,7 +1513,7 @@ test("#given a config that cannot be replaced #when migrating #then it is writte
   const home = await migrateHome({ content: 'model = "gpt-5.5"\n', mode: 0o600 })
   t.after(() => rm(home.root, { recursive: true, force: true }))
   await writeFile(home.configPath, NEEDS_CHANGE)
-  mockFs(t, "rename", async () => {
+  mockFs(t, "renameSync", () => {
     throw Object.assign(new Error("EBUSY"), { code: "EBUSY" })
   })
 

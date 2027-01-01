@@ -86,7 +86,7 @@ export function stripInsertBoundaryEcho(afterLine: string, beforeLine: string, n
 }
 
 export function stripRangeBoundaryEcho(
-  lines: string[],
+  lines: readonly (string | undefined)[],
   startLine: number,
   endLine: number,
   newLines: string[],

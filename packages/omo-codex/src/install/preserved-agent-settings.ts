@@ -1,6 +1,7 @@
-import { lstat, readFile, readdir, writeFile } from "node:fs/promises"
+import { lstat, readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { parseJsonString } from "./codex-config-toml-sections"
+import { replaceFileWithContent } from "./file-replace"
 import { resolveManagedAgentReasoning, type PreservedAgentReasoning } from "./managed-agent-reasoning-defaults"
 
 export async function capturePreservedAgentReasoning(input: {
@@ -63,7 +64,7 @@ export async function restorePreservedReasoning(input: {
     insertIfMissing: false,
   })
   if (!replacement.replaced) return
-  await writeFile(input.linkPath, replacement.content)
+  await replaceFileWithContent(input.linkPath, replacement.content)
 }
 
 export async function restorePreservedServiceTier(input: {
@@ -76,7 +77,7 @@ export async function restorePreservedServiceTier(input: {
   if (extractServiceTier(content) === input.value) return
   const replacement = replaceTopLevelStringSetting(content, "service_tier", input.value, { insertIfMissing: true })
   if (!replacement.replaced) return
-  await writeFile(input.linkPath, replacement.content)
+  await replaceFileWithContent(input.linkPath, replacement.content)
 }
 
 export async function restorePreservedModel(input: {
@@ -88,7 +89,7 @@ export async function restorePreservedModel(input: {
   if (extractModel(content) === input.value) return
   const replacement = replaceTopLevelStringSetting(content, "model", input.value, { insertIfMissing: true })
   if (!replacement.replaced) return
-  await writeFile(input.linkPath, replacement.content)
+  await replaceFileWithContent(input.linkPath, replacement.content)
 }
 
 export async function readTextIfExists(path: string): Promise<string | null> {

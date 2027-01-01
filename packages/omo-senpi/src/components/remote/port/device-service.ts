@@ -102,6 +102,20 @@ const UNLISTED_ENDPOINT: RemoteCommandOutcome = { kind: "refused", reason: "rout
 const unlistedEndpointError = (error: unknown): boolean =>
   error instanceof LocalApiError && error.command_id === undefined && error.code === "unsupported"
 
+// A read-only record that left this device and got no answer: refused typed, since nothing can have changed there.
+const lostRead = (error: unknown): RemoteCommandOutcome => ({
+  kind: "refused",
+  reason:
+    error instanceof UnsettledCommandError && error.delivered
+      ? "delivered_unconfirmed"
+      : error instanceof LocalApiError
+        ? sessionReason(error.code)
+        : "reply_lost",
+})
+
+// A device that knows the session by another key than the address the record named.
+const ADDRESS_UNKNOWN: ReadonlySet<string> = new Set(["session_not_found", "unknown_session"])
+
 const recordKey = (record: WireRpc): string =>
   JSON.stringify(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 
@@ -198,6 +212,7 @@ export function createDeviceServiceSessions(options: DeviceServiceSessionsOption
       return { kind: "refused", reason: "invalid_record" }
     }
     // `direct`: the device's service delivers the record to the session it lists under that key, with no attach here.
+    const readOnly = READ_ONLY_RECORDS.has(String(rpc["type"]))
     // No connection means nothing was sent, as when the attach path cannot attach. A refusal before sending (the core
     // marks it NotSentError; a service older than #393 part B answers the `{session}` target `unsupported`) ran nothing,
     // so the record goes the attach way instead. Anything else may have run on the other device and is never resent.
@@ -209,12 +224,17 @@ export function createDeviceServiceSessions(options: DeviceServiceSessionsOption
         return { kind: "refused", reason: sessionReason(notSentReason(error)) }
       }
       // omo#14130 review round 5 (M1): the direct record shares the call's budget like every other command.
-      const waitMs = commandWaitMs(SEND_WAIT_MS)
+      const waitMs = commandWaitMs(readOnly ? READ_WAIT_MS : SEND_WAIT_MS)
       if (waitMs <= 0) return { kind: "refused", reason: "request_timeout" }
       try {
-        return outcomeOf(await connected.sessionCommand(device, sessionId, record, { waitMs }))
+        const outcome = outcomeOf(await connected.sessionCommand(device, sessionId, record, { waitMs }))
+        if (!readOnly) return outcome
+        // A read can be asked again: an attach locates a session the device lists under another key.
+        if (outcome.kind !== "refused" || !ADDRESS_UNKNOWN.has(outcome.reason))
+          return outcome.kind === "uncertain" ? { kind: "refused", reason: outcome.reason } : outcome
       } catch (error) {
-        if (!(error instanceof NotSentError)) return { kind: "uncertain", reason: "reply_lost" }
+        if (!(error instanceof NotSentError))
+          return readOnly ? lostRead(error) : { kind: "uncertain", reason: "reply_lost" }
       }
     }
     try {
@@ -238,7 +258,6 @@ export function createDeviceServiceSessions(options: DeviceServiceSessionsOption
       record = wireRecord({ ...rpc, sessionId: held.session.key })
     try {
       const { attached, catalog } = held.session
-      const readOnly = READ_ONLY_RECORDS.has(String(rpc["type"]))
       const isHeld = HELD_RECORDS.has(String(rpc["type"]))
       const key = recordKey(record)
       if (isHeld && commandOptions?.fresh !== true) {
@@ -258,12 +277,11 @@ export function createDeviceServiceSessions(options: DeviceServiceSessionsOption
         if (isHeld && outcome.kind === "ok") catalog.keep(key, outcome.response, sentAt)
         return readOnly && outcome.kind === "uncertain" ? { kind: "refused", reason: outcome.reason } : outcome
       } catch (error) {
+        // The attach succeeded, so a failure without a local API code is a lost reply, not a failed attach.
+        if (readOnly) return lostRead(error)
         // It left this device and its final state did not come back: the device has it, its answer was lost.
         if (error instanceof UnsettledCommandError && error.delivered)
-          return { kind: readOnly ? "refused" : "uncertain", reason: "delivered_unconfirmed" }
-        // The attach succeeded, so a failure without a local API code is a lost reply, not a failed attach.
-        if (readOnly)
-          return { kind: "refused", reason: error instanceof LocalApiError ? sessionReason(error.code) : "reply_lost" }
+          return { kind: "uncertain", reason: "delivered_unconfirmed" }
         // Only a code that answers before sending ran nothing. Anything else - a timeout after sending, the attach or
         // connection ending, a broken protocol - may have run on the other device, so it is uncertain and never retried.
         if (error instanceof LocalApiError && error.command_id === undefined && REFUSED_BEFORE_SENDING.has(error.code))
