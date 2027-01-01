@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { log } from "./logger"
@@ -38,10 +38,17 @@ export function createJsonFileCacheStore<TValue>(
   options: JsonFileCacheStoreOptions<TValue>,
 ): JsonFileCacheStore<TValue> {
   let memoryValue: TValue | null | undefined
+  // The version of the file that memoryValue belongs to: another process may replace it at any time.
+  let memoryStamp: string | undefined
   let writtenInCurrentProcess = false
 
   function getCacheFilePath(): string {
     return join(options.getCacheDir(), options.filename)
+  }
+
+  function fileStamp(cacheFile: string): string | undefined {
+    const stats = statSync(cacheFile, { throwIfNoEntry: false })
+    return stats && `${stats.mtimeMs}:${stats.size}`
   }
 
   function ensureCacheDir(): void {
@@ -52,29 +59,32 @@ export function createJsonFileCacheStore<TValue>(
   }
 
   function read(): TValue | null {
-    if (memoryValue !== undefined) {
-      return memoryValue
-    }
-
     const cacheFile = getCacheFilePath()
-    if (!existsSync(cacheFile)) {
-      memoryValue = null
-      log(`[${options.logPrefix}] ${options.cacheLabel} file not found`, { cacheFile })
-      return null
-    }
 
     try {
-      const content = readFileSync(cacheFile, "utf-8")
-      const value = JSON.parse(content) as TValue
+      const stamp = fileStamp(cacheFile)
+      // A file that is gone keeps the last value: see has() about sandboxed filesystems.
+      if (memoryValue !== undefined && (stamp === undefined || stamp === memoryStamp)) {
+        return memoryValue
+      }
+      if (stamp === undefined) {
+        memoryValue = null
+        log(`[${options.logPrefix}] ${options.cacheLabel} file not found`, { cacheFile })
+        return null
+      }
+
+      memoryStamp = stamp
+      const value = JSON.parse(readFileSync(cacheFile, "utf-8")) as TValue
       memoryValue = value
       log(`[${options.logPrefix}] Read ${toLogLabel(options.cacheLabel)}`, options.describe(value))
       return value
     } catch (error) {
-      memoryValue = null
+      // A file caught halfway through another process's write must not discard the value already held.
+      memoryValue ??= null
       log(`[${options.logPrefix}] Error reading ${toLogLabel(options.cacheLabel)}`, {
         error: String(error),
       })
-      return null
+      return memoryValue
     }
   }
 
@@ -100,6 +110,7 @@ export function createJsonFileCacheStore<TValue>(
     try {
       writeFileSync(cacheFile, options.serialize?.(value) ?? JSON.stringify(value, null, 2))
       memoryValue = value
+      memoryStamp = fileStamp(cacheFile)
       writtenInCurrentProcess = true
       log(`[${options.logPrefix}] ${options.cacheLabel} written`, options.describe(value))
     } catch (error) {
@@ -124,6 +135,7 @@ export function createJsonFileCacheStore<TValue>(
               JSON.stringify(options.comparable(value))))
       if (unchanged) {
         memoryValue = value
+        memoryStamp = fileStamp(cacheFile)
         writtenInCurrentProcess = true
         log(`[${options.logPrefix}] ${options.cacheLabel} unchanged; skipped write`, options.describe(value))
         return false
@@ -135,6 +147,7 @@ export function createJsonFileCacheStore<TValue>(
     try {
       writeFileSync(cacheFile, serialized)
       memoryValue = value
+      memoryStamp = fileStamp(cacheFile)
       writtenInCurrentProcess = true
       log(`[${options.logPrefix}] ${options.cacheLabel} written`, options.describe(value))
       return true

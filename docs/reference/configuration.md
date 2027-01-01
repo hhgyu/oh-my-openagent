@@ -1124,6 +1124,8 @@ To configure custom language servers, create `.opencode/lsp.json`, `.omo/lsp.jso
 `packages/lsp-tools-mcp` vendored package (upstream:
 [code-yeongyu/lsp-tools-mcp](https://github.com/code-yeongyu/lsp-tools-mcp)).
 
+An `initialization` block for a built-in server is merged into the built-in options group by group: an option you set wins, lists and single values replace, and the options you leave out keep their built-in values.
+
 To disable the LSP MCP entirely:
 
 ```json
@@ -1465,6 +1467,7 @@ Notes:
 
 - Startup refresh runs through the auto-update checker hook.
 - Manual refresh is available via `bunx oh-my-openagent refresh-model-capabilities`.
+- OmO looks a model up in the refreshed list first and in the bundled list second. It ignores a refreshed list that is missing, damaged or older than the bundled one.
 - Provider runtime metadata still takes priority when OmO resolves capabilities for compatibility checks.
 
 ### Hashline Edit

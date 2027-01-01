@@ -2,6 +2,7 @@ import { describe, expect, jest, test } from "bun:test"
 import {
   connectDeviceService,
   LocalApiError,
+  NotSentError,
   UnsettledCommandError,
   type CommandResult,
   type DeviceService,
@@ -25,6 +26,8 @@ import { join } from "node:path"
 import { createGatewayStore } from "@oh-my-opencode/thread-core/gateway/store"
 import type { OutboundDelivery } from "@oh-my-opencode/thread-core/gateway/transport"
 import { createRelayTransport } from "./relay-transport"
+import { readContextTail } from "./transcript-tail"
+import { senpiProjector, sessionEntries } from "../thread-remote-entries-fixture"
 import { fakeRemoteClient } from "../thread-remote-fixture"
 
 // The account these adapter rows run in: this device and b, online, read through the remote client.
@@ -1825,6 +1828,92 @@ test("#given this device's service cannot be reached #when a record goes straigh
   const attached = await port.sessionCommand("b", "s1", rpc)
   expect(attached.kind).toBe("refused")
   expect(await port.sessionCommand("b", "s1", rpc, { direct: true })).toEqual(attached)
+})
+
+describe("device-service adapter: a transcript page of a session on another device", () => {
+  const page = state(
+    { state: "engine_applied" },
+    {
+      type: "response",
+      success: true,
+      data: { entries: sessionEntries([{ role: "user", content: "hi", timestamp: 1 }]), leafId: "e0", hasMore: false },
+    },
+  )
+  const read = async (direct: () => Promise<CommandResult>) => {
+    const sent: { via: "direct" | "attach"; key: string; type: unknown; waitMs: number | undefined }[] = []
+    const calls = { attach: 0 }
+    const service = {
+      status: async () => ({ state: "connected" }),
+      sessionCommand: async (_device: string, key: string, rpc: JsonObject, options?: { readonly waitMs?: number }) => {
+        sent.push({ via: "direct", key, type: rpc["type"], waitMs: options?.waitMs })
+        return await direct()
+      },
+      attach: async () => {
+        calls.attach += 1
+        return {
+          command: async (rpc: JsonObject, options?: { readonly waitMs?: number }) => {
+            sent.push({ via: "attach", key: "s1", type: rpc["type"], waitMs: options?.waitMs })
+            return page
+          },
+          detached: new Promise(() => {}),
+          ...quietStream,
+        }
+      },
+      closed: new Promise<void>(() => {}),
+      close: () => {},
+    } as unknown as DeviceService
+    const port = sessionsPort({ version: "0.0.0-test", connect: async () => ({ conn: service, owned: true }) })
+    return { answer: await readContextTail(port, "b", "s1", senpiProjector), sent, attaches: calls.attach }
+  }
+
+  test("#given a service that delivers a record without an attach #when the page is read #then no attach is opened and the wait is a read's", async () => {
+    const { answer, sent, attaches } = await read(async () => page)
+    expect(answer.kind).toBe("ok")
+    expect(sent).toEqual([{ via: "direct", key: "s1", type: "get_entries", waitMs: 30_000 }])
+    expect(attaches).toBe(0)
+  })
+
+  test.each([
+    ["refuses the record before sending", () => Promise.reject(new NotSentError("unsupported", "no such target"))],
+    [
+      "does not know the session by that address",
+      async () => state({ state: "engine_refused", reason: "session_not_found" }),
+    ],
+  ] as const)(
+    "#given a service that %s #when the page is read #then it is read through an attach",
+    async (_l, direct) => {
+      const { answer, sent, attaches } = await read(direct)
+      expect(answer.kind).toBe("ok")
+      expect(sent.map(({ via }) => via)).toEqual(["direct", "attach"])
+      expect(attaches).toBe(1)
+    },
+  )
+
+  test.each([
+    [
+      "is lost with the connection",
+      () => Promise.reject(new LocalApiError("closed", "gone", { command_id: "c" })),
+      "closed",
+    ],
+    ["ends uncertain", async () => state({ state: "uncertain", reason: "no_receipt" }), "no_receipt"],
+    [
+      "never comes after the device had the record",
+      () => Promise.reject(new UnsettledCommandError("c", 30_000, "transport_confirmed")),
+      "delivered_unconfirmed",
+    ],
+  ] as const)(
+    "#given a page whose answer %s #when it is read #then the read is refused typed, never uncertain, and not sent again",
+    async (_label, direct, reason) => {
+      const { answer, sent } = await read(direct)
+      expect(answer).toEqual({ kind: "failed", outcome: { kind: "refused", reason } })
+      expect(sent).toHaveLength(1)
+    },
+  )
+
+  test("#given a page too large for a direct answer #when it is read #then the caller takes get_messages instead", async () => {
+    const { answer } = await read(async () => state({ state: "uncertain", reason: "record_too_large" }))
+    expect(answer).toEqual({ kind: "unsupported" })
+  })
 })
 
 test("#given thread_list asks for this device's id and name together #when both run in parallel #then device.info is read once (#13394 review LOW)", async () => {

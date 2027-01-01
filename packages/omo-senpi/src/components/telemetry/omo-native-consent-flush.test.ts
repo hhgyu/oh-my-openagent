@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { gunzipSync } from "node:zlib"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, test } from "bun:test"
 
 import { createDefaultPostHogTransport } from "@oh-my-opencode/telemetry-core"
 import type { TelemetryTransport, TelemetryTransportFactory } from "@oh-my-opencode/telemetry-core"
@@ -99,8 +99,12 @@ type Harness = {
   /** The native SDK transport, so a test can run the same flush its 10 s timer would run. */
   readonly nativeTransport: () => TelemetryTransport
   setConsent(value: boolean): void
-  /** The next flush the component runs fails before sending anything, leaving the queue intact. */
-  failNextFlush(): void
+  /** The next flushes the component runs fail before sending anything, leaving the queue intact. */
+  failNextFlush(count?: number): void
+  /** How many of the requested failures no flush has taken yet. */
+  readonly failuresLeft: () => number
+  /** Settles once the component has handled the outcome of its latest flush, as its handlers were attached first. */
+  readonly latestFlushHandled: () => Promise<void>
 }
 
 function startSession(agentDir: string, sink: Sink): Harness {
@@ -113,6 +117,7 @@ function startSession(agentDir: string, sink: Sink): Harness {
   let clock = 1_000_000
   let nativeTransport: TelemetryTransport | undefined
   let failingFlushes = 0
+  let latestFlush: Promise<void> = Promise.resolve()
   const diagnostics: DiagnosticRecord[] = []
   const factory: TelemetryTransportFactory = (apiKey, options) => {
     // Only the native queue is under test. The legacy daily-active ping runs fire-and-forget and can
@@ -127,12 +132,12 @@ function startSession(agentDir: string, sink: Sink): Harness {
         if (sink.isOpen()) transport.capture(message)
       },
       shutdown: () => transport.shutdown(),
-      flush: async () => {
+      flush: () => {
         if (failingFlushes > 0) {
           failingFlushes -= 1
-          throw new Error("flush failed before sending")
-        }
-        await transport.flush?.()
+          latestFlush = Promise.reject(new Error("flush failed before sending"))
+        } else latestFlush = Promise.resolve(transport.flush?.())
+        return latestFlush
       },
     }
   }
@@ -163,9 +168,15 @@ function startSession(agentDir: string, sink: Sink): Harness {
       consent = value
       clock += CONSENT_CACHE_MS + 1
     },
-    failNextFlush() {
-      failingFlushes += 1
+    failNextFlush(count = 1) {
+      failingFlushes += count
     },
+    failuresLeft: () => failingFlushes,
+    latestFlushHandled: () =>
+      latestFlush.then(
+        () => undefined,
+        () => undefined,
+      ),
   }
 }
 
@@ -282,6 +293,47 @@ describe("omo-native queued events after a consent withdrawal (#10226 M1)", () =
         const events = session.diagnostics.map(({ event }) => event)
         expect(events).toContain("telemetry_drop_flush_failed")
         expect(events).not.toContain("telemetry_shutdown_failed")
+      })
+    })
+  })
+
+  test("#given every drop flush fails #when time passes #then the waits grow, the drains end, one failure is reported and the gate stays closed", async () => {
+    await withPostHogSink(async (sink) => {
+      await withTempAgentDir(async (agentDir) => {
+        // given
+        const session = startSession(agentDir, sink)
+        await session.pi.dispatch("session_start", { type: "session_start", reason: "startup" }, context("no-drain"))
+        await session.pi.dispatch("turn_end", turnEnd(), context("no-drain"))
+        session.failNextFlush(100)
+        const drains = () => 100 - session.failuresLeft()
+        const pass = async (ms: number) => {
+          jest.advanceTimersByTime(ms)
+          // The next retry timer exists only after the failure of this one was handled.
+          await session.latestFlushHandled()
+        }
+        jest.useFakeTimers()
+        try {
+          session.setConsent(false)
+          await session.pi.dispatch("turn_end", turnEnd(), context("no-drain"))
+          await session.latestFlushHandled()
+
+          // when
+          const counts = [drains()]
+          for (const ms of [5_000, 5_000, 5_000, 20_000, 40_000, 3_600_000]) {
+            await pass(ms)
+            counts.push(drains())
+          }
+          session.setConsent(true)
+          await flush(session.nativeTransport())
+
+          // then
+          expect(counts).toEqual([1, 2, 2, 3, 4, 5, 5])
+          expect(native(sink.posted)).toEqual([])
+          const failed = session.diagnostics.filter(({ event }) => event === "telemetry_drop_flush_failed")
+          expect(failed).toHaveLength(1)
+        } finally {
+          jest.useRealTimers()
+        }
       })
     })
   })
