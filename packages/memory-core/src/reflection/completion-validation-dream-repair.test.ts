@@ -75,15 +75,15 @@ function stopAfter(exec: GitExec, counts: (argv: readonly string[]) => boolean, 
 describe("the repair of a dream always ends with a whole result", () => {
   test("#given a refused header, a loss and a rename the old index links to #when checked #then one result keeps every sentence and every link", async () => {
     const { tree, putBack, changed } = await dream(before, edits)
-    expect(putBack).toEqual([CARD, GUIDE, INDEX, RULES])
-    expect(changed).toEqual(["notes/other.md", HANDBOOK])
+    expect(putBack).toEqual([CARD, GUIDE, HANDBOOK, INDEX, RULES])
+    expect(changed).toEqual(["notes/other.md"])
     expect(await read(tree.dir, GUIDE)).toBe(guide)
   })
 
   test("#given that dream in two commits with a key in a note #when checked #then the rounds suffice and the result is still whole", async () => {
     const { putBack, changed } = await dream(before, { "notes/key.md": note(PEM) }, edits)
-    expect(putBack).toEqual(["notes/key.md", CARD, GUIDE, INDEX, RULES])
-    expect(changed).toEqual(["notes/other.md", HANDBOOK])
+    expect(putBack).toEqual(["notes/key.md", CARD, GUIDE, HANDBOOK, INDEX, RULES])
+    expect(changed).toEqual(["notes/other.md"])
   })
 
   test("#given a check that cannot finish its repairs #when it gives up #then it accepts nothing instead of a half result", async () => {
@@ -117,7 +117,7 @@ describe("the repair of a dream always ends with a whole result", () => {
     const result = await validateCompletion(tree, tree.baseSha, tree.exec, { kind: "dream" })
     expect(result.status).toBe("valid")
     expect(await read(tree.dir, RULES)).toBe(before[RULES])
-    expect(droppedPaths(result)).toEqual([CARD, GUIDE, INDEX, RULES])
+    expect(droppedPaths(result)).toEqual([CARD, GUIDE, HANDBOOK, INDEX, RULES])
     const whole = await dream(before, edits)
     expect(await git(tree.dir, "rev-parse", "HEAD^{tree}")).toBe(await git(whole.tree.dir, "rev-parse", "HEAD^{tree}"))
   })
@@ -206,9 +206,9 @@ describe("renamed notes and the links to them", () => {
       { [GUIDE]: guide, [INDEX]: index },
       { [GUIDE]: null, [HANDBOOK]: guide, [INDEX]: edits[INDEX] },
     )
-    expect(putBack).toEqual([GUIDE, INDEX])
+    expect(putBack).toEqual([GUIDE, HANDBOOK, INDEX])
     expect(await read(tree.dir, GUIDE)).toBe(guide)
-    expect(await read(tree.dir, HANDBOOK)).toBe(guide)
+    expect(existsSync(join(tree.dir, HANDBOOK))).toBe(false)
   })
 
   test.each([
@@ -219,7 +219,7 @@ describe("renamed notes and the links to them", () => {
     ],
     ["the agreements ledger", "system/agreements.md", note("- Follow [[reference/guide]] before a release.")],
   ])(
-    "#given %s that links to a note the dream renames #when checked #then it is not rewritten and its link still leads somewhere",
+    "#given %s that links to a note the dream renames #when checked #then the rename is undone and no copy remains",
     async (_, path, text) => {
       const { tree, result, putBack } = await screen(
         { [GUIDE]: guide, [path]: text },
@@ -227,10 +227,41 @@ describe("renamed notes and the links to them", () => {
       )
       expect(await read(tree.dir, path)).toBe(text)
       expect(await read(tree.dir, GUIDE)).toBe(guide)
-      expect(putBack).toEqual([GUIDE])
-      expect(result.changedPaths).toEqual([HANDBOOK])
+      expect(putBack).toEqual([GUIDE, HANDBOOK])
+      expect(result.changedPaths).toEqual([])
     },
   )
+
+  const pinned = "---\ndescription: Pinned\nread_only: true\n---\n\nFollow [[reference/guide]].\n"
+
+  test("#given a note the dream pointed at the new name #when the rename is undone #then that note comes back too", async () => {
+    const user = note("Read [[reference/guide]] first.")
+    const { tree, putBack } = await dream(
+      { [GUIDE]: guide, "reference/pinned.md": pinned, "notes/user.md": user },
+      { [GUIDE]: null, [HANDBOOK]: guide, "notes/user.md": note("Read [[reference/handbook]] first.") },
+    )
+    expect(putBack).toEqual(["notes/user.md", GUIDE, HANDBOOK])
+    expect(await read(tree.dir, "notes/user.md")).toBe(user)
+  })
+
+  test.each([
+    ["the new note holds a line of its own", { [HANDBOOK]: note(`${records("step", 6).join("\n")}\nAsk first.`) }],
+    [
+      "a note pointing at the new name changed more",
+      { [HANDBOOK]: note(records("step", 6).join("\n")), "notes/user.md": note("Read [[reference/handbook]].\nNew.") },
+    ],
+  ])("#given a stopped rename where %s #when checked #then nothing of the run is lost with it", async (_, added) => {
+    const { tree } = await screen(
+      {
+        [GUIDE]: note(records("step", 6).join("\n")),
+        "reference/pinned.md": pinned,
+        "notes/user.md": note("Read [[reference/guide]]."),
+      },
+      { [GUIDE]: null, ...added },
+    )
+    expect(existsSync(join(tree.dir, GUIDE))).toBe(true)
+    expect(existsSync(join(tree.dir, HANDBOOK))).toBe(true)
+  })
 
   test("#given a dream aimed at one new note #when it moves an unrelated note there #then the path that went away is in its changed paths", async () => {
     const { result } = await screen({ "system/base.md": guide }, { "system/base.md": null, "reference/new.md": guide })
