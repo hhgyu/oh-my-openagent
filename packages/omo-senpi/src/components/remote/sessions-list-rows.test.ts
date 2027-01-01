@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { ListingRow } from "../../../../device-service-core/src/local-api/protocol.ts"
 import { defaultWorld, PEER, type World } from "../../../../device-service-core/test/local-api/conformance/world.ts"
-import { createLiveThreadSurface } from "../thread/live-surface"
+import { createLiveThreadSurface, type ThreadSocketConnect } from "../thread/live-surface"
 import type { ThreadHost, ThreadHostSession } from "../thread/tools/ports"
 import { createLocalSessions } from "./local-sessions"
 import { clientOn, closeClients, failureOf, fakeClock, startOwner } from "./testing/fake-service"
@@ -111,6 +112,7 @@ describe("sessions.list unanswered devices (#14305 U6, review L5)", () => {
                   socket: "missing-legacy.sock",
                   legacy: true,
                   alive: false,
+                  reason: "dead",
                   error: "host_unavailable:missing-legacy.sock",
                 },
                 { socket: "shard.sock", endpoint_kind: "rpc_host", alive: true },
@@ -177,6 +179,88 @@ describe("sessions.list unanswered devices (#14305 U6, review L5)", () => {
       expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(unresponsive ? 1 : 0)
     },
   )
+
+  // The same words as a socket that is gone, from an endpoint that is there and may hold sessions.
+  test("#given a registered terminal whose secret cannot be read #when sessions.list runs and its liveness is asked #then this device is unanswered and the terminal is never called dead", async () => {
+    const owner = await startOwner()
+    const terminal = join(owner.stateDir, "locked-terminal.sock")
+    await writeFile(terminal, "")
+    const surface = (connect?: ThreadSocketConnect) =>
+      createLiveThreadSurface(undefined, {
+        ...(connect === undefined ? {} : { connect }),
+        env: {},
+        socket: join(owner.stateDir, "missing-legacy.sock"),
+        statusAll: async () => [{ socket: terminal, endpoint_kind: "tui", reachable: true, session_paths: [] }],
+        registry: async () => [],
+        readSecret: () => {
+          throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+        },
+      })
+    const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+      localSessions: async () => createLocalSessions(async (connect) => surface(connect)),
+    })
+    const settled = await client.sessions.list()
+    if (settled.kind !== "ok") throw new Error(`expected a listing, got ${JSON.stringify(settled)}`)
+    expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(1)
+    const live = surface()
+    await live.listView?.({ offline: true })
+    const endpoint = { kind: "tui", socket: terminal, routing_id: null, durable_session_id: "dur" } as const
+    expect(await live.gateway.classifyLiveness?.(endpoint)).toBe("live_unresponsive")
+  })
+
+  test.skipIf(process.platform !== "win32")(
+    "#given a host whose pipe secret is there but unusable #when sessions.list runs #then this device is unanswered",
+    async () => {
+      const owner = await startOwner()
+      const socket = join(owner.stateDir, "broken-host.sock")
+      await writeFile(`${socket}.secret`, "short")
+      const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+        localSessions: async () =>
+          createLocalSessions(async (connect) =>
+            createLiveThreadSurface(undefined, {
+              connect,
+              env: {},
+              socket,
+              statusAll: async () => [],
+              registry: async () => [],
+            }),
+          ),
+      })
+      const settled = await client.sessions.list()
+      if (settled.kind !== "ok") throw new Error(`expected a listing, got ${JSON.stringify(settled)}`)
+      expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(1)
+    },
+  )
+
+  test.each([
+    ["a host shard that timed out", { endpoint_kind: "rpc_host", reason: "live_unresponsive" }],
+    ["a terminal that failed without a reason", { endpoint_kind: "tui", reason: null }],
+    ["a host that refused this client", { endpoint_kind: "rpc_host", reason: null }],
+  ] as const)(
+    "#given a responding shard and %s #when sessions.list runs #then this device is unanswered",
+    async (_scenario, silent) => {
+      const owner = await startOwner()
+      const sessions = [{ sessionId: "rpc-1", durableSessionId: "dur-shard", cwd: "/w/here", name: "Shard session" }]
+      const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+        localSessions: async () =>
+          createLocalSessions(async () => ({
+            ...hostOf(sessions),
+            listView: async () => ({
+              sessions,
+              hosts: [
+                { socket: "shard.sock", endpoint_kind: "rpc_host", alive: true },
+                { socket: "silent.sock", alive: false, error: "thread RPC request timed out", ...silent },
+              ],
+              disk: [],
+            }),
+          })),
+      })
+      const settled = await client.sessions.list()
+      if (settled.kind !== "ok") throw new Error(`expected a listing, got ${JSON.stringify(settled)}`)
+      expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(1)
+    },
+  )
+
   test("#given a device the round names incomplete and not answered #when sessions.list runs #then it is listed unanswered once", async () => {
     const world = defaultWorld()
     const missed: World = {

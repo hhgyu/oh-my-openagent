@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  utimesSync,
+} from "node:fs"
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import { delimiter, join } from "node:path"
@@ -402,17 +412,19 @@ describe("embedded runtime provisioning", () => {
     expect(readFileSync(destination, "utf8")).toBe("compiled binary")
   })
 
-  test("does not overwrite an existing Windows provisioned executable", () => {
+  test("does not rewrite a Windows executable that already holds this build", () => {
     const root = temp()
     const source = join(root, "source.exe")
     const destination = join(root, "runtime", "omo.exe")
     mkdirSync(join(root, "runtime"), { recursive: true })
-    writeFileSync(source, "new binary")
-    writeFileSync(destination, "existing binary")
+    writeFileSync(source, "compiled binary")
+    writeFileSync(destination, "compiled binary")
+    const provisioned = new Date("2020-01-01T00:00:00Z")
+    utimesSync(destination, provisioned, provisioned)
 
     materializeProvisionedExecutable(source, destination, "win32")
 
-    expect(readFileSync(destination, "utf8")).toBe("existing binary")
+    expect(statSync(destination).mtimeMs).toBe(provisioned.getTime())
   })
 
   test("skips re-copying an identical provisioned executable on POSIX", () => {

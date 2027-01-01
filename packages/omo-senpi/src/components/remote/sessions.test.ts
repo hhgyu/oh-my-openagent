@@ -847,7 +847,8 @@ describe("an open on this device", () => {
       const { client } = await localClient(host, selfWorld(), undefined, () => socket)
       const request = { device: SELF, workspace: host.root, idempotency_key: "local-2" }
       const failure = failureOf(await client.sessions.open(request))
-      expect(failure).toMatchObject({ code: "host_unavailable", details: { device: SELF } })
+      expect(failure).toMatchObject({ code: "host_unavailable", details: { device: SELF, reason: "not_running" } })
+      expect(failure.message).not.toContain(host.root)
       expect(failure.uncertain).toBeUndefined()
       expect(opensOn(host)).toEqual([])
       socket = host.socket
@@ -1146,4 +1147,69 @@ describe("an open on this device", () => {
       expect(host.mutations).toEqual([])
     })
   })
+
+  test.each([
+    ["did not answer the listing", { reason: "live_unresponsive" }, "host_unavailable", "listing_incomplete"],
+    ["has no socket", { reason: "dead", error: "host_unavailable:silent.sock" }, "not_found", undefined],
+    [
+      "could not be read",
+      { reason: null, error: "host_unavailable:silent.sock" },
+      "host_unavailable",
+      "listing_incomplete",
+    ],
+  ] as const)(
+    "#given an engine of this device that %s #when close addresses a session none of the others holds #then it answers by whether that engine may hold it",
+    async (_scenario, silent, code, reason) => {
+      const unused = async (): Promise<never> => {
+        throw new Error("not used by a close")
+      }
+      const partialHost: ThreadHost = {
+        socket: "fake.sock",
+        listSessions: async () => [],
+        listView: async () => ({
+          sessions: [],
+          hosts: [
+            { socket: "answered.sock", alive: true },
+            { socket: "silent.sock", alive: false, ...silent },
+          ],
+          disk: [],
+        }),
+        openSession: unused,
+        getMessages: unused,
+        getState: unused,
+        prompt: unused,
+        interrupt: unused,
+        setSessionName: unused,
+        setModel: unused,
+        getAvailableModels: unused,
+        setThinkingLevel: unused,
+        getAvailableThinkingLevels: unused,
+      }
+      const owner = await startOwner(selfWorld())
+      const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+        localSessions: async () => createLocalSessions(async () => partialHost),
+      })
+      expect(failureOf(await client.sessions.close(handleOf(SELF, "bm90LWhlbGQta2V5LTAwMD")))).toMatchObject({
+        code,
+        details: { device: SELF, ...(reason === undefined ? {} : { reason }) },
+      })
+    },
+  )
+
+  test.each([
+    ["free text", "ENOSPC: no space left writing /private/notes"],
+    ["a word this client does not know", "private_notes: nothing to read"],
+  ])(
+    "#given this device's engine refuses a read with %s #when get reads it #then the failure carries a code and none of that text",
+    async (_what, error) => {
+      await withContractHost({ silent: ["get_state"] }, async (host) => {
+        const { client } = await localClient(host, selfWorld(), (frame, socket) => {
+          if (frame["type"] === "get_state") fakeReply(socket, frame, { success: false, error })
+        })
+        const failure = failureOf(await client.sessions.get(SELF_SESSION))
+        expect(failure).toMatchObject({ code: "unsupported", details: { device: SELF, reason: "unsupported" } })
+        expect(JSON.stringify(failure)).not.toMatch(/private[_/]notes/)
+      })
+    },
+  )
 })
