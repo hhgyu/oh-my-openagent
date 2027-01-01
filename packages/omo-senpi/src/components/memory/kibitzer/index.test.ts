@@ -327,6 +327,8 @@ describe("createKibitzerComposition", () => {
     ["the parent moved to another model", ["omo-mock/mock-1", "omo-mock/mock-2"]],
     ["quick became available", ["omo-mock/mock-1", "omo-mock/mock-2"]],
     ["the fallback was turned off", ["omo-mock/mock-1"]],
+    ["recall moved to a category with no model", ["omo-mock/mock-1"]],
+    ["recall moved to a category with a model", ["omo-mock/mock-1", "omo-mock/mock-2"]],
   ])(
     "#given a resident judge on the session's model #when %s #then the next wake does not run on the old one",
     async (change, models) => {
@@ -342,6 +344,11 @@ describe("createKibitzerComposition", () => {
       if (change === "the parent moved to another model") host.sessionModel = { provider: "omo-mock", id: "mock-2" }
       if (change === "quick became available") host.categories = { quick: { model: "omo-mock/mock-2" } }
       if (change === "the fallback was turned off") recall.session_model_fallback = false
+      if (change === "recall moved to a category with no model") recall.category = "custom"
+      if (change === "recall moved to a category with a model") {
+        host.categories = { custom: { model: "omo-mock/mock-2" } }
+        recall.category = "custom"
+      }
       f.script(SESSION_A, [HELM])
       const replacement = models.length > 1 ? f.nextChild() : undefined
       await f.dispatch("tool_call", { toolName: "read", input: { path: "deploy/values.yaml" } }, SESSION_A, 2)

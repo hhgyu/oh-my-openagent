@@ -65,6 +65,7 @@ function starterFor(createSession: CreateChildSession, warnings: string[]) {
     sessionDir: join(root, "recall", "sidecars", "cGFyZW50LTE"),
     agentDir: () => join(root, "agent"),
     loadConfig: () => config,
+    recall: () => ({}),
     modelRegistry: () => registry,
     loadPersona: () => "persona text",
     loadTaskRuntime: async () => ({ createInProcessJudgeRunner, findModelReference, isModelUnavailableStart }),

@@ -261,8 +261,9 @@ export interface KibitzerSidecarChildStarterOptions {
   readonly sessionDir: string
   /** The parent session's agent directory, read when a child starts. */
   readonly agentDir: () => string
-  readonly category?: string
   readonly loadConfig: () => OmoConfig
+  /** The recall settings of one loaded config: the pinned category, and whether the session's model may answer. */
+  readonly recall: (config: OmoConfig) => { readonly category?: string; readonly session_model_fallback?: boolean }
   /** The newest registry snapshot the hooks captured; read at start time, never cached here. */
   readonly modelRegistry: () => ChildModelRegistry | undefined
   /** The newest model of the parent session the hooks captured. */
@@ -299,13 +300,17 @@ export function createKibitzerSidecarChildStarter(
   const refusedModels = new Set<string>()
   return async (input) => {
     const registry = options.modelRegistry()
-    const resolveNow = (): KibitzerSidecarModelResolution =>
-      resolveKibitzerSidecarModel({
-        ...(options.category === undefined ? {} : { category: options.category }),
-        config: options.loadConfig(),
+    // Read again on every check: a changed category or opt-in has to reach a judge that is already resident.
+    const resolveNow = (): KibitzerSidecarModelResolution => {
+      const config = options.loadConfig()
+      const { category, session_model_fallback } = options.recall(config)
+      return resolveKibitzerSidecarModel({
+        ...(category === undefined ? {} : { category }),
+        config,
         registry: options.modelRegistry(),
-        sessionModel: options.sessionModel?.(),
+        sessionModel: session_model_fallback === true ? options.sessionModel?.() : undefined,
       })
+    }
     const resolution = resolveNow()
     if (resolution.kind === "unavailable") {
       throw new KibitzerSidecarStartError(

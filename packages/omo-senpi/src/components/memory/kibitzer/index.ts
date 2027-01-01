@@ -211,15 +211,10 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
       cwd,
       sessionDir: kibitzerSidecarSessionDir(context.identityPaths.recall, sessionId),
       agentDir: () => captured.agentDir ?? resolveAgentHome({ env: options.env }),
-      category: settings.category,
       loadConfig: () => options.loadConfig({ cwd: options.cwd() }).config,
+      recall: (config) => resolveAgentRecallSettings(config.memory, context.identity),
       modelRegistry: () => captured.registry,
-      // Read again each time: turning the setting off has to reach a judge that is already resident.
-      sessionModel: () =>
-        resolveAgentRecallSettings(options.loadConfig({ cwd: options.cwd() }).config.memory, context.identity)
-          .session_model_fallback
-          ? captured.model
-          : undefined,
+      sessionModel: () => captured.model,
       onSessionModel: (notice) => observe.onSessionModel(sessionId, notice),
       projectTrusted: () => captured.projectTrusted,
       ...(logger === undefined ? {} : { logger }),
@@ -269,7 +264,8 @@ export function createKibitzerComposition(options: KibitzerCompositionOptions): 
         }),
       deliver: (nudges: readonly RecallNudge[]) => delivery.accept(sessionId, context, nudges),
       onWake: (outcome) => {
-        observe.onWake(outcome, context, { category: settings.category })
+        const config = options.loadConfig({ cwd: options.cwd() }).config
+        observe.onWake(outcome, context, resolveAgentRecallSettings(config.memory, context.identity))
         sharedKibitzerTelemetryObservers().notify(kibitzerWakeSignal(outcome))
         options.onWake?.(outcome, context)
       },
