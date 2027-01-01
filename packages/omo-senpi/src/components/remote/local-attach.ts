@@ -9,7 +9,7 @@ import {
 } from "@oh-my-opencode/device-service-core/device-service"
 import {
   authenticateRpcHost,
-  createJsonlLines,
+  createJsonlDispatch,
   resolveRpcSocketTransport,
   type RpcObject,
 } from "@oh-my-opencode/senpi-task/rpc-socket-client"
@@ -81,24 +81,24 @@ async function connectEndpoint(
     string,
     { readonly resolve: (reply: JsonObject) => void; readonly reject: (error: Error) => void }
   >()
-  const lines = createJsonlLines()
-  socket.on("data", (chunk: Buffer) => {
-    for (const raw of lines(chunk)) {
+  socket.on(
+    "data",
+    createJsonlDispatch((raw) => {
       let line: unknown
       try {
         line = JSON.parse(raw)
       } catch {
-        continue
+        return
       }
-      if (!isObject(line)) continue
+      if (!isObject(line)) return
       const id = line["id"]
       const waiting = line["type"] === "response" && typeof id === "string" ? pending.get(id) : undefined
       if (waiting !== undefined && typeof id === "string") {
         pending.delete(id)
         waiting.resolve(line)
       } else onLine(line)
-    }
-  })
+    }),
+  )
   socket.on("error", () => socket.destroy())
   socket.once("close", () => {
     for (const waiting of pending.values()) waiting.reject(new LocalApiError("closed", "the operator endpoint closed"))

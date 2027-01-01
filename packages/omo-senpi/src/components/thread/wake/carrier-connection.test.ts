@@ -1,7 +1,7 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { createHash, randomBytes } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { createServer, type Server } from "node:net"
+import * as net from "node:net"
 import { tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 
@@ -28,10 +28,10 @@ async function startNoisyHost(): Promise<{ readonly endpoint: string; readonly d
       .slice(0, 32)
     address = `\\\\.\\pipe\\senpi-rpc-${name}`
   }
-  const server: Server = createServer((socket) => {
+  const server = net.createServer((socket) => {
     let received = Buffer.alloc(0)
     let pastSecret = process.platform !== "win32"
-    socket.on("data", (chunk) => {
+    socket.on("data", (chunk: Buffer) => {
       received = Buffer.concat([received, chunk])
       if (!pastSecret) {
         if (received.length < secret.length) return
@@ -62,4 +62,27 @@ test("#given a host that writes a line that is not JSON #when a request is in fl
 
   // then
   expect(reply.success).toBe(true)
+})
+
+test("#given an event listener that throws #when one chunk carries several lines #then the lines after it are delivered with the next chunk", async () => {
+  // given
+  const { endpoint, dir } = await startNoisyHost()
+  const opened = spyOn(net, "createConnection")
+  cleanups.push(async () => opened.mockRestore())
+  const connection = await connectCarrierHost({ socket: endpoint, keyRoot: () => dir })
+  cleanups.push(async () => connection.close())
+  const socket: unknown = opened.mock.results.at(-1)?.value
+  if (!(socket instanceof net.Socket)) throw new Error("the connection opened no socket")
+  const seen: unknown[] = []
+  connection.onEvent((event) => {
+    seen.push(event.type)
+    if (event.type === "first") throw new Error("listener failed")
+  })
+
+  // when
+  expect(() => socket.emit("data", Buffer.from('{"type":"first"}\n{"type":"second"}\n'))).toThrow("listener failed")
+  socket.emit("data", Buffer.from('{"type":"third"}\n'))
+
+  // then
+  expect(seen).toEqual(["first", "second", "third"])
 })

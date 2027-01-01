@@ -187,6 +187,32 @@ describe("a session on this device (local watch)", () => {
     },
   )
 
+  test("#given a frame listener that throws #when one chunk carries several frames #then the frames after it are delivered with the next chunk", async () => {
+    await withContractHost({}, async (host) => {
+      let socket: Socket | undefined
+      const attach = createLocalAttach({
+        socket: host.socket,
+        keyRoot: host.root,
+        connect: (address) => {
+          socket = createConnection(address)
+          return socket
+        },
+      })
+      const opened = await attach({ device: SELF, session: KEY, durableId: "dur-selected" })
+      const seen: unknown[] = []
+      opened.onFrame?.((frame) => {
+        seen.push(frame["id"])
+        if (frame["id"] === "q1") throw new Error("listener failed")
+      })
+      const frame = (id: string): string =>
+        `${JSON.stringify({ type: "extension_ui_request", sessionId: "rpc-1", id, method: "confirm" })}\n`
+      expect(() => socket?.emit("data", Buffer.from(frame("q1") + frame("q2")))).toThrow("listener failed")
+      socket?.emit("data", Buffer.from(frame("q3")))
+      expect(seen).toEqual(["q1", "q2", "q3"])
+      await opened.detach()
+    })
+  })
+
   // Ended by this side (detach), or by the endpoint closing first (the connection lost before release answered).
   test.each([
     ["detached", {}],

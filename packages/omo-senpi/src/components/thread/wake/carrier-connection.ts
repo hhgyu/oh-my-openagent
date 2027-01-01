@@ -3,7 +3,7 @@ import { createConnection, type Socket } from "node:net"
 
 import {
   authenticateRpcHost,
-  createJsonlLines,
+  createJsonlDispatch,
   resolveRpcSocketTransport,
   type RpcObject,
 } from "@oh-my-opencode/senpi-task/rpc-socket-client"
@@ -28,7 +28,6 @@ export async function connectCarrierHost(options: {
   const transport = await resolveRpcSocketTransport(options.socket)
   if (transport === undefined) throw new Error(`host_unavailable:${options.socket}`)
   const socket: Socket = createConnection(transport.address)
-  const lines = createJsonlLines()
   const pending = new Map<string, { resolve: (frame: RpcObject) => void; reject: (error: Error) => void }>()
   const listeners = new Set<(frame: RpcObject) => void>()
   let failure: Error | undefined
@@ -49,24 +48,25 @@ export async function connectCarrierHost(options: {
   if (options.background === true) socket.unref()
   socket.on("error", (error) => fail(error))
   socket.on("close", () => fail(new Error("the engine host closed the carrier's connection")))
-  socket.on("data", (chunk: Buffer) => {
-    for (const line of lines(chunk)) {
+  socket.on(
+    "data",
+    createJsonlDispatch((line) => {
       let parsed: unknown
       // A line that is not JSON (stray host output) answers nothing and is skipped.
       try {
         parsed = JSON.parse(line)
       } catch {
-        continue
+        return
       }
-      if (typeof parsed !== "object" || parsed === null) continue
+      if (typeof parsed !== "object" || parsed === null) return
       const frame = parsed as RpcObject
       const waiting = typeof frame.id === "string" && frame.type === "response" ? pending.get(frame.id) : undefined
       if (waiting !== undefined && typeof frame.id === "string") {
         pending.delete(frame.id)
         waiting.resolve(frame)
       } else for (const listener of listeners) listener(frame)
-    }
-  })
+    }),
+  )
   if (transport.secret !== undefined) socket.write(transport.secret)
 
   const request = (frame: Record<string, unknown>): Promise<RpcObject> => {
