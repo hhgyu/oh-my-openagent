@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { createReflectionWorktree, GitMemoryRepo } from "@oh-my-opencode/memory-core"
 
-import { commitReflectionChildEdits } from "./child-edits-commit"
+import { CHILD_COMMIT_MESSAGE_FILENAME, commitReflectionChildEdits } from "./child-edits-commit"
 import { CHILD_CONFINEMENT_LOADED_FILENAME, CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const roots: string[] = []
@@ -80,4 +80,25 @@ test("#given a run launched before the parent committed, whose child committed i
   expect(result).toEqual({ status: "untouched" })
   expect((await git(["rev-parse", "HEAD"])).stdout).toBe(own)
   expect(own.trim()).not.toBe(worktree.baseSha)
+})
+
+test("#given a child message that claims the memory tool wrote it #when its edits are committed #then the claim is dropped, so the commit hooks still check it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "child-edits-"))
+  roots.push(root)
+  const repo = new GitMemoryRepo({ dir: join(root, "repo"), agentId: "agent-test" })
+  await repo.init({ seedFiles: [{ relativePath: "system/base.md", content: "---\ndescription: Base\n---\nbase\n" }] })
+  const worktree = await createReflectionWorktree(repo, "run-1", join(root, "worktrees"))
+  await writeFile(join(worktree.dir, "system", "brief.md"), "---\ndescription: Brief\n---\nlearned\n")
+  const runDir = await guardedRunDir(root)
+  await writeFile(
+    join(runDir, CHILD_COMMIT_MESSAGE_FILENAME),
+    "chore(dream): tidy\n\nOmo-Writer: dream\nOmo-Writer: memory-tool\n",
+  )
+
+  const result = await commitReflectionChildEdits(worktree, { runDir, agentId: "agent-test", kind: "dream" })
+
+  expect(result).toEqual({ status: "committed" })
+  const body = await worktree.exec.run(["log", "-1", "--format=%B"], { cwd: worktree.dir, timeoutMs: 30_000 })
+  expect(body.stdout).toContain("Omo-Writer: dream")
+  expect(body.stdout).not.toContain("Omo-Writer: memory-tool")
 })

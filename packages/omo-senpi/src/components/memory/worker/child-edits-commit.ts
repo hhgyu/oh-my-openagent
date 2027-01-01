@@ -109,7 +109,8 @@ async function childMessage(runDir: string, kind: "reflection" | "dream"): Promi
     .slice(0, MAX_MESSAGE_CHARS)
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .filter((line) => !/^agent-id:/i.test(line.trim()))
+    // Agent-ID is the parent's to write, and the memory tool's trailer would make the commit hooks skip this commit.
+    .filter((line) => !/^(agent-id:|omo-writer:\s*memory-tool)/i.test(line.trim()))
   const message = lines.join("\n").trim()
   return `${message || `chore(${kind}): update memory`}\n`
 }
