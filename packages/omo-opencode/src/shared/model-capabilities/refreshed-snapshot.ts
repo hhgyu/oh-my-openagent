@@ -11,6 +11,7 @@ const SnapshotEntrySchema = z.object({
   limit: z
     .object({ context: z.number().optional(), input: z.number().optional(), output: z.number().optional() })
     .optional(),
+  lowerOutputLimits: z.record(z.string(), z.number()).optional(),
 })
 
 const SnapshotSchema = z.object({

@@ -11,11 +11,11 @@ import { createRefreshedSnapshotReader } from "./refreshed-snapshot"
 
 const BUNDLED_AT = "2026-07-29T00:00:00.000Z"
 
-function snapshotJson(generatedAt: string, limit: unknown = { output: 4321 }): string {
+function snapshotJson(generatedAt: string, limit: unknown = { output: 4321 }, more: object = {}): string {
   return JSON.stringify({
     generatedAt,
     sourceUrl: "https://models.dev/api.json",
-    models: { "model-after-the-build": { id: "model-after-the-build", limit } },
+    models: { "model-after-the-build": { id: "model-after-the-build", limit, ...more } },
   })
 }
 
@@ -75,6 +75,12 @@ describe("refreshed model capabilities", () => {
 
     expect(read(BUNDLED_AT)?.models["model-after-the-build"]?.limit?.output).toBe(4321)
     expect(logged).toEqual([])
+  })
+
+  it("#given a file with the lower output limit of one provider #then that limit is kept", () => {
+    const { read } = readerOfFile(snapshotJson(BUNDLED_AT, undefined, { lowerOutputLimits: { small: 1234 } }))
+
+    expect(read(BUNDLED_AT)?.models["model-after-the-build"]?.lowerOutputLimits).toEqual({ small: 1234 })
   })
 
   it.each([
