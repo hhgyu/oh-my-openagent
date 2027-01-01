@@ -9,7 +9,7 @@ import { parseCatFileBatch } from "../git/repo-tree"
 import { scanSecretLikeMaterial } from "../sync/redact"
 import { restampContent } from "../tools/claim-frontmatter"
 import { noteLines } from "./completion-note-text"
-import { isReadOnlyNote } from "./completion-protected"
+import { isReadOnlyNote, mayChangeNote } from "./completion-protected"
 import { literalPathspecRunner, readDroppedTrailers, type Run } from "./completion-repair"
 import { listTree, must, removedPaths } from "./link-removals"
 import { repointLinks } from "./link-rewrite"
@@ -44,6 +44,7 @@ export async function recognizeLinkRepair(
   dir: string,
   baseSha: string,
   tipSha: string,
+  kind: "reflection" | "dream",
 ): Promise<RecognizedLinkRepair | undefined> {
   const run = literalPathspecRunner(exec, dir)
   const parents = (await must(run, ["rev-list", "--parents", "-n", "1", tipSha])).trim().split(/\s+/).slice(1)
@@ -56,7 +57,7 @@ export async function recognizeLinkRepair(
   const paths = changed.filter((_, index) => index % 2 === 1)
   if (paths.length === 0 || changed.some((entry, index) => index % 2 === 0 && entry !== "M")) return undefined
   const skip = new Set((await readDroppedTrailers(exec, dir, baseSha, runTip)).map((entry) => entry.path))
-  const writes = await planLinkRepair(run, baseSha, runTip, skip)
+  const writes = await planLinkRepair(run, baseSha, runTip, (path) => !skip.has(path) && mayChangeNote(path, kind))
   if (writes.size !== paths.length) return undefined
   for (const path of paths) {
     const planned = writes.get(path)
@@ -80,9 +81,11 @@ export async function applyLinkRepair(
   runTip: string,
   dropped: readonly string[],
   prior: RecognizedLinkRepair | undefined,
+  kind: "reflection" | "dream",
 ): Promise<LinkRepair | undefined> {
   const run = literalPathspecRunner(exec, dir)
-  const writes = await planLinkRepair(run, baseSha, runTip, new Set(dropped))
+  const skip = new Set(dropped)
+  const writes = await planLinkRepair(run, baseSha, runTip, (path) => !skip.has(path) && mayChangeNote(path, kind))
   if (writes.size === 0) return undefined
   let tipSha: string
   if (prior !== undefined && prior.runTip === runTip && sameWrites(prior.writes, writes)) {
@@ -117,7 +120,7 @@ async function planLinkRepair(
   run: Run,
   baseSha: string,
   runTip: string,
-  skip: ReadonlySet<string>,
+  mayRepair: (path: string) => boolean,
 ): Promise<Map<string, string>> {
   const tree = await listTree(run, runTip)
   const live = new Set(tree.map((entry) => entry.path))
@@ -126,7 +129,7 @@ async function planLinkRepair(
   if (removed.size === 0) return writes
   const notes = new Set(
     tree
-      .filter((entry) => entry.regular && entry.path.endsWith(".md") && !skip.has(entry.path))
+      .filter((entry) => entry.regular && entry.path.endsWith(".md") && mayRepair(entry.path))
       .map((entry) => entry.path),
   )
   const candidates = new Set([...movedFrom.keys(), ...(await notesNaming(run, runTip, [...removed.keys()]))])
@@ -143,7 +146,8 @@ async function planLinkRepair(
 
 /**
  * Notes the run removed or moved away that a note the repair leaves alone still links to, with the reason: such a note
- * (read-only, which is never rewritten, or an entry in `kept` that has or gets its old text back) keeps its old link,
+ * (read-only or a facts note a reflection may not change, which are never rewritten, or an entry in `kept` that has or
+ * gets its old text back) keeps its old link,
  * so the old destination has to stay. A note that comes back this way is checked for its own links to removed notes
  * too. The caller lists the agreements ledger in `kept`; this module, which the SDK bundles, imports no agreement code.
  */
@@ -153,6 +157,7 @@ export async function findLinkedRemovals(
   baseSha: string,
   runTip: string,
   kept: ReadonlySet<string>,
+  kind: "reflection" | "dream",
 ): Promise<Map<string, string>> {
   const run = literalPathspecRunner(exec, dir)
   const [after, before] = [await blobIds(run, runTip), await blobIds(run, baseSha)]
@@ -172,7 +177,7 @@ export async function findLinkedRemovals(
     const next: typeof wave = []
     for (const [path, id, old] of wave) {
       const text = id === undefined ? undefined : texts.get(id)
-      if (text === undefined || !(old || isReadOnlyNote(text))) continue
+      if (text === undefined || !(old || isReadOnlyNote(text) || !mayChangeNote(path, kind))) continue
       noteLines(path, FRONTMATTER_RE.exec(text)?.[2] ?? text, (target, wiki) => {
         const gone = wiki && !removed.has(target) ? `${target}.md` : target
         if (removed.has(gone) && !needed.has(gone)) {

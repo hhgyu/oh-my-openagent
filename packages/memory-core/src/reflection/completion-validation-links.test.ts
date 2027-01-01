@@ -52,6 +52,29 @@ describe("reflection completion repoints links to the notes a run removed (#1264
     expect(await git(worktree.dir, "status", "--porcelain")).toBe("")
   })
 
+  it.each([
+    ["a link", "See [[reference/old]].\n", ["reference/old.md"]],
+    // The repair does not take a fence that is indented this far for a fence, the removal check does.
+    ["a link only the repair reads", "    ```\n    [[reference/old]]\n    ```\n", []],
+  ])(
+    "#given a facts note with %s #when a reflection moves the note it leads to #then the facts note stays as it was",
+    async (_, body, standing: string[]) => {
+      // given
+      const fact = note("Facts", body)
+      const worktree = await fixture({ "notes/facts/2026-10.md": fact, "reference/old.md": note("Old", "content\n") })
+      await git(worktree.dir, "mv", "reference/old.md", "reference/new.md")
+      await commitAll(worktree.dir, "chore(reflection): move a note")
+
+      // when
+      const result = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+
+      // then
+      expect(result.status).toBe("valid")
+      expect(await read(worktree.dir, "notes/facts/2026-10.md")).toBe(fact)
+      for (const target of standing) expect(await read(worktree.dir, target)).toBe(note("Old", "content\n"))
+    },
+  )
+
   it("#given a dream that moves a note #when validated #then wiki and markdown links follow it, keeping their anchors and aliases", async () => {
     // given
     const worktree = await fixture({
