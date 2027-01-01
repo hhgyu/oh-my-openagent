@@ -89,13 +89,12 @@ export function createNativeChildGuardBinding(options: NativeChildGuardBindingOp
     const broker = selection.requirements.includes("curated-readonly-broker") ? options.readonly : undefined
     const memberSlots = selection.bindingSlots.filter((slot) => slot.requirement === "member-live-bindings")
     const team = origin.team
+    // Membership (mail delivery) and the right to send are separate: a member denied `task_send` has no slot
+    // and claims no requirement, but is still registered so the lead's mail reaches it.
+    const membership =
+      team && memberSlots.every((slot) => slot.nativeName === MEMBER_SEND_NATIVE_NAME) ? options.member : undefined
     const member =
-      selection.requirements.includes("member-live-bindings") &&
-      team &&
-      memberSlots.length > 0 &&
-      memberSlots.every((slot) => slot.nativeName === MEMBER_SEND_NATIVE_NAME)
-        ? options.member
-        : undefined
+      selection.requirements.includes("member-live-bindings") && memberSlots.length > 0 ? membership : undefined
     // The CodeMode `ls` counterpart is a selected custom catalog grant, so it needs a producer, not a slot.
     const owner = options.codemodeReadonly
     const listing =
@@ -138,7 +137,7 @@ export function createNativeChildGuardBinding(options: NativeChildGuardBindingOp
         }
         const network = options.network ? webfetchNetworkFor(selection, options.network.guard, current) : undefined
         const fetching = network ? { network } : {}
-        if (!broker && !member && !listing && !kernel)
+        if (!broker && !membership && !listing && !kernel)
           return { child, agent: approved.buildAgentID, coverage, assertCurrent: current, ...fetching }
         const sessionID = child.locator.sessionID
         const producers: Producer[] = []
@@ -174,21 +173,22 @@ export function createNativeChildGuardBinding(options: NativeChildGuardBindingOp
                 assertCurrent: current,
               }),
             )
-          if (member && team) {
+          if (membership && team) {
             producers.push(
-              member.owner.bindChild({
+              membership.owner.bindChild({
                 child,
                 sessionID,
                 agent: approved.buildAgentID,
                 taskId: spec.taskId,
                 leadSessionID: spec.parentSessionId,
                 team,
-                config: member.teamConfigFor(spec.parentSessionId),
+                maySend: member !== undefined,
+                config: membership.teamConfigFor(spec.parentSessionId),
                 assertCurrent: current,
                 appendEvent: origin.appendTaskEvent,
               }),
             )
-            const release = member.onBound?.({
+            const release = membership.onBound?.({
               leadSessionID: spec.parentSessionId,
               teamRunId: team.runId,
               memberName: team.memberName,

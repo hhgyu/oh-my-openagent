@@ -1,3 +1,4 @@
+import { TeamModeConfigSchema } from "@oh-my-opencode/team-core/config"
 import { expect, test } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { OmoTaskSettingsSchema } from "@oh-my-opencode/omo-config-core"
@@ -5,6 +6,7 @@ import type { ToolDomain, ToolEditor } from "@opencode/plugin/effect/tool"
 import type { PermissionDomain } from "@opencode/plugin/effect/permission"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { acquireOwnedChildToolGuard, type OwnedChildToolGuard } from "../../host/owned-child-tool-guard"
+import { createNativeChildGuardBinding } from "./child-guard-binding"
 import { prepareHostTaskGrant, prepareRecoveryHostGrant } from "./host-grant"
 import type { ManagedStartSpec } from "@oh-my-opencode/senpi-task/manager-kernel"
 import { createMemberTaskSendTool, filterSharedParentTools } from "@oh-my-opencode/senpi-task/task-operations"
@@ -516,8 +518,25 @@ test("G3 member-scoped tools start when the binding covers member live bindings 
   })
 })
 
-test("G3 a member denied task_send by its category starts without the send tool and needs no member binding", async () => {
+test("G3 a member denied task_send by its category starts without the send tool and is still registered for team mail", async () => {
   await guardFixture(async (g) => {
+    const registered: string[] = []
+    const binder = createNativeChildGuardBinding({
+      assertGeneration() {},
+      network: { guard: g.owner },
+      member: {
+        teamConfigFor: () => TeamModeConfigSchema.parse({ enabled: true }),
+        owner: {
+          hostID: "omo_team_send",
+          isBound: () => false,
+          bindChild: () => ({ assertCurrent() {}, revoke() {}, async join() {} }),
+        },
+        onBound(member) {
+          registered.push(`${member.teamRunId}:${member.memberName}`)
+          return () => {}
+        },
+      },
+    })
     await withOwnedRuntimeUnit(
       async (runtime, state) => {
         // when
@@ -526,6 +545,7 @@ test("G3 a member denied task_send by its category starts without the send tool 
         if (started.kind !== "started") throw Error(JSON.stringify(started))
         try {
           await runtime.wait(started.task_id)
+          expect(registered).toEqual([`${MEMBER_TEAM.runId}:${MEMBER_TEAM.memberName}`])
           expect(Object.keys((state.contexts[0] as { tools: Record<string, unknown> }).tools).sort()).toEqual([
             "execute",
             "opaque-read",
@@ -541,13 +561,7 @@ test("G3 a member denied task_send by its category starts without the send tool 
           task: OmoTaskSettingsSchema.parse({ max_depth: 2 }),
         }),
         authorizePlannedStart: async (spec, plan) => approved(spec, plan),
-        childGuardBinding: (_spec, prepared) => ({
-          coverage,
-          assertCurrent() {},
-          bind(child, assertCurrent) {
-            return { child, agent: prepared.buildAgentID, coverage, assertCurrent }
-          },
-        }),
+        childGuardBinding: binder,
       },
       ["opaque-read", "opaque-edit", "execute", "omo_team_send"],
     )
