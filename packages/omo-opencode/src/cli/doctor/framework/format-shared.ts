@@ -1,3 +1,4 @@
+import { escapeForDisplay } from "@oh-my-opencode/utils/escape-for-display"
 import color from "picocolors"
 import type { CheckStatus, DoctorIssue } from "./types"
 import { SYMBOLS, STATUS_COLORS } from "./constants"
@@ -30,19 +31,25 @@ export function formatHeader(): string {
   return `\n${color.bgMagenta(color.white(" oMoMoMoMo Doctor "))}\n`
 }
 
+// Only a fix is written over more than one line. Every text can name what a project chose (a config key, a path), so the
+// further lines of a fix are indented below it: none can pass for a report line of its own.
+function escapeLines(text: string): string {
+  return text.split("\n").map(escapeForDisplay).join("\n        ")
+}
+
 export function formatIssue(issue: DoctorIssue, index: number): string {
   const lines: string[] = []
   const severityColor = issue.severity === "error" ? color.red : color.yellow
 
-  lines.push(`${index}. ${severityColor(issue.title)}`)
-  lines.push(`   ${color.dim(issue.description)}`)
+  lines.push(`${index}. ${severityColor(escapeForDisplay(issue.title))}`)
+  lines.push(`   ${color.dim(escapeForDisplay(issue.description))}`)
 
   if (issue.fix) {
-    lines.push(`   ${color.cyan("Fix:")} ${color.dim(issue.fix)}`)
+    lines.push(`   ${color.cyan("Fix:")} ${color.dim(escapeLines(issue.fix))}`)
   }
 
   if (issue.affects && issue.affects.length > 0) {
-    lines.push(`   ${color.cyan("Affects:")} ${color.dim(issue.affects.join(", "))}`)
+    lines.push(`   ${color.cyan("Affects:")} ${color.dim(escapeForDisplay(issue.affects.join(", ")))}`)
   }
 
   return lines.join("\n")

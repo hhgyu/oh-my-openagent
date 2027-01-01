@@ -3215,9 +3215,14 @@ The task was re-queued on a fallback model after a retryable failure.
                 : 0) / 1000,
             ) + "s",
         })
-        task.status = "error"
-        task.error = errorMessage
-        task.completedAt = new Date()
+        // A queued resume has no attempt of its own yet: the current one is the finished run before it.
+        if (task.currentAttemptID && !task.pendingResume) {
+          finalizeAttempt(task, task.currentAttemptID, "error", errorMessage)
+        } else {
+          task.status = "error"
+          task.error = errorMessage
+          task.completedAt = new Date()
+        }
         if (!wasPending && task.rootSessionId) {
           this.unregisterRootDescendant(task.rootSessionId)
         }

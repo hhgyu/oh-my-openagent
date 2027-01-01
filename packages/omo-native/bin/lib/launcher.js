@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { printableLines } from "./display-escape.js"
 import { isEngineCommand } from "./engine-commands.js"
 import { spawnNode } from "./child-process.js"
 import { privateFdHandoff } from "./private-fds.js"
@@ -233,7 +234,7 @@ export async function runLauncher(args = process.argv.slice(2)) {
         return
       }
       const result = await reflectionLockFix({ dryRun: args.includes("--dry-run") })
-      console.log(result.lines.join("\n"))
+      console.log(printableLines(result.lines))
       process.exitCode = result.failed ? 1 : 0
       return
     }

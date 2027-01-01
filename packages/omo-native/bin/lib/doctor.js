@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { canonicalAgentDir } from "./agent-dir.js"
+import { printableLines } from "./display-escape.js"
 import { isEngineCommand } from "./engine-commands.js"
 import { fetchNpmDistTagsSync } from "./npm-dist-tags.js"
 import {
@@ -375,7 +376,7 @@ function daemonReport(options) {
 export function runDoctor(inventory, args = [], options = {}) {
   if (args[0] === "--reap") {
     const result = reapStaleEngines(args.slice(1), options)
-    console.log(result.lines.join("\n"))
+    console.log(printableLines(result.lines))
     process.exitCode = result.failed ? 1 : 0
     return
   }
@@ -441,6 +442,6 @@ export function runDoctor(inventory, args = [], options = {}) {
   if (needsSetupSuggestion(inventory)) {
     lines.push("INFO no credentials found; run omo setup to review sibling stores")
   }
-  console.log(lines.join("\n"))
+  console.log(printableLines(lines))
   process.exitCode = failed ? 1 : 0
 }
