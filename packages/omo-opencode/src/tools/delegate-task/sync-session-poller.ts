@@ -2,6 +2,7 @@ import type { ToolContextWithMetadata, OpencodeClient } from "./types"
 import type { SessionMessage } from "./executor-types"
 import { getDefaultSyncPollTimeoutMs, getTimingConfig } from "./timing"
 import { getTerminalSessionError, isSessionComplete } from "./sync-session-turns"
+import { boundedRead } from "../../shared/bounded-read"
 import { log } from "../../shared/logger"
 import { normalizeSDKResponse } from "../../shared"
 import { MIN_SESSION_GONE_POLLS } from "../../features/background-agent/session-existence"
@@ -117,6 +118,11 @@ export async function pollSyncSession(
     return Date.now() - childSettleStartedAt < childSettleMs
   }
 
+  // A read may take no longer than the inactivity budget that was left when its poll began.
+  let readDeadline = 0
+  const read = <T>(pending: Promise<T>): Promise<T> =>
+    boundedRead(pending, ctx.abort, Math.max(readDeadline - performance.now(), 1))
+
   log("[task] Starting poll loop", { sessionID: input.sessionID, agentToUse: input.agentToUse, maxTurns })
 
   while (true) {
@@ -125,13 +131,16 @@ export async function pollSyncSession(
       timedOut = true
       break
     }
+    readDeadline = performance.now() + maxPollTimeMs - inactiveElapsedMs
 
     if (ctx.abort?.aborted) {
       let finalMessages: SessionMessage[] | null = null
       const abortFetchAttempts = 3
+      const readUntil = performance.now() + syncTiming.ABORT_READ_TIMEOUT_MS
       for (let attempt = 1; attempt <= abortFetchAttempts; attempt++) {
         try {
-          finalMessages = await fetchSessionMessages(client, input.sessionID)
+          const pending = fetchSessionMessages(client, input.sessionID)
+          finalMessages = await boundedRead(pending, undefined, Math.max(readUntil - performance.now(), 1))
           break
         } catch (error) {
           const errorMessage = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
@@ -172,7 +181,7 @@ export async function pollSyncSession(
       | undefined
     let statusFetched = false
     try {
-      const statusResult = await client.session.status()
+      const statusResult = await read(client.session.status())
       const allStatuses = normalizeSDKResponse(statusResult, {} as Record<string, { type: string }>)
       sessionStatus = allStatuses[input.sessionID] as typeof sessionStatus
       statusFetched = true
@@ -194,7 +203,7 @@ export async function pollSyncSession(
     // Idle sessions are also absent from the status map, so absence alone is not terminal;
     // a session that the server repeatedly reports as not found is gone and can never finish.
     if (statusFetched && sessionStatus === undefined) {
-      consecutiveDeletedChecks = (await isSyncSessionDeleted(client, input.sessionID))
+      consecutiveDeletedChecks = (await read(isSyncSessionDeleted(client, input.sessionID)).catch(() => false))
         ? consecutiveDeletedChecks + 1
         : 0
       if (consecutiveDeletedChecks >= MIN_SESSION_GONE_POLLS) {
@@ -231,7 +240,7 @@ export async function pollSyncSession(
 
     let messages: SessionMessage[]
     try {
-      messages = await fetchSessionMessages(client, input.sessionID)
+      messages = await read(fetchSessionMessages(client, input.sessionID))
     } catch (error) {
       const errorMessage = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
       log("[task] Poll messages fetch failed, retrying", { sessionID: input.sessionID, error: errorMessage })

@@ -58,6 +58,7 @@ export async function executeSyncTask(
       defaultDirectory: directory,
       category: args.category,
       categoryModel,
+      abort: ctx.abort,
     })
 
     if (!createSessionResult.ok) {
@@ -168,6 +169,11 @@ export async function executeSyncTask(
       category: args.category,
     })
   } finally {
+    // Released first: the session teardown below can throw.
+    spawnReservation?.release()
+    if (concurrencyAcquired && typeof manager?.releaseSyncSubagentConcurrency === "function") {
+      manager.releaseSyncSubagentConcurrency(concurrencyModel)
+    }
     if (syncSessionID) {
       cleanupSyncSessionSideEffects(syncSessionID, executorCtx)
       handedBackSyncSessions.add(syncSessionID)
@@ -186,10 +192,6 @@ export async function executeSyncTask(
         })
       }
       scheduleSyncSessionDeletion(client, syncSessionID, taskCleanupDelayMs)
-    }
-    spawnReservation?.release()
-    if (concurrencyAcquired && typeof manager?.releaseSyncSubagentConcurrency === "function") {
-      manager.releaseSyncSubagentConcurrency(concurrencyModel)
     }
   }
 }

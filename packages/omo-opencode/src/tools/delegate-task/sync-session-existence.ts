@@ -1,3 +1,4 @@
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import type { OpencodeClient } from "./types"
 
 type SessionLookupResult = { data?: unknown; error?: unknown }
@@ -11,10 +12,18 @@ export function isDefiniteSessionNotFound(error: unknown): boolean {
   return "name" in error && error.name === "NotFoundError"
 }
 
-export async function isSyncSessionDeleted(client: OpencodeClient, sessionID: string): Promise<boolean> {
+export async function isSyncSessionDeleted(
+  client: OpencodeClient,
+  sessionID: string,
+  abort?: AbortSignal,
+): Promise<boolean> {
   if (typeof client.session?.get !== "function") return false
   try {
-    const response: SessionLookupResult = await client.session.get({ path: { id: sessionID } })
+    const response: SessionLookupResult = await boundedRead(
+      client.session.get({ path: { id: sessionID } }),
+      abort,
+      SESSION_READ_TIMEOUT_MS,
+    )
     return isDefiniteSessionNotFound(response.error)
   } catch (error) {
     return isDefiniteSessionNotFound(error)

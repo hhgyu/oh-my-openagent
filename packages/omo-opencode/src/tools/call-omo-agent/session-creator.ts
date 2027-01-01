@@ -3,6 +3,7 @@ import type { PluginInput } from "@opencode-ai/plugin"
 import type { DelegatedModelConfig } from "../../shared/model-resolution-types"
 import { subagentSessions, syncSubagentSessions } from "../../features/claude-code-session-state"
 import { log } from "../../shared"
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 
 export async function createOrGetSession(
   args: CallOmoAgentArgs,
@@ -18,9 +19,11 @@ export async function createOrGetSession(
 ): Promise<{ sessionID: string; isNew: boolean }> {
   if (args.session_id) {
     log(`[call_omo_agent] Using existing session: ${args.session_id}`)
-    const sessionResult = await ctx.client.session.get({
-      path: { id: args.session_id },
-    })
+    const sessionResult = await boundedRead(
+      ctx.client.session.get({ path: { id: args.session_id } }),
+      toolContext.abort,
+      SESSION_READ_TIMEOUT_MS,
+    )
     if (sessionResult.error) {
       log(`[call_omo_agent] Session get error:`, sessionResult.error)
       throw new Error(`Failed to get existing session: ${sessionResult.error}`)
@@ -28,14 +31,14 @@ export async function createOrGetSession(
     return { sessionID: args.session_id, isNew: false }
   } else {
     log(`[call_omo_agent] Creating new session with parent: ${toolContext.sessionID}`)
-    const parentSession = await ctx.client.session
-      .get({
-        path: { id: toolContext.sessionID },
-      })
-      .catch((err) => {
-        log(`[call_omo_agent] Failed to get parent session:`, err)
-        return null
-      })
+    const parentSession = await boundedRead(
+      ctx.client.session.get({ path: { id: toolContext.sessionID } }),
+      toolContext.abort,
+      SESSION_READ_TIMEOUT_MS,
+    ).catch((err) => {
+      log(`[call_omo_agent] Failed to get parent session:`, err)
+      return null
+    })
     log(`[call_omo_agent] Parent session dir: ${parentSession?.data?.directory}, fallback: ${ctx.directory}`)
     const parentDirectory = parentSession?.data?.directory ?? ctx.directory
 

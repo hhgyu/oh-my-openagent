@@ -1,3 +1,4 @@
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import type { OpencodeClient } from "./types"
 import type { DelegatedModelConfig } from "../../shared/model-resolution-types"
 import { QUESTION_DENIED_SESSION_PERMISSION } from "../../shared/question-denied-session-permission"
@@ -11,9 +12,14 @@ export async function createSyncSession(
     defaultDirectory: string
     category?: string
     categoryModel?: DelegatedModelConfig
+    abort?: AbortSignal
   },
 ): Promise<{ ok: true; sessionID: string; parentDirectory: string } | { ok: false; error: string }> {
-  const parentSession = await client.session.get({ path: { id: input.parentSessionID } }).catch(() => null)
+  const parentSession = await boundedRead(
+    client.session.get({ path: { id: input.parentSessionID } }),
+    input.abort,
+    SESSION_READ_TIMEOUT_MS,
+  ).catch(() => null)
   const parentDirectory = parentSession?.data?.directory ?? input.defaultDirectory
 
   const createResult = await client.session.create({
