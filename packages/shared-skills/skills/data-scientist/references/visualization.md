@@ -34,6 +34,14 @@ question — decoration dilutes the answer.
 - **Cross-check one figure.** Recompute a headline number from a second source (another
   table, the system's own dashboard, a raw count) and say beside the chart whether it
   matched, and by how much it differed if not.
+- **Readable without hover.** Print the values the answer rests on as labels or in a table
+  beside the chart. A tooltip may add detail but is never the only place a value appears.
+- **One precision per quantity.** The same number is rounded the same way in the title,
+  labels, table and reply.
+- **Parts match their total.** Shown parts add up to the shown total. When rounding or an
+  omitted remainder breaks that, show the remainder or say why beside it.
+- **Zero is not missing.** Draw a measured zero as zero. Show a period or category with no
+  data as a gap or "no data", never as 0.
 
 ## Quality bar — every chart
 
