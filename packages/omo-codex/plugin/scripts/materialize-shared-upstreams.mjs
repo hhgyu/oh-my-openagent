@@ -85,7 +85,8 @@ async function updateSubmodules(attempt) {
         if (killArgs.length > 0) spawnSync("taskkill", killArgs, { stdio: "ignore", windowsHide: true })
       } else {
         signalGroup(pid, "SIGTERM")
-        await Promise.race([ended, sleep(CI_STOP_GRACE_MS, undefined, { ref: false })])
+        const force = setTimeout(() => signalGroup(pid, "SIGKILL"), CI_STOP_GRACE_MS)
+        await ended.finally(() => clearTimeout(force))
         // Also for what git left behind: a download can outlive it.
         signalGroup(pid, "SIGKILL")
       }
