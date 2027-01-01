@@ -87,7 +87,7 @@ export function resolveLimitedOmoConfigView(options: ResolveLimitedOmoConfigView
   const resolved = view(layers)
   const own = view(layers.filter((layer) => layer.source.scope === "user")).config
   const config = keepUserLimits(own, resolved.config, limits)
-  const capped = cappedPaths().filter(
+  const capped = cappedPaths(resolved.config).filter(
     (path) => !isDeepStrictEqual(valueAt(resolved.config, path), valueAt(config, path)),
   )
   const lifted = [...liftedPaths(resolved.config, config), ...capped]

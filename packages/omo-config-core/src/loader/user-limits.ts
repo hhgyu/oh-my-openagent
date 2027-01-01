@@ -196,6 +196,26 @@ function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimit
   return kept
 }
 
+/** An `allowed_subagents` entry starts at any depth, so it is a way past a depth cap the user set. */
+function withoutDepthBypass(user: ReadonlyDocument, section: string, merged: unknown): unknown {
+  if (!isPlainRecord(merged)) return merged
+  const own = user[section]
+  const task = user["task"]
+  const taskCapped = isPlainRecord(task) && typeof task["max_depth"] === "number"
+  return Object.fromEntries(
+    Object.entries(merged).map(([name, value]) => {
+      if (!isPlainRecord(value) || !Object.hasOwn(value, "allowed_subagents")) return [name, value]
+      const entries = isPlainRecord(own) ? Object.entries(own) : []
+      const mine = entries.find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+      const set = isPlainRecord(mine) ? mine : {}
+      if (Array.isArray(set["allowed_subagents"]) || !(taskCapped || typeof set["max_depth"] === "number"))
+        return [name, value]
+      const { allowed_subagents: _bypass, ...rest } = value
+      return [name, rest]
+    }),
+  )
+}
+
 /** The entry a project wrote under another case of the user's name, on top of the limits the user set under theirs. */
 function withOwnLimits(user: unknown, merged: unknown): unknown {
   if (!isPlainRecord(user) || !isPlainRecord(merged)) return merged
@@ -233,6 +253,9 @@ export function keepUserLimits(
         return [name, keepWorkerLimits(own[other], withOwnLimits(own[other], value), options)]
       }),
     )
+  }
+  for (const section of ["agents", "categories"]) {
+    if (kept[section] !== undefined) kept[section] = withoutDepthBypass(user, section, kept[section])
   }
   return keepUserCaps(user, kept)
 }
