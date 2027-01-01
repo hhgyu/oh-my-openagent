@@ -351,3 +351,32 @@ describe("a message refused by a child that started a run of its own", () => {
     },
   )
 })
+
+describe("a message sent while the child works and its turn is being aborted", () => {
+  test.each(["steer", "followUp"] as const)(
+    "#given a child told to abort #when a refused %s arrives before the turn ends #then the turn ends cancelled",
+    async (send) => {
+      // given
+      let refuse = false
+      const port = fakeSessionPort((command) =>
+        refuse && command.type === "prompt" ? Promise.reject(new Error("No API key configured")) : Promise.resolve(),
+      )
+      const handle = handleOverPort(port)
+      await handle.startInitialPrompt("work")
+      await handle.abort()
+      refuse = true
+
+      // when
+      const rejection = await handle[send]("one more").catch((error: unknown) => error)
+
+      // then
+      expect(rejection).toBeInstanceOf(Error)
+      const stopped = { role: "assistant", content: [], stopReason: "aborted" }
+      port.emitEvent(event({ type: "message_end", message: stopped }))
+      port.emitEvent(event({ type: "agent_end", messages: [stopped], willRetry: false }))
+      port.emitEvent(event({ type: "agent_idle" }))
+      expect(await handle.waitForOutcome()).toMatchObject({ status: "cancelled" })
+      await handle.dispose()
+    },
+  )
+})

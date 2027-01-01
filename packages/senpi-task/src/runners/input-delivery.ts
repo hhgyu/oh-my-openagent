@@ -40,7 +40,8 @@ export function createInputDelivery(input: {
   ): Promise<void> => {
     const working = accepted && !input.turnSettled()
     const runsBefore = runsSeen
-    input.beginTurn()
+    // A running turn is not begun anew: that would forget that it is being aborted.
+    if (!working) input.beginTurn()
     try {
       await prompt(message, streamingBehavior, clientMessageId, asText)
       accepted = true
@@ -63,7 +64,7 @@ export function createInputDelivery(input: {
     // A prompt with steer behavior joins a running turn or starts one; the engine's `steer` command
     // only queues, which an idle child never reads. A settled result stays until the new run starts.
     async steer(message: string, clientMessageId?: string): Promise<void> {
-      if (!input.turnSettled()) input.beginTurn()
+      if (!accepted && !input.turnSettled()) input.beginTurn()
       try {
         await prompt(message, "steer", clientMessageId, true)
       } catch (error) {
