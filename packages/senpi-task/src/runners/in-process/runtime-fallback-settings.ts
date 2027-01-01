@@ -1,4 +1,5 @@
 import type { SettingsManager } from "@code-yeongyu/senpi"
+import { resolveMainCheckoutFolder } from "@oh-my-opencode/memory-core/git-layout"
 import { log } from "@oh-my-opencode/utils"
 
 import { senpiBarrel } from "../../lazy/senpi-barrel"
@@ -42,10 +43,11 @@ export function createRuntimeFallbackSettings(
   // loadSenpiBarrel().
   const { SettingsManager: manager } = senpiBarrel()
   // Only a saved yes counts, read here: what an engine takes a missing decision for has changed (senpi#8334).
-  const savedYes = caller.projectTrusted === "saved" && isSavedAsTrusted(caller)
-  const projectTrusted = savedYes || caller.projectTrusted === true
-  // With a saved yes the engine reads that decision itself, so it also counts for settings that start a program.
-  const source = manager.create(caller.cwd, caller.agentDir, ...(savedYes ? [] : [{ projectTrusted }]))
+  const savedYes = caller.projectTrusted === "saved" ? savedTrustedFolder(caller) : undefined
+  const projectTrusted = savedYes !== undefined || caller.projectTrusted === true
+  // With a yes saved for this folder the engine reads that decision itself, so it also counts for settings that
+  // start a program. It does not look at a worktree's main checkout there, so that yes is handed to it.
+  const source = manager.create(caller.cwd, caller.agentDir, ...(savedYes === "own" ? [] : [{ projectTrusted }]))
   const retryOverride = {
     ...(retry?.maxRetries === undefined ? {} : { maxRetries: retry.maxRetries }),
     ...(retry?.baseDelayMs === undefined ? {} : { baseDelayMs: retry.baseDelayMs }),
@@ -79,15 +81,21 @@ export function createRuntimeFallbackSettings(
   })
 }
 
-function isSavedAsTrusted({ cwd, agentDir }: CallerSettingsSource): boolean {
+// The engine's own order (`getSavedProjectTrustState`, not exported by it): the nearest entry at or above the folder
+// wins, and only a folder with none takes the entry of the main checkout its linked worktree belongs to.
+function savedTrustedFolder({ cwd, agentDir }: CallerSettingsSource): "own" | "main-checkout" | undefined {
   try {
-    return new (senpiBarrel().ProjectTrustStore)(agentDir).get(cwd) === true
+    const store = new (senpiBarrel().ProjectTrustStore)(agentDir)
+    const own = store.getNearestEntry(cwd)
+    if (own !== null) return own.decision === true ? "own" : undefined
+    const main = resolveMainCheckoutFolder(cwd)
+    return main !== undefined && store.getNearestEntry(main)?.decision === true ? "main-checkout" : undefined
   } catch (error) {
     log("senpi-task could not read the saved project trust; the child's folder is not trusted", {
       cwd,
       error: String(error),
     })
-    return false
+    return undefined
   }
 }
 

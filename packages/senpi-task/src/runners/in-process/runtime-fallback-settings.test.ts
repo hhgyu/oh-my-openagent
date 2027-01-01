@@ -59,6 +59,19 @@ function projectPackage(): string {
   return dir
 }
 
+// The files `git worktree add` writes, for a checkout outside the main one.
+function linkedWorktree(main: string): string {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "senpi-task-child-worktree-")))
+  roots.push(root)
+  const admin = join(main, ".git", "worktrees", "linked")
+  mkdirSync(admin, { recursive: true })
+  mkdirSync(join(root, senpiBarrel().CONFIG_DIR_NAME))
+  writeFileSync(join(root, ".git"), `gitdir: ${admin}\n`)
+  writeFileSync(join(admin, "commondir"), "../..\n")
+  writeFileSync(join(admin, "gitdir"), `${join(root, ".git")}\n`)
+  return root
+}
+
 function childProjectPackages(source: CallerSettingsSource, settings: SettingsManager): readonly string[] {
   const { DefaultPackageManager } = senpiBarrel()
   return new DefaultPackageManager({ cwd: source.cwd, agentDir: source.agentDir, settingsManager: settings })
@@ -218,5 +231,27 @@ describe("createRuntimeFallbackSettings", () => {
     // then
     expect(settings.getHttpIdleTimeoutMs()).toBe(1_000)
     expect(readFileSync(source.globalPath, "utf8")).toBe(before)
+  })
+
+  test("#given a yes saved for the main checkout #when a linked worktree of it counts the saved decision #then the worktree is trusted unless its own decision says otherwise", () => {
+    const { projectTrusted: _, ...folder } = caller({})
+    const main = realpathSync.native(folder.cwd)
+    const worktree = linkedWorktree(main)
+    writeFileSync(
+      join(worktree, senpiBarrel().CONFIG_DIR_NAME, "settings.json"),
+      JSON.stringify({ packages: [projectPackage()] }),
+    )
+    const decide = (saved: Record<string, boolean>) => {
+      writeFileSync(join(folder.agentDir, "trust.json"), JSON.stringify(saved))
+      const source = { cwd: worktree, agentDir: folder.agentDir, projectTrusted: "saved" as const }
+      const settings = createRuntimeFallbackSettings(source, "vendor/primary", undefined)
+      return [settings.isProjectTrusted(), childProjectPackages(source, settings).length]
+    }
+
+    expect(decide({ [main]: true })).toEqual([true, 1])
+    expect(decide({ [main]: true, [worktree]: false })).toEqual([false, 0])
+    // Without the admin directory pointing back, the checkout is not a worktree of the trusted one.
+    rmSync(join(main, ".git", "worktrees", "linked", "gitdir"))
+    expect(decide({ [main]: true })).toEqual([false, 0])
   })
 })

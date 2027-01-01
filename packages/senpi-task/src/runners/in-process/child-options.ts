@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs"
+
 import type { CreateAgentSessionOptions, SessionManager, ToolDefinition } from "@code-yeongyu/senpi"
 
 import { BUILTIN_AGENTS, CURATED_READONLY_AGENT_NAMES } from "../../agents/builtin"
@@ -124,6 +126,15 @@ function liveBindingGuard(
  * field `excludeTools` (`tools:` alone does NOT deny), runtime fallback settings, and
  * model/auth/runtime passthroughs.
  */
+function canonicalFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    // A folder that cannot be resolved has no saved trust either; the session reports it as it was named.
+    return folder
+  }
+}
+
 export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): CreateAgentSessionOptions {
   const { spec, sessionManager, uiOnlyToolNames } = input
   const mergedCustomTools = mergeChildCustomTools(input.sharedParentTools, spec.memberScopedTools, {
@@ -159,15 +170,18 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
         createCuratedReadonlyBashTool(spec.cwd),
       ]
     : [...mergedCustomTools, ...kernelTools]
+  // One folder for the trust check and for what that trust lets the child load: the engine walks the lexical parents
+  // of the path it is given, and a linked path has other parents than the folder it names.
+  const cwd = canonicalFolder(spec.cwd)
   const caller = {
-    cwd: spec.cwd,
+    cwd,
     agentDir: spec.agentDir ?? senpiBarrel().getAgentDir(),
     projectTrusted: spec.projectTrusted ?? false,
   }
   const settingsManager = createRuntimeFallbackSettings(caller, spec.selectedModel, spec.fallbackModels, spec.retry)
   const scopedModels = childModelScope(spec.modelRegistry, input.allowedProviders?.())
   return {
-    cwd: spec.cwd,
+    cwd,
     sessionManager,
     resourceLoader: createChildResourceLoader({
       ...(input.allowedProviders === undefined ? {} : { allowedProviders: input.allowedProviders }),
@@ -175,7 +189,7 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
         ? {}
         : { engineRefusesProviderRequests: input.engineRefusesProviderRequests }),
       ...(input.stopCompaction === undefined ? {} : { stopCompaction: input.stopCompaction }),
-      cwd: spec.cwd,
+      cwd,
       settingsManager,
       ...(spec.agentDir === undefined ? {} : { agentDir: spec.agentDir }),
       ...(spec.systemPrompt === undefined ? {} : { systemPrompt: spec.systemPrompt }),

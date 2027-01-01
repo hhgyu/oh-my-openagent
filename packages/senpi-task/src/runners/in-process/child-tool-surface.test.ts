@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, onTestFinished, test } from "bun:test"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Type } from "typebox"
 
 import type { CreateAgentSessionOptions, SessionManager, ToolDefinition } from "@code-yeongyu/senpi"
@@ -180,5 +183,27 @@ describe("curated agents' restricted tool under its old and new name (#18356)", 
     const named = (options.customTools ?? []).filter((entry) => entry.name === "gh_curl")
     expect(named).toHaveLength(1)
     expect(named).not.toContain(parent[1])
+  })
+})
+
+describe("the folder a child's project trust is decided and loaded for", () => {
+  test("#given a child folder reached through a link #when session options are built #then settings and resources load from the real folder", () => {
+    // given
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "senpi-task-child-linked-")))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    const real = join(root, "real")
+    mkdirSync(real)
+    symlinkSync(real, join(root, "link"), "junction")
+
+    // when
+    const options = buildChildSessionOptions({
+      spec: { ...spec(), cwd: join(root, "link"), agentDir: join(root, "agent"), projectTrusted: true },
+      sessionManager: {} as SessionManager,
+      sharedParentTools: [],
+      uiOnlyToolNames: [],
+    })
+
+    // then
+    expect(options.cwd).toBe(real)
   })
 })
