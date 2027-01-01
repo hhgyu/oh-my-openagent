@@ -117,4 +117,22 @@ describe("kibitzer recall model selection", () => {
     // then
     expect(resolution.kind).toBe(kind as "resolved" | "unavailable")
   })
+
+  test("#given the opt-in was on when the session bound #when the whole memory block is deleted #then the default applies", async () => {
+    // given
+    const bound = {
+      directory: "/work",
+      identity: "agent",
+      settings: config({ memory: { recall: { session_model_fallback: true } } }).memory,
+    } as unknown as BoundMemorySession
+    const resolve = createKibitzerModelResolver({
+      loadConfig: () => config({}),
+      catalog: async () => onlySessionProvider,
+      consentedProviders: async () => new Set<string>(),
+    })
+    // when
+    const resolution = await resolve(bound, async () => "custom/mine")
+    // then
+    expect(resolution).toMatchObject({ kind: "unavailable", category: "quick" })
+  })
 })

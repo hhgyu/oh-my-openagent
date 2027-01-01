@@ -9,7 +9,7 @@
 // model and the user configured none for it. Otherwise, when nothing resolves the wake is skipped: the
 // child is never staged without a model, so the host default model never runs the judge.
 
-import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
+import { OmoMemorySettingsSchema, type OmoConfig } from "@oh-my-opencode/omo-config-core"
 import type { CatalogModel } from "../../host/model-catalog"
 import type { BoundMemorySession } from "../binding"
 import { resolveRecallSettings } from "../config"
@@ -112,7 +112,7 @@ export function createKibitzerModelResolver(
 ): (bound: BoundMemorySession, sessionModel?: () => Promise<string | undefined>) => Promise<KibitzerModelResolution> {
   return async (bound, sessionModel) => {
     const config = deps.loadConfig(bound.directory)
-    const recall = resolveRecallSettings(config.memory ?? bound.settings, bound.identity)
+    const recall = resolveRecallSettings(config.memory ?? OmoMemorySettingsSchema.parse({}), bound.identity)
     const category = recall.category
     try {
       const [catalog, consented] = await Promise.all([deps.catalog?.(), deps.consentedProviders()])
