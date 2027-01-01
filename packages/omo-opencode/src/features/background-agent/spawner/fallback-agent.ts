@@ -1,4 +1,6 @@
 import { getAgentToolRestrictions } from "../../../shared"
+import { deniedPromptTools } from "../../../shared/permission-compat"
+import type { LaunchInput } from "../types"
 import type { TaskPromptBody } from "./task-prompt-body"
 
 export const FALLBACK_AGENT = "general"
@@ -24,7 +26,7 @@ function getErrorMessage(error: unknown): string {
 export function buildFallbackBody(
   originalBody: TaskPromptBody,
   fallbackAgent: string,
-  options: { includeTeamToolDenylist?: boolean } = {},
+  options: { includeTeamToolDenylist?: boolean; userPermission?: LaunchInput["userPermission"] } = {},
 ): TaskPromptBody {
   return {
     ...originalBody,
@@ -34,6 +36,7 @@ export function buildFallbackBody(
       call_omo_agent: true,
       question: false,
       ...getAgentToolRestrictions(fallbackAgent, options),
+      ...deniedPromptTools(options.userPermission),
     },
   }
 }

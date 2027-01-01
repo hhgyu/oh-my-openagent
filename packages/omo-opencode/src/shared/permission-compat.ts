@@ -49,6 +49,18 @@ export function migrateToolsToPermission(tools: Record<string, boolean>): Record
 }
 
 /**
+ * The `session.prompt` tools that repeat a child's denies. The host replaces the session's rules with the tools of
+ * every prompt, so each later prompt of the child has to carry them again.
+ */
+export function deniedPromptTools(tools: Record<string, PermissionValue | boolean> | undefined): Record<string, false> {
+  return Object.fromEntries(
+    Object.entries(tools ?? {})
+      .filter(([, value]) => value === false || value === "deny")
+      .map(([tool]) => [tool, false as const]),
+  )
+}
+
+/**
  * Migrates agent config from legacy tools format to permission format.
  * If config has `tools`, converts to `permission`.
  */

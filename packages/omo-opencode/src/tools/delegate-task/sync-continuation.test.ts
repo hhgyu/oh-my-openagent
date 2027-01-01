@@ -23,6 +23,10 @@ describe("executeSyncContinuation - toast cleanup error paths", () => {
   let resetToastManager: (() => void) | null = null
 
   beforeEach(() => {
+    //#given - the tools an earlier case prompted the same session id with are not this case's
+    const { clearSessionTools } = require("../../shared/session-tools-store")
+    clearSessionTools()
+
     //#given - configure fast timing for all tests
     const { __setTimingConfig } = require("./timing")
     __setTimingConfig({
@@ -1340,6 +1344,63 @@ describe("executeSyncContinuation - toast cleanup error paths", () => {
     expect((error as Error).message).toBe("Poll error")
     expect(attachCalls).toEqual(["ses_test_12345678"])
     expect(detachCalls).toBe(1)
+  })
+
+  test("#given a child prompted with denied tools #when it is continued #then the continuation denies them too", async () => {
+    //#given the host keeps each prompt's tools on the user message, and replaces the session's rules with the next one's
+    const prompts: Array<{ body: { tools?: Record<string, boolean> } }> = []
+    const mockClient = {
+      session: {
+        messages: async () => ({
+          data: [
+            {
+              info: {
+                id: "msg_001",
+                role: "user",
+                agent: "sisyphus-junior",
+                time: { created: 1000 },
+                tools: { webfetch: false, call_omo_agent: true },
+              },
+            },
+            {
+              info: { id: "msg_002", role: "assistant", time: { created: 2000 }, finish: "end_turn" },
+              parts: [{ type: "text", text: "Response" }],
+            },
+          ],
+        }),
+        prompt: async (input: { body: { tools?: Record<string, boolean> } }) => {
+          prompts.push(input)
+          return {}
+        },
+        promptAsync: async (input: { body: { tools?: Record<string, boolean> } }) => {
+          prompts.push(input)
+          return {}
+        },
+        status: async () => ({ data: { ses_test: { type: "idle" } } }),
+      },
+    }
+    const { executeSyncContinuation } = require("./sync-continuation")
+
+    //#when
+    await executeSyncContinuation(
+      {
+        task_id: "ses_denied_12345678",
+        prompt: "test prompt",
+        description: "test task",
+        load_skills: [],
+        run_in_background: false,
+      },
+      { sessionID: "parent-session", callID: "call-123", metadata: () => {} },
+      { client: mockClient },
+      { sessionID: "parent-session", messageID: "parent-message" },
+      {
+        pollSyncSession: async () => null,
+        fetchSyncResult: async () => ({ ok: true as const, textContent: "Result" }),
+      },
+    )
+
+    //#then
+    expect(prompts.map((prompt) => prompt.body.tools?.webfetch)).toEqual([false])
   })
 
   test("detaches from the background manager when the continuation prompt fails", async () => {
