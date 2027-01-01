@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-01T17:49:30.358Z",
+  "generatedAt": "2027-01-01T18:24:39.409Z",
   "sourceUrl": "https://models.dev/api.json",
   "models": {
     "gemini-4-argon": {
@@ -22,6 +22,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "aigrow": 32768,
+        "cortecs": 65535
       }
     },
     "glm-5": {
@@ -41,6 +45,14 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "alibaba-coding-plan-cn": 16384,
+        "alibaba-cn": 16384,
+        "alibaba-coding-plan": 16384,
+        "dinference": 128000,
+        "alibaba-token-plan-cn": 16384,
+        "alibaba-token-plan": 16384
       }
     },
     "glm-5.1": {
@@ -60,6 +72,12 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "requesty": 128000,
+        "alibaba-token-plan-cn": 128000,
+        "tokenharbor": 128000,
+        "alibaba-token-plan": 128000
       }
     },
     "glm-5.2": {
@@ -79,6 +97,11 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "engy": 32768,
+        "scaleway": 16384,
+        "tokenharbor": 128000
       }
     },
     "glm-5.3": {
@@ -98,6 +121,14 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "hyper": 128000,
+        "cheapest-token": 128000,
+        "zro": 131000,
+        "engy": 32768,
+        "scaleway": 16384,
+        "tokenharbor": 128000
       }
     },
     "glm-5v-turbo": {
@@ -160,6 +191,9 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "dinference": 128000
       }
     },
     "glm-4.5v": {
@@ -585,8 +619,8 @@
         ]
       },
       "limit": {
-        "context": 1000000,
-        "output": 384000
+        "context": 1048576,
+        "output": 393216
       }
     },
     "deepseek/deepseek-v4-pro": {
@@ -604,8 +638,8 @@
         ]
       },
       "limit": {
-        "context": 1000000,
-        "output": 384000
+        "context": 1048576,
+        "output": 393216
       }
     },
     "deepseek/deepseek-r1": {
@@ -644,6 +678,10 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "kilo": 16384,
+        "openrouter": 16000
       }
     },
     "anthropic/claude-sonnet-4-6": {
@@ -768,7 +806,7 @@
       },
       "limit": {
         "context": 200000,
-        "output": 8000
+        "output": 8192
       }
     },
     "perplexity/sonar-reasoning-pro": {
@@ -788,7 +826,7 @@
       },
       "limit": {
         "context": 128000,
-        "output": 115200
+        "output": 4096
       }
     },
     "openai/gpt-4.1-mini": {
@@ -918,6 +956,9 @@
         "context": 400000,
         "input": 272000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "ofox": 32768
       }
     },
     "openai/gpt-5.1": {
@@ -1021,6 +1062,11 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "llmgateway": 16384,
+        "concentrate": 32768
       }
     },
     "qwen/qwen3.6-35b-a3b-fp8": {
@@ -1041,6 +1087,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "nearai": 8192
       }
     },
     "hy3": {
@@ -1549,6 +1598,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768
       }
     },
     "qwen/qwen3-235b-a22b-instruct-2507": {
@@ -1589,6 +1641,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768
       }
     },
     "qwen/qwen3.6-27b": {
@@ -1610,6 +1665,11 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "ambient": 8192,
+        "merge-gateway": 64000,
+        "stackit": 16384
       }
     },
     "qwen/qwen3.6-35b-a3b": {
@@ -1631,6 +1691,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "klavo": 8192
       }
     },
     "qwen/qwen3-30b-a3b-instruct-2507": {
@@ -1650,6 +1713,9 @@
       "limit": {
         "context": 262144,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "nebius": 8192
       }
     },
     "qwen/qwen3-coder-480b-a35b-instruct": {
@@ -1669,6 +1735,10 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768,
+        "trustedrouter": 16000
       }
     },
     "qwen/qwen3-235b-a22b-thinking-2507": {
@@ -1706,7 +1776,7 @@
       },
       "limit": {
         "context": 65536,
-        "output": 131072
+        "output": 65536
       }
     },
     "minimaxai/minimax-m3": {
@@ -1728,6 +1798,12 @@
       "limit": {
         "context": 1048576,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "siliconflow": 131000,
+        "wandb": 262144,
+        "deepinfra": 131072,
+        "abacus": 131072
       }
     },
     "ibm-granite/granite-4.1-8b": {
@@ -1844,6 +1920,18 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "runcrate": 16384,
+        "iteracompute": 16384,
+        "commandcode": 256000,
+        "thinkingmachines": 32768,
+        "siliconflow": 262000,
+        "nano-gpt": 65536,
+        "zenmux": 262140,
+        "gmicloud": 65536,
+        "deepinfra": 16384,
+        "infomaniak": 256000
       }
     },
     "moonshotai/kimi-k2.5": {
@@ -1864,6 +1952,15 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "iteracompute": 16384,
+        "vercel": 256000,
+        "commandcode": 256000,
+        "siliconflow": 262000,
+        "nano-gpt": 65536,
+        "kilo": 235929,
+        "qiniu-ai": 256000
       }
     },
     "moonshotai/kimi-k2.7-code": {
@@ -1884,6 +1981,13 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "hpc-ai": 256000,
+        "commandcode": 256000,
+        "nano-gpt": 65536,
+        "chutes": 16384,
+        "lyceum": 65536
       }
     },
     "openai/gpt-oss-20b": {
@@ -1903,6 +2007,17 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "groq": 65536,
+        "vercel": 8192,
+        "aimlapi": 117964,
+        "merge-gateway": 32768,
+        "siliconflow": 8000,
+        "nano-gpt": 16384,
+        "io-net": 4096,
+        "stackit": 8192,
+        "kilo": 32768
       }
     },
     "openai/gpt-oss-120b": {
@@ -1922,6 +2037,23 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "groq": 65536,
+        "klavo": 117964,
+        "cloudferro-sherlock": 131000,
+        "aimlapi": 117964,
+        "evroc": 65536,
+        "nebius": 8192,
+        "thinkingmachines": 32768,
+        "merge-gateway": 32768,
+        "sokkan": 32768,
+        "siliconflow": 8000,
+        "nano-gpt": 16384,
+        "io-net": 4096,
+        "stackit": 8192,
+        "abacus": 16384,
+        "prime": 65536
       }
     },
     "meta-llama/llama-3.3-70b-instruct": {
@@ -1941,6 +2073,15 @@
       "limit": {
         "context": 131072,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "cloudferro-sherlock": 70000,
+        "nano-gpt": 16384,
+        "phala": 16384,
+        "meganova": 16384,
+        "trustedrouter": 32768,
+        "prime": 32768,
+        "openrouter": 32768
       }
     },
     "meta-llama/llama-3.1-8b-instruct": {
@@ -1979,6 +2120,9 @@
       "limit": {
         "context": 131072,
         "output": 8192
+      },
+      "lowerOutputLimits": {
+        "huggingface": 4096
       }
     },
     "gemini/gemini-3.5-flash": {
@@ -2131,6 +2275,15 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "sparrowcodes": 65536,
+        "merge-gateway": 65536,
+        "nano-gpt": 65536,
+        "crossmodel": 64000,
+        "standardcompute": 50000,
+        "kilo": 64000,
+        "trustedrouter": 67072
       }
     },
     "qwen/qwen3.7-max": {
@@ -2150,6 +2303,16 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65536,
+        "crossmodel": 65536,
+        "zenmux": 64000,
+        "standardcompute": 50000,
+        "ofox": 64000,
+        "kilo": 64000,
+        "trustedrouter": 67072,
+        "novita-ai": 65536
       }
     },
     "qwen/qwen3.6-flash": {
@@ -2171,6 +2334,9 @@
       "limit": {
         "context": 1000000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "ofox": 64000
       }
     },
     "qwen/qwen3.6-plus": {
@@ -2192,6 +2358,10 @@
       "limit": {
         "context": 1000000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "zenmux": 64000,
+        "kilo": 64000
       }
     },
     "tencent/hy3": {
@@ -2212,6 +2382,11 @@
         "context": 262144,
         "input": 192000,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "orcarouter": 128000,
+        "vercel": 128000,
+        "trustedrouter": 131072
       }
     },
     "tencent/hy3-preview": {
@@ -2353,7 +2528,7 @@
         ]
       },
       "limit": {
-        "context": 1048576,
+        "context": 1000000,
         "output": 524288
       }
     },
@@ -2397,6 +2572,10 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 450000,
+        "ofox": 65536
       }
     },
     "x-ai/grok-build-0.1": {
@@ -2583,6 +2762,13 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "phala": 128000,
+        "crossmodel": 128000,
+        "zenmux": 128000,
+        "trustedrouter": 65535,
+        "openrouter": 65535
       }
     },
     "z-ai/glm-5.2": {
@@ -2602,6 +2788,12 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "crossmodel": 128000,
+        "zenmux": 128000,
+        "standardcompute": 50000,
+        "kilo": 128000
       }
     },
     "z-ai/glm-4.7": {
@@ -2621,6 +2813,10 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65535,
+        "zenmux": 128000
       }
     },
     "z-ai/glm-5-turbo": {
@@ -2640,6 +2836,10 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "crossmodel": 128000,
+        "zenmux": 128000
       }
     },
     "openai/gpt-5.5-pro": {
@@ -2991,6 +3191,12 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "requesty": 64000,
+        "venice": 64000,
+        "llmgateway": 64000,
+        "abacus": 64000
       }
     },
     "openai-gpt-5.6-terra": {
@@ -3323,6 +3529,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "opper": 64000
       }
     },
     "snowflake-llama3.3-70b": {
@@ -3694,6 +3903,11 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "opencode-go": 65536,
+        "alibaba-token-plan-cn": 65536,
+        "alibaba-token-plan": 65536
       }
     },
     "qwen3.5-plus": {
@@ -3757,6 +3971,14 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "sensenova": 65536,
+        "qvac": 32768,
+        "requesty": 131072,
+        "venice": 262144,
+        "tokenharbor": 128000,
+        "inferx": 100000
       }
     },
     "kimi-k2.5": {
@@ -3778,6 +4000,17 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "opencode": 65536,
+        "aihubmix": 32768,
+        "alibaba-coding-plan-cn": 32768,
+        "alibaba-cn": 98304,
+        "alibaba-coding-plan": 32768,
+        "watt": 180224,
+        "jalapeno": 180224,
+        "alibaba-token-plan-cn": 98304,
+        "alibaba-token-plan": 98304
       }
     },
     "minimax-m2.7": {
@@ -3797,6 +4030,9 @@
       "limit": {
         "context": 204800,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "aihubmix": 128000
       }
     },
     "qwen3.7-max": {
@@ -3816,6 +4052,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "kimi-k2.6": {
@@ -3837,6 +4076,14 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "opencode": 65536,
+        "aihubmix": 32768,
+        "alibaba-cn": 16384,
+        "melious": 256000,
+        "tokenharbor": 128000,
+        "cortecs": 256000
       }
     },
     "mimo-v2-pro": {
@@ -3876,6 +4123,18 @@
       "limit": {
         "context": 1048576,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "hyper": 512000,
+        "requesty": 512000,
+        "abliteratedllm": 512000,
+        "opencode-go": 131072,
+        "ollama-cloud": 131072,
+        "opencode": 128000,
+        "wally": 131072,
+        "cortecs": 131072,
+        "frogbot": 131072,
+        "opper": 131072
       }
     },
     "deepseek-v4-pro": {
@@ -3895,6 +4154,16 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "sensenova": 65536,
+        "ollama-cloud": 65536,
+        "apiko": 32000,
+        "routing-run": 64000,
+        "tokenharbor": 128000,
+        "cortecs": 131072,
+        "frogbot": 8192,
+        "opper": 65536
       }
     },
     "mimo-v2.5": {
@@ -3934,6 +4203,14 @@
       "limit": {
         "context": 204800,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "alibaba-coding-plan-cn": 24576,
+        "alibaba-cn": 32768,
+        "alibaba-coding-plan": 24576,
+        "digitalocean": 65536,
+        "alibaba-token-plan-cn": 32768,
+        "alibaba-token-plan": 32768
       }
     },
     "grok-4.5": {
@@ -3954,6 +4231,11 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "concentrate": 125000,
+        "tokenharbor": 128000,
+        "abacus": 32768
       }
     },
     "kimi-k2.7-code": {
@@ -3975,6 +4257,13 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "aihubmix": 32768,
+        "routing-run": 32000,
+        "alibaba-token-plan-cn": 16384,
+        "cortecs": 256000,
+        "alibaba-token-plan": 16384
       }
     },
     "kimi-k3": {
@@ -3996,6 +4285,26 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "sensenova": 65536,
+        "hostinger-router": 128000,
+        "hyper": 16000,
+        "requesty": 131072,
+        "venice": 131072,
+        "inferris": 262144,
+        "wafer.ai": 131072,
+        "neon": 65536,
+        "ainetcafe": 32768,
+        "kimchi": 60000,
+        "engy": 65536,
+        "concentrate": 262144,
+        "wally": 65536,
+        "tokenharbor": 128000,
+        "cortecs": 1024000,
+        "empiriolabs": 131072,
+        "frogbot": 1040000,
+        "vivgrid": 128000
       }
     },
     "mimo-v2.5-pro": {
@@ -4927,6 +5236,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "aimlapi": 64000
       }
     },
     "anthropic/claude-opus-4.1": {
@@ -4969,6 +5281,9 @@
       "limit": {
         "context": 200000,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "zenmux": 32000
       }
     },
     "anthropic/claude-opus-4.7": {
@@ -5011,6 +5326,9 @@
       "limit": {
         "context": 1000000,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "poe": 32768
       }
     },
     "anthropic/claude-sonnet-3.5": {
@@ -5095,6 +5413,9 @@
       "limit": {
         "context": 200000,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "therouter": 8192
       }
     },
     "anthropic/claude-sonnet-3.7": {
@@ -5323,6 +5644,9 @@
         "context": 400000,
         "input": 272000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "zenmux": 100000
       }
     },
     "openai/gpt-image-2": {
@@ -5341,7 +5665,9 @@
         ]
       },
       "limit": {
-        "context": 128000
+        "context": 0,
+        "input": 0,
+        "output": 0
       }
     },
     "openai/gpt-5.2-pro": {
@@ -5757,6 +6083,9 @@
       "limit": {
         "context": 16385,
         "output": 4096
+      },
+      "lowerOutputLimits": {
+        "poe": 2048
       }
     },
     "openai/gpt-4-classic-0314": {
@@ -5858,6 +6187,9 @@
         "context": 400000,
         "input": 272000,
         "output": 272000
+      },
+      "lowerOutputLimits": {
+        "poe": 128000
       }
     },
     "openai/o1": {
@@ -6404,6 +6736,12 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "impossibl": 65536,
+        "commandcode": 256000,
+        "merge-gateway": 32000,
+        "nano-gpt": 32768
       }
     },
     "zai-org/glm-5": {
@@ -7125,6 +7463,11 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "vercel": 65000,
+        "nvidia": 65536,
+        "nano-gpt": 65536
       }
     },
     "nvidia/llama-nemotron-rerank-vl-1b-v2": {
@@ -7259,6 +7602,10 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "aimlapi": 32768,
+        "merge-gateway": 8192
       }
     },
     "google/gemma-2-2b-it": {
@@ -7297,6 +7644,10 @@
       "limit": {
         "context": 131072,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 8192,
+        "novita-ai": 8192
       }
     },
     "google/gemma-3n-e4b-it": {
@@ -7424,6 +7775,10 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768,
+        "sokkan": 32768
       }
     },
     "qwen/qwen3.5-122b-a10b": {
@@ -7445,6 +7800,10 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768,
+        "nano-gpt": 32768
       }
     },
     "qwen/qwen3-next-80b-a3b-instruct": {
@@ -7464,6 +7823,11 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "io-net": 4096,
+        "trustedrouter": 16384,
+        "openrouter": 16384
       }
     },
     "abacusai/dracarys-llama-3.1-70b-instruct": {
@@ -8037,8 +8401,9 @@
         ]
       },
       "limit": {
-        "context": 262000,
-        "output": 66000
+        "context": 256000,
+        "input": 256000,
+        "output": 256000
       }
     },
     "stepfun-ai/step-3.7-flash": {
@@ -8116,6 +8481,9 @@
       "limit": {
         "context": 196608,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "joingonka": 8192
       }
     },
     "sarvamai/sarvam-m": {
@@ -8213,6 +8581,13 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "aimlapi": 117964,
+        "nebius": 8192,
+        "merge-gateway": 32768,
+        "anonrouter": 16384,
+        "kilo": 16384
       }
     },
     "qwen/qwen3-next-80b-a3b-thinking-fast": {
@@ -8403,7 +8778,12 @@
       },
       "limit": {
         "context": 163840,
-        "output": 164000
+        "output": 163840
+      },
+      "lowerOutputLimits": {
+        "runcrate": 16384,
+        "huggingface": 64000,
+        "deepinfra": 64000
       }
     },
     "nousresearch/hermes-4-70b": {
@@ -8649,6 +9029,13 @@
       "limit": {
         "context": 128000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "venice": 32768,
+        "llmgateway": 16384,
+        "302ai": 8192,
+        "tokenharbor": 64000,
+        "helicone": 65536
       }
     },
     "gpt-5.6-luna-fast": {
@@ -8734,6 +9121,9 @@
         "context": 400000,
         "input": 272000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "qihang-ai": 64000
       }
     },
     "gemini-3.1-pro-preview": {
@@ -8755,6 +9145,9 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535
       }
     },
     "gpt-5.1-codex": {
@@ -8882,7 +9275,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "gemini-flash-latest": {
@@ -8971,6 +9364,11 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "aihubmix": 64000,
+        "cortecs": 65535
       }
     },
     "gemini-2.5-flash": {
@@ -8994,6 +9392,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "helicone": 65535,
+        "cortecs": 65535
       }
     },
     "gemini-3.5-flash-lite": {
@@ -9015,6 +9417,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "cortecs": 65535
       }
     },
     "lyria-3-clip-preview": {
@@ -9273,6 +9679,10 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "hyper": 25600,
+        "scaleway": 16384
       }
     },
     "gemini-embedding-001": {
@@ -9355,6 +9765,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "cortecs": 65535
       }
     },
     "veo-3.1-fast-generate-preview": {
@@ -9397,6 +9811,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "cortecs": 65535
       }
     },
     "gemma-4-31b-it": {
@@ -9417,6 +9835,11 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "requesty": 8192,
+        "digitalocean": 8192,
+        "opper": 8192
       }
     },
     "gemini-3.1-flash-image": {
@@ -9479,7 +9902,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "gemini-3-pro-image": {
@@ -9547,6 +9970,9 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "cortecs": 65535
       }
     },
     "gemini-3-pro-preview": {
@@ -9589,6 +10015,9 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "helicone": 65535
       }
     },
     "gemini-2.5-pro-preview-tts": {
@@ -9607,7 +10036,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "gemini-2.0-flash-lite": {
@@ -10488,6 +10917,10 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "edenai": 65536,
+        "greenpt": 32768
       }
     },
     "gemini-2.5-flash-preview-05-20:thinking": {
@@ -10644,6 +11077,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "concentrate": 32768
       }
     },
     "step-r1-v-mini": {
@@ -10833,6 +11269,10 @@
       "limit": {
         "context": 204800,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "302ai": 128000,
+        "concentrate": 8192
       }
     },
     "deepseek-reasoner-cheaper": {
@@ -10986,6 +11426,9 @@
       "limit": {
         "context": 128000,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "helicone": 4096
       }
     },
     "qwen3.5-omni-plus": {
@@ -11185,6 +11628,10 @@
       "limit": {
         "context": 200000,
         "output": 8192
+      },
+      "lowerOutputLimits": {
+        "helicone": 4096,
+        "opper": 8000
       }
     },
     "glm-4-long": {
@@ -12855,6 +13302,9 @@
       "limit": {
         "context": 200000,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "helicone": 8192
       }
     },
     "kimi-thinking-preview": {
@@ -15093,7 +15543,6 @@
       },
       "limit": {
         "context": 1048576,
-        "input": 1048576,
         "output": 65536
       }
     },
@@ -15370,6 +15819,9 @@
       "limit": {
         "context": 131000,
         "output": 131000
+      },
+      "lowerOutputLimits": {
+        "novita-ai": 98304
       }
     },
     "zai-org/glm-4.7-flash": {
@@ -15937,6 +16389,10 @@
       "limit": {
         "context": 1000000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "zenmux": 64000,
+        "kilo": 64000
       }
     },
     "qwen/qwen3-235b-a22b-instruct-2507-tee": {
@@ -15976,6 +16432,11 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768,
+        "trustedrouter": 40960,
+        "openrouter": 40960
       }
     },
     "qwen/qwen3-vl-235b-a22b-instruct": {
@@ -16149,6 +16610,9 @@
       "limit": {
         "context": 32768,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 8192
       }
     },
     "qwen/qwq-32b-preview": {
@@ -16615,6 +17079,10 @@
       "limit": {
         "context": 262144,
         "output": 209715
+      },
+      "lowerOutputLimits": {
+        "kitani": 4096,
+        "nano-gpt": 32768
       }
     },
     "mistralai/ministral-14b-2512": {
@@ -16635,6 +17103,9 @@
       "limit": {
         "context": 262144,
         "output": 209715
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 32768
       }
     },
     "mistralai/ministral-3b-2512": {
@@ -16655,6 +17126,9 @@
       "limit": {
         "context": 131072,
         "output": 104857
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 32768
       }
     },
     "mistralai/mixtral-8x22b-instruct-v0.1": {
@@ -17774,6 +18248,12 @@
       "limit": {
         "context": 163840,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "vercel": 8000,
+        "merge-gateway": 32768,
+        "zenmux": 8000,
+        "kilo": 8000
       }
     },
     "deepseek/deepseek-v4-pro:thinking": {
@@ -18011,6 +18491,9 @@
       "limit": {
         "context": 2000000,
         "output": 1800000
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 131072
       }
     },
     "x-ai/grok-latest": {
@@ -18070,7 +18553,7 @@
         ]
       },
       "limit": {
-        "context": 229376,
+        "context": 262144,
         "output": 65536
       }
     },
@@ -18091,7 +18574,7 @@
         ]
       },
       "limit": {
-        "context": 983616,
+        "context": 1000000,
         "output": 65536
       }
     },
@@ -18268,6 +18751,9 @@
       "limit": {
         "context": 164000,
         "output": 164000
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65536
       }
     },
     "deepseek-ai/deepseek-r1-0528": {
@@ -18287,6 +18773,9 @@
       "limit": {
         "context": 163840,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "io-net": 4096
       }
     },
     "deepseek-ai/deepseek-v3.2-exp-thinking": {
@@ -18442,6 +18931,9 @@
       "limit": {
         "context": 32768,
         "output": 29491
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 16384
       }
     },
     "aion-labs/aion-2.5": {
@@ -19006,6 +19498,10 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65535,
+        "zenmux": 128000
       }
     },
     "z-ai/glm-4.5v": {
@@ -19047,6 +19543,10 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "zenmux": 128000,
+        "kilo": 128000
       }
     },
     "z-ai/glm-4.6:thinking": {
@@ -19326,6 +19826,10 @@
       "limit": {
         "context": 131072,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "vercel": 16000,
+        "merge-gateway": 4096
       }
     },
     "openai/o4-mini-high": {
@@ -19608,6 +20112,9 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 8192
       }
     },
     "arcee-ai/trinity-mini": {
@@ -20302,8 +20809,8 @@
         ]
       },
       "limit": {
-        "context": 131072,
-        "output": 131072
+        "context": 128000,
+        "output": 128000
       }
     },
     "zai-org/glm-5.1-fp8": {
@@ -20378,6 +20885,9 @@
       "limit": {
         "context": 262144,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "nearai": 8192
       }
     },
     "qwen/qwen3-embedding-0.6b": {
@@ -20417,6 +20927,10 @@
       "limit": {
         "context": 1000000,
         "output": 30000
+      },
+      "lowerOutputLimits": {
+        "azure": 8192,
+        "azure-cognitive-services": 8192
       }
     },
     "greg-1-mini": {
@@ -20455,6 +20969,9 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "regolo-ai": 8192
       }
     },
     "greg-2-super": {
@@ -20548,6 +21065,11 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "greenpt": 16384,
+        "scaleway": 16384,
+        "qiniu-ai": 64000
       }
     },
     "kimi-k2.5-lightning": {
@@ -20668,6 +21190,9 @@
       "limit": {
         "context": 256000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "concentrate": 16384
       }
     },
     "qwen3-coder-480b-a35b-instruct": {
@@ -20687,6 +21212,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "qiniu-ai": 4096
       }
     },
     "gpt-5.1-codex-mini": {
@@ -20808,6 +21336,10 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "venice": 32000,
+        "frogbot": 128000
       }
     },
     "grok-build-0-1": {
@@ -20847,6 +21379,9 @@
       "limit": {
         "context": 16384,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "qiniu-ai": 4096
       }
     },
     "gpt-5.2-pro": {
@@ -20949,6 +21484,9 @@
       "limit": {
         "context": 128000,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "cortecs": 16000
       }
     },
     "llama-3.1-70b-instruct": {
@@ -20989,6 +21527,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "qwen3.6-35b-a3b": {
@@ -21009,6 +21550,14 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "zerogpu": 16384,
+        "engy": 8192,
+        "greenpt": 32768,
+        "scaleway": 16384,
+        "cortecs": 64000
       }
     },
     "gpt-5.4-pro": {
@@ -21050,6 +21599,9 @@
       "limit": {
         "context": 1000000,
         "output": 1000000
+      },
+      "lowerOutputLimits": {
+        "requesty": 131072
       }
     },
     "claude-3-opus": {
@@ -21273,6 +21825,16 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "regolo-ai": 16384,
+        "llmgateway": 32766,
+        "neon": 25000,
+        "ovhcloud": 65536,
+        "powerspring": 65536,
+        "cortecs": 128000,
+        "opper": 8192
       }
     },
     "ministral-8b-2512": {
@@ -21432,6 +21994,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "aihubmix": 32768
       }
     },
     "minimax-m2.1-lightning": {
@@ -21591,6 +22156,9 @@
       "limit": {
         "context": 128000,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "cortecs": 16000
       }
     },
     "llama-4-scout-17b-instruct": {
@@ -22005,6 +22573,10 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "llmgateway": 8192,
+        "helicone": 16384
       }
     },
     "qwen35-397b-a17b": {
@@ -22048,6 +22620,11 @@
         "context": 400000,
         "input": 272000,
         "output": 272000
+      },
+      "lowerOutputLimits": {
+        "azure": 128000,
+        "helicone": 32768,
+        "azure-cognitive-services": 128000
       }
     },
     "qwen-flash": {
@@ -22144,6 +22721,24 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "hyper": 13107,
+        "regolo-ai": 16384,
+        "privatemode-ai": 128000,
+        "llmgateway": 32766,
+        "neon": 25000,
+        "cerebras": 40960,
+        "aipg": 32768,
+        "greenpt": 32768,
+        "scaleway": 128000,
+        "aki-io": 128000,
+        "powerspring": 131000,
+        "moneo": 128000,
+        "cortecs": 131000,
+        "opper": 8192,
+        "phase": 4096
       }
     },
     "o1": {
@@ -22398,6 +22993,10 @@
       "limit": {
         "context": 2000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "jiekou": 30000,
+        "helicone": 30000
       }
     },
     "auto": {
@@ -22559,6 +23158,12 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "venice": 64000,
+        "snowflake-cortex": 64000,
+        "opper": 64000,
+        "abacus": 64000
       }
     },
     "nemotron-3-ultra-550b": {
@@ -22599,6 +23204,9 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "llmgateway": 128000
       }
     },
     "glm-4.5-x": {
@@ -22833,6 +23441,10 @@
       "limit": {
         "context": 131072,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "neon": 10000,
+        "helicone": 16384
       }
     },
     "gpt-4o-transcribe": {
@@ -22911,6 +23523,11 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "302ai": 128000,
+        "tokenharbor": 128000,
+        "opper": 8192
       }
     },
     "gpt-image-2": {
@@ -22992,6 +23609,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "empiriolabs": 16000
       }
     },
     "kimi-k2-7-code:free": {
@@ -23180,6 +23800,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "neon": 65536
       }
     },
     "gemini-2-5-flash-lite": {
@@ -23264,6 +23887,9 @@
       "limit": {
         "context": 262144,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "requesty": 65536
       }
     },
     "gpt-5-6-sol": {
@@ -24009,6 +24635,9 @@
       "limit": {
         "context": 200000,
         "output": 64000
+      },
+      "lowerOutputLimits": {
+        "venice": 32768
       }
     },
     "nemotron-3-ultra-free": {
@@ -24842,6 +25471,9 @@
       "limit": {
         "context": 262144,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "kilo": 8192
       }
     },
     "qwen/qwen3-30b-a3b-thinking-2507": {
@@ -24919,6 +25551,10 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "hostinger-router": 64000,
+        "github-copilot": 32000
       }
     },
     "mai-code-1-flash-picker": {
@@ -25045,6 +25681,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "github-copilot": 64000
       }
     },
     "claude-opus-4.6": {
@@ -26412,6 +27051,10 @@
       "limit": {
         "context": 163840,
         "output": 163840
+      },
+      "lowerOutputLimits": {
+        "submodel": 75000,
+        "huggingface": 32768
       }
     },
     "gemini-3-5-flash": {
@@ -28420,7 +29063,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 128000
+        "output": 1000000
       }
     },
     "fastino/gliner2-large-v1": {
@@ -28779,6 +29422,10 @@
       "limit": {
         "context": 32768,
         "output": 8192
+      },
+      "lowerOutputLimits": {
+        "siliconflow": 4000,
+        "siliconflow-cn": 4000
       }
     },
     "qwen/qwen3-vl-235b-a22b-thinking": {
@@ -28839,6 +29486,9 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 8192
       }
     },
     "qwen/qwen3-vl-32b-instruct": {
@@ -29275,8 +29925,8 @@
         ]
       },
       "limit": {
-        "context": 196608,
-        "output": 128000
+        "context": 204800,
+        "output": 131072
       }
     },
     "deepseek/deepseek-v3.2-exp": {
@@ -29499,6 +30149,9 @@
       "limit": {
         "context": 131072,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 24000
       }
     },
     "z-ai/glm-4.5-air": {
@@ -29518,6 +30171,10 @@
       "limit": {
         "context": 128000,
         "output": 98304
+      },
+      "lowerOutputLimits": {
+        "zenmux": 96000,
+        "kilo": 96000
       }
     },
     "z-ai/glm-4.7-flashx": {
@@ -29818,6 +30475,7 @@
       },
       "limit": {
         "context": 256000,
+        "input": 256000,
         "output": 256000
       }
     },
@@ -30248,6 +30906,9 @@
       "limit": {
         "context": 202752,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "io-net": 4096
       }
     },
     "qwen/qwq-32b": {
@@ -31035,7 +31696,7 @@
       },
       "limit": {
         "context": 512,
-        "output": 1024
+        "output": 512
       }
     },
     "llama-4-scout-17b-16e-instruct": {
@@ -31093,7 +31754,7 @@
       },
       "limit": {
         "context": 512,
-        "output": 1024
+        "output": 512
       }
     },
     "codestral-2501": {
@@ -31209,6 +31870,9 @@
       "limit": {
         "context": 128000,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "google-vertex": 16384
       }
     },
     "cohere-embed-v-4-0": {
@@ -32632,6 +33296,9 @@
       "limit": {
         "context": 128000,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "venice": 16384
       }
     },
     "gemini-3-5-flash-lite": {
@@ -32973,6 +33640,9 @@
       "limit": {
         "context": 262144,
         "output": 256000
+      },
+      "lowerOutputLimits": {
+        "opper": 8192
       }
     },
     "aion-labs-aion-3-0-mini": {
@@ -34055,7 +34725,7 @@
       },
       "limit": {
         "context": 256,
-        "output": 384
+        "output": 256
       }
     },
     "mistral-nemo-instruct-2407": {
@@ -34588,7 +35258,7 @@
       },
       "limit": {
         "context": 512,
-        "output": 768
+        "output": 512
       }
     },
     "qwen3-embedding-0.6b": {
@@ -34803,7 +35473,7 @@
       },
       "limit": {
         "context": 512,
-        "output": 1024
+        "output": 512
       }
     },
     "deepseek-3.2": {
@@ -35208,6 +35878,9 @@
       "limit": {
         "context": 32768,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "meganova": 8192
       }
     },
     "claude-sonnet-4-5@20250929": {
@@ -36960,6 +37633,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "requesty": 131072
       }
     },
     "devstral-small-2507": {
@@ -37332,7 +38008,7 @@
       },
       "limit": {
         "context": 204800,
-        "output": 8192
+        "output": 131072
       }
     },
     "deepseek/deepseek-reasoner": {
@@ -38117,6 +38793,10 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "commandcode": 262000,
+        "nano-gpt": 65536
       }
     },
     "zai.glm-4.7-flash": {
@@ -40512,7 +41192,7 @@
       },
       "limit": {
         "context": 4000,
-        "output": 50000
+        "output": 4000
       }
     },
     "canopylabs/orpheus-v1-english": {
@@ -40531,7 +41211,7 @@
       },
       "limit": {
         "context": 4000,
-        "output": 50000
+        "output": 4000
       }
     },
     "groq/compound-mini": {
@@ -41110,6 +41790,9 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 8192
       }
     },
     "deepcogito/cogito-v2.1-671b": {
@@ -41170,7 +41853,7 @@
         ]
       },
       "limit": {
-        "context": 1048576,
+        "context": 131072,
         "output": 65536
       }
     },
@@ -41213,7 +41896,7 @@
         ]
       },
       "limit": {
-        "context": 1048576,
+        "context": 131072,
         "output": 65536
       }
     },
@@ -41298,8 +41981,8 @@
         ]
       },
       "limit": {
-        "context": 32768,
-        "output": 8192
+        "context": 65536,
+        "output": 32768
       }
     },
     "google/gemini-2.5-flash-lite-preview-09-2025": {
@@ -41505,6 +42188,9 @@
       "limit": {
         "context": 1000000,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "ofox": 32000
       }
     },
     "qwen/qwen3-vl-8b-thinking": {
@@ -41797,6 +42483,9 @@
       "limit": {
         "context": 32768,
         "output": 16384
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 8192
       }
     },
     "mistralai/mistral-large-2411": {
@@ -42138,8 +42827,8 @@
         ]
       },
       "limit": {
-        "context": 81920,
-        "output": 16384
+        "context": 262144,
+        "output": 131072
       }
     },
     "morph/morph-v3-fast": {
@@ -42157,8 +42846,8 @@
         ]
       },
       "limit": {
-        "context": 81920,
-        "output": 16384
+        "context": 262144,
+        "output": 131072
       }
     },
     "nousresearch/hermes-2-pro-llama-3-8b": {
@@ -42273,6 +42962,9 @@
       "limit": {
         "context": 163840,
         "output": 147456
+      },
+      "lowerOutputLimits": {
+        "aimlapi": 124000
       }
     },
     "deepseek/deepseek-r1-distill-llama-70b": {
@@ -42311,6 +43003,9 @@
       "limit": {
         "context": 163840,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "tensorx": 8192
       }
     },
     "deepseek/deepseek-v3.1-terminus": {
@@ -42762,6 +43457,10 @@
       "limit": {
         "context": 131072,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "sparrowcodes": 65536,
+        "aimlapi": 16384
       }
     },
     "z-ai/glm-4-32b": {
@@ -42836,7 +43535,7 @@
       },
       "limit": {
         "context": 128000,
-        "output": 115200
+        "output": 32768
       }
     },
     "perplexity/sonar": {
@@ -42855,8 +43554,8 @@
         ]
       },
       "limit": {
-        "context": 127000,
-        "output": 8000
+        "context": 128000,
+        "output": 4096
       }
     },
     "openai/gpt-audio-mini": {
@@ -43642,7 +44341,7 @@
         ]
       },
       "limit": {
-        "context": 256000,
+        "context": 262144,
         "output": 256000
       }
     },
@@ -43719,8 +44418,8 @@
         ]
       },
       "limit": {
-        "context": 1000000,
-        "output": 128000
+        "context": 1048576,
+        "output": 262144
       }
     },
     "mistral/devstral-medium-2507": {
@@ -43758,8 +44457,8 @@
         ]
       },
       "limit": {
-        "context": 256000,
-        "output": 256000
+        "context": 262144,
+        "output": 262144
       }
     },
     "alibaba/qwen3.7-max": {
@@ -43798,8 +44497,8 @@
         ]
       },
       "limit": {
-        "context": 983616,
-        "output": 64000
+        "context": 1000000,
+        "output": 65536
       }
     },
     "anthropic/claude-sonnet-4-5-20250929": {
@@ -43841,7 +44540,7 @@
       },
       "limit": {
         "context": 200000,
-        "output": 32000
+        "output": 64000
       }
     },
     "anthropic/claude-haiku-4-5-20251001": {
@@ -43943,7 +44642,7 @@
         ]
       },
       "limit": {
-        "context": 202800,
+        "context": 202752,
         "output": 131072
       }
     },
@@ -43962,7 +44661,7 @@
         ]
       },
       "limit": {
-        "context": 128000,
+        "context": 131072,
         "output": 98304
       }
     },
@@ -43981,7 +44680,7 @@
         ]
       },
       "limit": {
-        "context": 200000,
+        "context": 202752,
         "output": 131072
       }
     },
@@ -44019,8 +44718,8 @@
         ]
       },
       "limit": {
-        "context": 200000,
-        "output": 128000
+        "context": 202752,
+        "output": 131072
       }
     },
     "zai/glm-4.6": {
@@ -44038,7 +44737,7 @@
         ]
       },
       "limit": {
-        "context": 200000,
+        "context": 202752,
         "output": 131072
       }
     },
@@ -44057,7 +44756,7 @@
         ]
       },
       "limit": {
-        "context": 128000,
+        "context": 131072,
         "output": 98304
       }
     },
@@ -44076,7 +44775,7 @@
         ]
       },
       "limit": {
-        "context": 200000,
+        "context": 202752,
         "output": 131072
       }
     },
@@ -44095,7 +44794,7 @@
         ]
       },
       "limit": {
-        "context": 200000,
+        "context": 202752,
         "output": 131072
       }
     },
@@ -44323,6 +45022,9 @@
       "limit": {
         "context": 16384,
         "output": 8192
+      },
+      "lowerOutputLimits": {
+        "edenai": 4096
       }
     },
     "qwen-vl-max": {
@@ -44421,6 +45123,9 @@
       "limit": {
         "context": 32768,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "ovhcloud": 16384
       }
     },
     "qwen3-14b": {
@@ -45526,7 +46231,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 3072
+        "output": 1
       }
     },
     "google/veo-3.1-generate-001": {
@@ -47654,7 +48359,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 64000
+        "output": 65536
       }
     },
     "alibaba/qwen-3-14b": {
@@ -47787,7 +48492,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 64000
+        "output": 65536
       }
     },
     "alibaba/qwen3-max": {
@@ -48371,7 +49076,8 @@
         ]
       },
       "limit": {
-        "context": 8192
+        "context": 8192,
+        "output": 1536
       }
     },
     "openai/gpt-realtime-mini": {
@@ -48524,7 +49230,8 @@
         ]
       },
       "limit": {
-        "context": 8192
+        "context": 8191,
+        "output": 3072
       }
     },
     "openai/gpt-4o-transcribe": {
@@ -48562,7 +49269,8 @@
         ]
       },
       "limit": {
-        "context": 8192
+        "context": 8191,
+        "output": 1536
       }
     },
     "zai/glm-4.6v": {
@@ -48582,8 +49290,8 @@
         ]
       },
       "limit": {
-        "context": 128000,
-        "output": 16000
+        "context": 131072,
+        "output": 32768
       }
     },
     "zai/glm-4.7-flash": {
@@ -48601,8 +49309,8 @@
         ]
       },
       "limit": {
-        "context": 200000,
-        "output": 128000
+        "context": 202752,
+        "output": 131072
       }
     },
     "zai/glm-5.2-fast": {
@@ -48662,8 +49370,8 @@
         ]
       },
       "limit": {
-        "context": 128000,
-        "output": 16000
+        "context": 65536,
+        "output": 16384
       }
     },
     "zai/glm-5v-turbo": {
@@ -48683,8 +49391,8 @@
         ]
       },
       "limit": {
-        "context": 200000,
-        "output": 128000
+        "context": 202752,
+        "output": 131072
       }
     },
     "quiverai/arrow-1.1": {
@@ -49819,6 +50527,13 @@
         "context": 1000000,
         "input": 991808,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "sparrowcodes": 65536,
+        "nano-gpt": 65536,
+        "crossmodel": 65536,
+        "standardcompute": 50000,
+        "kilo": 64000
       }
     },
     "~x-ai/grok-latest": {
@@ -51933,6 +52648,9 @@
       "limit": {
         "context": 262144,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "neuralwatt": 16384
       }
     },
     "zai-glm-4.7": {
@@ -53988,6 +54706,14 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "cheapest-token": 128000,
+        "concentrate": 128000,
+        "azure": 128000,
+        "tokenharbor": 128000,
+        "azure-cognitive-services": 128000,
+        "abacus": 32768
       }
     },
     "xai/grok-4.6": {
@@ -54029,6 +54755,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-opus-5-5@default": {
@@ -54071,6 +54800,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000
       }
     },
     "au.anthropic.claude-opus-5-5": {
@@ -54240,6 +54972,14 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "zro": 64000,
+        "zerogpu": 32768,
+        "engy": 32768,
+        "tokenharbor": 128000,
+        "opper": 128000
       }
     },
     "zai/glm-5.3-flash": {
@@ -54284,6 +55024,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "xiaomi/mimo-v2.6-flash": {
@@ -54327,6 +55070,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-haiku-5-5@default": {
@@ -54537,6 +55283,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000
       }
     },
     "@cf/daily-co/phonellm-mini-alpha-2": {
@@ -55728,7 +56477,6 @@
       },
       "limit": {
         "context": 1048576,
-        "input": 1048576,
         "output": 1048576
       }
     },
@@ -57574,6 +58322,9 @@
       "limit": {
         "context": 1048576,
         "output": 943718
+      },
+      "lowerOutputLimits": {
+        "hetzner": 262144
       }
     },
     "alibaba/deepseek-v4-flash-0731": {
@@ -57785,7 +58536,7 @@
         ]
       },
       "limit": {
-        "context": 1048576,
+        "context": 1000000,
         "output": 131072
       }
     },
@@ -57951,8 +58702,8 @@
         ]
       },
       "limit": {
-        "context": 995904,
-        "output": 32000
+        "context": 1000000,
+        "output": 32768
       }
     },
     "alibaba/qwen-max": {
@@ -57970,7 +58721,7 @@
         ]
       },
       "limit": {
-        "context": 32000,
+        "context": 32768,
         "output": 8192
       }
     },
@@ -57989,8 +58740,8 @@
         ]
       },
       "limit": {
-        "context": 131000,
-        "output": 16384
+        "context": 1000000,
+        "output": 32768
       }
     },
     "alibaba/qwen-plus-latest": {
@@ -58027,7 +58778,7 @@
         ]
       },
       "limit": {
-        "context": 997952,
+        "context": 1000000,
         "output": 65536
       }
     },
@@ -58153,8 +58904,9 @@
         ]
       },
       "limit": {
-        "context": 983616,
-        "output": 64000
+        "context": 1000000,
+        "input": 991808,
+        "output": 131072
       }
     },
     "alibaba/qwen3.8-2.4t-a95b": {
@@ -58174,6 +58926,9 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "aimlapi": 52429
       }
     },
     "alibaba/qwen3.8-27b": {
@@ -58300,7 +59055,7 @@
         ]
       },
       "limit": {
-        "context": 983616,
+        "context": 1000000,
         "output": 131072
       }
     },
@@ -58342,7 +59097,8 @@
         ]
       },
       "limit": {
-        "context": 991808,
+        "context": 1000000,
+        "input": 991808,
         "output": 262144
       }
     },
@@ -58365,7 +59121,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 131072
+        "output": 262144
       }
     },
     "alibaba/wan-v3.0-video": {
@@ -58957,6 +59713,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000
       }
     },
     "anthropic/claude-fable-5.2": {
@@ -59234,6 +59993,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000
       }
     },
     "anthropic/claude-sonnet-5.5:thinking": {
@@ -62062,7 +62824,7 @@
         ]
       },
       "limit": {
-        "context": 1000000,
+        "context": 1047576,
         "output": 32768
       }
     },
@@ -62083,7 +62845,7 @@
         ]
       },
       "limit": {
-        "context": 1000000,
+        "context": 1047576,
         "output": 32768
       }
     },
@@ -62103,7 +62865,7 @@
         ]
       },
       "limit": {
-        "context": 1000000,
+        "context": 1047576,
         "output": 32768
       }
     },
@@ -62311,7 +63073,7 @@
       "limit": {
         "context": 400000,
         "input": 272000,
-        "output": 272000
+        "output": 128000
       }
     },
     "azure/gpt-5.1-codex-mini": {
@@ -62761,7 +63523,7 @@
       },
       "limit": {
         "context": 131072,
-        "output": 32768
+        "output": 131072
       }
     },
     "azure/gpt-transcribe": {
@@ -62797,6 +63559,7 @@
       },
       "limit": {
         "context": 128000,
+        "input": 128000,
         "output": 128000
       }
     },
@@ -63665,6 +64428,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 235929
       }
     },
     "bytedance-seed/seed-2.0-code": {
@@ -64588,7 +65354,7 @@
       },
       "limit": {
         "context": 131072,
-        "output": 32768
+        "output": 40960
       }
     },
     "cerebras/inkling-2-small": {
@@ -64672,6 +65438,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-fable-5-2-fast": {
@@ -65216,6 +65985,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-opus-5-6@default": {
@@ -65551,6 +66323,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-sonnet-5-5@apac": {
@@ -65655,6 +66430,9 @@
       "limit": {
         "context": 1000000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "claude-sonnet-5-6@default": {
@@ -66733,8 +67511,7 @@
       },
       "limit": {
         "context": 1048576,
-        "input": 1048576,
-        "output": 1048576
+        "output": 131072
       }
     },
     "corvex-ai/deepseek-v4.1-flash-1017": {
@@ -68425,6 +69202,11 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "joingonka": 32768,
+        "sagg": 16000,
+        "wandb": 262144
       }
     },
     "deepseek-ai/deepseek-v4-flash-vision-exp": {
@@ -68484,6 +69266,9 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "baseten": 262144
       }
     },
     "deepseek-ai/deepseek-v4.1-flash-1017": {
@@ -68504,6 +69289,9 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "baseten": 262144
       }
     },
     "deepseek-ai/deepseek-v4.1-flash-1017-abliterated": {
@@ -68543,6 +69331,9 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "baseten": 262144
       }
     },
     "deepseek-ai/deepseek-v4.1-flash-1017-maas": {
@@ -68641,6 +69432,9 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "baseten": 262144
       }
     },
     "deepseek-ai/deepseek-v4.1-flash-1214-abliterated": {
@@ -68680,6 +69474,9 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "baseten": 262144
       }
     },
     "deepseek-ai/deepseek-v4.1-flash-1214-spot": {
@@ -68877,6 +69674,11 @@
       "limit": {
         "context": 1000000,
         "output": 393216
+      },
+      "lowerOutputLimits": {
+        "sensenova": 65536,
+        "ruapi": 384000,
+        "302ai": 384000
       }
     },
     "deepseek-flash-1017": {
@@ -68995,6 +69797,9 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "mistral": 128000
       }
     },
     "deepseek-v4-1-flash-1017-ultrafast": {
@@ -69053,6 +69858,9 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "venice": 262144
       }
     },
     "deepseek-v4-1-flash-1214-abliterated": {
@@ -69302,6 +70110,16 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "requesty": 131072,
+        "venice": 262144,
+        "engy": 128000,
+        "scaleway": 32768,
+        "azure": 128000,
+        "wally": 65536,
+        "azure-cognitive-services": 128000,
+        "cortecs": 131072
       }
     },
     "deepseek-v4-flash-0731-fast": {
@@ -69321,6 +70139,9 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "venice": 32768
       }
     },
     "deepseek-v4-flash-0731-tee": {
@@ -69417,6 +70238,9 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "concentrate": 262144
       }
     },
     "deepseek-v4-flash:web": {
@@ -69455,6 +70279,10 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "hyper": 262144,
+        "venice": 262144
       }
     },
     "deepseek-v4-pro-260425": {
@@ -69551,6 +70379,18 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "regolo-ai": 96000,
+        "zro": 64000,
+        "zerogpu": 65536,
+        "engy": 65536,
+        "azure": 128000,
+        "wally": 65536,
+        "tokenharbor": 128000,
+        "azure-cognitive-services": 128000,
+        "cortecs": 131072
       }
     },
     "deepseek-v4.1-flash-1017": {
@@ -69571,6 +70411,17 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "hyper": 262144,
+        "engy": 65536,
+        "greenpt": 262144,
+        "ovhcloud": 262144,
+        "azure": 128000,
+        "wally": 65536,
+        "tokenharbor": 128000,
+        "unrestricted": 65536,
+        "azure-cognitive-services": 128000
       }
     },
     "deepseek-v4.1-flash-1017-abliterated": {
@@ -69728,6 +70579,16 @@
       "limit": {
         "context": 1000000,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "hyper": 262144,
+        "requesty": 64000,
+        "apiko": 32000,
+        "engy": 65536,
+        "greenpt": 262144,
+        "scaleway": 32768,
+        "tokenharbor": 128000,
+        "cortecs": 64000
       }
     },
     "deepseek-v4.1-flash-1214-abliterated": {
@@ -70105,6 +70966,10 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "refuseless": 262144,
+        "wally": 65536
       }
     },
     "deepseek-v4.1-flash-flex": {
@@ -70382,8 +71247,8 @@
         ]
       },
       "limit": {
-        "context": 1000000,
-        "output": 384000
+        "context": 1048576,
+        "output": 393216
       }
     },
     "deepseek/deepseek-v3.2:tee": {
@@ -70421,7 +71286,10 @@
       },
       "limit": {
         "context": 131072,
-        "output": 384000
+        "output": 131072
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 32768
       }
     },
     "deepseek/deepseek-v4-flash-0423:thinking": {
@@ -70461,6 +71329,12 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "klavo": 128000,
+        "nano-gpt": 131072,
+        "standardcompute": 50000,
+        "lyceum": 65536
       }
     },
     "deepseek/deepseek-v4-flash-0731-fast": {
@@ -70557,7 +71431,7 @@
       },
       "limit": {
         "context": 1048576,
-        "output": 384000
+        "output": 393216
       }
     },
     "deepseek/deepseek-v4-pro-0423": {
@@ -70577,6 +71451,9 @@
       "limit": {
         "context": 1000000,
         "output": 393216
+      },
+      "lowerOutputLimits": {
+        "ofox": 384000
       }
     },
     "deepseek/deepseek-v4-pro-0813": {
@@ -70596,6 +71473,11 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "standardcompute": 50000,
+        "trustedrouter": 262144
       }
     },
     "deepseek/deepseek-v4-pro-0813:thinking": {
@@ -70674,6 +71556,15 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "klavo": 65536,
+        "vercel": 32768,
+        "sparrowcodes": 131072,
+        "pareto": 131072,
+        "standardcompute": 50000,
+        "lyceum": 131072,
+        "prime": 32768
       }
     },
     "deepseek/deepseek-v4.1-flash-0910-uncensored": {
@@ -70734,6 +71625,12 @@
       "limit": {
         "context": 1048576,
         "output": 384000
+      },
+      "lowerOutputLimits": {
+        "klavo": 65536,
+        "vercel": 262144,
+        "lyceum": 131072,
+        "prime": 131072
       }
     },
     "deepseek/deepseek-v4.1-flash-1017-abliterated": {
@@ -70913,6 +71810,16 @@
       "limit": {
         "context": 1048576,
         "output": 393216
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "orcarouter": 384000,
+        "cloudflare-ai-gateway": 384000,
+        "vercel": 262144,
+        "modular": 384000,
+        "ofox": 384000,
+        "kilo": 384000,
+        "lyceum": 131072
       }
     },
     "deepseek/deepseek-v4.1-flash-1214-abliterated": {
@@ -71906,6 +72813,10 @@
       "limit": {
         "context": 262144,
         "output": 256000
+      },
+      "lowerOutputLimits": {
+        "vercel": 4096,
+        "kilo": 4096
       }
     },
     "ember-1": {
@@ -73323,6 +74234,9 @@
       "limit": {
         "context": 1000000,
         "output": 1000000
+      },
+      "lowerOutputLimits": {
+        "empiriolabs": 131072
       }
     },
     "fugu-max-v2-0": {
@@ -73714,7 +74628,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "gemini-3.1-flash-lite@eu": {
@@ -73829,6 +74743,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "cortecs": 65535
       }
     },
     "gemini-3.7-flash@eu": {
@@ -73874,6 +74792,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "requesty": 65535,
+        "cortecs": 65535
       }
     },
     "gemini-3.8-flash@eu": {
@@ -73965,6 +74887,10 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "aigrow": 32768,
+        "ezkielyna": 32768
       }
     },
     "gemini-4-carbon@eu": {
@@ -74101,6 +75027,9 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "gemini-4-neon-fast": {
@@ -75902,6 +76831,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "glm-5.3-flash-abliterated": {
@@ -76167,6 +77099,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "glm-5.3-flashx-legal": {
@@ -76187,6 +77122,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "glm-5.3-flex": {
@@ -76322,6 +77260,13 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "hyper": 128000,
+        "requesty": 128000,
+        "greenpt": 128000,
+        "cortecs": 128000,
+        "vivgrid": 128000
       }
     },
     "glm-5.4-abliterated-value": {
@@ -76479,6 +77424,9 @@
       "limit": {
         "context": 750000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "regolo-ai": 96000
       }
     },
     "glm5.3-754b": {
@@ -77308,7 +78256,7 @@
       },
       "limit": {
         "context": 1048576,
-        "output": 65535
+        "output": 65536
       }
     },
     "google-vertex/gemini-3.1-flash-lite": {
@@ -77492,7 +78440,7 @@
       },
       "limit": {
         "context": 1048576,
-        "output": 1048576
+        "output": 65536
       }
     },
     "google-vertex/gemini-4-carbon": {
@@ -77515,7 +78463,7 @@
       },
       "limit": {
         "context": 1048576,
-        "output": 1048576
+        "output": 65536
       }
     },
     "google-vertex/gemini-4-hydrogen": {
@@ -77790,7 +78738,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "google/gemini-3.8-flash-tts": {
@@ -77809,7 +78757,7 @@
       },
       "limit": {
         "context": 8192,
-        "output": 16384
+        "output": 8192
       }
     },
     "google/gemini-3.8-live": {
@@ -78054,6 +79002,9 @@
       "limit": {
         "context": 131072,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 32768
       }
     },
     "google/gemini-omni-1.1-flash": {
@@ -78076,6 +79027,9 @@
       "limit": {
         "context": 131072,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "poe": 57920
       }
     },
     "google/gemini-omni-1.2-flash": {
@@ -79588,6 +80542,9 @@
         "context": 1050000,
         "input": 922000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "gpt-6.2-sol-fast": {
@@ -79696,6 +80653,9 @@
         "context": 1050000,
         "input": 922000,
         "output": 128000
+      },
+      "lowerOutputLimits": {
+        "apiko": 32000
       }
     },
     "gpt-6.3-astra-fast": {
@@ -80153,7 +81113,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 262144
+        "output": 384000
       }
     },
     "greenpt/glm-5.3": {
@@ -80233,6 +81193,9 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "venice": 200000
       }
     },
     "grok-4-7": {
@@ -80254,6 +81217,9 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "venice": 200000
       }
     },
     "grok-4.2-beta": {
@@ -80315,6 +81281,13 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "github-copilot": 128000,
+        "apiko": 32000,
+        "concentrate": 125000,
+        "tokenharbor": 128000,
+        "abacus": 32768
       }
     },
     "grok-imagine-image-2-0": {
@@ -80995,6 +81968,10 @@
         "context": 1048576,
         "input": 983040,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "venice": 64000,
+        "concentrate": 64000
       }
     },
     "hy4-1-flash": {
@@ -82610,6 +83587,9 @@
       "limit": {
         "context": 1048576,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768
       }
     },
     "inkling-2-small": {
@@ -82630,6 +83610,12 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "cerebras": 40960,
+        "digitalocean": 131072,
+        "concentrate": 131072,
+        "tokenharbor": 128000
       }
     },
     "inkling-2-small-free": {
@@ -82978,6 +83964,10 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "llmgateway": 1000000,
+        "volcengine-coding-plan": 131072
       }
     },
     "kimi-k3-1-pro": {
@@ -83081,6 +84071,9 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "venice": 131072
       }
     },
     "kimi-k3-2-flash-261221": {
@@ -83187,6 +84180,17 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "hyper": 262144,
+        "wafer.ai": 131072,
+        "neuralwatt": 1048560,
+        "kimchi": 131072,
+        "engy": 65536,
+        "azure": 262144,
+        "tokenharbor": 128000,
+        "azure-cognitive-services": 262144,
+        "cortecs": 131072
       }
     },
     "kimi-k3.1-pro-abliterated": {
@@ -83429,6 +84433,10 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "concentrate": 131072,
+        "abacus": 131072
       }
     },
     "kimi-k3@apac": {
@@ -84993,6 +86001,9 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 943718
       }
     },
     "meta/muse-glimmer-1.5-30b-tee": {
@@ -85054,6 +86065,10 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 117964,
+        "openrouter": 16384
       }
     },
     "meta/muse-image-1.0": {
@@ -85504,6 +86519,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "mimo-v2.6-pro-flex": {
@@ -85768,7 +86786,7 @@
       "limit": {
         "context": 128,
         "input": 128,
-        "output": 384
+        "output": 128
       }
     },
     "minicpm-v-4.7-1b": {
@@ -85928,6 +86946,9 @@
       "limit": {
         "context": 1000000,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "venice": 131072
       }
     },
     "minimax-m3.1-flash": {
@@ -85948,6 +86969,10 @@
       "limit": {
         "context": 1000000,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000,
+        "cortecs": 131072
       }
     },
     "minimax-m3.1-flash-free": {
@@ -86032,6 +87057,10 @@
       "limit": {
         "context": 1000000,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "venice": 131072,
+        "aigrow": 256000
       }
     },
     "minimax-m4-highspeed": {
@@ -86187,7 +87216,6 @@
       },
       "limit": {
         "context": 1000000,
-        "input": 1000000,
         "output": 262144
       }
     },
@@ -86208,6 +87236,10 @@
       "limit": {
         "context": 1048576,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "nvidia": 262144,
+        "abacus": 131072
       }
     },
     "minimaxai/minimax-m4": {
@@ -86331,6 +87363,10 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "venice": 256000,
+        "mistral": 256000
       }
     },
     "mistral-5-nano": {
@@ -86351,6 +87387,10 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "venice": 256000,
+        "mistral": 256000
       }
     },
     "mistral-7b-instruct-v0.2": {
@@ -86429,6 +87469,9 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "mistral-large-4-0": {
@@ -86649,7 +87692,7 @@
       },
       "limit": {
         "context": 256000,
-        "output": 256000
+        "output": 8192
       }
     },
     "mistral/deepseek-v4.1-flash-1017": {
@@ -86812,7 +87855,7 @@
       "temperature": true,
       "limit": {
         "context": 1048576,
-        "output": 262144
+        "output": 256000
       }
     },
     "mistral/mistral-5-nano": {
@@ -86832,7 +87875,7 @@
       "temperature": true,
       "limit": {
         "context": 1048576,
-        "output": 262144
+        "output": 256000
       }
     },
     "mistral/mistral-large-4": {
@@ -86851,7 +87894,7 @@
         ]
       },
       "limit": {
-        "context": 524288,
+        "context": 1048576,
         "output": 262144
       }
     },
@@ -86962,7 +88005,7 @@
         ]
       },
       "limit": {
-        "context": 32000,
+        "context": 32768,
         "output": 32000
       }
     },
@@ -87180,6 +88223,9 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000
       }
     },
     "mistralai/mistral-large-4-1t-a52b": {
@@ -88401,6 +89447,10 @@
       "limit": {
         "context": 1048576,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "opencode": 270000,
+        "abacus": 131072
       }
     },
     "muse-ember-1.1": {
@@ -88424,6 +89474,13 @@
       "limit": {
         "context": 1048576,
         "output": 524288
+      },
+      "lowerOutputLimits": {
+        "opencode-go": 270000,
+        "opencode": 270000,
+        "azure": 128000,
+        "tokenharbor": 128000,
+        "azure-cognitive-services": 128000
       }
     },
     "muse-ember-1.1-free": {
@@ -88529,6 +89586,9 @@
       "limit": {
         "context": 131072,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "empiriolabs": 32768
       }
     },
     "muse-glimmer-30b-tr": {
@@ -88613,6 +89673,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "muse-spark-1-3-contributor": {
@@ -88654,6 +89717,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "muse-spark-1.2-contributor": {
@@ -88718,6 +89784,10 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "azure": 128000,
+        "azure-cognitive-services": 128000
       }
     },
     "muse-spark-1.3-contributor": {
@@ -88866,6 +89936,11 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "azure": 128000,
+        "tokenharbor": 128000,
+        "azure-cognitive-services": 128000
       }
     },
     "nano-banana-2-lite": {
@@ -89171,6 +90246,9 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "concentrate": 8192
       }
     },
     "nemotron-3.5-super-vl-free": {
@@ -90318,6 +91396,9 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65536
       }
     },
     "nvidia/nemotron-3.5-lightning-30b-a3b": {
@@ -90497,6 +91578,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "stepping-stone": 131072
       }
     },
     "nvidia/nvidia-nemotron-3-super-120b-a12b-bf16": {
@@ -90651,6 +91735,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "deepinfra": 8192
       }
     },
     "nvidia/nvidia-nemotron-3.5-super-vl-120b-a12b": {
@@ -90672,6 +91759,9 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "trustedtokens": 8192
       }
     },
     "nvidia/nvidia-nemotron-3.5-super-vl-120b-a12b-bf16": {
@@ -92764,6 +93854,9 @@
       "limit": {
         "context": 128000,
         "output": 16000
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 4096
       }
     },
     "openai/gpt-sol-latest": {
@@ -93740,6 +94833,9 @@
       "limit": {
         "context": 1048576,
         "output": 131000
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 32768
       }
     },
     "pareto": {
@@ -93820,6 +94916,9 @@
       "limit": {
         "context": 1048576,
         "output": 1048576
+      },
+      "lowerOutputLimits": {
+        "cloudflare-ai-gateway": 131072
       }
     },
     "perceptron/perceptron-mk1.5": {
@@ -95267,6 +96366,9 @@
       "limit": {
         "context": 1000000,
         "output": 32768
+      },
+      "lowerOutputLimits": {
+        "ofox": 32000
       }
     },
     "qwen/qwen-max": {
@@ -95982,6 +97084,11 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "siliconflow": 131000,
+        "lyceum": 65536
       }
     },
     "qwen/qwen3.8-27b": {
@@ -96003,6 +97110,20 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "groq": 16384,
+        "klavo": 65536,
+        "ambient": 8192,
+        "thinkingmachines": 65536,
+        "merge-gateway": 65536,
+        "sokkan": 32768,
+        "nano-gpt": 65536,
+        "tokenwatt": 65536,
+        "trustedrouter": 65536,
+        "lyceum": 65536,
+        "tenstorrent": 65536,
+        "prime": 65536
       }
     },
     "qwen/qwen3.8-27b-abliterated": {
@@ -96384,6 +97505,11 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "merge-gateway": 128000,
+        "standardcompute": 50000,
+        "kilo": 128000
       }
     },
     "qwen/qwen3.8-flash-next": {
@@ -96405,6 +97531,10 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "trustedrouter": 32768
       }
     },
     "qwen/qwen3.8-max": {
@@ -96426,6 +97556,10 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65536,
+        "kilo": 128000
       }
     },
     "qwen/qwen3.8-max-0902": {
@@ -96447,6 +97581,10 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "standardcompute": 50000,
+        "kilo": 128000
       }
     },
     "qwen/qwen3.8-max-prime": {
@@ -96552,6 +97690,19 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "hetzner": 65536,
+        "fortytwo": 131072,
+        "thinkingmachines": 65536,
+        "nano-gpt": 32768,
+        "phala": 131072,
+        "entrim": 131072,
+        "trustedrouter": 131072,
+        "novita-ai": 128000,
+        "prime": 65536,
+        "openrouter": 65536
       }
     },
     "qwen/qwen4-35b-a3b-abliterated": {
@@ -96750,6 +97901,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "orcarouter": 65536
       }
     },
     "qwen/qwen4-max:thinking": {
@@ -97485,6 +98639,9 @@
         "context": 1000000,
         "input": 991808,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "qwen3.7-max-2026-06-08": {
@@ -97523,6 +98680,9 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "hyper": 128000
       }
     },
     "qwen3.8-27b": {
@@ -97542,6 +98702,15 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "hyper": 128000,
+        "regolo-ai": 120000,
+        "wafer.ai": 120000,
+        "engy": 65536,
+        "scaleway": 32768,
+        "tokenharbor": 128000
       }
     },
     "qwen3.8-27b-tee": {
@@ -97622,6 +98791,10 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "hyper": 128000,
+        "tokenharbor": 128000
       }
     },
     "qwen3.8-flash-free": {
@@ -97663,6 +98836,9 @@
       "limit": {
         "context": 262144,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768
       }
     },
     "qwen3.8-flash-next@eu": {
@@ -97705,6 +98881,11 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "hyper": 65536,
+        "above": 32768,
+        "tokenharbor": 128000
       }
     },
     "qwen3.8-max-0902": {
@@ -97851,6 +99032,18 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "qvac": 32768,
+        "hyper": 256000,
+        "wafer.ai": 131072,
+        "engy": 65536,
+        "concentrate": 131072,
+        "tokenharbor": 128000,
+        "powerspring": 65536,
+        "cortecs": 65536,
+        "coralbricks": 131072,
+        "empiriolabs": 33792
       }
     },
     "qwen4-35b-a3b-abliterated": {
@@ -98037,6 +99230,11 @@
       "limit": {
         "context": 1000000,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "hyper": 128000,
+        "concentrate": 131072,
+        "tokenharbor": 128000
       }
     },
     "qwen4-max-free": {
@@ -98078,6 +99276,9 @@
       "limit": {
         "context": 262144,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 65536
       }
     },
     "recraft/recraft-v4.1-flash": {
@@ -98974,7 +100175,7 @@
       },
       "limit": {
         "context": 1000000,
-        "output": 128000
+        "output": 1000000
       }
     },
     "sakana/fugu-ultra-v2": {
@@ -99628,7 +100829,7 @@
       },
       "limit": {
         "context": 131072,
-        "output": 32768
+        "output": 131072
       }
     },
     "scx-ai/minimax-m2.7": {
@@ -99647,7 +100848,7 @@
       },
       "limit": {
         "context": 196608,
-        "output": 131100
+        "output": 196608
       }
     },
     "scx-ai/qwen3-32b": {
@@ -100526,6 +101727,10 @@
         "context": 1000000,
         "input": 1000000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "aihubmix": 64000,
+        "empiriolabs": 64000
       }
     },
     "step-5-preview": {
@@ -100548,6 +101753,9 @@
         "context": 1000000,
         "input": 1000000,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "aihubmix": 64000
       }
     },
     "step-5-preview-free": {
@@ -100644,7 +101852,7 @@
         ]
       },
       "limit": {
-        "context": 1048576,
+        "context": 1000000,
         "input": 1000000,
         "output": 65536
       }
@@ -100665,9 +101873,9 @@
         ]
       },
       "limit": {
-        "context": 1048576,
-        "input": 1048576,
-        "output": 1048576
+        "context": 1024000,
+        "input": 1024000,
+        "output": 65536
       }
     },
     "stepfun/step-3.5-flash-2603": {
@@ -100685,7 +101893,8 @@
         ]
       },
       "limit": {
-        "context": 262144,
+        "context": 256000,
+        "input": 256000,
         "output": 256000
       }
     },
@@ -100708,7 +101917,7 @@
       "limit": {
         "context": 1000000,
         "input": 1000000,
-        "output": 64000
+        "output": 65536
       }
     },
     "stepfun/step-5-preview": {
@@ -100832,6 +102041,9 @@
       "limit": {
         "context": 4194304,
         "output": 4194304
+      },
+      "lowerOutputLimits": {
+        "tokenharbor": 128000
       }
     },
     "subquadratic/subq-savant-1.4": {
@@ -100851,6 +102063,9 @@
       "limit": {
         "context": 4194304,
         "output": 4194304
+      },
+      "lowerOutputLimits": {
+        "trustedrouter": 4000000
       }
     },
     "subquadratic/subq-savant-1.5": {
@@ -101928,6 +103143,9 @@
       "limit": {
         "context": 8192,
         "output": 4096
+      },
+      "lowerOutputLimits": {
+        "kilo": 4000
       }
     },
     "tencent/hy-mt2-30b-a3b": {
@@ -101947,6 +103165,9 @@
       "limit": {
         "context": 8192,
         "output": 4096
+      },
+      "lowerOutputLimits": {
+        "kilo": 4000
       }
     },
     "tencent/hy-mt2-7b": {
@@ -101966,6 +103187,9 @@
       "limit": {
         "context": 8192,
         "output": 4096
+      },
+      "lowerOutputLimits": {
+        "kilo": 4000
       }
     },
     "tencent/hy-mt2-lite": {
@@ -102064,6 +103288,10 @@
         "context": 1048576,
         "input": 983040,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "ofox": 64000,
+        "novita-ai": 64000
       }
     },
     "tencent/hy4-flash": {
@@ -102085,6 +103313,11 @@
         "context": 1048576,
         "input": 983040,
         "output": 65536
+      },
+      "lowerOutputLimits": {
+        "vercel": 64000,
+        "kilo": 64000,
+        "novita-ai": 64000
       }
     },
     "tencent/hy4-flash-fp8": {
@@ -102616,6 +103849,13 @@
       "limit": {
         "context": 1048576,
         "output": 262144
+      },
+      "lowerOutputLimits": {
+        "vercel": 131072,
+        "nvidia": 131072,
+        "nano-gpt": 131072,
+        "trustedrouter": 40960,
+        "abacus": 32768
       }
     },
     "thinkingmachines/inkling-2-small-fast": {
@@ -102717,6 +103957,11 @@
       "limit": {
         "context": 1000000,
         "output": 1000000
+      },
+      "lowerOutputLimits": {
+        "llmtr": 262144,
+        "aimlapi": 262144,
+        "thinkingmachines": 65536
       }
     },
     "thinkingmachines/inkling-small:peft:262144": {
@@ -105466,6 +106711,7 @@
       },
       "limit": {
         "context": 1048576,
+        "input": 1048576,
         "output": 262144
       }
     },
@@ -105780,6 +107026,10 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "nano-gpt": 450000,
+        "ofox": 65536
       }
     },
     "x-ai/grok-4.7": {
@@ -105801,6 +107051,9 @@
       "limit": {
         "context": 500000,
         "output": 500000
+      },
+      "lowerOutputLimits": {
+        "ofox": 65536
       }
     },
     "x-ai/grok-imagine-image-2.0": {
@@ -106844,6 +108097,13 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "crossmodel": 128000,
+        "zenmux": 128000,
+        "standardcompute": 50000,
+        "lyceum": 65536
       }
     },
     "z-ai/glm-5.3-abliterated": {
@@ -106903,6 +108163,14 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "tensorx": 64000,
+        "orcarouter": 128000,
+        "crossmodel": 128000,
+        "zenmux": 128000,
+        "standardcompute": 50000,
+        "lyceum": 65536
       }
     },
     "z-ai/glm-5.3-flash-abliterated": {
@@ -107066,6 +108334,9 @@
       "limit": {
         "context": 1000000,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "zenmux": 128000
       }
     },
     "z-ai/glm-5.3-flashx-legal": {
@@ -107223,6 +108494,11 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "orcarouter": 128000,
+        "crossmodel": 128000,
+        "ofox": 128000
       }
     },
     "z-ai/glm-5.4-abliterated": {
@@ -107444,6 +108720,9 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "runinfra": 65536
       }
     },
     "zai-org/glm-5.3-fast": {
@@ -107485,6 +108764,12 @@
       "limit": {
         "context": 1048576,
         "output": 131072
+      },
+      "lowerOutputLimits": {
+        "joingonka": 8192,
+        "runinfra": 32768,
+        "berget": 32768,
+        "tenstorrent": 131000
       }
     },
     "zai-org/glm-5.3-flash-ultra": {
