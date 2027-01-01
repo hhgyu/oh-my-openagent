@@ -51,10 +51,12 @@ function defaultSubagentMode(agents: AgentSourceMap): Record<string, unknown> {
   )
 }
 
+type CustomAgentSources = Omit<AgentSources, "configAgent" | "customAgentSummaries" | "ownAgentSettings">
+
 function filterCustomAgentSources(
   sources: AgentSources,
   protectedBuiltinAgentNames: ReadonlySet<string>,
-): Omit<AgentSources, "configAgent" | "customAgentSummaries"> {
+): CustomAgentSources {
   return {
     userAgents: filterProtectedAgentOverrides(sources.userAgents, protectedBuiltinAgentNames),
     projectAgents: filterProtectedAgentOverrides(sources.projectAgents, protectedBuiltinAgentNames),
@@ -66,12 +68,43 @@ function filterCustomAgentSources(
   }
 }
 
-/** An agent file of the user's own and one of the project with the same name: the project's counts, within the user's limits. */
+const TOOL_FIELDS = ["tools", "permission"] as const
+
+/**
+ * What the user's own files say about each agent. Their OpenCode config is their later word, so a tool it names is
+ * taken from there and not from their agent file.
+ */
+function userAgentLimits(sources: AgentSources): Record<string, unknown> {
+  const limits: Record<string, unknown> = { ...sources.userAgents, ...sources.opencodeGlobalAgents }
+  for (const [name, later] of Object.entries(sources.ownAgentSettings)) {
+    const file = limits[name]
+    if (!isPlainRecord(file)) {
+      limits[name] = later
+      continue
+    }
+    const named = TOOL_FIELDS.flatMap((field) => (isPlainRecord(later[field]) ? Object.keys(later[field]) : []))
+    const merged: Record<string, unknown> = { ...file }
+    for (const field of TOOL_FIELDS) {
+      const own = file[field]
+      const said = later[field]
+      const rest = isPlainRecord(own) ? Object.entries(own).filter(([tool]) => !named.includes(tool)) : []
+      if (isPlainRecord(own) || isPlainRecord(said))
+        merged[field] = { ...Object.fromEntries(rest), ...(isPlainRecord(said) ? said : {}) }
+    }
+    limits[name] = merged
+  }
+  return limits
+}
+
+/**
+ * Applied once, after every source of agents is put together: whichever entry counts for a name, it stays within the
+ * user's limits. The host's own merge of its config counts for every other field.
+ */
 function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, unknown>): Record<string, unknown> {
   const withOwn = Object.entries(all).map(([name, agent]) => {
     const mine = own[name] ?? Object.entries(own).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
     if (!isPlainRecord(mine) || !isPlainRecord(agent) || mine === agent) return [name, agent]
-    const both = (field: "tools" | "permission") =>
+    const both = (field: (typeof TOOL_FIELDS)[number]) =>
       isPlainRecord(mine[field])
         ? { [field]: { ...mine[field], ...(isPlainRecord(agent[field]) ? agent[field] : {}) } }
         : {}
@@ -82,23 +115,19 @@ function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, un
 }
 
 function orderedCustomAgentSources(
-  sources: Omit<AgentSources, "configAgent" | "customAgentSummaries">,
+  sources: CustomAgentSources,
   disabledAgentNames: ReadonlySet<string>,
 ): Record<string, unknown> {
-  return keepOwnAgentLimits(
-    { ...sources.userAgents, ...sources.opencodeGlobalAgents },
-    {
-      ...filterDisabledAgents(sources.pluginAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.userAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.opencodeGlobalAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.projectAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.opencodeProjectAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.agentDefinitionAgents, disabledAgentNames),
-      ...filterDisabledAgents(sources.opencodeConfigAgents, disabledAgentNames),
-    },
-  )
+  return {
+    ...filterDisabledAgents(sources.pluginAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.userAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.opencodeGlobalAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.projectAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.opencodeProjectAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.agentDefinitionAgents, disabledAgentNames),
+    ...filterDisabledAgents(sources.opencodeConfigAgents, disabledAgentNames),
+  }
 }
-
 async function createCoreAgentConfig(params: AssembleAgentConfigParams): Promise<Record<string, unknown>> {
   const { builtinAgents, pluginConfig, sources, currentModel, useTaskSystem } = params
   const agentConfig: Record<string, unknown> = {
@@ -233,6 +262,12 @@ export async function assembleAgentConfig(params: AssembleAgentConfigParams): Pr
   } else {
     assembleSisyphusDisabledConfig(params)
   }
+  // A builtin agent's limits come from the OmO config, where they are already kept.
+  const limits = filterProtectedAgentOverrides(
+    userAgentLimits(params.sources) as AgentSourceMap,
+    createProtectedAgentNameSet(Object.keys(params.builtinAgents)),
+  )
+  params.config.agent = keepOwnAgentLimits(limits, params.config.agent as Record<string, unknown>)
 
   return { configuredDefaultAgent }
 }

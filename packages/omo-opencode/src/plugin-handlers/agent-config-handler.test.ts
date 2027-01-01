@@ -70,6 +70,7 @@ describe("applyAgentConfig builtin override protection", () => {
   let loadOpencodeProjectAgentsSpy: ReturnType<typeof spyOn>
   let loadAgentDefinitionsSpy: ReturnType<typeof spyOn>
   let readOpencodeConfigAgentsSpy: ReturnType<typeof spyOn>
+  let readOwnAgentSettingsSpy: ReturnType<typeof spyOn>
   let migrateAgentConfigSpy: ReturnType<typeof spyOn>
   let logSpy: ReturnType<typeof spyOn>
 
@@ -133,6 +134,7 @@ describe("applyAgentConfig builtin override protection", () => {
     loadOpencodeProjectAgentsSpy = spyOn(agentLoader, "loadOpencodeProjectAgents").mockReturnValue({})
     loadAgentDefinitionsSpy = spyOn(agentLoader, "loadAgentDefinitions").mockReturnValue({})
     readOpencodeConfigAgentsSpy = spyOn(agentLoader, "readOpencodeConfigAgents").mockReturnValue({})
+    readOwnAgentSettingsSpy = spyOn(agentLoader, "readOpencodeGlobalAgentSettings").mockReturnValue({})
 
     migrateAgentConfigSpy = spyOn(shared, "migrateAgentConfig").mockImplementation(
       (config: Record<string, unknown>) => config,
@@ -158,6 +160,7 @@ describe("applyAgentConfig builtin override protection", () => {
     loadOpencodeProjectAgentsSpy.mockRestore()
     loadAgentDefinitionsSpy.mockRestore()
     readOpencodeConfigAgentsSpy.mockRestore()
+    readOwnAgentSettingsSpy.mockRestore()
     migrateAgentConfigSpy.mockRestore()
     logSpy.mockRestore()
   })
@@ -883,6 +886,34 @@ describe("applyAgentConfig builtin override protection", () => {
       })
       expect(result["Shared-Name"]).toMatchObject({ prompt: "other spelling", tools: { write: false } })
     })
+
+    for (const plannerDisabled of [false, true]) {
+      test(`the host's merged entry for an agent stays within the user's limits (sisyphus disabled: ${plannerDisabled})`, async () => {
+        // given
+        loadUserAgentsSpy.mockReturnValue({
+          reviewer: { prompt: "from-user", mode: "subagent", permission: { bash: "deny", webfetch: "deny" } },
+        })
+        readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: { webfetch: "allow" } } })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = {
+          reviewer: { prompt: "from-host", permission: { bash: "allow", webfetch: "allow" } },
+        }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: { ...createPluginConfig(), sisyphus_agent: { disabled: plannerDisabled } },
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        expect(result["reviewer"]).toMatchObject({
+          prompt: "from-host",
+          permission: { bash: "deny", webfetch: "allow" },
+        })
+      })
+    }
 
     test("precedence: agent_definitions overrides project agents", async () => {
       // given
