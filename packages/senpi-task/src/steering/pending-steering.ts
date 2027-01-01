@@ -181,10 +181,10 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
         const identity = { clientMessageId: entry.id }
         if (entry.deliver_as === "steer") await handle.steer(entry.message, identity)
         else await handle.followUp(entry.message, identity)
-        const runEpoch = recordAcceptedSend(port, taskId, fresh.notification.run_epoch, handle)
+        recordAcceptedSend(port, taskId, fresh.notification.run_epoch)
         port.store.appendEvent(taskId, {
           type: "steered",
-          payload: { delivered: entry.deliver_as, queued: true, run_epoch: runEpoch ?? fresh.notification.run_epoch },
+          payload: { delivered: entry.deliver_as, queued: true, run_epoch: fresh.notification.run_epoch },
         })
         delivered.add(entry.id)
       } catch (error) {

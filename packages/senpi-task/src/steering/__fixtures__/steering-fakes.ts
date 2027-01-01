@@ -112,10 +112,12 @@ export type SteeringHarness = {
   clearLive(taskId: string): void
   setEvicting(taskId: string, evicting: boolean): void
   seedRecord(overrides?: Partial<TaskRecordInput>): TaskRecord
+  /** Another task queued for the next free slot. */
+  waitForSlot(): { readonly taken: boolean }
   now(): number
 }
 
-export function makeHarness(): SteeringHarness {
+export function makeHarness(options: { readonly slots?: number } = {}): SteeringHarness {
   const store = createTaskRecordStore({ project_dir: tempProject() })
   const live = new Map<string, ManagedChildHandle>()
   const destruction = makeFakeDestruction()
@@ -123,6 +125,8 @@ export function makeHarness(): SteeringHarness {
   const dequeueCalls: string[] = []
   const evicting = new Set<string>()
   const sendCounts = new Map<string, number>()
+  const waiting: Array<{ taken: boolean }> = []
+  let free = options.slots ?? Number.POSITIVE_INFINITY
   let clock = Date.parse("2026-07-06T00:00:00.000Z")
   const port: SteeringPort = {
     store,
@@ -138,13 +142,21 @@ export function makeHarness(): SteeringHarness {
     },
     isEvicting: (taskId) => evicting.has(taskId),
     liveHandle: (taskId) => live.get(taskId),
-    reserveForRevive: (taskId) => ({
-      ok: true,
-      release: () => undefined,
-      commit: () => {
-        reviveCalls.push(taskId)
-      },
-    }),
+    reserveForRevive: (taskId) => {
+      if (free === 0) return { ok: false }
+      free -= 1
+      return {
+        ok: true,
+        release: () => {
+          const next = waiting.shift()
+          if (next === undefined) free += 1
+          else next.taken = true
+        },
+        commit: () => {
+          reviveCalls.push(taskId)
+        },
+      }
+    },
     dequeuePending: (taskId) => {
       dequeueCalls.push(taskId)
       return false
@@ -181,6 +193,11 @@ export function makeHarness(): SteeringHarness {
       })
       store.save(record)
       return record
+    },
+    waitForSlot: () => {
+      const waiter = { taken: false }
+      waiting.push(waiter)
+      return waiter
     },
     now: () => {
       clock += 1

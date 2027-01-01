@@ -1,46 +1,39 @@
-import { log } from "@oh-my-opencode/utils"
-
-import type { ManagedChildHandle } from "../manager/child-handle"
-import { buildRevived } from "./engine-policy"
 import type { SteeringPort } from "./types"
 
+/** Marks the run a message was accepted into, which keeps a refusal of that run's first message from taking it back. */
+export function recordAcceptedSend(port: SteeringPort, taskId: string, runEpoch: number): void {
+  port.store.mutate(taskId, (record) =>
+    record.notification.run_epoch === runEpoch ? { ...record, accepted_send_epoch: runEpoch } : record,
+  )
+}
+
+export type RunDeliveries = ReturnType<typeof createRunDeliveries>
+
 /**
- * Stamps the run a message was accepted into, which is what keeps a refusal of that run's first message from
- * taking the run back. When the refusal got there first, the message opens the run again.
- * Returns the epoch the message runs in, or undefined when no slot was left to track it.
+ * Counts the messages on their way into a run. A refused revival of that run is settled by whichever delivery ends
+ * last, so its slot is not handed on while a child may still accept one of them.
  */
-export function recordAcceptedSend(
-  port: SteeringPort,
-  taskId: string,
-  runEpoch: number,
-  handle: ManagedChildHandle,
-): number | undefined {
-  let takenBack = false
-  port.store.mutate(taskId, (record) => {
-    takenBack =
-      record.notification.run_epoch < runEpoch &&
-      (record.burnt_epoch ?? 0) >= runEpoch &&
-      record.status !== "running" &&
-      record.residency_state === "resident" &&
-      record.killed !== true &&
-      port.liveHandle(taskId) === handle
-    return record.notification.run_epoch === runEpoch ? { ...record, accepted_send_epoch: runEpoch } : record
-  })
-  if (!takenBack) return runEpoch
-  const reservation = port.reserveForRevive(taskId)
-  if (!reservation.ok) {
-    void handle
-      .abort()
-      .catch((error: unknown) => log("senpi-task untracked turn abort failed", { taskId, error: String(error) }))
-    return undefined
+export function createRunDeliveries() {
+  const runs = new Map<string, { open: number; settle?: () => Promise<unknown> }>()
+  const key = (taskId: string, runEpoch: number): string => `${taskId}:${runEpoch}`
+  return {
+    begin(taskId: string, runEpoch: number): () => Promise<void> {
+      const id = key(taskId, runEpoch)
+      const run = runs.get(id) ?? { open: 0 }
+      run.open += 1
+      runs.set(id, run)
+      return async () => {
+        run.open -= 1
+        if (run.open > 0) return
+        runs.delete(id)
+        await run.settle?.()
+      }
+    },
+    async settleWhenLast<T>(taskId: string, runEpoch: number, settle: () => Promise<T>): Promise<T | undefined> {
+      const run = runs.get(key(taskId, runEpoch))
+      if (run === undefined) return settle()
+      run.settle = settle
+      return undefined
+    },
   }
-  const reopened = port.store.mutate(taskId, (record) => buildRevived(record, new Date(port.now()).toISOString()))
-  if (reopened === null) {
-    reservation.release()
-    return undefined
-  }
-  const epoch = reopened.notification.run_epoch
-  port.store.appendEvent(taskId, { type: "revived", payload: { run_epoch: epoch } })
-  reservation.commit()
-  return epoch
 }

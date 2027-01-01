@@ -7,7 +7,7 @@ import { cleanupSteering, makeFakeHandle, makeHarness } from "./__fixtures__/ste
 afterEach(cleanupSteering)
 
 function revivingWithTwoSends() {
-  const harness = makeHarness()
+  const harness = makeHarness({ slots: 1 })
   const { task_id } = harness.seedRecord()
   harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
   harness.store.transition(task_id, { type: "complete", timestamp: new Date().toISOString(), final_response: "done" })
@@ -43,9 +43,10 @@ describe("a refused first message of a revival with a second send behind it", ()
     expect(run.harness.reviveCalls).toEqual([run.task_id])
   })
 
-  test("#given the second is still on its way #when the first is refused and the second then accepted #then the run stays and is tracked", async () => {
+  test("#given the second is still on its way and a task waits for a slot #when the first is refused and the second then accepted #then the run keeps its slot", async () => {
     // given
     const run = revivingWithTwoSends()
+    const waiter = run.harness.waitForSlot()
     run.one.reject(run.refused())
     expect(await run.first).toMatchObject({ kind: "not_continuable" })
 
@@ -54,21 +55,26 @@ describe("a refused first message of a revival with a second send behind it", ()
 
     // then
     expect(await run.second).toMatchObject({ kind: "steered" })
-    expect(run.record()).toMatchObject({ status: "running", notification: { run_epoch: 2 } })
+    expect(run.child.abortCalls).toEqual([])
+    expect(waiter.taken).toBe(false)
+    expect(run.record()).toMatchObject({ status: "running", notification: { run_epoch: 1 } })
     expect(run.harness.reviveCalls).toEqual([run.task_id])
   })
 
   test("#given both are refused #when the second is refused last #then the finished run comes back", async () => {
     // given
     const run = revivingWithTwoSends()
+    const waiter = run.harness.waitForSlot()
     run.one.reject(run.refused())
     await run.first
+    expect(waiter.taken).toBe(false)
 
     // when
     run.two.reject(run.refused())
 
     // then
     await expect(run.second).rejects.toThrow("No API key configured")
+    expect(waiter.taken).toBe(true)
     expect(run.record()).toMatchObject({ status: "completed", final_response: "done", notification: { run_epoch: 0 } })
     expect(run.harness.reviveCalls).toEqual([])
   })

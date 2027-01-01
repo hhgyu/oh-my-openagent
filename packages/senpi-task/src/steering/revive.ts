@@ -4,6 +4,7 @@ import type { ManagedChildHandle, PreparedFollowUp } from "../manager/child-hand
 import { getLifecycleDetachedRevival } from "../lifecycle/port"
 import type { TaskRecord } from "../state"
 import { nextRunEpoch } from "../state"
+import type { RunDeliveries } from "./accepted-send"
 import {
   buildRevived,
   deliveryUncertain,
@@ -25,12 +26,14 @@ export async function reviveTerminal(
   nowIso: () => string,
   beginSend: (taskId: string) => boolean,
   endSend: (taskId: string) => void,
+  deliveries: RunDeliveries,
   granted?: ReviveReservation,
 ): Promise<SendOutcome> {
   if (!beginSend(record.task_id)) return evictionRefusal(record.task_id)
   try {
     return await deliverRevivedTerminal(
       port,
+      deliveries,
       record,
       handle,
       message,
@@ -50,6 +53,7 @@ export async function reviveDetachedTerminalOnSend(
   nowIso: () => string,
   beginSend: (taskId: string) => boolean,
   endSend: (taskId: string) => void,
+  deliveries: RunDeliveries,
   granted?: ReviveReservation,
 ): Promise<SendOutcome> {
   if (record.status === "running" && granted === undefined) {
@@ -87,7 +91,7 @@ export async function reviveDetachedTerminalOnSend(
       reservation.release()
       return lazyRevivalFailure(record, "child handle is unavailable")
     }
-    return deliverRevivedTerminal(port, fresh, handle, message, nowIso, reservation, true, record)
+    return deliverRevivedTerminal(port, deliveries, fresh, handle, message, nowIso, reservation, true, record)
   } finally {
     endSend(record.task_id)
   }
@@ -95,6 +99,7 @@ export async function reviveDetachedTerminalOnSend(
 
 async function deliverRevivedTerminal(
   port: SteeringPort,
+  deliveries: RunDeliveries,
   record: TaskRecord,
   handle: ManagedChildHandle,
   message: string,
@@ -125,7 +130,7 @@ async function deliverRevivedTerminal(
     preparedReservation.commit()
     return lazyRevivalFailure(record, reason)
   }
-  function notDispatched(reason: string): SendOutcome {
+  async function notDispatched(reason: string): Promise<SendOutcome> {
     // The store can fail after its synchronous mutation callback; a returned candidate
     // is not proof of persistence. The restore helper re-reads and fences the actual record.
     revived ??= stamped
@@ -133,28 +138,40 @@ async function deliverRevivedTerminal(
       preparedReservation.release()
       return lazyRevivalFailure(record, reason)
     }
-    try {
-      const restored = restorePriorRecord(port, prior, revived, handle, requireTicket(), nowIso)
+    const admitted = revived
+    const before = prior
+    // The ticket now belongs to the restore, which may run after this call has answered.
+    retained = true
+    const restore = async (): Promise<SendOutcome> => {
+      let restored: ReturnType<typeof restorePriorRecord>
+      try {
+        restored = restorePriorRecord(port, before, admitted, handle, requireTicket(), nowIso)
+      } catch (error) {
+        return retain(
+          `known unadmitted turn; rollback unconfirmed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
       if (restored === "kept") {
-        retained = true
         preparedReservation.commit()
         return lazyRevivalFailure(record, reason)
       }
-      if (restored === "lost") {
-        preparedReservation.release()
-        return lazyRevivalFailure(record, "ownership changed before proven unstarted delivery could be restored")
-      }
       preparedReservation.release()
-      return lazyRevivalFailure(record, reason)
-    } catch (error) {
-      return retain(
-        `known unadmitted turn; rollback unconfirmed: ${error instanceof Error ? error.message : String(error)}`,
+      await requireTicket().release()
+      return lazyRevivalFailure(
+        record,
+        restored === "lost" ? "ownership changed before proven unstarted delivery could be restored" : reason,
       )
     }
+    const settled = await deliveries.settleWhenLast(record.task_id, admitted.notification.run_epoch, restore)
+    return settled ?? lazyRevivalFailure(record, reason)
   }
   // A refused message admitted nothing: a cold revival is torn down again, and a warm child gets its finished record
   // and result back, unless another message was accepted into the run: then the run stays, tracked, in its slot.
   async function settleRefused(): Promise<void> {
+    if (revived === undefined) return takeBackRefused()
+    await deliveries.settleWhenLast(record.task_id, revived.notification.run_epoch, takeBackRefused)
+  }
+  async function takeBackRefused(): Promise<void> {
     if (rollbackOnFailure) {
       if (priorRecord !== undefined) await bestEffortRollback(port, priorRecord)
       preparedReservation.release()
