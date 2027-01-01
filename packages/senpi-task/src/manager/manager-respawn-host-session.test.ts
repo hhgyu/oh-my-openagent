@@ -412,6 +412,8 @@ describe("respawn of a daemon-hosted child", () => {
       // then
       expect(result.ok).toBe(true)
       expect(host.sessions()).toMatchObject([{ sessionPath: transcript, persona: { excludeTools: ["write"] } }])
+      const opens = host.commands.filter((command) => command.type === "open_session")
+      expect(opens.at(-1)).toMatchObject({ payload: { persona: { excludeTools: ["write"] } } })
       expect(host.commands.map((command) => command.type)).not.toContain("close_session")
     },
   )
