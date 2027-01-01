@@ -73,7 +73,7 @@ export function cliDeviceServiceHandoff(options: {
     )
   }
   return {
-    adopt: async (stored, renew) => {
+    adopt: async (stored, renew, whileStored = (send) => send()) => {
       // No running service: nothing to hand over, so not even the account is asked for.
       if (!existsSync(deviceServiceEndpointPath(stateDir))) return
       try {
@@ -81,18 +81,22 @@ export function cliDeviceServiceHandoff(options: {
         const credentials = stored.accountId === undefined && renew !== undefined ? await renew() : stored
         if (credentials === null) throw new Error("this device is no longer signed in")
         const account = await accountOf(options.api, credentials, doFetch)
-        await handDeviceKeys({
-          stateDir,
-          connect,
-          when: "always",
-          log: options.log,
-          credential: {
-            device: { id: credentials.device.id, name: credentials.device.name },
-            signingPrivateKey: credentials.signingPrivateKey,
-            sealingPrivateKey: credentials.sealingPrivateKey,
-            account,
-          },
-        })
+        const sent = await whileStored(() =>
+          handDeviceKeys({
+            stateDir,
+            connect,
+            when: "always",
+            log: options.log,
+            credential: {
+              device: { id: credentials.device.id, name: credentials.device.name },
+              signingPrivateKey: credentials.signingPrivateKey,
+              sealingPrivateKey: credentials.sealingPrivateKey,
+              account,
+            },
+          }),
+        )
+        // The endpoint file is there, so the service is installed and did not get the keys; the reason is logged.
+        if (sent === "not_running") return "not_handed_over"
       } catch (error) {
         report("handing this sign-in to it")(error)
         return "not_handed_over"

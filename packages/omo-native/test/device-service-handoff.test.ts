@@ -208,7 +208,7 @@ describe("the omo CLI device service hand-off", () => {
 })
 
 describe.skipIf(process.platform === "win32")("a relayd that died and left its endpoint file behind", () => {
-  test("sign-in, omo account adopt and every sign-out still succeed, each with one log line", async () => {
+  test("sign-in and every sign-out still succeed and omo account adopt says it did not hand over, each with one log line", async () => {
     const stateDir = join(temp(), "ds")
     mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     const endpoint = deviceServiceEndpointPath(stateDir)
@@ -263,7 +263,7 @@ describe.skipIf(process.platform === "win32")("a relayd that died and left its e
       },
       ["adopt"],
     )
-    expect(adopt).toBe(ACCOUNT_EXIT.ok)
+    expect(adopt).toBe(ACCOUNT_EXIT.handOverFailed)
     expect(lines).toHaveLength(3)
   })
 })
@@ -395,6 +395,98 @@ describe("omo account verbs and the device service", () => {
       expect(replies).toEqual([expect.objectContaining({ adopted: true, handedOver: false })])
       expect((await createCredentialStore(api, store).read())?.refreshToken).toBe(credential.refreshToken)
       expect(await linkStoredSignIn(api, handoff, store)).toBe("not_linked")
+    },
+  )
+
+  test("#given an endpoint file whose connection is refused #when adopting and linking #then both answers say it was not handed over", async () => {
+    const stateDir = join(temp(), "ds")
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    await Bun.write(deviceServiceEndpointPath(stateDir), "")
+    const api = "http://127.0.0.1:9"
+    const handoff = cliDeviceServiceHandoff({
+      api,
+      stateDir,
+      connect: async () => {
+        throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })
+      },
+      log: () => {},
+    })
+    const home = temp()
+    const store = { secrets: memorySecrets().api, lockProbe: async () => "unlocked" as const, notice: () => {}, home }
+    const replies: Record<string, unknown>[] = []
+
+    const code = await runAccountVerb(
+      {
+        api,
+        store: createCredentialStore(api, store),
+        home,
+        deviceService: handoff,
+        pinDir: () => join(home, "pins"),
+        readStdin: async () => JSON.stringify(signedIn("acct_42")),
+        output: (line) => replies.push(JSON.parse(line)),
+        error: () => {},
+      },
+      ["adopt"],
+    )
+
+    expect([code, replies]).toEqual([
+      ACCOUNT_EXIT.handOverFailed,
+      [expect.objectContaining({ adopted: true, handedOver: false })],
+    ])
+    expect(await linkStoredSignIn(api, handoff, store)).toBe("not_linked")
+  })
+
+  test.each([
+    ["names its account", "is replaced", "acct_42", "not_linked"],
+    ["names its account", "is signed out", "acct_42", "signed_out"],
+    ["names no account", "is replaced", undefined, "not_linked"],
+    ["names no account", "is signed out", undefined, "signed_out"],
+  ] as const)(
+    "#given a sign-in that %s #when it %s while the hand-over is in flight #then its keys are never adopted",
+    async (_name, change, accountId, answer) => {
+      const s = await runningService()
+      const api = "http://127.0.0.1:9"
+      const home = temp()
+      const store = { secrets: memorySecrets().api, lockProbe: async () => "unlocked" as const, notice: () => {}, home }
+      const original = signedIn(accountId)
+      const session = createSession({
+        api,
+        store: createCredentialStore(api, store),
+        home,
+        beforeKeysDiscarded: async () => undefined,
+      })
+      await session.save(original)
+      // The same keys signed in again: only the stored generation tells the two sign-ins apart.
+      const interrupt = async () => {
+        await session.forget()
+        if (change === "is replaced") await session.save(original)
+      }
+      const handoff = cliDeviceServiceHandoff({
+        api,
+        stateDir: s.stateDir,
+        connect: s.connect,
+        fetch: Object.assign(
+          async (input: Parameters<typeof fetch>[0]) => {
+            await interrupt()
+            return me(input)
+          },
+          { preconnect: fetch.preconnect },
+        ),
+        log: () => {},
+      })
+      // A sign-in that names its account asks the service nothing, so it changes as the hand-over begins.
+      const deviceService: Pick<DeviceServiceHandoff, "adopt"> =
+        accountId === undefined
+          ? handoff
+          : {
+              adopt: async (...args) => {
+                await interrupt()
+                return handoff.adopt(...args)
+              },
+            }
+
+      expect(await linkStoredSignIn(api, deviceService, store)).toBe(answer)
+      expect(s.owner.state.adoptRequests).toEqual([])
     },
   )
 

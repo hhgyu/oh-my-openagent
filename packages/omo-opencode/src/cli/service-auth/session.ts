@@ -87,12 +87,14 @@ export type MachineDeviceState =
 export type DeviceServiceHandoff = {
   /**
    * `renew` answers a stored sign-in with a live token, null once signed out. It is asked only when a service runs and
-   * the sign-in names no account, which is the one case that needs the token (#16675). "not_handed_over": a running
+   * the sign-in names no account, which is the one case that needs the token (#16675). `whileStored` runs the send only
+   * while that sign-in is still the stored one, and holds the credential lock for it. "not_handed_over": an installed
    * service did not take the keys; the sign-in is unaffected.
    */
   readonly adopt: (
     credentials: Credentials,
     renew?: () => Promise<Credentials | null>,
+    whileStored?: <T>(send: () => Promise<T>) => Promise<T>,
   ) => Promise<void | "not_handed_over">
   readonly forget: () => Promise<void>
   /**
