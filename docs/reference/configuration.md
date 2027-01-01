@@ -1465,6 +1465,7 @@ Notes:
 
 - Startup refresh runs through the auto-update checker hook.
 - Manual refresh is available via `bunx oh-my-openagent refresh-model-capabilities`.
+- OmO looks a model up in the refreshed list first and in the bundled list second. It ignores a refreshed list that is missing, damaged or older than the bundled one.
 - Provider runtime metadata still takes priority when OmO resolves capabilities for compatibility checks.
 
 ### Hashline Edit
