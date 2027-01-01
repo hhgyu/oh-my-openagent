@@ -28,6 +28,19 @@ describe("spawnProcess", () => {
 	});
 });
 
+describe("spawnProcess input", () => {
+	it("#given a checker that ends before it reads its input #when it runs #then its exit code is the answer", async () => {
+		// given: more than a pipe holds, so that the end always meets a write that is still under way
+		const input = "x".repeat(4 * 1024 * 1024);
+
+		// when
+		const result = await spawnProcess(process.execPath, ["-e", "process.exit(2);"], input);
+
+		// then
+		expect(result.exitCode).toBe(2);
+	});
+});
+
 describe("resolveCommentCheckerBinary", () => {
 	it("#given installed checker package #when resolving binary #then returns existing checker binary", () => {
 		// given / when

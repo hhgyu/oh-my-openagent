@@ -15,6 +15,8 @@ export type ModelCapabilitiesSnapshotEntry = {
     input?: number
     output?: number
   }
+  /** Providers that allow less output than `limit.output`. */
+  lowerOutputLimits?: Record<string, number>
 }
 
 export type ModelCapabilitiesSnapshot = {

@@ -140,9 +140,10 @@ export function resolveCompatibleModelSettings(
 
   let temperature = input.desired.temperature
   const metadataSupportsTemperature = input.capabilities?.supportsTemperature
+  // models.dev lists OpenAI's reasoning models as accepting a temperature, which their API refuses.
   const familyDisallowsTemperature =
-    metadataSupportsTemperature === undefined &&
-    (isClaudeOpus47OrLaterModel(input.modelID) || family?.supportsTemperature === false)
+    family?.supportsTemperature === false ||
+    (metadataSupportsTemperature === undefined && isClaudeOpus47OrLaterModel(input.modelID))
   if (temperature !== undefined && (metadataSupportsTemperature === false || familyDisallowsTemperature)) {
     changes.push({
       field: "temperature",
