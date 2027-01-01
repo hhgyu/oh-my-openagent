@@ -345,6 +345,6 @@ syncBuiltinESMExports()
   assert.match(result.stderr, /failed \(attempt 1\/3\)/)
   assert.deepEqual(
     names.map((name) => existsSync(join(shared, "upstreams", name, "README.md"))),
-    [true, true, true],
+    names.map(() => true),
   )
 })
