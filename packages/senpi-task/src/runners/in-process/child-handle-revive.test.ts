@@ -18,7 +18,12 @@ function createFakeSession(sessionId = "child-session-1"): FakeSessionControls {
   let settle: (() => void) | undefined
   const session: ChildSession = {
     sessionId,
-    prompt(_text, options) {
+    prompt(text, options) {
+      // A message joining the run in flight lands in the engine queue.
+      if (options?.streamingBehavior !== undefined && settle !== undefined) {
+        options.promptDisposition?.("queued")
+        return session[options.streamingBehavior](text).then(() => {})
+      }
       options?.promptDisposition?.("started")
       counters.promptCalls += 1
       return new Promise<void>((resolve) => {
@@ -46,7 +51,10 @@ function createFakeSession(sessionId = "child-session-1"): FakeSessionControls {
     followUpCalls,
     lastText,
     promptCalls: () => counters.promptCalls,
-    resolvePrompt: () => settle?.(),
+    resolvePrompt: () => {
+      settle?.()
+      settle = undefined
+    },
   }
 }
 

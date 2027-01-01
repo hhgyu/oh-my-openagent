@@ -67,6 +67,7 @@ export type ChildSession = RunHoldSession & {
   followUp(text: string, images?: undefined, options?: InputIdentity): Promise<QueuedInputDisposition>
   abort(): Promise<void>
   subscribe(listener: ChildSessionListener): () => void
+  waitForSettledSessionWork?(): Promise<void>
   getLastAssistantText(): string | undefined
   /** Absent on fakes that load no extensions; a live AgentSession always has one. */
   readonly extensionRunner?: ChildExtensionRunner
@@ -203,6 +204,7 @@ async function runTurn(
   observation: TurnObservation,
   completion: ChildCompletionPolicy,
   options: ChildPromptOptions & { readonly signal: AbortSignal },
+  joined: () => Promise<void>,
   settledBefore?: Promise<RunnerOutcome>,
 ): Promise<RunnerOutcome> {
   let disposition: PromptDisposition | undefined
@@ -230,6 +232,7 @@ async function runTurn(
     await (options.streamingBehavior === undefined ? prompted : Promise.race([prompted, stopped.promise]))
     // Queued: the input joined a run the engine was already starting, so that run ends this turn.
     if (disposition === "queued") await runEnded.promise
+    await joined()
   } catch (error) {
     if (isAborted()) return { status: "cancelled" }
     if (error instanceof Error) {
@@ -294,6 +297,17 @@ function createTrackedChildHandle(
   }
   const unsubscribeObserver = session.subscribe((event) => observeTurnEvent(observation, event))
 
+  // Input on its way into the engine, until the engine has queued it or the run it started has ended. A run can end
+  // before its input handlers do, so a turn's outcome is read only once that input has settled.
+  const joining = new Set<Promise<void>>()
+  const joined = async (): Promise<void> => {
+    while (joining.size > 0) {
+      await Promise.allSettled(joining)
+      // Input the engine queued on an idle session runs as session work after prompt() has returned.
+      await session.waitForSettledSessionWork?.()
+    }
+  }
+
   // waitForIdle() always returns the CURRENT turn, so a later message re-arms it to the new turn
   // instead of a stale resolved one.
   const track = (turn: Promise<RunnerOutcome>): void => {
@@ -322,7 +336,7 @@ function createTrackedChildHandle(
     const promptDisposition = (): void => admitted.resolve(undefined)
     const options = { ...identity, ...message, signal: promptCancel.signal, promptDisposition }
     const settledBefore = message === undefined ? undefined : running
-    const turn = runTurn(session, text, () => aborted, observation, completion, options, settledBefore)
+    const turn = runTurn(session, text, () => aborted, observation, completion, options, joined, settledBefore)
     track(turn)
     return Promise.race([admitted.promise, turn])
   }
@@ -340,38 +354,38 @@ function createTrackedChildHandle(
     return answer.promise
   }
 
-  // A turn is tracked but the session is not streaming it (still starting, or just ending): only the
-  // session can decide atomically whether the message joins that run or starts one.
-  const joinOrStart = (text: string, behavior: MessageBehavior, identity?: InputIdentity): Promise<void> => {
+  // The engine queues input only after its input handlers, and the run can end meanwhile. steer() and followUp() would
+  // leave it in a queue an idle session never reads; prompt() with streamingBehavior starts a run for it instead.
+  const join = (text: string, behavior: MessageBehavior, identity?: InputIdentity): Promise<void> => {
     const admitted = Promise.withResolvers<undefined>()
-    const call: Promise<void> = session.prompt(text, {
+    const { signal } = promptCancel
+    const call = session.prompt(text, {
       ...identity,
-      signal: promptCancel.signal,
+      signal,
       streamingBehavior: behavior,
       expandPromptTemplates: false,
-      promptDisposition: (disposition) => {
-        if (disposition === "started") {
-          const outcome = (): RunnerOutcome =>
-            aborted ? { status: "cancelled" } : turnOutcome(session, observation, completion)
-          track(call.then(outcome, outcome))
-        }
-        admitted.resolve(undefined)
-      },
+      promptDisposition: () => admitted.resolve(undefined),
     })
     void call.then(() => admitted.resolve(undefined), admitted.reject)
+    // An input handler that hangs must not hold the end of a stopped turn.
+    const stopped = Promise.withResolvers<undefined>()
+    signal.addEventListener("abort", () => stopped.resolve(undefined), { once: true })
+    const settled = Promise.race([call, stopped.promise])
+    joining.add(settled)
+    const leave = (): boolean => joining.delete(settled)
+    void settled.then(leave, leave)
     return admitted.promise
   }
 
   // Every message reaches a turn: queued into a run in progress, or starting one on an idle child.
   const deliver = async (text: string, behavior: MessageBehavior, identity?: InputIdentity): Promise<void> => {
-    // The engine's own queue expands a leading slash, so only prompt() carries that text literally.
-    const streaming = session.isStreaming ?? turnActive
-    if (session.isCompacting === true || (streaming && !text.startsWith("/"))) {
+    // prompt() is refused during a compaction; the engine's queue is drained when it ends.
+    if (session.isCompacting === true) {
       const queue = behavior === "steer" ? session.steer : session.followUp
       return unlessStopped(queue.call(session, text, undefined, identity).then(ignoreQueuedInputDisposition))
     }
     // beginTurn arms a fresh stop signal, so it must run before unlessStopped reads it.
-    const accepted = turnActive ? joinOrStart(text, behavior, identity) : beginTurn(text, identity, behavior)
+    const accepted = turnActive ? join(text, behavior, identity) : beginTurn(text, identity, behavior)
     return unlessStopped(accepted)
   }
 
@@ -393,8 +407,12 @@ function createTrackedChildHandle(
         running = settled.promise
       } else if (event.type === "agent_end" && started) {
         unsubscribe()
-        turnActive = false
-        settled.resolve(aborted ? { status: "cancelled" } : turnOutcome(session, observation, completion))
+        settled.resolve(
+          joined().then(() => {
+            turnActive = false
+            return aborted ? { status: "cancelled" } : turnOutcome(session, observation, completion)
+          }),
+        )
       }
     })
     return { outcome: settled.promise, cancel: unsubscribe }

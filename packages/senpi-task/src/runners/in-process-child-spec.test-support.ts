@@ -53,6 +53,11 @@ export function createFakeSession(sessionId = "child-session-1"): FakeSessionCon
   const session: ChildSession = {
     sessionId,
     prompt(text: string, options?: ChildPromptOptions) {
+      // A message joining the run in flight lands in the engine queue.
+      if (options?.streamingBehavior !== undefined && settle !== undefined) {
+        options.promptDisposition?.("queued")
+        return session[options.streamingBehavior](text).then(() => {})
+      }
       options?.promptDisposition?.("started")
       counters.promptCalls += 1
       promptTexts.push(text)
@@ -97,8 +102,14 @@ export function createFakeSession(sessionId = "child-session-1"): FakeSessionCon
     get promptCalls() {
       return counters.promptCalls
     },
-    resolvePrompt: () => settle?.resolve(),
-    rejectPrompt: (error: unknown) => settle?.reject(error),
+    resolvePrompt: () => {
+      settle?.resolve()
+      settle = undefined
+    },
+    rejectPrompt: (error: unknown) => {
+      settle?.reject(error)
+      settle = undefined
+    },
     emit: (event) => {
       for (const listener of listeners) listener(event)
     },
