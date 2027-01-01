@@ -36,7 +36,6 @@ function createTestTools() {
         time: { created: Date.now(), updated: Date.now() },
       },
     ],
-    filterSessionsByDate: async (sessionIDs) => sessionIDs,
     formatSessionList: async (sessionIDs) => `sessions:${sessionIDs.join(",")}`,
     sessionExists: async (sessionID) => sessionID === "ses_test123",
     readSessionMessages: async (sessionID): Promise<SessionMessage[]> =>
@@ -132,26 +131,31 @@ describe("session-manager tools", () => {
     expect(typeof result).toBe("string")
   })
 
-  test("#given newer sessions outside the to_date window #when session_list runs with to_date and limit #then the limit applies after the date filter", async () => {
-    //#given
-    const newestFirst: SessionMetadata[] = ["ses_new_1", "ses_new_2", "ses_old_1", "ses_old_2"].map((id, index) => ({
-      id,
+  describe("#given sessions updated on the first four days of a month and no messages in storage", () => {
+    const newestFirst: SessionMetadata[] = [4, 3, 2, 1].map((day) => ({
+      id: `ses_day${day}`,
       projectID: "project-1",
       directory: projectDir,
-      time: { created: 4 - index, updated: 4 - index },
+      time: { created: 0, updated: Date.UTC(2025, 11, day, 12) },
     }))
-    const { session_list } = createSessionManagerTools(mockCtx, {
-      setStorageClient: () => {},
-      getMainSessions: async ({ limit }) => newestFirst.slice(0, limit),
-      filterSessionsByDate: async (sessionIDs) => sessionIDs.filter((id) => id.startsWith("ses_old_")),
-      formatSessionList: async (sessionIDs) => `sessions:${sessionIDs.join(",")}`,
+
+    test.each([
+      { args: { from_date: "2025-12-02T00:00:00Z" }, listed: "ses_day4,ses_day3,ses_day2" },
+      { args: { to_date: "2025-12-02T12:00:00Z" }, listed: "ses_day2,ses_day1" },
+      { args: { from_date: "2025-12-02T12:00:00Z", to_date: "2025-12-03T23:59:59Z" }, listed: "ses_day3,ses_day2" },
+      { args: { to_date: "2025-12-03T23:59:59Z", limit: 2 }, listed: "ses_day3,ses_day2" },
+      { args: { from_date: "2026-01-01T00:00:00Z" }, listed: "" },
+    ])("#when session_list runs with $args #then it lists by update time and limits afterwards", async (row) => {
+      const { session_list } = createSessionManagerTools(mockCtx, {
+        setStorageClient: () => {},
+        getMainSessions: async ({ limit }) => newestFirst.slice(0, limit),
+        formatSessionList: async (sessionIDs) => `sessions:${sessionIDs.join(",")}`,
+      })
+
+      const result = await session_list.execute(row.args, mockContext)
+
+      expect(result).toBe(`sessions:${row.listed}`)
     })
-
-    //#when
-    const result = await session_list.execute({ to_date: "2025-12-01T00:00:00Z", limit: 2 }, mockContext)
-
-    //#then
-    expect(result).toBe("sessions:ses_old_1,ses_old_2")
   })
 
   test("session_read handles non-existent session", async () => {

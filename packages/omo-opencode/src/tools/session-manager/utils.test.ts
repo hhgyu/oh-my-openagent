@@ -134,15 +134,20 @@ describe("session-manager utils", () => {
     expect(result).toContain("Matches: 3")
   })
 
-  test("filterSessionsByDate filters correctly", async () => {
+  test("filterSessionsByDate keeps every session without a date", () => {
     // given
-    const sessionIDs = ["ses_001", "ses_002", "ses_003"]
+    const sessions = [1, 2, 3].map((updated) => ({
+      id: `ses_00${updated}`,
+      projectID: "project-1",
+      directory: "/project",
+      time: { created: 0, updated },
+    }))
 
     // when
-    const result = await filterSessionsByDate(sessionIDs)
+    const result = filterSessionsByDate(sessions)
 
     // then
-    expect(Array.isArray(result)).toBe(true)
+    expect(result).toEqual(sessions)
   })
 
   test("searchInSession finds matches case-insensitively", async () => {
