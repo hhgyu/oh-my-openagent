@@ -64,7 +64,7 @@ export async function applyDreamTokenBudget(
   worktree: ReflectionWorktree,
 ): Promise<ReflectionDecision> {
   const { origin, targetDoc, trigger } = run.request
-  if (trigger !== "dream" || origin === undefined || targetDoc !== undefined) return decision
+  if (trigger !== "dream" || origin === undefined || targetDoc !== undefined || decision.discarded) return decision
   if (decision.outcome !== "merged" && decision.outcome !== "no_changes") return decision
   const revision = decision.integrationSha ?? worktree.baseSha
   const estimate = await estimateCommittedSystemTokens(worktree.parent, revision)

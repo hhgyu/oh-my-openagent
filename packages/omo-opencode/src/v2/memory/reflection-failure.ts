@@ -20,6 +20,8 @@ export interface ReflectionDecision {
   readonly validatedTipSha?: string
   /** A `no_changes` run whose every entry the completion gate dropped: it must not clear the park streak. */
   readonly allEntriesDropped?: boolean
+  /** An automatic dream whose setting stopped it: nothing is published and its transcripts stay unread. */
+  readonly discarded?: true
   /** A dream left notes as they were: the commit they stand at, which holds the next automatic dream. */
   readonly notesPutBackAt?: string
 }

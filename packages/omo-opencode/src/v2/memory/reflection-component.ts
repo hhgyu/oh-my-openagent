@@ -15,6 +15,7 @@ import { loadRuntimeConfig } from "../config/runtime"
 import type { probeJournalOwner } from "../host/child-journal"
 import { createModelCatalog, type CatalogModel } from "../host/model-catalog"
 import type { BoundMemorySession } from "./binding"
+import type { ReadDreamConfig } from "./dream-off"
 import { fireDream, type DreamFireOutcome, type DreamRequest, type V2DreamOrigin } from "./dream-fire"
 import { resolveDreamTriggerSettings, type DreamTriggerSettings } from "@oh-my-opencode/memory-core/dream-gates"
 import type { MemoryLogger } from "./config"
@@ -95,7 +96,12 @@ export function createReflectionComponent(
       (registration) => ({ registration }),
       (error: unknown) => ({ error }),
     )
-  const loadConfig = seams.loadConfig ?? ((cwd: string) => loadRuntimeConfig({ cwd }).config)
+  const seamConfig = seams.loadConfig
+  const readConfig: ReadDreamConfig =
+    seamConfig === undefined
+      ? (cwd) => loadRuntimeConfig({ cwd })
+      : (cwd) => ({ config: seamConfig(cwd), sources: [], diagnostics: [] })
+  const loadConfig = (cwd: string) => readConfig(cwd).config
   const { model, provider } = context
   const catalog =
     seams.catalog ??
@@ -126,6 +132,7 @@ export function createReflectionComponent(
     },
     warn,
     resolveModel,
+    readConfig,
     ...store,
     ...(seams.deadlineMs === undefined ? {} : { deadlineMs: seams.deadlineMs }),
   })

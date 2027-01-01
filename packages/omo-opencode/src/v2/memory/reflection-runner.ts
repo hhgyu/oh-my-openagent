@@ -18,6 +18,7 @@ import type { ReflectionRequest, ReflectionWorktree, ReservedRun } from "@oh-my-
 import type { BoundMemorySession } from "./binding"
 import { applyDreamTokenBudget } from "./dream-budget"
 import { buildDreamLaunchPrompt } from "./dream-inputs"
+import { describeDreamStop, dreamStop, type ReadDreamConfig } from "./dream-off"
 import type { ReflectionChildHosting, ReflectionChildLaunch } from "./reflection-child"
 import { classifyReflectionFailure, type ReflectionDecision } from "./reflection-failure"
 import { cleanupRunWorktree, decideReflection } from "./reflection-finalize"
@@ -60,6 +61,8 @@ interface ReflectionRunnerDeps extends ReflectionStoreSeams {
   /** Overrides the per-identity `timeout_minutes` deadline. */
   readonly deadlineMs?: number
   readonly lockWaitTimeoutMs?: number
+  /** Reads the dream setting for automatic dreams already under way (see `dream-off.ts`). */
+  readonly readConfig?: ReadDreamConfig
   /** Native reflection model selection for the run (see `reflection-model.ts`); unavailable settles without launching. */
   readonly resolveModel?: (bound: BoundMemorySession, parentSessionId: string) => Promise<ReflectionModelResolution>
 }
@@ -80,6 +83,20 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
     run: ReservedRun,
     input: Omit<ReflectionRunInput, "request">,
   ): Promise<ExecutedRun> {
+    const stop = () => dreamStop(deps.readConfig, bound, run.request, deps.warn)
+    const stopped = stop()
+    if (stopped) {
+      // A waiting dream: off drops it and takes the next queued run, hold queues it again.
+      const next = await reflectionStore(bound, deps).releaseFailedLaunch(
+        run,
+        stopped === "hold" ? "requeue" : "promote",
+      )
+      deps.warn(describeDreamStop(stopped), { runId: run.runId })
+      return {
+        result: { runId: run.runId, cleanedUp: true, outcome: "no_changes", reason: "stale_dream" },
+        ...(next ? { promoted: next } : {}),
+      }
+    }
     let model = input.model
     let selection: Pick<ReflectionChildLaunch, "variant" | "fallbacks"> = {}
     if (model === undefined && deps.resolveModel !== undefined) {
@@ -142,7 +159,18 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
         ...(input.onCancel === undefined ? {} : { onCancel: input.onCancel }),
       }
       const child = await deps.launch(bound, launch)
-      decision = await decideReflection({ run, worktree, child, withWriterLock, warn: deps.warn })
+      decision = await decideReflection({
+        run,
+        worktree,
+        child,
+        withWriterLock,
+        warn: deps.warn,
+        stopped: () => {
+          const now = stop()
+          if (now) deps.warn(describeDreamStop(now), { runId: run.runId })
+          return now !== false
+        },
+      })
       if (child.attemptedModels?.length)
         decision = {
           ...decision,
@@ -172,11 +200,13 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
     const completion = await reflectionStore(bound, deps).complete(
       run.runId,
       decision.outcome,
-      decision.allEntriesDropped === true
-        ? { allEntriesDropped: true, ...held }
-        : failure === undefined
-          ? held
-          : { failure },
+      decision.discarded
+        ? { discarded: true }
+        : decision.allEntriesDropped === true
+          ? { allEntriesDropped: true, ...held }
+          : failure === undefined
+            ? held
+            : { failure },
     )
     const at = (deps.now?.() ?? new Date()).toISOString()
     await writeRunTerminal(bound, run, {

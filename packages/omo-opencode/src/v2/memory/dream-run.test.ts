@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-my-opencode/memory-core"
 import { notesUnchangedSincePutBack } from "@oh-my-opencode/memory-core/dream-selection"
-import { OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
+import { OmoConfigSchema, OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
 import { deliverDreamBudgetNotice, underSystemTokenPressure } from "./dream-budget"
 import { createScriptedFactsPorts } from "./facts.test-support"
@@ -13,6 +13,7 @@ import { DREAM_AGENT_ID } from "./reflection-agent"
 import { createReflectionChildHosting } from "./reflection-child"
 import { reflectionRunDir } from "./reflection-run-store"
 import { createReflectionRunner } from "./reflection-runner"
+import { reflectionStore } from "./reflection-run-store"
 import { REFLECTION_MEMORY_TOOL_NAME } from "./reflection-tools"
 import { createBoundIdentity, runTool, toolContext } from "./reflection.test-support"
 
@@ -23,7 +24,10 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-function setup(compileWarnTokens = 30_000) {
+function setup(
+  compileWarnTokens = 30_000,
+  readConfig?: () => ReturnType<ReturnType<typeof dreamSwitch>["readConfig"]>,
+) {
   const identity = createBoundIdentity()
   cleanups.push(identity.cleanup)
   const bound: BoundMemorySession = {
@@ -37,7 +41,13 @@ function setup(compileWarnTokens = 30_000) {
     timers: createManualTimers(),
     warn: () => undefined,
   })
-  const runner = createReflectionRunner({ launch: hosting.launch, warn: () => undefined, createRunId: () => "dream-a" })
+  let runs = 0
+  const runner = createReflectionRunner({
+    launch: hosting.launch,
+    warn: () => undefined,
+    createRunId: () => (++runs === 1 ? "dream-a" : `dream-${runs}`),
+    ...(readConfig === undefined ? {} : { readConfig }),
+  })
   const edit = hosting.tools().find((entry) => entry.name === REFLECTION_MEMORY_TOOL_NAME)
   if (edit === undefined) throw new Error("reflection_memory missing")
   const run = (request: Partial<ReflectionRequest>) =>
@@ -82,6 +92,84 @@ async function seedNotes(bound: BoundMemorySession, files: Record<string, string
 
 const outcomeOf = (report: Awaited<ReturnType<ReturnType<typeof setup>["run"]>>) =>
   report.status === "finished" ? report.runs[0] : undefined
+
+/** The `memory.dream.enabled` setting as a person changes it while a dream is under way. */
+function dreamSwitch() {
+  let state: "on" | "off" | "unreadable" = "on"
+  return {
+    set(next: typeof state): void {
+      state = next
+    },
+    readConfig: () => ({
+      config: OmoConfigSchema.parse({ memory: { dream: { enabled: state !== "off" } } }),
+      sources: state === "unreadable" ? [{ exists: true, loaded: false }] : [],
+      diagnostics: [],
+    }),
+  }
+}
+
+describe("automatic dreams turned off after they began", () => {
+  test.each(["off", "unreadable"] as const)(
+    "#given a running idle dream #when the setting becomes %s before it finishes #then none of its work is published",
+    async (next) => {
+      // given
+      const dreams = dreamSwitch()
+      const { bound, ports, run, create, final } = setup(30_000, dreams.readConfig)
+      const running = run({ origin: "idle" })
+      const child = await ports.started(1)
+      await create(child.sessionID, "reference/new.md")
+      // when
+      dreams.set(next)
+      child.finish()
+      const report = await running
+      // then
+      expect(outcomeOf(report)).toMatchObject({ outcome: "no_changes", reason: "stale_dream" })
+      expect(existsSync(join(bound.paths.repo, "reference", "new.md"))).toBe(false)
+      expect(final()["reason"]).toBe("stale_dream")
+    },
+  )
+
+  test("#given a manual dream #when dreams are off #then it still merges", async () => {
+    // given
+    const dreams = dreamSwitch()
+    const { bound, ports, run, create } = setup(30_000, dreams.readConfig)
+    dreams.set("off")
+    const running = run({})
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/new.md")
+    // when
+    child.finish()
+    const report = await running
+    // then
+    expect(outcomeOf(report)?.outcome).toBe("merged")
+    expect(existsSync(join(bound.paths.repo, "reference", "new.md"))).toBe(true)
+  })
+
+  test.each([
+    ["off", false],
+    ["unreadable", true],
+  ] as const)(
+    "#given an idle dream queued behind another #when the setting becomes %s #then it launches no child and stays queued: %s",
+    async (next, queued) => {
+      // given
+      const dreams = dreamSwitch()
+      const { bound, ports, run } = setup(30_000, dreams.readConfig)
+      const running = run({ origin: "idle" })
+      const child = await ports.started(1)
+      const waiting = await run({ origin: "idle" })
+      // when
+      dreams.set(next)
+      child.finish()
+      await running
+      // then
+      expect(waiting.status).toBe("pending")
+      expect(ports.children).toHaveLength(1)
+      const state = await reflectionStore(bound, {}).readState()
+      expect(state.active).toBeUndefined()
+      expect(state.pending !== undefined).toBe(queued)
+    },
+  )
+})
 
 describe("dream runs", () => {
   test("#given a dream with a target document #when the child edits only the target #then the omo-dream agent ran with the dream inputs and the edit merged", async () => {
