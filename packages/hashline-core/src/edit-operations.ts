@@ -52,7 +52,7 @@ export function applyHashlineEditsWithReport(content: string, edits: HashlineEdi
   const refs = collectLineRefs(sortedEdits)
   validateLineRefs(lines, refs)
 
-  const overlapError = detectOverlappingRanges(sortedEdits)
+  const overlapError = detectOverlappingRanges(dedupeResult.edits)
   if (overlapError) throw new Error(overlapError)
 
   for (const edit of sortedEdits) {

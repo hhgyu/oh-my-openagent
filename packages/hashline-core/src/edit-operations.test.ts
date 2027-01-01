@@ -521,6 +521,111 @@ describe("hashline edit operations", () => {
     expect(() => applyHashlineEdits(content, edits)).toThrow(/overlapping/i)
   })
 
+  const FIVE = ["line 1", "line 2", "line 3", "line 4", "line 5"]
+  type PlacedEdit = { op: HashlineEdit["op"]; at: number; to?: number; text: string }
+  const place = ({ op, at, to, text }: PlacedEdit): HashlineEdit =>
+    op === "replace"
+      ? { op, pos: anchorFor(FIVE, at), ...(to ? { end: anchorFor(FIVE, to) } : {}), lines: text }
+      : { op, pos: anchorFor(FIVE, at), lines: text }
+  const range: PlacedEdit = { op: "replace", at: 2, to: 4, text: "range" }
+
+  it.each<{ shape: string; edits: PlacedEdit[] }>([
+    { shape: "a one-line replace of the first line of a range", edits: [range, { op: "replace", at: 2, text: "x" }] },
+    { shape: "a one-line replace in the middle of a range", edits: [range, { op: "replace", at: 3, text: "x" }] },
+    { shape: "a one-line replace of the last line of a range", edits: [range, { op: "replace", at: 4, text: "x" }] },
+    { shape: "a one-line replace sent before the range", edits: [{ op: "replace", at: 3, text: "x" }, range] },
+    { shape: "a range of one line in a range", edits: [range, { op: "replace", at: 3, to: 3, text: "x" }] },
+    {
+      shape: "two one-line replaces of one line",
+      edits: [
+        { op: "replace", at: 3, text: "x" },
+        { op: "replace", at: 3, text: "y" },
+      ],
+    },
+    {
+      shape: "a one-line replace in a range behind a shorter range",
+      edits: [
+        { op: "replace", at: 1, text: "first" },
+        { op: "replace", at: 2, to: 5, text: "range" },
+        { op: "replace", at: 5, text: "x" },
+      ],
+    },
+    { shape: "an append after the first line of a range", edits: [range, { op: "append", at: 2, text: "x" }] },
+    { shape: "an append after a middle line of a range", edits: [range, { op: "append", at: 3, text: "x" }] },
+    { shape: "a prepend before a middle line of a range", edits: [range, { op: "prepend", at: 3, text: "x" }] },
+    { shape: "a prepend before the last line of a range", edits: [range, { op: "prepend", at: 4, text: "x" }] },
+    { shape: "an insert sent before the range", edits: [{ op: "append", at: 3, text: "x" }, range] },
+  ])("refuses $shape", ({ edits }) => {
+    //#given
+    const content = FIVE.join("\n")
+
+    //#when / #then
+    expect(() => applyHashlineEdits(content, edits.map(place))).toThrow(/overlapping/i)
+  })
+
+  it.each<{ shape: string; edits: PlacedEdit[]; expected: string[] }>([
+    {
+      shape: "an append after the line before a range",
+      edits: [range, { op: "append", at: 1, text: "x" }],
+      expected: ["line 1", "x", "range", "line 5"],
+    },
+    {
+      shape: "a prepend before the first line of a range",
+      edits: [range, { op: "prepend", at: 2, text: "x" }],
+      expected: ["line 1", "x", "range", "line 5"],
+    },
+    {
+      shape: "an append after the last line of a range",
+      edits: [range, { op: "append", at: 4, text: "x" }],
+      expected: ["line 1", "range", "x", "line 5"],
+    },
+    {
+      shape: "a prepend before the line after a range",
+      edits: [range, { op: "prepend", at: 5, text: "x" }],
+      expected: ["line 1", "range", "x", "line 5"],
+    },
+    {
+      shape: "one-line replaces of both neighbours of a range",
+      edits: [range, { op: "replace", at: 1, text: "x" }, { op: "replace", at: 5, text: "y" }],
+      expected: ["x", "range", "y"],
+    },
+    {
+      shape: "inserts around a one-line replace",
+      edits: [
+        { op: "replace", at: 3, text: "new" },
+        { op: "prepend", at: 3, text: "x" },
+        { op: "append", at: 3, text: "y" },
+      ],
+      expected: ["line 1", "line 2", "x", "new", "y", "line 4", "line 5"],
+    },
+    {
+      shape: "the same one-line replace sent twice",
+      edits: [
+        { op: "replace", at: 3, text: "new" },
+        { op: "replace", at: 3, text: "new" },
+      ],
+      expected: ["line 1", "line 2", "new", "line 4", "line 5"],
+    },
+  ])("applies $shape", ({ edits, expected }) => {
+    //#when
+    const result = applyHashlineEdits(FIVE.join("\n"), edits.map(place))
+
+    //#then
+    expect(result).toBe(expected.join("\n"))
+  })
+
+  it("numbers the refused edits in the order they were sent", () => {
+    //#given
+    const edits = [
+      { op: "replace", at: 5, text: "last" },
+      { op: "append", at: 3, text: "x" },
+      range,
+    ] satisfies PlacedEdit[]
+
+    //#when / #then
+    expect(() => applyHashlineEdits(FIVE.join("\n"), edits.map(place))).toThrow(/edit 2\b.*edit 3\b/)
+  })
+
   it("allows non-overlapping range edits", () => {
     //#given
     const content = "line 1\nline 2\nline 3\nline 4\nline 5"

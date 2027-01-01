@@ -75,7 +75,7 @@ hashline-edit-executor.ts
 ## ERROR CASES
 
 - Hash mismatch → edit rejected, diff shown with current state
-- Overlapping ranges → detected and rejected
+- Two replaces that cover the same line, or an insert inside a replaced range → rejected (an insert directly before or after the range is applied)
 - Missing `pos` for `replace` → schema error
 - `lines: null` with `append`/`prepend` → schema error
 
