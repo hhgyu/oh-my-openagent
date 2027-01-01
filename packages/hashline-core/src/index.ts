@@ -43,8 +43,6 @@ export {
 export { canonicalizeFileText, restoreFileText } from "./file-text-canonicalization"
 export type { FileTextEnvelope } from "./file-text-canonicalization"
 export {
-  stripTrailingContinuationTokens,
-  stripMergeOperatorChars,
   restoreOldWrappedLines,
   maybeExpandSingleLineMerge,
   restoreIndentForPairedReplacement,

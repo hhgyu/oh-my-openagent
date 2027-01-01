@@ -89,8 +89,8 @@ export type OmoNativeTelemetryComponentOptions = OmoNativeSessionOptions & {
 export const CONSENT_CACHE_MS = 5_000
 /** How often a persisted window re-checks consent, so an opt-out deletes it even if no turn follows. */
 export const CONSENT_CHECK_INTERVAL_MS = 5_000
-/** How long a failed drop flush waits before draining the still-queued events again; the gate stays closed meanwhile. */
-const DROP_RETRY_MS = 5_000
+/** The waits between drains of the still-queued events after a failed drop flush; the gate stays closed, also after the last. */
+const DROP_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000]
 /** What a session hashes to while consent is off: no salt is read or created, and no event carrying it is sent. */
 const OPTED_OUT_SESSION_HASH = "opted-out"
 
@@ -417,29 +417,34 @@ function sharedTransportFactory(
     })
     // Holds the gate closed until one drain of the queue has finished. A drop flush that fails keeps
     // its hold and drains again later: whatever it left queued was captured before the withdrawal, so no
-    // later flush may send it, even after consent comes back.
-    const drainUnsent = (): void => {
-      if (transport.flush === undefined) return
-      dropping += 1
-      transport.flush().then(
+    // later flush may send it, even after consent comes back or the last drain failed too.
+    const drain = (failures: number): void => {
+      transport.flush?.().then(
         () => {
           dropping -= 1
         },
         (error: unknown) => {
-          options.diagnostics?.({
-            event: "telemetry_drop_flush_failed",
-            source: "omo-native-component",
-            error,
-            errorKind: error instanceof Error ? "error" : "non_error",
-          })
+          if (failures === 0)
+            options.diagnostics?.({
+              event: "telemetry_drop_flush_failed",
+              source: "omo-native-component",
+              error,
+              errorKind: error instanceof Error ? "error" : "non_error",
+            })
+          const delayMs = DROP_RETRY_DELAYS_MS[failures]
+          if (delayMs === undefined) return
           dropRetry = setTimeout(() => {
             dropRetry = undefined
-            dropping -= 1
-            drainUnsent()
-          }, DROP_RETRY_MS)
+            drain(failures + 1)
+          }, delayMs)
           dropRetry.unref?.()
         },
       )
+    }
+    const drainUnsent = (): void => {
+      if (transport.flush === undefined) return
+      dropping += 1
+      drain(0)
     }
     state.dropQueued = drainUnsent
     state.traces = transport.traces

@@ -188,7 +188,17 @@ function mergeInitialization(
 ): Record<string, unknown> | undefined {
   if (builtin === undefined) return entry
   if (entry === undefined) return builtin
-  return { ...builtin, ...entry }
+  return mergeOptions(builtin, entry)
+}
+
+function mergeOptions(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
+  const merged = new Map(Object.entries(base))
+  for (const [key, value] of Object.entries(override)) {
+    const current = merged.get(key)
+    merged.set(key, isRecord(current) && isRecord(value) ? mergeOptions(current, value) : value)
+  }
+  // Object.fromEntries defines keys, so a "__proto__" key from a config file stays data.
+  return Object.fromEntries(merged)
 }
 
 function createServer(input: {
