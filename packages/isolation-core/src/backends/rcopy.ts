@@ -1,7 +1,7 @@
 import { chmod, copyFile, cp, lstat, mkdir, readFile, readlink, rm, symlink, utimes } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { IsolationUnavailableError, type IsolationBackend, type IsolationContext } from "../backend"
-import { exists, git, gitResult } from "../git/command"
+import { exists, git, gitResult, PATCH_DIFF_OPTIONS } from "../git/command"
 import { markStarted } from "../backend-marker"
 import { copyBudget, copyTree } from "./copy-tree"
 
@@ -10,9 +10,9 @@ export async function seedDirtyState(
   merged: string,
   consume: (size: number) => void = () => {},
 ): Promise<void> {
-  const staged = await git(lower, ["diff", "--binary", "--no-color", "--no-ext-diff", "--cached"])
+  const staged = await git(lower, ["diff", ...PATCH_DIFF_OPTIONS, "--cached"])
   if (staged.length) await git(merged, ["apply", "--index", "--binary", "-"], staged)
-  const unstaged = await git(lower, ["diff", "--binary", "--no-color", "--no-ext-diff"])
+  const unstaged = await git(lower, ["diff", ...PATCH_DIFF_OPTIONS])
   if (unstaged.length) await git(merged, ["apply", "--binary", "-"], unstaged)
   const untracked = await git(lower, ["ls-files", "--others", "--exclude-standard", "-z"])
   for (const entry of untracked.toString().split("\0").filter(Boolean)) {
