@@ -84,6 +84,16 @@ const parseInput = (text: string): Credentials | null => {
   }
 }
 
+/** Recovery state fences one refresh token: adopting that token again keeps it, and only another token supersedes it. */
+const fenceOf = (current: Credentials | null, incoming: Credentials) => {
+  if (current === null || current.refreshToken !== incoming.refreshToken) return {}
+  const { refreshState, refreshAttempt } = current
+  return {
+    ...(refreshState === undefined ? {} : { refreshState }),
+    ...(refreshAttempt === undefined ? {} : { refreshAttempt }),
+  }
+}
+
 async function adopt(dependencies: AccountCommandDependencies, replace: boolean): Promise<number> {
   const incoming = parseInput(await dependencies.readStdin())
   if (incoming === null) {
@@ -101,10 +111,10 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
       const keepCurrent =
         current !== null &&
         current.device.id === incoming.device.id &&
-        current.refreshState !== "uncertain" &&
+        (current.refreshState !== "uncertain" || current.refreshToken === incoming.refreshToken) &&
         Date.parse(current.accessTokenExpiresAt) > Date.parse(incoming.accessTokenExpiresAt)
       if (current !== null && current.device.id !== incoming.device.id) await session.discard(current, "replaced")
-      if (!keepCurrent) await dependencies.store.write(incoming)
+      if (!keepCurrent) await dependencies.store.write({ ...incoming, ...fenceOf(current, incoming) })
       await session.clearSignedOutMarker()
       // The committed value names its generation, so the hand-over can tell this sign-in from a later one.
       const handsOver = !keepCurrent && dependencies.deviceService !== undefined

@@ -99,6 +99,28 @@ function fakeService(answer: (body: Record<string, unknown>) => Response) {
 }
 
 describe("omo account", () => {
+  test.each([
+    ["the same", "rt-dev_a", "uncertain", []],
+    ["a newer", "rt-second", undefined, ["rt-second"]],
+  ] as const)(
+    "#given a stored sign-in fenced after an unconfirmed refresh #when %s refresh token is adopted #then only a newer one is ever sent",
+    async (_name, refreshToken, fence, sent) => {
+      const service = fakeService(() => Response.json(credential("dev_a", 3_600_000)))
+      const { store, current } = memoryStore({ ...credential("dev_a", -1_000), refreshState: "uncertain" })
+      try {
+        const adopted = await run(store, ["adopt"], {
+          stdin: JSON.stringify(credential("dev_a", -1_000, refreshToken)),
+          api: service.api,
+        })
+        expect([adopted.code, current()?.refreshState]).toEqual([ACCOUNT_EXIT.ok, fence])
+        await run(store, ["token"], { api: service.api })
+        expect(service.refreshTokens).toEqual([...sent])
+      } finally {
+        service.stop()
+      }
+    },
+  )
+
   const adopted = credential("dev_a", -1_000)
   test.each([
     ["another device's sign-in", [credential("dev_b", -1_000)]],
