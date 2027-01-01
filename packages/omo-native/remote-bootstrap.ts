@@ -87,13 +87,16 @@ const bootstrap = async (io: BootstrapIo, setup: BootstrapSetup, json: boolean, 
 
 /**
  * Hands the signed-in session's device keys to the running service through the handoff a fresh `omo login` uses;
- * "signed_out" when there is no signed-in session to hand over, "not_linked" when the service did not take it.
+ * "signed_out" when there is no signed-in session to hand over, "not_linked" when the service did not take it,
+ * "link_unknown" when the service did not answer.
  */
-export type DeviceLink = () => Promise<"linked" | "signed_out" | "not_linked">
+export type DeviceLink = () => Promise<"linked" | "signed_out" | "not_linked" | "link_unknown">
 
 const NOT_LINKED = "This device is not linked to the OmO device service yet. Run omo login to link it."
 const LINK_FAILED =
   "This device is not linked to the OmO device service: the sign-in did not reach it. Run omo remote enable to try again."
+const LINK_UNKNOWN =
+  "The OmO device service did not answer, so it is unknown whether this device is linked to it. Check: omo remote status."
 
 /** What turns remote sessions on for this device beyond the bootstrap itself (omo#13602). */
 export type RemoteSetup = {
@@ -164,6 +167,7 @@ async function enableRemote(
   const link = outcome.status.device === null ? await remote.linkDevice() : "linked"
   if (link === "signed_out") io.error(NOT_LINKED)
   if (link === "not_linked") io.error(LINK_FAILED)
+  if (link === "link_unknown") io.error(LINK_UNKNOWN)
   await applyColdWake(remote.coldWake, enabled, io.error)
   return enabled && link !== "linked" ? "on_unlinked" : enabled
 }
@@ -253,8 +257,11 @@ export async function runBootstrapVerb(
   let status = outcome.status
   try {
     if (optedOut && status.enabled) await outcome.service.setEnabled(false)
-    if (!optedOut && status.enabled && status.device === null && (await remote.linkDevice()) === "not_linked")
-      io.error(LINK_FAILED)
+    if (!optedOut && status.enabled && status.device === null) {
+      const link = await remote.linkDevice()
+      if (link === "not_linked") io.error(LINK_FAILED)
+      if (link === "link_unknown") io.error(LINK_UNKNOWN)
+    }
     if (optedOut || status.device === null) status = await outcome.service.status()
     if (json) io.output(JSON.stringify({ state: "connected", status }))
     else for (const line of statusLines(status, outcome.service.serviceVersion)) io.output(line)

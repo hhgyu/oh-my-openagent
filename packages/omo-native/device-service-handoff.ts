@@ -6,6 +6,7 @@ import {
   deviceServiceStateDir,
   forgetDeviceService,
   handDeviceKeys,
+  LocalApiError,
 } from "../device-service-core/src/index.ts"
 import { connectOrNotRunning } from "../device-service-core/src/hand-device-keys.ts"
 import { refuseIfLocalOnly } from "../device-service-core/src/local-only.ts"
@@ -34,6 +35,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 // `omo account adopt` answers after the hand-off, so a stalled account read must not hold its reply back for long.
 const ACCOUNT_READ_LIMIT_MS = 10_000
+// The credential lock is held while this answer is awaited, and another credential command gives up on it after 15 s.
+const ADOPT_ANSWER_LIMIT_MS = 5_000
+
+/** The request may have reached the service although no answer came, so it may or may not hold the keys. */
+const unanswered = (error: unknown): boolean =>
+  error instanceof LocalApiError && (error.code === "request_timeout" || error.code === "closed")
+
+const answeredInTime = <T>(sent: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    AbortSignal.timeout(ADOPT_ANSWER_LIMIT_MS).addEventListener(
+      "abort",
+      () => reject(new LocalApiError("request_timeout", "it did not answer in time")),
+      { once: true },
+    )
+    sent.then(resolve, reject)
+  })
 
 /** The account a sign-in belongs to, asked of the service with the token the sign-in holds in memory. */
 async function accountOf(api: string, credentials: Credentials, doFetch: typeof fetch): Promise<string> {
@@ -81,25 +98,24 @@ export function cliDeviceServiceHandoff(options: {
         const credentials = stored.accountId === undefined && renew !== undefined ? await renew() : stored
         if (credentials === null) throw new Error("this device is no longer signed in")
         const account = await accountOf(options.api, credentials, doFetch)
-        const sent = await whileStored(() =>
-          handDeviceKeys({
-            stateDir,
-            connect,
-            when: "always",
-            log: options.log,
-            credential: {
-              device: { id: credentials.device.id, name: credentials.device.name },
-              signingPrivateKey: credentials.signingPrivateKey,
-              sealingPrivateKey: credentials.sealingPrivateKey,
-              account,
-            },
-          }),
-        )
+        const sent = await handDeviceKeys({
+          stateDir,
+          connect,
+          when: "always",
+          log: options.log,
+          sending: (send) => whileStored(() => answeredInTime(send())),
+          credential: {
+            device: { id: credentials.device.id, name: credentials.device.name },
+            signingPrivateKey: credentials.signingPrivateKey,
+            sealingPrivateKey: credentials.sealingPrivateKey,
+            account,
+          },
+        })
         // The endpoint file is there, so the service is installed and did not get the keys; the reason is logged.
         if (sent === "not_running") return "not_handed_over"
       } catch (error) {
         report("handing this sign-in to it")(error)
-        return "not_handed_over"
+        return unanswered(error) ? "unanswered" : "not_handed_over"
       }
     },
     machineDevice: async () => {
@@ -156,19 +172,21 @@ const linkSession = (api: string, store: LinkStore): Session => {
 
 /**
  * Links the device service with the stored sign-in; "signed_out" when there is none, or when it turned out to have
- * ended, "not_linked" when the sign-in is kept but did not reach the service. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
+ * ended, "not_linked" when the sign-in is kept but did not reach the service, "link_unknown" when the service did not
+ * answer the send. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
  * read: it gives up at SESSION_READ_WAIT instead of waiting on an unanswered keychain approval (#11999).
  */
 export async function linkStoredSignIn(
   api: string,
   deviceService: Pick<DeviceServiceHandoff, "adopt">,
   store: LinkStore = {},
-): Promise<"linked" | "signed_out" | "not_linked"> {
+): Promise<"linked" | "signed_out" | "not_linked" | "link_unknown"> {
   const stored = await createCredentialStore(api, { ...store, wait: SESSION_READ_WAIT }).read()
   if (stored === null) return "signed_out"
   try {
     const outcome = await handOverSignIn(deviceService, linkSession(api, store), stored)
     if (outcome === "signed_out") return outcome
+    if (outcome === "unanswered") return "link_unknown"
     return outcome === "signed_in" ? "linked" : "not_linked"
   } catch (error) {
     if (error instanceof SessionEnded) return "signed_out"

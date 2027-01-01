@@ -8,7 +8,8 @@ const losesSignIn = (error: unknown): boolean =>
 /**
  * Hands a stored sign-in to the device service, which renews it only when it needs its token (#16675). A renewal after
  * which the stored sign-in cannot be relied on any more is thrown, so the caller cannot report success; after any other
- * failure the sign-in is intact, the hand-off has reported why, and the answer is "not_handed_over". "signed_out": another
+ * failure the sign-in is intact, the hand-off has reported why, and the answer is "not_handed_over", or "unanswered" when
+ * the service may hold it. "signed_out": another
  * process removed the sign-in meanwhile. A sign-in that replaced it meanwhile is never renewed or handed over:
  * CredentialIdentityChanged.
  */
@@ -16,7 +17,7 @@ export async function handOverSignIn(
   deviceService: Pick<DeviceServiceHandoff, "adopt">,
   session: Pick<Session, "accessSnapshot" | "update">,
   credentials: Credentials,
-): Promise<"signed_in" | "signed_out" | "not_handed_over"> {
+): Promise<"signed_in" | "signed_out" | "not_handed_over" | "unanswered"> {
   let lost: { readonly error: unknown } | undefined
   let signedOut = false
   const noting = async <T>(step: () => Promise<T>): Promise<T> => {

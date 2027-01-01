@@ -64,13 +64,16 @@ export const handDeviceKeys = async (options: {
   readonly when: "always" | "not_adopted"
   /** One line when an endpoint file is there but no service answers it. */
   readonly log?: (line: string) => void
+  /** Runs the adopt send, once connected: the one step a caller may need to hold a lock for. */
+  readonly sending?: <T>(send: () => Promise<T>) => Promise<T>
 }): Promise<"adopted" | "already_adopted" | "not_running"> => {
   if (!existsSync(deviceServiceEndpointPath(options.stateDir))) return "not_running"
   const service = await connectOrNotRunning(options.connect, options.log)
   if (service === "not_running") return "not_running"
   try {
     if (options.when === "not_adopted" && adopted(await service.status())) return "already_adopted"
-    await service.adopt(options.credential)
+    const send = () => service.adopt(options.credential)
+    await (options.sending === undefined ? send() : options.sending(send))
     return "adopted"
   } finally {
     service.close()

@@ -17,6 +17,7 @@ import {
   credentialId,
   type CredentialStore,
 } from "../../omo-opencode/src/cli/service-auth/keystore"
+import { heldCredentialLease, withCredentialLock } from "../../omo-opencode/src/cli/service-auth/credential-lock"
 import type { Credentials } from "../../omo-opencode/src/cli/service-auth/protocol"
 import { createSession, type DeviceServiceHandoff } from "../../omo-opencode/src/cli/service-auth/session"
 import { signedOutMarkerPath, writeSignedOutMarker } from "../../omo-opencode/src/cli/service-auth/signed-out-marker"
@@ -57,10 +58,13 @@ const signedIn = (accountId?: string): Credentials => ({
   ...(accountId === undefined ? {} : { accountId }),
 })
 
-async function runningService(version = "0.1.3") {
+async function runningService(
+  version = "0.1.3",
+  behavior: Pick<Parameters<typeof startFakeOwner>[0], "mode" | "onWithheld"> = {},
+) {
   const stateDir = join(temp(), "ds")
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-  const owner = await startFakeOwner({ stateDir, world: { ...defaultWorld(), service_version: version } })
+  const owner = await startFakeOwner({ stateDir, world: { ...defaultWorld(), service_version: version }, ...behavior })
   owners.push(owner)
   const connect = async () => {
     const service = await connectDeviceService({ version: "5.1.60", stateDir })
@@ -434,6 +438,61 @@ describe("omo account verbs and the device service", () => {
       [expect.objectContaining({ adopted: true, handedOver: false })],
     ])
     expect(await linkStoredSignIn(api, handoff, store)).toBe("not_linked")
+  })
+
+  test("#given a service that never answers the adoption #when the hand-over's limit passes #then the credential lock is free again and the answer is unknown", async () => {
+    let withheld = Promise.withResolvers<void>()
+    const s = await runningService("0.1.3", { mode: "silent-requests", onWithheld: () => withheld.resolve() })
+    let passing = new AbortController()
+    const limits: number[] = []
+    const limit = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms)
+      passing = new AbortController()
+      return passing.signal
+    })
+    onTestFinished(() => limit.mockRestore())
+    const api = "http://127.0.0.1:9"
+    const home = temp()
+    const store = { secrets: memorySecrets().api, lockProbe: async () => "unlocked" as const, notice: () => {}, home }
+    const heldAtConnect: boolean[] = []
+    const handoff = cliDeviceServiceHandoff({
+      api,
+      stateDir: s.stateDir,
+      connect: async () => {
+        heldAtConnect.push(heldCredentialLease(api, home) !== undefined)
+        return s.connect()
+      },
+      log: () => {},
+    })
+    const replies: Record<string, unknown>[] = []
+    const verb = runAccountVerb(
+      {
+        api,
+        store: createCredentialStore(api, store),
+        home,
+        deviceService: handoff,
+        pinDir: () => join(home, "pins"),
+        readStdin: async () => JSON.stringify(signedIn("acct_42")),
+        output: (line) => replies.push(JSON.parse(line)),
+        error: () => {},
+      },
+      ["adopt"],
+    )
+    await withheld.promise
+    // Another credential command gives up on the lock after 15 s, so the send under it must end well before that.
+    expect([heldAtConnect, limits.length, Math.max(...limits) <= 5_000]).toEqual([[false], 1, true])
+    passing.abort()
+
+    expect([await verb, replies]).toEqual([
+      ACCOUNT_EXIT.handOverFailed,
+      [expect.objectContaining({ adopted: true, handedOver: "unknown" })],
+    ])
+    await withCredentialLock(api, async () => undefined, home)
+    withheld = Promise.withResolvers<void>()
+    const linking = linkStoredSignIn(api, handoff, store)
+    await withheld.promise
+    passing.abort()
+    expect(await linking).toBe("link_unknown")
   })
 
   test.each([
