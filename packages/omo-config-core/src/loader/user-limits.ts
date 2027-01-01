@@ -1,13 +1,33 @@
 import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
+import { isDeepStrictEqual } from "node:util"
+
+import { mergeOmoConfigRecords } from "./merge"
+import { isPattern, nameCovers, sameTool } from "./tool-names"
 
 type ReadonlyDocument = Readonly<Record<string, unknown>>
 
+export type KeepUserLimitsOptions = {
+  /**
+   * OmO Native and OpenCode 2 give a task agent only the tools its `tools` names, so there a tool the user's own list
+   * leaves out is a limit too. In OpenCode 1 a `true` only allows that one tool.
+   */
+  readonly toolAllowlist?: boolean
+}
+
 const STRICTNESS: Readonly<Record<string, number>> = { allow: 0, ask: 1, deny: 2 }
+const DENY = 2
 const strictness = (value: unknown): number => (typeof value === "string" ? (STRICTNESS[value] ?? 0) : 0)
 const stricter = (left: unknown, right: unknown): unknown => (strictness(left) >= strictness(right) ? left : right)
+const strictest = (values: readonly number[]): number => Math.max(0, ...values)
 
-/** One permission, a value or a map of patterns, never looser than the user set it. */
-function keepPermission(user: unknown, merged: unknown): unknown {
+/** The fields of an agent or a category that hold a limit. */
+export const LIMIT_FIELDS = ["tools", "permission", "permissions", "disallowed_tools", "allowed_subagents"] as const
+
+/**
+ * One permission, a value or a map of patterns, never looser than the user set it. `floor` is the strictest thing the
+ * user says about the tool in any field: a pattern of the project's own must reach it.
+ */
+function keepPermission(user: unknown, merged: unknown, floor: number): unknown {
   if (user === undefined) return merged
   if (!isPlainRecord(user)) {
     if (!isPlainRecord(merged)) return stricter(user, merged)
@@ -17,113 +37,177 @@ function keepPermission(user: unknown, merged: unknown): unknown {
     ])
   }
   if (!isPlainRecord(merged)) {
-    if (strictness(merged) === strictness("deny")) return merged
-    return Object.fromEntries(Object.entries(user).map(([pattern, value]) => [pattern, stricter(value, merged)]))
+    if (strictness(merged) === DENY) return merged
+    return Object.fromEntries([
+      ...(strictness(merged) > 0 ? [["*", merged]] : []),
+      ...Object.entries(user).map(([pattern, value]) => [pattern, stricter(value, merged)]),
+    ])
   }
-  const strictest = Math.max(...Object.values(user).map(strictness))
   return Object.fromEntries(
     Object.entries(merged).flatMap(([pattern, value]) => {
       if (Object.hasOwn(user, pattern)) return [[pattern, stricter(user[pattern], value)]]
       // A pattern of the project's own could let through what one of the user's patterns stops.
-      return strictness(value) >= strictest ? [[pattern, value]] : []
+      return strictness(value) >= floor ? [[pattern, value]] : []
     }),
   )
 }
 
-const mapValues = (record: ReadonlyDocument, change: (key: string, value: unknown) => unknown) =>
-  Object.fromEntries(Object.entries(record).map(([key, value]) => [key, change(key, value)]))
+/** A project's permission for a tool the user limits only through `permissions` rules: what is looser is left out. */
+function withoutLooser(value: unknown, floor: number): unknown {
+  if (!isPlainRecord(value)) return strictness(value) >= floor ? value : undefined
+  const kept = Object.entries(value).filter(([, effect]) => strictness(effect) >= floor)
+  return kept.length === 0 ? undefined : Object.fromEntries(kept)
+}
 
 const strings = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []
 
-/** OpenCode asks one permission, `edit`, for all of these tools. */
-const EDIT_TOOLS = ["edit", "write", "patch", "multiedit", "apply_patch"]
-const related = (name: string): readonly string[] => (EDIT_TOOLS.includes(name) ? EDIT_TOOLS : [name])
-const isPattern = (name: string): boolean => /[*?]/.test(name)
-/** The pattern's own characters are escaped by hand: `RegExp.escape` needs Node 24, the Codex edition runs from 20. */
-const matches = (pattern: string, name: string): boolean =>
-  new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replaceAll("*", ".*")
-      .replaceAll("?", ".")}$`,
-  ).test(name)
-
-/** What the user says about a name in one field: the entry of that name, else those of their patterns that match it. */
+/** What the user says about a name in one field: the entries of that name, else those of their patterns that match it. */
 function ownEntries(field: unknown, name: string): readonly unknown[] {
   if (!isPlainRecord(field)) return []
-  if (Object.hasOwn(field, name)) return [field[name]]
-  return Object.entries(field).flatMap(([pattern, value]) =>
-    isPattern(pattern) && matches(pattern, name) ? [value] : [],
-  )
+  const entries = Object.entries(field)
+  const named = entries.filter(([key]) => key.toLowerCase() === name.toLowerCase())
+  const found = named.length > 0 ? named : entries.filter(([key]) => isPattern(key) && nameCovers(key, name))
+  return found.map(([, value]) => value)
 }
 
-function keepWorkerLimits(user: unknown, merged: unknown): unknown {
-  if (!isPlainRecord(user) || !isPlainRecord(merged)) return merged
+const permissionLevels = (value: unknown): readonly number[] =>
+  isPlainRecord(value) ? Object.values(value).map(strictness) : [strictness(value)]
+
+const isOwn = (field: unknown, name: string): boolean => isPlainRecord(field) && Object.hasOwn(field, name)
+
+function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimitsOptions): unknown {
+  if (!isPlainRecord(user)) return merged
+  if (!isPlainRecord(merged)) return user
   const { tools, permission } = user
   const disallowed = strings(user["disallowed_tools"])
-  const denied = (value: unknown): boolean => strictness(value) === strictness("deny")
-  const limited =
-    disallowed.length > 0 ||
-    (isPlainRecord(tools) && Object.values(tools).includes(false)) ||
-    (isPlainRecord(permission) && Object.values(permission).some((value) => value !== "allow"))
-  // A limit counts whichever of the three fields holds it.
-  const forbids = (name: string): boolean =>
-    related(name).some(
-      (tool) =>
-        disallowed.includes(tool) ||
-        ownEntries(tools, tool).includes(false) ||
-        ownEntries(permission, tool).some(denied),
+  const rules = Array.isArray(user["permissions"]) ? user["permissions"].filter(isPlainRecord) : []
+  const strictestLimit = strictest([
+    ...(disallowed.length > 0 ? [DENY] : []),
+    ...(isPlainRecord(tools) && Object.values(tools).includes(false) ? [DENY] : []),
+    ...(isPlainRecord(permission) ? Object.values(permission).flatMap(permissionLevels) : []),
+    ...rules.map((rule) => strictness(rule["effect"])),
+  ])
+  const limited = strictestLimit > 0
+  const isAllowlist =
+    options.toolAllowlist === true &&
+    isPlainRecord(tools) &&
+    tools["*"] !== true &&
+    Object.entries(tools).some(([name, value]) => value === true && !isPattern(name))
+
+  const isDisallowed = (tool: string): boolean => disallowed.some((entry) => nameCovers(entry, tool))
+  const ruleLevel = (name: string): number =>
+    strictest(
+      rules.flatMap(({ action, effect }) =>
+        typeof action === "string" && sameTool(name).some((tool) => nameCovers(action, tool))
+          ? [strictness(effect)]
+          : [],
+      ),
     )
-  const isOwn = (field: unknown, name: string): boolean => isPlainRecord(field) && Object.hasOwn(field, name)
+  // A limit counts whichever of the fields holds it.
+  const level = (name: string): number =>
+    strictest([
+      ruleLevel(name),
+      ...sameTool(name).flatMap((tool) => [
+        ...(isDisallowed(tool) || ownEntries(tools, tool).includes(false) ? [DENY] : []),
+        ...ownEntries(permission, tool).flatMap(permissionLevels),
+      ]),
+    ])
+  const forbids = (name: string): boolean =>
+    sameTool(name).some(
+      (tool) =>
+        isDisallowed(tool) ||
+        ownEntries(tools, tool).includes(false) ||
+        ownEntries(permission, tool).some((value) => strictness(value) === DENY),
+    )
 
   const kept: Record<string, unknown> = { ...merged }
   if (isPlainRecord(merged["tools"]))
     kept["tools"] = Object.fromEntries(
       Object.entries(merged["tools"]).flatMap(([name, value]) => {
-        if (isOwn(tools, name)) return [[name, ownEntries(tools, name).includes(false) ? false : value]]
+        if (isPlainRecord(tools) && isOwn(tools, name)) return [[name, tools[name] === false ? false : value]]
         if (value === false) return [[name, value]]
         // A pattern of the project's own could let through what the user stops by name.
-        if (isPattern(name)) return limited ? [] : [[name, value]]
+        if (isPattern(name)) return limited || isAllowlist ? [] : [[name, value]]
         if (forbids(name)) return [[name, false]]
         // The user asked to be asked, or allowed only a part: a plain `true` beside it could end that.
-        const restricted = related(name).some((tool) => ownEntries(permission, tool).some((own) => own !== "allow"))
-        return restricted ? [] : [[name, value]]
+        return level(name) > 0 || isAllowlist ? [] : [[name, value]]
       }),
     )
+  else if (isPlainRecord(tools)) kept["tools"] = tools
   if (isPlainRecord(merged["permission"]))
     kept["permission"] = Object.fromEntries(
       Object.entries(merged["permission"]).flatMap(([name, value]) => {
         if (isPlainRecord(permission) && isOwn(permission, name))
-          return [[name, keepPermission(permission[name], value)]]
-        if (denied(value)) return [[name, value]]
+          return [[name, keepPermission(permission[name], value, level(name))]]
+        if (strictness(value) === DENY) return [[name, value]]
         if (isPattern(name)) return limited ? [] : [[name, value]]
         if (forbids(name)) return [[name, "deny"]]
-        return [[name, ownEntries(permission, name).reduce((kept, own) => keepPermission(own, kept), value)]]
+        const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
+        const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
+        const left = withoutLooser(within, ruleLevel(name))
+        return left === undefined ? [] : [[name, left]]
       }),
     )
+  else if (isPlainRecord(permission)) kept["permission"] = permission
+  if (Array.isArray(merged["permissions"])) {
+    if (limited) {
+      const added = merged["permissions"].filter((rule) => {
+        if (!isPlainRecord(rule) || rules.some((own) => isDeepStrictEqual(own, rule))) return false
+        const { action, effect } = rule
+        return typeof action === "string" && strictness(effect) >= (isPattern(action) ? strictestLimit : level(action))
+      })
+      kept["permissions"] = [...rules, ...added]
+    }
+  } else if (Array.isArray(user["permissions"])) kept["permissions"] = user["permissions"]
   if (disallowed.length > 0)
     kept["disallowed_tools"] = [...new Set([...disallowed, ...strings(merged["disallowed_tools"])])]
   if (Array.isArray(user["allowed_subagents"])) {
     const allowed = strings(user["allowed_subagents"])
-    kept["allowed_subagents"] = strings(merged["allowed_subagents"]).filter((name) => allowed.includes(name))
+    kept["allowed_subagents"] = Array.isArray(merged["allowed_subagents"])
+      ? strings(merged["allowed_subagents"]).filter((name) => allowed.includes(name))
+      : allowed
   }
   return kept
+}
+
+/** The entry a project wrote under another case of the user's name, on top of the limits the user set under theirs. */
+function withOwnLimits(user: unknown, merged: unknown): unknown {
+  if (!isPlainRecord(user) || !isPlainRecord(merged)) return merged
+  const limits = Object.fromEntries(
+    LIMIT_FIELDS.flatMap((field) => (Object.hasOwn(user, field) ? [[field, user[field]]] : [])),
+  )
+  return mergeOmoConfigRecords(limits, merged)
 }
 
 /**
  * The merged settings with what the user's own files forbid an agent or a category still forbidden: a project may add
  * to these limits, not lift them.
  */
-export function keepUserLimits(user: ReadonlyDocument, merged: ReadonlyDocument): Record<string, unknown> {
+export function keepUserLimits(
+  user: ReadonlyDocument,
+  merged: ReadonlyDocument,
+  options: KeepUserLimitsOptions = {},
+): Record<string, unknown> {
   const kept: Record<string, unknown> = { ...merged }
   for (const section of ["agents", "categories"]) {
     const own = user[section]
     const all = merged[section]
-    if (!isPlainRecord(own) || !isPlainRecord(all)) continue
+    if (!isPlainRecord(own) || all === undefined) continue
+    if (!isPlainRecord(all)) {
+      kept[section] = own
+      continue
+    }
     // The OpenCode edition finds an agent whatever the case of its name.
     const sameName = (name: string) => Object.keys(own).find((key) => key.toLowerCase() === name.toLowerCase())
-    kept[section] = mapValues(all, (name, value) => keepWorkerLimits(own[name] ?? own[sameName(name) ?? name], value))
+    kept[section] = Object.fromEntries(
+      Object.entries(all).map(([name, value]) => {
+        if (Object.hasOwn(own, name)) return [name, keepWorkerLimits(own[name], value, options)]
+        const other = sameName(name)
+        if (other === undefined || !isPlainRecord(value)) return [name, value]
+        return [name, keepWorkerLimits(own[other], withOwnLimits(own[other], value), options)]
+      }),
+    )
   }
   return kept
 }

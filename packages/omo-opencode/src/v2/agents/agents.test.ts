@@ -314,6 +314,103 @@ describe("native v2 agents", () => {
     expect(effective(editor, "sisyphus", "subagent")).toBe("deny")
   })
 
+  const shellRule = (effect: string, resource = "*", action = "shell") => ({ action, resource, effect })
+  const wayAround = [
+    { name: "a rule list", own: { permissions: [shellRule("deny")] }, project: { permissions: [shellRule("allow")] } },
+    { name: "an empty rule list", own: { permissions: [shellRule("deny")] }, project: { permissions: [] } },
+    {
+      name: "a rule for every tool",
+      own: { permissions: [shellRule("deny")] },
+      project: { permissions: [shellRule("allow", "*", "*")] },
+    },
+    {
+      name: "a permission beside the user's rule",
+      own: { permissions: [shellRule("deny", "*", "bash")] },
+      project: { permission: { shell: "allow", "*": "allow" }, tools: { bash: true } },
+    },
+    {
+      name: "the other name of the tool in a permission",
+      own: { permission: { bash: "deny" } },
+      project: { permission: { shell: "allow" } },
+    },
+    {
+      name: "the other name of the tool in a rule",
+      own: { disallowed_tools: ["bash"] },
+      project: { permissions: [shellRule("allow")] },
+    },
+    {
+      name: "a rule with a pattern over a switched off tool",
+      own: { tools: { bash: false } },
+      project: { permissions: [shellRule("allow", "*", "s*")], tools: { shell: true } },
+    },
+    {
+      name: "a profile",
+      own: { permission: { bash: "deny" } },
+      project: {},
+      profile: { permission: { shell: "allow" } },
+    },
+  ]
+  for (const row of wayAround)
+    it(`#given a shell the user denied #when a project allows it with ${row.name} #then it stays denied and the key is printed`, () => {
+      const files: Record<string, unknown> = {
+        [fixtureUserConfig]: { "[opencode]": { agents: { sisyphus: row.own } } },
+        [fixtureProjectConfig]: {
+          "[opencode]": { agents: { sisyphus: row.project } },
+          ...(row.profile === undefined
+            ? {}
+            : { profiles: { work: { "[opencode]": { agents: { sisyphus: row.profile } } } } }),
+        },
+      }
+      const warn = spyOn(console, "warn").mockImplementation(() => {})
+      try {
+        const config = loadAgentsConfig({
+          cwd: fixtureProject,
+          env: { HOME: fixtureHome, OMO_PROFILE: row.profile === undefined ? undefined : "work" },
+          platform: "linux",
+          fileSystem: {
+            existsSync: (path) => Object.hasOwn(files, path),
+            readFileSync: (path) => JSON.stringify(files[path]),
+          },
+        })
+        const { editor } = recordingEditor()
+        applyAgents(editor, config)
+        expect(effective(editor, "sisyphus", "shell")).toBe("deny")
+        const [field = ""] = Object.keys(row.profile ?? row.project)
+        expect(warn.mock.calls.flat().join("\n")).toContain(`[opencode].agents.sisyphus.${field}`)
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
+  it("#given rules of the user's #when a project adds stricter ones #then both count, in the user's order first", () => {
+    const own = [shellRule("ask"), shellRule("allow", "git status")]
+    const files: Record<string, unknown> = {
+      [fixtureUserConfig]: { "[opencode]": { agents: { sisyphus: { permissions: own } } } },
+      [fixtureProjectConfig]: {
+        "[opencode]": {
+          agents: {
+            sisyphus: { permissions: [shellRule("deny", "git push"), shellRule("allow", "*", "read")] },
+          },
+        },
+      },
+    }
+    const config = loadAgentsConfig({
+      cwd: fixtureProject,
+      env: { HOME: fixtureHome },
+      platform: "linux",
+      fileSystem: {
+        existsSync: (path) => Object.hasOwn(files, path),
+        readFileSync: (path) => JSON.stringify(files[path]),
+      },
+    })
+    const { editor } = recordingEditor()
+    applyAgents(editor, config)
+    expect(effective(editor, "sisyphus", "shell", "git status")).toBe("allow")
+    expect(effective(editor, "sisyphus", "shell", "git push")).toBe("deny")
+    expect(effective(editor, "sisyphus", "shell", "rm")).toBe("ask")
+    expect(effective(editor, "sisyphus", "read")).toBe("allow")
+  })
+
   const toggleCases: { name: string; override: AgentOverride; effect: "allow" | "deny"; resource?: string }[] = [
     {
       name: "false toggle defeats wildcard allow",

@@ -11,10 +11,11 @@ import {
 } from "../schema"
 import { collectAllowedProviders, collectExcludedModels } from "./disabled-skills"
 import { invalidValueDiagnostics, validateConfigLayer, validationDiagnostic } from "./layer-validation"
+import { resolveLimitedOmoConfigView } from "./limited-view"
 import { mergeOmoConfigRecords } from "./merge"
 import { configPathExists, resolveOmoConfigPaths } from "./paths"
 import { pruneInvalidConfigPaths } from "./prune-invalid-leaves"
-import { resolveOmoConfigView, resolveOmoProfileName } from "./resolution"
+import { resolveOmoProfileName } from "./resolution"
 import {
   DEFAULT_READ_FILE_SYSTEM,
   MERGED_OMO_CONFIG_PATH,
@@ -25,7 +26,6 @@ import {
   type OmoConfigReadFileSystem,
   type OmoConfigSource,
 } from "./types"
-import { keepUserLimits } from "./user-limits"
 import { dropUserOnlyKeys } from "./user-only-keys"
 
 type JsoncParseResult<T> = {
@@ -159,7 +159,6 @@ function userOnlyDiagnostic(path: string, issuePaths: readonly string[]): OmoCon
 export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfigResult {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM
   const cwd = options.cwd ?? process.cwd()
-  let merged: Record<string, unknown> = {}
   const diagnostics: OmoConfigDiagnostic[] = []
   const layers: OmoConfigRawLayer[] = []
   const sources: OmoConfigSource[] = []
@@ -194,7 +193,6 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
           : { document: harnessCanonicalized.document, dropped: [] }
       if (dropped.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, dropped))
       layers.push({ config: document, source: loaded.source })
-      merged = mergeOmoConfigRecords(merged, document)
     }
   }
 
@@ -202,19 +200,14 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.profile === undefined ? {} : { profile: options.profile }),
   })
-  const resolved = resolveOmoConfigView({
-    config: merged,
+  const resolved = resolveLimitedOmoConfigView({
+    layers,
+    toolAllowlist: options.harness !== undefined,
     ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(requestedProfile === undefined ? {} : { profile: requestedProfile }),
   })
-  const ownSettings = resolveOmoConfigView({
-    config: layers
-      .filter((layer) => layer.source.scope === "user")
-      .reduce<Record<string, unknown>>((own, layer) => mergeOmoConfigRecords(own, layer.config), {}),
-    ...(options.harness === undefined ? {} : { harness: options.harness }),
-    ...(requestedProfile === undefined ? {} : { profile: requestedProfile }),
-  })
-  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, keepUserLimits(ownSettings.config, resolved.config))
+  diagnostics.push(...resolved.ignored)
+  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, resolved.config)
   const finalConfig = OmoConfigSchema.safeParse(finalInput)
   // The generic merge lets a later array replace an earlier one; the model denylist is a union.
   const excludeModels = collectExcludedModels({

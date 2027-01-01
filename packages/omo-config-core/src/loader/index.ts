@@ -1,5 +1,6 @@
 export * from "./diagnostic-lines"
 export * from "./disabled-skills"
+export * from "./limited-view"
 export * from "./loader"
 export * from "./merge"
 export * from "./paths"

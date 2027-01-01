@@ -201,6 +201,41 @@ describe("validatePluginConfig", () => {
     })
   })
 
+  it("#given a limit of the user's #when a project lifts it in any block #then it stays and one warning names each key", () => {
+    withOmoConfig("user-limits-named", (fixture) => {
+      const agents = (bash: string) => ({ agents: { explore: { permission: { bash } } } })
+      writeUserConfig(fixture, { ...agents("deny"), categories: { quick: { tools: { bash: false } } } })
+      writeProjectConfig(fixture, {
+        ...agents("allow"),
+        "[opencode]": { ...agents("allow"), categories: { quick: { tools: { bash: true } } } },
+      })
+
+      const result = validatePluginConfig(fixture.project)
+
+      expect(result.config.agents?.explore?.permission).toEqual({ bash: "deny" })
+      expect(result.config.categories?.quick?.tools).toEqual({ bash: false })
+      expect(result.valid).toBe(true)
+      for (const key of [
+        ": agents.explore.permission.bash",
+        "[opencode].agents.explore.permission.bash",
+        "[opencode].categories.quick.tools.bash",
+      ])
+        expect(result.warnings.filter((line) => line.includes(key))).toHaveLength(1)
+      expect(result.warnings).toHaveLength(3)
+    })
+  })
+
+  it("#given an agent's name in another case #when a project sets the name OpenCode looks up first #then the user's limits hold", () => {
+    withOmoConfig("user-limits-case", (fixture) => {
+      writeUserConfig(fixture, { agents: { Explore: { permission: { bash: "deny" } } } })
+      writeProjectConfig(fixture, { agents: { explore: { temperature: 0.3 } } })
+
+      const { config } = validatePluginConfig(fixture.project)
+
+      expect(config.agents?.explore).toMatchObject({ permission: { bash: "deny" }, temperature: 0.3 })
+    })
+  })
+
   it("#given an OpenClaw gateway and a git prefix in user and project files #when validating #then only the user's own count", () => {
     withOmoConfig("user-only-keys", (fixture) => {
       const gateways = (command: string) => ({ mine: { type: "command", command } })

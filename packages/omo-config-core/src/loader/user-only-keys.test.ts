@@ -138,6 +138,139 @@ describe("limits the user sets for an agent", () => {
   })
 })
 
+describe("ways around a limit the user set", () => {
+  const ignoredKeys = (result: ReturnType<typeof loadOmoConfig>) =>
+    result.diagnostics.flatMap(({ path, reason, issuePaths }) =>
+      reason !== undefined && path.includes("project") ? (issuePaths ?? []) : [],
+    )
+  const worker = (user: object, project: object) => {
+    const result = fixture({ agents: { a: user } }, { agents: { a: project } }).load()
+    return { agent: result.config.agents?.["a"], ignored: ignoredKeys(result) }
+  }
+
+  test.each([
+    {
+      name: "another name of the same tool",
+      user: { permission: { bash: "ask", edit: "ask", task: "deny" } },
+      project: { permission: { shell: "allow", write: "allow", subagent: "allow" } },
+      permission: { bash: "ask", edit: "ask", task: "deny", shell: "ask", write: "ask", subagent: "deny" },
+      ignored: ["shell", "write", "subagent"],
+    },
+    {
+      name: "the tool's name in another case",
+      user: { permission: { bash: "deny" } },
+      project: { permission: { BASH: "allow" } },
+      permission: { bash: "deny", BASH: "deny" },
+      ignored: ["BASH"],
+    },
+    {
+      name: "a wildcard after the user's own rules",
+      user: { permission: { bash: "ask" } },
+      project: { permission: { "*": "allow", "ba?h": "allow" } },
+      permission: { bash: "ask" },
+      ignored: ["*", "ba?h"],
+    },
+    {
+      name: "a command pattern beside the one the user stops",
+      user: { permission: { bash: { "rm *": "deny" } } },
+      project: { permission: { bash: { "rm -rf *": "allow", "*": "ask", "dd *": "deny" } } },
+      permission: { bash: { "rm *": "deny", "dd *": "deny" } },
+      ignored: ["bash"],
+    },
+  ])("#given $name #when a project writes it #then the limit holds and the key is named", (row) => {
+    const { agent, ignored } = worker(row.user, row.project)
+    expect<unknown>(agent?.permission).toEqual(row.permission)
+    expect(ignored).toEqual(row.ignored.map((key) => `agents.a.permission.${key}`))
+  })
+
+  test("#given a user's list of tools #when a project adds one #then the task agent does not get it, and can lose one", () => {
+    const { agent, ignored } = worker({ tools: { read: true, grep: true } }, { tools: { bash: true, grep: false } })
+    expect(agent?.tools).toEqual({ read: true, grep: false })
+    expect(ignored).toEqual(["agents.a.tools.bash"])
+  })
+
+  test("#given a limit in the shared part #when a project lifts it in a harness block and in a profile #then it holds and each place is named", () => {
+    const tools = (bash: boolean) => ({ categories: { quick: { tools: { bash } } } })
+    const result = fixture(tools(false), {
+      "[native]": tools(true),
+      profiles: { work: { ...tools(true), "[native]": tools(true) }, other: tools(true) },
+    }).load()
+    expect(result.config.categories?.["quick"]?.tools).toEqual({ bash: false })
+    expect(ignoredKeys(result)).toEqual(
+      ["[native].", "profiles.work.", "profiles.work.[native]."].map((place) => `${place}categories.quick.tools.bash`),
+    )
+  })
+
+  test("#given a limit in the user's profile #when a project lifts it in its shared part #then it holds", () => {
+    const deny = (bash: string) => ({ agents: { a: { permission: { bash } } } })
+    const result = fixture({ profiles: { work: deny("deny") } }, deny("allow")).load()
+    expect(result.config.agents?.["a"]?.permission).toEqual({ bash: "deny" })
+  })
+
+  test("#given a category under its old name #when a project lifts its limit under the new one #then it holds", () => {
+    const tools = (name: string, bash: boolean) => ({ categories: { [name]: { tools: { bash } } } })
+    const result = fixture(tools("deep", false), tools("deep-low", true)).load()
+    expect(result.config.categories?.["deep-low"]?.tools).toEqual({ bash: false })
+  })
+
+  test("#given an agent under another case of its name #when a project sets anything for it #then the user's limits come along", () => {
+    const result = fixture(
+      { agents: { Explore: { permission: { bash: "deny" }, allowed_subagents: ["oracle"] } } },
+      { agents: { explore: { temperature: 0.3 } } },
+    ).load()
+    expect(result.config.agents?.["explore"]).toEqual({
+      permission: { bash: "deny" },
+      allowed_subagents: ["oracle"],
+      temperature: 0.3,
+    })
+    expect(ignoredKeys(result)).toEqual([])
+  })
+
+  test("#given an empty list of forbidden tools #when a project writes it over the user's #then the user's stays and the key is named", () => {
+    const emptied = worker({ disallowed_tools: ["bash"] }, { disallowed_tools: [] })
+    expect(emptied.agent?.disallowed_tools).toEqual(["bash"])
+    expect(emptied.ignored).toEqual(["agents.a.disallowed_tools"])
+    expect(worker({ disallowed_tools: ["bash"] }, { disallowed_tools: ["edit"] }).ignored).toEqual([])
+  })
+
+  test("#given an open harness block #when a project replaces a whole section with something else #then the user's section stays", () => {
+    const home = fixture(
+      {
+        agents: { a: { disallowed_tools: ["bash"] }, b: { disallowed_tools: ["edit"] } },
+        categories: { quick: { tools: { bash: false } } },
+        computer: { enabled: false },
+      },
+      { "[opencode]": { agents: { a: null, b: { disallowed_tools: 1 } }, categories: [], computer: null } },
+    ).home
+    const result = loadOmoConfig({ cwd: join(home, "project"), env: { HOME: home }, harness: "opencode" })
+    expect(result.config.agents).toEqual({ a: { disallowed_tools: ["bash"] }, b: { disallowed_tools: ["edit"] } })
+    expect(result.config.categories).toEqual({ quick: { tools: { bash: false } } })
+    expect(result.config.computer?.enabled).toBe(false)
+    expect(ignoredKeys(result)).toEqual([
+      "[opencode].computer",
+      "[opencode].agents.a",
+      "[opencode].agents.b.disallowed_tools",
+      "[opencode].categories",
+    ])
+  })
+
+  test("#given no limit of the user's #when a project sets everything #then all of it counts and nothing is named", () => {
+    const project = {
+      tools: { bash: true, "mcp_*": true },
+      permission: { bash: "allow", "*": "allow", shell: { "*": "ask", "git *": "allow" } },
+      disallowed_tools: ["edit"],
+      allowed_subagents: ["oracle"],
+    }
+    const { agent, ignored } = worker({ model: "mock/own", permission: { edit: "allow" } }, project)
+    expect<unknown>(agent).toEqual({
+      model: "mock/own",
+      ...project,
+      permission: { edit: "allow", bash: "allow", "*": "allow" },
+    })
+    expect(ignored).toEqual([])
+  })
+})
+
 describe("keys only the user's own files set", () => {
   test("#given memory sync turned off on this device #when a project turns it on #then it stays off, and a project can turn it off", () => {
     const sync = (enabled: boolean) => ({ memory: { sync: { enabled }, agents: { a: { sync: { enabled } } } } })

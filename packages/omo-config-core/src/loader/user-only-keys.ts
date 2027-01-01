@@ -42,7 +42,10 @@ export function dropUserOnlyKeys(document: ReadonlyDocument, prefix = ""): Kept 
   for (const [name, value] of Object.entries(document)) {
     const path = `${prefix}${name}`
     const rules = Object.hasOwn(PROJECT_VALUES, name) ? PROJECT_VALUES[name] : undefined
-    if (!isPlainRecord(value)) result[name] = value
+    if (rules !== undefined && !isPlainRecord(value)) {
+      // Anything but a section would replace the user's whole section.
+      dropped.push(path)
+    } else if (!isPlainRecord(value)) result[name] = value
     else if (rules !== undefined) {
       const permitted = (key: string) => (Object.hasOwn(rules, key) ? rules[key] : undefined)
       const section = keepPermitted(value, permitted, `${path}.`)

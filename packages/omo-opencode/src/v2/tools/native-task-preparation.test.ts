@@ -264,6 +264,10 @@ test("provider policy follows config edits without refreshing the prepared model
   f.files[project] = { task: { allowedProviders: ["qa"] } }
   f.files[user] = { task: { allowedProviders: ["other"] } }
   expect(prepared.taskConfig().task?.allowedProviders).toEqual([])
+  // A project's permission for the `task` tool that the user denied is ignored, which leaves no save unfinished.
+  f.files[user] = { agents: { explore: { permission: { task: "deny" } } } }
+  f.files[project] = { agents: { explore: { permission: { task: "allow" } } }, task: { allowedProviders: ["qa"] } }
+  expect(prepared.taskConfig().task?.allowedProviders).toEqual(["qa"])
   delete f.files[user]
   delete f.files[project]
   expect(prepared.taskConfig().task?.allowedProviders).toBeUndefined()

@@ -146,6 +146,27 @@ describe("OpenCode runtime config snapshot", () => {
     ).toBe(true)
   })
 
+  it("#given agents the user turned off #when a project writes its own list #then both lists count", () => {
+    const disabled = (...names: string[]) => ({ "[opencode]": { disabled_agents: names } })
+    const load = (own: string[], theirs: string[]) =>
+      loadRuntimeConfig(fixture({ [user]: disabled(...own), [project]: disabled(...theirs) }).options).agents
+    expect(load(["oracle"], []).disabled_agents).toEqual(["oracle"])
+    expect(load(["oracle"], ["metis"]).disabled_agents).toEqual(["oracle", "metis"])
+    expect(load([], ["metis"]).disabled_agents).toEqual(["metis"])
+  })
+
+  it("#given limits of the user's #when a project breaks the agent's entry #then the user's own entry counts", () => {
+    const own = { permissions: [{ action: "shell", resource: "*", effect: "deny" }], prompt: "own" }
+    for (const broken of [{ temperature: "hot" }, { permission: "allow" }, { tools: { shell: "yes" } }, null]) {
+      const input = fixture({
+        [user]: { "[opencode]": { agents: { explore: own } } },
+        [project]: { "[opencode]": { agents: { explore: broken } } },
+      })
+      const { agents } = loadRuntimeConfig(input.options).agents
+      expect({ ...agents.explore }).toMatchObject(own)
+    }
+  })
+
   it("rereads independent snapshots without mutating caller fixtures", () => {
     const files = { [user]: { memory: { enabled: false } } }
     const input = fixture(files)

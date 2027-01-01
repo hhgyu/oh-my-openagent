@@ -1,7 +1,6 @@
 import {
   loadOmoConfig,
-  mergeOmoConfigRecords,
-  resolveOmoConfigView,
+  resolveLimitedOmoConfigView,
   resolveModelReferences,
   OmoConfigSchema,
   OmoModelCatalogSchema,
@@ -34,24 +33,31 @@ export function loadRuntimeConfig(options: LoadOmoConfigOptions = {}): RuntimeCo
     ...expanded.diagnostics,
   ]
   // The loader's sanitized layers retain intentionally open [opencode] fields.
-  const merged = loaded.layers.reduce<Record<string, unknown>>(
-    (result, layer) => mergeOmoConfigRecords(result, layer.config),
-    {},
-  )
-  const resolved = resolveOmoConfigView({ config: merged, harness: "opencode", profile: loaded.profile }).config
+  const { config: resolved, own } = resolveLimitedOmoConfigView({
+    layers: loaded.layers,
+    harness: "opencode",
+    profile: loaded.profile,
+    toolAllowlist: true,
+  })
+  const ownAgents = z.record(z.string(), z.unknown()).catch({}).parse(own.agents)
   const agents: Record<string, AgentOverride> = Object.create(null)
   if (typeof resolved.agents === "object" && resolved.agents !== null && !Array.isArray(resolved.agents)) {
     for (const [id, input] of Object.entries(resolved.agents)) {
       if (isUnsafeObjectKey(id)) continue
       const parsed = agentOverrideSchema.safeParse(input)
-      if (parsed.success) agents[id] = parsed.data
-      else
-        diagnostics.push({
-          kind: "validation",
-          path: `agents.${id}`,
-          message: "Invalid OpenCode agent override",
-          issuePaths: parsed.error.issues.map((issue) => issue.path.join(".")),
-        })
+      if (parsed.success) {
+        agents[id] = parsed.data
+        continue
+      }
+      diagnostics.push({
+        kind: "validation",
+        path: `agents.${id}`,
+        message: "Invalid OpenCode agent override",
+        issuePaths: parsed.error.issues.map((issue) => issue.path.join(".")),
+      })
+      // A project's invalid value must not take the limits the user set for this agent with it.
+      const mine = agentOverrideSchema.safeParse(Object.hasOwn(ownAgents, id) ? ownAgents[id] : undefined)
+      if (mine.success) agents[id] = mine.data
     }
   }
   // Preserve the existing host view's model/variant precedence without feeding
@@ -83,10 +89,12 @@ export function loadRuntimeConfig(options: LoadOmoConfigOptions = {}): RuntimeCo
     ),
   )
   for (const [id, model] of Object.entries(hostModels.view.agents ?? {})) Object.assign(agents[id], model)
-  const disabled = z.array(z.string()).safeParse(resolved.disabled_agents)
+  const names = z.array(z.string()).catch([])
+  // As in OpenCode 1, a project's list adds to the agents the user turned off.
+  const disabledAgents = [...new Set([...names.parse(own.disabled_agents), ...names.parse(resolved.disabled_agents)])]
   return {
     config: expanded.view,
-    agents: { agents, disabled_agents: disabled.success ? disabled.data : [], nativeAgents: expanded.view.agents },
+    agents: { agents, disabled_agents: disabledAgents, nativeAgents: expanded.view.agents },
     ...(loaded.profile === undefined ? {} : { profile: loaded.profile }),
     sources: loaded.sources,
     layers: loaded.layers,

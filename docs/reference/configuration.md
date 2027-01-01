@@ -53,9 +53,11 @@ A project's file cannot lift limits you set in the user layer:
 
 - Only the user layer sets `computer.engine_path`, `computer.stop_hotkey`, `computer.audit_log`, `openclaw.gateways`, `openclaw.hooks`, `openclaw.replyListener`, `git_master.git_env_prefix`, `monitor.allowed_commands` and `model_capabilities.source_url`.
 - A project's file can turn these off, never on: `computer.enabled`, `computer.allow_host_relay_only_stop`, `openclaw.enabled`, `monitor.enabled`, `device_service.enabled`, `memory.sync.enabled` and the `claude_code` switches. It can set `computer.macos_canary` to `session` and `computer.intervention` to `pause`.
-- What the user layer forbids an agent or a category (`disallowed_tools`, `allowed_subagents`, `tools`, `permission`) stays forbidden. A project's file can add limits.
+- What the user layer forbids an agent or a category (`disallowed_tools`, `allowed_subagents`, `tools`, `permission`, and on OpenCode 2 the `permissions` rules) stays forbidden, in every harness block and profile. A project's file can add limits. Names of one tool count as the same tool: `bash` and `shell`; `edit`, `write`, `patch`, `multiedit` and `apply_patch`; `task`, `agent`, `subagent` and `call_omo_agent`.
+- On OmO Native and OpenCode 2, a user's `tools` with `true` entries lists what a task agent gets. A project's file can take tools off that list, not add to it.
+- On OpenCode 1 and OpenCode 2, a project's `disabled_agents` adds to the user's list.
 
-A value that says more is ignored. For the first two groups, one notice names the file and the key.
+A value that says more is ignored, and a notice names the file and the key.
 
 #### Resolution Order
 
