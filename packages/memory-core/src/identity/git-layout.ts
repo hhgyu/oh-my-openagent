@@ -56,7 +56,8 @@ const defaultGitLayoutProbe: GitLayoutProbe = {
   },
   realPath(path) {
     try {
-      return realpathSync(path)
+      // Native: symlinks and junctions resolved and, on Windows, the on-disk casing, so two spellings compare equal.
+      return realpathSync.native(path)
     } catch {
       // A path that cannot be canonicalized cannot be proven to match; the caller rejects it.
       return undefined
@@ -82,7 +83,8 @@ export function resolveMainCheckoutFolder(
 ): string | undefined {
   const real = probe.realPath(resolve(cwd))
   if (real === undefined) return undefined
-  return findLinkedWorktree(real, probe, (commonDir) => basename(commonDir) === ".git")?.hashSource
+  const main = findLinkedWorktree(real, probe, (commonDir) => basename(commonDir) === ".git")?.hashSource
+  return main === undefined ? undefined : (probe.realPath(main) ?? main)
 }
 
 function findLinkedWorktree(
@@ -115,7 +117,7 @@ function fromPointerFile(
   if (commonDirText === undefined || commonDirText === "") return undefined
   if (!pointsBackTo(adminDir, marker, probe)) return undefined
   const commonDir = absolutize(commonDirText, adminDir)
-  if (!accepts(commonDir)) return undefined
+  if (!accepts(commonDir) || !isWorktreeAdminOf(commonDir, adminDir, probe)) return undefined
   const base = mainWorkingTree(commonDir, probe)
   if (base === undefined) return undefined
   const hashSource = subpath === "" ? base.root : join(base.root, subpath)
@@ -131,6 +133,13 @@ function pointsBackTo(adminDir: string, marker: string, probe: GitLayoutProbe): 
   const claimed = probe.realPath(absolutize(backPointer, adminDir))
   const actual = probe.realPath(marker)
   return claimed !== undefined && claimed === actual
+}
+
+// A checkout can ship an admin directory of its own whose `commondir` names another repository. Only a directory that
+// repository itself holds under `worktrees/` makes the checkout one of its worktrees.
+function isWorktreeAdminOf(commonDir: string, adminDir: string, probe: GitLayoutProbe): boolean {
+  const real = probe.realPath(adminDir)
+  return real !== undefined && dirname(real) === probe.realPath(join(commonDir, "worktrees"))
 }
 
 function mainWorkingTree(commonDir: string, probe: GitLayoutProbe): { root: string; slug: string } | undefined {

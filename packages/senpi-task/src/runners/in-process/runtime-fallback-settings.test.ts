@@ -254,4 +254,42 @@ describe("createRuntimeFallbackSettings", () => {
     rmSync(join(main, ".git", "worktrees", "linked", "gitdir"))
     expect(decide({ [main]: true })).toEqual([false, 0])
   })
+
+  test("#given a yes saved for a checkout #when a foreign folder ships its own admin directory naming that checkout #then it is not trusted", () => {
+    const { projectTrusted: _, ...folder } = caller({})
+    const main = realpathSync.native(folder.cwd)
+    mkdirSync(join(main, ".git", "worktrees"), { recursive: true })
+    const foreign = realpathSync.native(mkdtempSync(join(tmpdir(), "senpi-task-child-foreign-")))
+    roots.push(foreign)
+    const admin = join(foreign, "admin")
+    mkdirSync(admin)
+    mkdirSync(join(foreign, senpiBarrel().CONFIG_DIR_NAME))
+    writeFileSync(join(foreign, ".git"), `gitdir: ${admin}\n`)
+    writeFileSync(join(admin, "commondir"), `${join(main, ".git")}\n`)
+    writeFileSync(join(admin, "gitdir"), `${join(foreign, ".git")}\n`)
+    writeFileSync(
+      join(foreign, senpiBarrel().CONFIG_DIR_NAME, "settings.json"),
+      JSON.stringify({ packages: [projectPackage()] }),
+    )
+    writeFileSync(join(folder.agentDir, "trust.json"), JSON.stringify({ [main]: true }))
+    const source = { cwd: foreign, agentDir: folder.agentDir, projectTrusted: "saved" as const }
+
+    const settings = createRuntimeFallbackSettings(source, "vendor/primary", undefined)
+
+    expect([settings.isProjectTrusted(), childProjectPackages(source, settings).length]).toEqual([false, 0])
+  })
+
+  test.skipIf(process.platform !== "win32")(
+    "#given a worktree whose pointer spells the main checkout in another case #when the saved decision is counted #then it is still found",
+    () => {
+      const { projectTrusted: _, ...folder } = caller({})
+      const main = realpathSync.native(folder.cwd)
+      const worktree = linkedWorktree(main)
+      writeFileSync(join(worktree, ".git"), `gitdir: ${join(main.toUpperCase(), ".git", "worktrees", "linked")}\n`)
+      writeFileSync(join(folder.agentDir, "trust.json"), JSON.stringify({ [main]: true }))
+      const source = { cwd: worktree, agentDir: folder.agentDir, projectTrusted: "saved" as const }
+
+      expect(createRuntimeFallbackSettings(source, "vendor/primary", undefined).isProjectTrusted()).toBe(true)
+    },
+  )
 })
