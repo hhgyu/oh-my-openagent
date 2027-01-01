@@ -125,7 +125,7 @@ function durableForeignIdentityRoots(agentsRoot: string, ownIdentity: string): s
 // Root computation mirrors the P28 soft guard (guard.ts keeps its copy private): lexical roots
 // plus canonicalization from the nearest existing ancestor so symlinked memory roots and not
 // yet created identity dirs still line up with the host-canonicalized request paths.
-function stableRoots(paths: readonly string[]): string[] {
+export function stableRoots(paths: readonly string[]): string[] {
   return uniquePaths(paths.flatMap((path) => [path, canonicalizeFromNearestExisting(path)]))
 }
 
@@ -152,7 +152,7 @@ function uniquePaths(paths: readonly (string | undefined)[]): string[] {
   return [...new Set(paths.filter((path): path is string => path !== undefined).map((path) => resolve(path)))]
 }
 
-function isWithin(root: string, target: string): boolean {
+export function isWithin(root: string, target: string): boolean {
   const rel = relative(root, target)
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
 }

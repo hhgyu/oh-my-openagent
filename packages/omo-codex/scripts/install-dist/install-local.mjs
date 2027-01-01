@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:95ed52dc597473df518a29856a43bef85847fa637126567a139d3f40129b680f:2383c62620640d405fc7432c7aee5ada57326c3a52e74ea4cdc8ac88d4d37885
+// omo-codex-install:c0539f115d0f259f784d930b2d898406b69ddc4ee440e121964e9e89f19031b2:2f8f01aa92d99ced562bc73def5fc189b1b06ec9d8937d366ae23af6d789892a
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -317,7 +317,7 @@ function shouldRetainLine(line, cutoffMs) {
 function parseDiagnosticLine(line) {
   try {
     const parsed = JSON.parse(line);
-    if (!isRecord10(parsed)) {
+    if (!isRecord11(parsed)) {
       return null;
     }
     return parsed;
@@ -328,7 +328,7 @@ function parseDiagnosticLine(line) {
     throw error;
   }
 }
-function isRecord10(value) {
+function isRecord11(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function trimToMaxBytes(lines) {
@@ -8048,7 +8048,7 @@ function coerceBool(value) {
 function coerceString(value) {
   return typeof value == "string" ? value : undefined;
 }
-function isRecord11(value) {
+function isRecord12(value) {
   return typeof value == "object" && value !== null && !Array.isArray(value);
 }
 function toRfc3339(timestamp) {
@@ -8070,7 +8070,7 @@ function relocateInto(properties, key, value) {
     properties[key] = value;
 }
 function buildV1Event(message) {
-  const sourceProperties = isRecord11(message.properties) ? message.properties : {};
+  const sourceProperties = isRecord12(message.properties) ? message.properties : {};
   const properties = {
     ...sourceProperties
   };
@@ -20119,7 +20119,8 @@ var OmoMemoryRecallSchema = object({
   sidecar_max_tokens: number2().int().positive().default(48000),
   max_concurrent_wakes: number2().int().positive().default(2),
   tool_budget: number2().int().positive().default(8),
-  query_expansion: boolean2().default(false)
+  query_expansion: boolean2().default(false),
+  session_model_fallback: boolean2().default(false)
 }).strict();
 var OmoMemoryProjectScopeSchema = object({
   nudge: boolean2().default(true),
@@ -20191,7 +20192,8 @@ var OmoMemoryRecallLayerSchema = object({
   sidecar_max_tokens: number2().int().positive().optional(),
   max_concurrent_wakes: number2().int().positive().optional(),
   tool_budget: number2().int().positive().optional(),
-  query_expansion: boolean2().optional()
+  query_expansion: boolean2().optional(),
+  session_model_fallback: boolean2().optional()
 }).strict();
 var OmoMemoryNudgeLayerSchema = object({
   enabled: boolean2().optional(),
@@ -20301,7 +20303,8 @@ var OmoMemorySettingsSchema = object({
     sidecar_max_tokens: 48000,
     max_concurrent_wakes: 2,
     tool_budget: 8,
-    query_expansion: false
+    query_expansion: false,
+    session_model_fallback: false
   }),
   project_scope: OmoMemoryProjectScopeSchema.default({ nudge: true, recall: true }),
   projection: OmoMemoryProjectionSchema.default({ max_entries_per_directory: 0, max_bytes: 40960 }),
@@ -22310,6 +22313,53 @@ function resolveOmoConfigView(options) {
   };
 }
 
+// packages/omo-config-core/src/loader/user-only-recall.ts
+var KEY = "session_model_fallback";
+function isRecord10(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function record2(value) {
+  return isRecord10(value) ? value : {};
+}
+function userOnlyRecallPaths(document, prefix = "") {
+  const inRecall = (owner, path) => record2(record2(owner)["recall"])[KEY] === undefined ? [] : [`${path}recall.${KEY}`];
+  return Object.entries(document).flatMap(([name, value]) => {
+    if (!isRecord10(value))
+      return [];
+    const path = `${prefix}${name}.`;
+    if (name === "memory") {
+      const agents = Object.entries(record2(value["agents"]));
+      return [...inRecall(value, path), ...agents.flatMap(([id, agent]) => inRecall(agent, `${path}agents.${id}.`))];
+    }
+    if (name === "profiles") {
+      return Object.entries(value).flatMap(([profile, view]) => userOnlyRecallPaths(record2(view), `${path}${profile}.`));
+    }
+    return name.startsWith("[") && name.endsWith("]") ? userOnlyRecallPaths(value, path) : [];
+  });
+}
+function withUserChoice(owner, user) {
+  const choice = record2(record2(user)["recall"])[KEY];
+  if (choice !== undefined) {
+    return { ...record2(owner), recall: { ...record2(record2(owner)["recall"]), [KEY]: choice } };
+  }
+  if (!isRecord10(owner) || !isRecord10(owner["recall"]))
+    return owner;
+  const { [KEY]: _project, ...recall } = owner["recall"];
+  return { ...owner, recall };
+}
+function withUserRecallChoice(view, userView) {
+  const userMemory = record2(userView["memory"]);
+  const userAgents = record2(userMemory["agents"]);
+  const memory = withUserChoice(view["memory"], userMemory);
+  if (memory === undefined && Object.keys(userAgents).length === 0)
+    return { ...view };
+  const viewAgents = record2(record2(memory)["agents"]);
+  const agents = Object.fromEntries([...new Set([...Object.keys(viewAgents), ...Object.keys(userAgents)])].map((id) => [id, withUserChoice(viewAgents[id], userAgents[id])]).filter(([, agent]) => agent !== undefined));
+  if (Object.keys(agents).length === 0)
+    return memory === undefined ? { ...view } : { ...view, memory };
+  return { ...view, memory: { ...record2(memory), agents } };
+}
+
 // packages/omo-config-core/src/loader/loader.ts
 function parseJsoncSafe(content) {
   const errors = [];
@@ -22391,10 +22441,19 @@ function legacyHarnessDiagnostic(path, renames) {
     issuePaths: renames.map((rename) => rename.path)
   };
 }
+function userOnlyDiagnostic(path, issuePaths) {
+  return {
+    kind: "invalid-value",
+    message: `${issuePaths.join(", ")} ignored in ${path}: only your own settings can set it`,
+    path,
+    issuePaths
+  };
+}
 function loadOmoConfig(options = {}) {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM;
   const cwd = options.cwd ?? process.cwd();
   let merged = {};
+  let userMerged = {};
   const diagnostics = [];
   const layers = [];
   const sources = [];
@@ -22416,20 +22475,28 @@ function loadOmoConfig(options = {}) {
       if (harnessCanonicalized.renames.length > 0) {
         diagnostics.push(legacyHarnessDiagnostic(candidate.path, harnessCanonicalized.renames));
       }
-      layers.push({ config: harnessCanonicalized.document, source: loaded.source });
-      merged = mergeOmoConfigRecords(merged, harnessCanonicalized.document);
+      const { document } = harnessCanonicalized;
+      if (candidate.scope === "user")
+        userMerged = mergeOmoConfigRecords(userMerged, document);
+      else {
+        const ignored = userOnlyRecallPaths(document);
+        if (ignored.length > 0)
+          diagnostics.push(userOnlyDiagnostic(candidate.path, ignored));
+      }
+      layers.push({ config: document, source: loaded.source });
+      merged = mergeOmoConfigRecords(merged, document);
     }
   }
   const requestedProfile = resolveOmoProfileName({
     ...options.env === undefined ? {} : { env: options.env },
     ...options.profile === undefined ? {} : { profile: options.profile }
   });
-  const resolved = resolveOmoConfigView({
-    config: merged,
+  const view = {
     ...options.harness === undefined ? {} : { harness: options.harness },
     ...requestedProfile === undefined ? {} : { profile: requestedProfile }
-  });
-  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, resolved.config);
+  };
+  const resolved = resolveOmoConfigView({ config: merged, ...view });
+  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, withUserRecallChoice(resolved.config, resolveOmoConfigView({ config: userMerged, ...view }).config));
   const finalConfig = OmoConfigSchema.safeParse(finalInput);
   const excludeModels = collectExcludedModels({
     layers,

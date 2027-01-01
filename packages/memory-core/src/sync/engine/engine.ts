@@ -22,13 +22,25 @@ export type { SyncFailure, SyncFailureKind } from "./failure"
 export const POLL_MS = 10_000
 export const LOCAL_DEBOUNCE_MS = 2_000
 
+/** Active cycle progress reported while a sync pass is running. */
+export interface CycleProgress {
+  readonly stage: SyncStage
+  readonly completed: number
+  readonly total: number
+}
+
 export type EngineStatus =
-  | { readonly kind: "never_synced" }
+  | { readonly kind: "never_synced"; readonly progress?: CycleProgress }
   /**
    * `updatedWhileOffline`: the memories the catch-up after this device's latest offline gap updated (`gap` in
    * SyncEngine says what a gap is). Absent when the latest entries it received came in with no gap before them.
    */
-  | { readonly kind: "synced"; readonly at: number; readonly updatedWhileOffline?: number }
+  | {
+      readonly kind: "synced"
+      readonly at: number
+      readonly updatedWhileOffline?: number
+      readonly progress?: CycleProgress
+    }
   | { readonly kind: "paused"; readonly seq: number; readonly code: RefusalCode; readonly held?: Failing }
   /** Pushes are frozen by the service until a key rotation lands (sync-design section 7). */
   | { readonly kind: "frozen"; readonly reason: FreezeReason; readonly since: number }
@@ -57,6 +69,7 @@ export class SyncEngine {
   private loaded = false
   /** The step the running cycle is in, named by its failure (#13635). */
   private stage: SyncStage = "load"
+  private activeProgress: CycleProgress | null = null
   private running: Promise<CycleReport> | null = null
   /** A local commit, poll or startup request arrived while a cycle ran: it always gets its own cycle. */
   private rerun = false
@@ -98,6 +111,11 @@ export class SyncEngine {
     this.tracker = new StatusTracker(() => deps.clock.now())
   }
 
+  /** Live stage and item counts while a cycle is running, or null while idle (#16138). */
+  progress(): CycleProgress | null {
+    return this.activeProgress
+  }
+
   state(): Promise<EngineState> {
     return this.journal.state()
   }
@@ -116,11 +134,13 @@ export class SyncEngine {
     if (s.paused !== null)
       return { kind: "paused", seq: s.paused.seq, code: s.paused.code, ...(held === null ? {} : { held }) }
     if (held !== null) return { kind: "failing", ...held }
-    if (s.lastSyncedAt === null) return { kind: "never_synced" }
+    const progress = this.activeProgress === null ? {} : { progress: this.activeProgress }
+    if (s.lastSyncedAt === null) return { kind: "never_synced", ...progress }
     return {
       kind: "synced",
       at: s.lastSyncedAt,
       ...(s.updatedWhileOffline === null ? {} : { updatedWhileOffline: s.updatedWhileOffline }),
+      ...progress,
     }
   }
 
@@ -193,7 +213,9 @@ export class SyncEngine {
       .catch(() => null)
       .then(() => {
         keyAtStart = this.statusKey()
-        return this.cycle()
+        return this.cycle().finally(() => {
+          this.activeProgress = null
+        })
       })
     this.running = run
     const waiters = this.waiters.splice(0)
@@ -307,13 +329,16 @@ export class SyncEngine {
       snapshot = got.snapshot ?? snapshot
       this.stage = "capture"
       const done = await deps.lock.withLock(async () => {
-        holds = await capture(deps, journal)
+        const reportProgress = (completed: number, total: number): void => {
+          this.activeProgress = { stage: this.stage, completed, total }
+        }
+        holds = await capture(deps, journal, null, reportProgress)
         this.stage = "apply"
-        const appliedNow = await applyVerified(deps, journal, notRenderedNow(holds))
+        const appliedNow = await applyVerified(deps, journal, notRenderedNow(holds), reportProgress)
         // A joining file adopts the space's state in this same cycle, so its edit goes out with this push.
         if (holds.joining.size > 0) {
           this.stage = "capture"
-          holds = await capture(deps, journal)
+          holds = await capture(deps, journal, null, reportProgress)
         }
         this.nextCapturedHead = await deps.repo.head()
         return appliedNow
