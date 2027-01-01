@@ -177,6 +177,36 @@ describe("sessions.list unanswered devices (#14305 U6, review L5)", () => {
       expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(unresponsive ? 1 : 0)
     },
   )
+
+  test.each([
+    ["a host shard that timed out", { endpoint_kind: "rpc_host", reason: "live_unresponsive" }],
+    ["a terminal that failed without a reason", { endpoint_kind: "tui", reason: null }],
+    ["a host that refused this client", { endpoint_kind: "rpc_host", reason: null }],
+  ] as const)(
+    "#given a responding shard and %s #when sessions.list runs #then this device is unanswered",
+    async (_scenario, silent) => {
+      const owner = await startOwner()
+      const sessions = [{ sessionId: "rpc-1", durableSessionId: "dur-shard", cwd: "/w/here", name: "Shard session" }]
+      const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+        localSessions: async () =>
+          createLocalSessions(async () => ({
+            ...hostOf(sessions),
+            listView: async () => ({
+              sessions,
+              hosts: [
+                { socket: "shard.sock", endpoint_kind: "rpc_host", alive: true },
+                { socket: "silent.sock", alive: false, error: "thread RPC request timed out", ...silent },
+              ],
+              disk: [],
+            }),
+          })),
+      })
+      const settled = await client.sessions.list()
+      if (settled.kind !== "ok") throw new Error(`expected a listing, got ${JSON.stringify(settled)}`)
+      expect(settled.value.unanswered.filter((row) => row.id === SELF)).toHaveLength(1)
+    },
+  )
+
   test("#given a device the round names incomplete and not answered #when sessions.list runs #then it is listed unanswered once", async () => {
     const world = defaultWorld()
     const missed: World = {

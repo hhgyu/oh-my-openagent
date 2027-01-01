@@ -5,6 +5,7 @@ import { ok, type Outcome } from "./client"
 import { nextActionFor, remoteFailure } from "./codes"
 import { probing, wireFailure, type WireProbe } from "./local-wire"
 import { sessionDetail } from "./session-detail"
+import { mayHoldUnlisted } from "./sessions-local-list"
 import type {
   DeviceRow,
   InterruptResult,
@@ -69,7 +70,7 @@ export function localSessionMembers(hostOn: HostOn) {
       const sessions = view?.sessions ?? (await host.listSessions())
       const found = sessions.find((session) => (session.durableSessionId ?? session.sessionId) === durable)
       if (found === undefined)
-        return view?.hosts.some((engine) => engine.alive === false && engine.reason !== "dead")
+        return view?.hosts.some(mayHoldUnlisted)
           ? listingIncomplete(target.device)
           : notHeld(target.device, target.session)
       const port = found.socket !== undefined && host.endpoint !== undefined ? host.endpoint(found.socket) : host

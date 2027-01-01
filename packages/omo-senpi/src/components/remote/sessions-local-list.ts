@@ -1,6 +1,6 @@
 import { createConnection } from "node:net"
 import type { ThreadSocketConnect } from "../thread/live-surface"
-import type { ThreadHost, ThreadHostSession } from "../thread/tools/ports"
+import type { ThreadHost, ThreadHostSession, ThreadHostView } from "../thread/tools/ports"
 import { handleOf } from "./seams"
 import type { DeviceRow, SessionRow } from "./types"
 
@@ -16,11 +16,15 @@ const updatedMs = (session: ThreadHostSession): number => {
 
 export type LocalSessionListing = { readonly rows: readonly SessionRow[]; readonly complete: boolean }
 
+/** An engine that did not answer and may hold sessions: one that is dead or has no socket here holds none. */
+export const mayHoldUnlisted = (engine: ThreadHostView["hosts"][number]): boolean =>
+  engine.alive === false && engine.reason !== "dead" && engine.error?.startsWith(HOST_UNAVAILABLE) !== true
+
 /**
  * This device's sessions as listing rows, read from its own operator endpoint (#13787): the service's listing does not
  * carry the asking device's sessions, and every member serves them locally by durable id, which is their handle. A
  * session its host is closing or has closed is `ended`; any other one the host holds is `running`, as the service's
- * listing marks a session an engine holds. A live terminal that did not answer makes the list incomplete without
+ * listing marks a session an engine holds. An engine that may hold unlisted sessions makes the list incomplete without
  * discarding sessions from the endpoints that answered.
  */
 export async function localSessionRows(
@@ -35,17 +39,7 @@ export async function localSessionRows(
       sessions = await host.listSessions()
     } else {
       const view = await host.listView({ offline: true })
-      complete = !view.hosts.some(
-        (endpoint) => endpoint.endpoint_kind === "tui" && endpoint.reason === "live_unresponsive",
-      )
-      if (!view.hosts.some((endpoint) => endpoint.alive === true)) {
-        // The first failure (legacy first) can hide a live terminal that did not answer.
-        const firstFailure = view.hosts[0]?.error
-        return {
-          rows: [],
-          complete: complete && typeof firstFailure === "string" && firstFailure.startsWith(HOST_UNAVAILABLE),
-        }
-      }
+      complete = !view.hosts.some(mayHoldUnlisted)
       sessions = view.sessions
     }
   } catch (error) {
