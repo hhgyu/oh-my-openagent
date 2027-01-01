@@ -127,4 +127,98 @@ describe("OTLP retry policy", () => {
     expect(calls.filter((c) => c.url.endsWith("/v1/traces")).length).toBe(7)
     expect(spoolNames(dir)).toEqual([])
   }, 30_000)
+
+  describe("while the collector is down", () => {
+    const TRIES = 6
+    const start = (dir: string, respond: (body: Uint8Array) => number) => {
+      let clock = Date.now()
+      const ticks = new Map<number, () => Promise<void>>()
+      const { calls, fetch } = recordingFetch(
+        (_url, call) => new Response(null, { status: respond(calls[call - 1]?.body ?? new Uint8Array()) }),
+      )
+      const transport = makeTransport(dir, {
+        autoStart: true,
+        fetch,
+        nowMs: () => clock,
+        scheduleEvery: (run, ms) => {
+          ticks.set(ms, run)
+          return { cancel: () => undefined }
+        },
+      })
+      const passTime = async (ms: number) => {
+        for (const end = clock + ms; clock < end;) {
+          clock += 10_000
+          await ticks.get(10_000)?.()
+          await ticks.get(60_000)?.()
+        }
+      }
+      return { calls, transport, passTime }
+    }
+
+    test("#given a batch that used up its retries #when the timers run #then it is sent again only after a pause that doubles", async () => {
+      // given
+      const dir = root()
+      const { calls, transport, passTime } = start(dir, () => 503)
+      await transport.ready
+      capture(transport, "feature_used", { feature: "a" })
+      await passTime(10_000)
+      expect(calls.length).toBe(TRIES)
+
+      // when / then
+      await passTime(50_000)
+      expect(calls.length).toBe(TRIES)
+      await passTime(20_000)
+      expect(calls.length).toBe(2 * TRIES)
+      await passTime(100_000)
+      expect(calls.length).toBe(2 * TRIES)
+      await passTime(30_000)
+      expect(calls.length).toBe(3 * TRIES)
+      expect(spoolNames(dir).length).toBe(1)
+    })
+
+    test("#given paused timers #when the caller flushes #then the batch is sent at once, and an accepted batch ends the pause", async () => {
+      // given
+      const dir = root()
+      let status = 503
+      const { calls, transport, passTime } = start(dir, () => status)
+      await transport.ready
+      capture(transport, "feature_used", { feature: "a" })
+      await passTime(10_000)
+
+      // when
+      await transport.flush()
+      const askedDuringOutage = calls.length
+      status = 200
+      await transport.flush()
+      capture(transport, "feature_used", { feature: "b" })
+      await passTime(10_000)
+
+      // then
+      expect(askedDuringOutage).toBe(2 * TRIES)
+      expect(calls.length).toBe(2 * TRIES + 2)
+      expect(spoolNames(dir)).toEqual([])
+    })
+
+    test("#given one batch the collector never takes #when the timers run #then the batches behind it still go out", async () => {
+      // given
+      const dir = root()
+      let stuck: string | undefined
+      const { calls, transport, passTime } = start(dir, (body) => {
+        const key = Bun.hash(body).toString()
+        stuck ??= key
+        return key === stuck ? 503 : 200
+      })
+      await transport.ready
+      capture(transport, "feature_used", { feature: "stuck" })
+      await passTime(10_000)
+      capture(transport, "feature_used", { feature: "b" })
+
+      // when
+      await passTime(80_000)
+
+      // then
+      expect(new Set(calls.map(({ body }) => Bun.hash(body).toString())).size).toBe(2)
+      expect(spoolNames(dir).length).toBe(1)
+    })
+  })
 })

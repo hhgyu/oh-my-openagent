@@ -30,6 +30,10 @@ export type BatchSenderInput = {
   readonly report: (event: TelemetryDiagnosticEvent, error?: unknown) => void
 }
 
+/** How long the timers' sends wait once a batch used up its retries; the wait doubles until the collector answers. */
+const OUTAGE_PAUSE_MS = 60_000
+const MAX_OUTAGE_PAUSE_MS = 15 * 60_000
+
 /**
  * Sends sealed batches oldest first, one file per request, each under a renamed claim with a lease.
  * A file whose send must be retried later is skipped until the next flush, so an outage never spins.
@@ -43,16 +47,22 @@ export class BatchSender {
   #inFlight: string | undefined
   #claiming: Promise<unknown> | undefined
   #stopped = false
+  #asked = false
+  #passEnded = true
+  #outage: { readonly sinceMs: number; readonly pauseMs: number } | undefined
 
   constructor(input: BatchSenderInput) {
     this.#input = input
   }
 
-  newCycle(): void {
-    this.#deferred.clear()
+  /** A timer's cycle starts only after every batch had its turn, so one that always fails cannot hold up the rest. */
+  newCycle(asked: boolean): void {
+    if (asked || this.#passEnded) this.#deferred.clear()
   }
 
-  pump(): Promise<void> {
+  /** `asked` marks a flush the caller wants: it sends during an outage, when the timers' sends are paused. */
+  pump(asked = false): Promise<void> {
+    this.#asked ||= asked
     if (this.#pumping !== null) {
       this.#rerun = true
       return this.#pumping
@@ -60,7 +70,9 @@ export class BatchSender {
     this.#pumping = (async () => {
       do {
         this.#rerun = false
-        await this.#pass()
+        const passAsked = this.#asked
+        this.#asked = false
+        await this.#pass(passAsked)
       } while (this.#rerun && !this.#stopped)
     })().finally(() => {
       this.#pumping = null
@@ -96,12 +108,27 @@ export class BatchSender {
     }
   }
 
-  async #pass(): Promise<void> {
+  #isPaused(): boolean {
+    if (this.#outage === undefined) return false
+    const elapsedMs = this.#input.ctx.nowMs() - this.#outage.sinceMs
+    return elapsedMs >= 0 && elapsedMs < this.#outage.pauseMs
+  }
+
+  #noteOutage(): void {
+    if (this.#isPaused()) return
+    const pauseMs =
+      this.#outage === undefined ? OUTAGE_PAUSE_MS : Math.min(this.#outage.pauseMs * 2, MAX_OUTAGE_PAUSE_MS)
+    this.#outage = { sinceMs: this.#input.ctx.nowMs(), pauseMs }
+  }
+
+  async #pass(asked: boolean): Promise<void> {
     const ctx = this.#input.ctx
     // One directory listing serves a whole run of sends; the spool is re-listed only once that run
     // is used up, so a pass over n files costs O(n) directory reads instead of one per file.
     let pending: ReturnType<typeof oldestSealedBatches> = []
+    this.#passEnded = false
     while (!this.#stopped && this.#input.consent()) {
+      if (!asked && this.#isPaused()) return
       if (pending.length === 0) {
         try {
           pending = oldestSealedBatches(ctx.dir).filter((entry) => !this.#deferred.has(entry.batchId))
@@ -111,7 +138,10 @@ export class BatchSender {
         }
       }
       const next = pending.shift()
-      if (next === undefined) return
+      if (next === undefined) {
+        this.#passEnded = true
+        return
+      }
       this.#deferred.add(next.batchId)
       // A claim that completes after stop() is released before the promise stop() waits on settles.
       const claiming = claimBatch(ctx, next).then((claimed) => {
@@ -187,6 +217,7 @@ export class BatchSender {
         request.body,
       )
       const current = this.#inFlight ?? claimed
+      if (outcome.kind === "accepted" || outcome.kind === "rejected") this.#outage = undefined
       if (outcome.kind === "accepted") {
         deleteFile(ctx.dir, current)
         this.#input.onAccepted()
@@ -201,7 +232,8 @@ export class BatchSender {
         return
       } else if (!this.#stopped) {
         releaseClaim(ctx, current)
-        if (outcome.kind === "retry_later") this.#input.report("telemetry_otlp_send_failed")
+        if (outcome.kind === "unavailable") this.#noteOutage()
+        if (outcome.kind !== "aborted") this.#input.report("telemetry_otlp_send_failed")
       }
     } catch (error) {
       // After stop() the claim has already been released, so a read that lost the file is expected.

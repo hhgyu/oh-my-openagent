@@ -52,6 +52,7 @@ export type PostOutcome =
   | { readonly kind: "accepted"; readonly partial: PartialSuccess | undefined }
   | { readonly kind: "rejected"; readonly status: number }
   | { readonly kind: "retry_later" }
+  | { readonly kind: "unavailable" }
   | { readonly kind: "aborted" }
   | { readonly kind: "lost" }
   | { readonly kind: "withdrawn" }
@@ -156,7 +157,7 @@ export async function postWithRetry(deps: PostDeps, signal: Signal, body: Uint8A
     const result = await attempt(deps, signal, body)
     if (result.kind === "done") return result.outcome
     const backoff = BACKOFF_MS[index]
-    if (backoff === undefined) return { kind: "retry_later" }
+    if (backoff === undefined) return { kind: "unavailable" }
     const delay = result.retryAfterMs ?? backoff + Math.floor(deps.random() * backoff * 0.2)
     sleptUntil = Math.ceil(Date.now() + delay)
     if (result.throttled === true) deps.notBefore?.defer(sleptUntil)
