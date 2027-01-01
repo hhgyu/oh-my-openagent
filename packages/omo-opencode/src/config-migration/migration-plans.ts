@@ -1,6 +1,7 @@
 import type { MigrationSourceDescriptor, MigrationTransform } from "@oh-my-opencode/omo-config-core"
 
 import { discoverLegacyConfigGroups, CONFIG_JSONC_MIGRATION_ID, OPENCODE_CONFIG_MIGRATION_ID } from "./discovery"
+import { log } from "../shared/logger"
 import { canonicalPath, discoveryFileSystem, hostPathOperations, pathKey, projectDirectories } from "./discovery-paths"
 import { mergeRecords } from "./record-values"
 import { transformConfigJsoncSources } from "./transform-config-jsonc"
@@ -121,6 +122,19 @@ function mergeOpenCodeInputs(
   return [...byTarget.values()]
 }
 
+/**
+ * Whether a project's target is the user's own config, through a linked `.omo` or a linked file. A project's files must
+ * never be written there. A project root that is the home directory holds the user's own files, so it is not one.
+ */
+function reachesUserConfig(projectRoot: string, targetPath: string, options: ConfigMigrationDiscoveryOptions): boolean {
+  if (pathKey(projectRoot, options) === pathKey(options.homeDir, options)) return false
+  const pathOperations = hostPathOperations(options)
+  const userDirectory = pathOperations.join(options.homeDir, ".omo")
+  if (pathKey(pathOperations.dirname(targetPath), options) === pathKey(userDirectory, options)) return true
+  const target = pathKey(targetPath, options)
+  return ["omo.jsonc", "omo.json"].some((name) => pathKey(pathOperations.join(userDirectory, name), options) === target)
+}
+
 function reasoningPlan(targetPath: string): LegacyConfigMigrationPlan {
   const inspect = (sources: Parameters<MigrationTransform>[0]): ConfigMigrationTransformResult =>
     transformReasoningUnification(sources[0]?.value)
@@ -210,11 +224,12 @@ export function createLegacyConfigMigrationPlans(
       : { scopes: [{ kind: "user" }], sources: userSources, targetPath: userTargetPath }
   const projectInputs: OpenCodePlanInput[] = []
   for (const [projectRoot, sources] of projectSources) {
-    projectInputs.push({
-      scopes: [{ kind: "project", projectRoot }],
-      sources,
-      targetPath: pathOperations.join(projectRoot, ".omo", "omo.jsonc"),
-    })
+    const targetPath = pathOperations.join(projectRoot, ".omo", "omo.jsonc")
+    if (reachesUserConfig(projectRoot, targetPath, options)) {
+      log("[config-migration] project settings not migrated: its .omo is your own config", { projectRoot, targetPath })
+      continue
+    }
+    projectInputs.push({ scopes: [{ kind: "project", projectRoot }], sources, targetPath })
   }
   const openCodeInputs: OpenCodePlanInput[] = [...(userInput === undefined ? [] : [userInput]), ...projectInputs]
   const plans = mergeOpenCodeInputs(openCodeInputs, options).map((input) => openCodePlan(input, options, timestamp))
