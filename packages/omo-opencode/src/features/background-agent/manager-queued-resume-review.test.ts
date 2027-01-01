@@ -174,7 +174,7 @@ describe("queued resume review regressions", () => {
     // given
     const { internals, task } = createResumeFixture()
     const finished = { attemptId: "att_done", attemptNumber: 1, status: "completed" as const, completedAt: new Date() }
-    task.attempts = [finished]
+    task.attempts = [{ ...finished }]
     task.currentAttemptID = finished.attemptId
     await internals.concurrencyManager.acquire("explore")
     await fixtures[0]?.manager.resume({
