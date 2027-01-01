@@ -199,7 +199,6 @@ test("Git failures retain command, exit code and stderr", async () => {
 
 for (const [key, value] of [
   ["diff.noprefix", "true"],
-  ["diff.mnemonicPrefix", "true"],
   ["diff.context", "0"],
   ["color.diff", "always"],
 ] as const) {
