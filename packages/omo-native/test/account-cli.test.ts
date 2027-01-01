@@ -100,19 +100,23 @@ function fakeService(answer: (body: Record<string, unknown>) => Response) {
 
 describe("omo account", () => {
   test.each([
-    ["the same", "rt-dev_a", "uncertain", []],
-    ["a newer", "rt-second", undefined, ["rt-second"]],
+    ["the same token", "rt-dev_a", 0, "uncertain", "rt-dev_a", []],
+    ["a newer snapshot", "rt-second", 500, undefined, "rt-second", ["rt-second"]],
+    ["an older snapshot", "rt-first", -60_000, "uncertain", "rt-dev_a", []],
+    ["another token of the same age", "rt-other", 0, "uncertain", "rt-dev_a", []],
   ] as const)(
-    "#given a stored sign-in fenced after an unconfirmed refresh #when %s refresh token is adopted #then only a newer one is ever sent",
-    async (_name, refreshToken, fence, sent) => {
+    "#given a stored sign-in fenced after an unconfirmed refresh #when %s is adopted #then only a newer one replaces it and is ever sent",
+    async (_name, refreshToken, ageMs, fence, kept, sent) => {
       const service = fakeService(() => Response.json(credential("dev_a", 3_600_000)))
-      const { store, current } = memoryStore({ ...credential("dev_a", -1_000), refreshState: "uncertain" })
+      const stored = credential("dev_a", -1_000)
+      const incoming = {
+        ...credential("dev_a", -1_000, refreshToken),
+        accessTokenExpiresAt: new Date(Date.parse(stored.accessTokenExpiresAt) + ageMs).toISOString(),
+      }
+      const { store, current } = memoryStore({ ...stored, refreshState: "uncertain" })
       try {
-        const adopted = await run(store, ["adopt"], {
-          stdin: JSON.stringify(credential("dev_a", -1_000, refreshToken)),
-          api: service.api,
-        })
-        expect([adopted.code, current()?.refreshState]).toEqual([ACCOUNT_EXIT.ok, fence])
+        const adopted = await run(store, ["adopt"], { stdin: JSON.stringify(incoming), api: service.api })
+        expect([adopted.code, current()?.refreshState, current()?.refreshToken]).toEqual([ACCOUNT_EXIT.ok, fence, kept])
         await run(store, ["token"], { api: service.api })
         expect(service.refreshTokens).toEqual([...sent])
       } finally {

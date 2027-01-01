@@ -94,6 +94,13 @@ const fenceOf = (current: Credentials | null, incoming: Credentials) => {
   }
 }
 
+/** A fence is lifted only by a snapshot that is provably newer: another token whose access expires later. */
+const supersedes = (incoming: Credentials, current: Credentials): boolean => {
+  const newerByMs = Date.parse(incoming.accessTokenExpiresAt) - Date.parse(current.accessTokenExpiresAt)
+  const fenced = current.refreshState !== undefined || current.refreshAttempt !== undefined
+  return fenced && current.refreshToken !== incoming.refreshToken ? newerByMs > 0 : newerByMs >= 0
+}
+
 async function adopt(dependencies: AccountCommandDependencies, replace: boolean): Promise<number> {
   const incoming = parseInput(await dependencies.readStdin())
   if (incoming === null) {
@@ -108,11 +115,7 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
       if (current !== null && current.device.id !== incoming.device.id && !replace) {
         return reply(dependencies, { conflict: { device: deviceOf(current) } }, ACCOUNT_EXIT.conflict)
       }
-      const keepCurrent =
-        current !== null &&
-        current.device.id === incoming.device.id &&
-        (current.refreshState !== "uncertain" || current.refreshToken === incoming.refreshToken) &&
-        Date.parse(current.accessTokenExpiresAt) > Date.parse(incoming.accessTokenExpiresAt)
+      const keepCurrent = current !== null && current.device.id === incoming.device.id && !supersedes(incoming, current)
       if (current !== null && current.device.id !== incoming.device.id) await session.discard(current, "replaced")
       if (!keepCurrent) await dependencies.store.write({ ...incoming, ...fenceOf(current, incoming) })
       await session.clearSignedOutMarker()
