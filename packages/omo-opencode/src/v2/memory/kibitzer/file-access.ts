@@ -57,14 +57,16 @@ export interface KibitzerAccessInput {
   readonly closedRoots: readonly string[]
 }
 
-/** The host's wildcard rule: `*` and `?` match, a trailing ` *` is optional, letter case is ignored. */
+const HOST_PATTERN_FLAGS = process.platform === "win32" ? "si" : "s"
+
+/** The host's wildcard rule: `*` and `?` match, a trailing ` *` is optional, letter case counts except on Windows. */
 const matchesAction = (pattern: string, action: string): boolean => {
   const source = pattern
     .replaceAll(/[.+^${}()|[\]\\]/g, "\\$&")
     .replaceAll("*", ".*")
     .replaceAll("?", ".")
     .replace(/ \.\*$/, "( .*)?")
-  return new RegExp(`^${source}$`, "si").test(action)
+  return new RegExp(`^${source}$`, HOST_PATTERN_FLAGS).test(action)
 }
 
 function fileRules(parent: readonly SessionRule[]): SessionRule[] {

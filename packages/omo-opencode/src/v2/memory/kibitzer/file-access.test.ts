@@ -155,10 +155,10 @@ describe("kibitzer child file access (OpenCode 2)", () => {
       },
     ],
     [
-      "a parent whose deny names the file actions in another case with an optional tail",
+      "a parent whose deny names a file action with an optional tail",
       {
         sessionRules: [
-          { action: "READ", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "deny" },
           { action: "grep *", resource: "*", effect: "deny" },
         ],
       },
@@ -174,6 +174,37 @@ describe("kibitzer child file access (OpenCode 2)", () => {
       expect(f.starts[0]?.permissions?.[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
       expect(fileRules(f.starts[0]).filter((rule) => rule.effect !== "deny")).toEqual([])
       expect(f.starts[0]?.prompt).not.toContain('name="grep"')
+      await f.close()
+    })
+  }
+
+  // The host ignores the letter case of an action on Windows only.
+  const caseIgnored = process.platform === "win32"
+  const otherCase: ReadonlyArray<readonly [string, Rule[], boolean]> = [
+    [
+      "denies the file actions",
+      [
+        { action: "READ", resource: "*", effect: "deny" },
+        { action: "GREP", resource: "*", effect: "deny" },
+      ],
+      !caseIgnored,
+    ],
+    [
+      "allows a file action after it was denied",
+      [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "READ", resource: "*", effect: "allow" },
+      ],
+      caseIgnored,
+    ],
+  ]
+  for (const [name, sessionRules, allowed] of otherCase) {
+    test(`#given a parent rule in another letter case that ${name} #when the child starts #then it counts only where the host ignores case`, async () => {
+      const f = await harness({ sessionRules })
+
+      await f.wake()
+
+      expect(fileRules(f.starts[0]).some((rule) => rule.effect === "allow")).toBe(allowed)
       await f.close()
     })
   }
