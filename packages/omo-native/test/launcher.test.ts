@@ -528,22 +528,29 @@ await runLauncher(["say", "hi"])
     describe("#when a launcher on Bun starts the engine with its own runtime options", () => {
       const bun = runtimeInterpreter("bun")
       for (const [title, nodeOptions, marker] of [
-        ["marks the engine as already isolated for its own read and for no child", "", "1"],
+        ["marks the engine as already isolated for every read it makes and for no child", "", "1"],
         ["leaves an inherited inspector to senpi's own re-run", "--inspect=127.0.0.1:0", null],
       ] as const) {
         test.skipIf(!bun)(`#then it ${title}`, () => {
           const fixture = createFixture()
-          // Reads the marker as senpi's CLI does, once, then starts a child the way a task runner does.
+          const dist = join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi", "dist")
+          // Reads the marker as senpi's CLI does: once, then again from the second copy of the CLI that it imports into
+          // the same process (the runtime snapshot hand-off). Then it starts a child the way a task runner does.
           writeFileSync(
-            join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi", "dist", "cli.js"),
+            join(dist, "handed-off.js"),
+            `export const marker = process.env.SENPI_CLI_ISOLATED_CHILD ?? null\n`,
+          )
+          writeFileSync(
+            join(dist, "cli.js"),
             `import { spawnSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-const read = () => process.env.SENPI_CLI_ISOLATED_CHILD ?? null
-const engine = read()
-const later = read()
-const script = "process.stdout.write(String(process.env.SENPI_CLI_ISOLATED_CHILD))"
+const engine = process.env.SENPI_CLI_ISOLATED_CHILD ?? null
+const handedOff = (await import("./handed-off.js")).marker
+process.env.SET_BY_ENGINE = "kept"
+const script = "process.stdout.write(process.env.SENPI_CLI_ISOLATED_CHILD + ' ' + process.env.SET_BY_ENGINE)"
 const child = spawnSync(process.execPath, ["-e", script], { env: { ...process.env }, encoding: "utf8" }).stdout
-writeFileSync(process.env.CAPTURE_FILE, JSON.stringify({ argv: process.argv.slice(2), engine, later, child }))
+const inherited = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).stdout
+writeFileSync(process.env.CAPTURE_FILE, JSON.stringify({ argv: process.argv.slice(2), engine, handedOff, child, inherited }))
 `,
           )
           const result = spawnSync(bun ?? process.execPath, [fixture.launcher, "say", "hi"], {
@@ -561,8 +568,9 @@ writeFileSync(process.env.CAPTURE_FILE, JSON.stringify({ argv: process.argv.slic
           expect(JSON.parse(readFileSync(fixture.captureFile, "utf8"))).toEqual({
             argv: ["--extension", join(fixture.packageRoot, "plugin"), "say", "hi"],
             engine: marker,
-            later: null,
-            child: "undefined",
+            handedOff: marker,
+            child: "undefined kept",
+            inherited: "undefined kept",
           })
         })
       }

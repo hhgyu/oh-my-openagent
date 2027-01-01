@@ -5,7 +5,7 @@
 // then the capture and claim. Without a private-descriptor table there is nothing to claim.
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { engineView, markEngineForOneRead } from "./engine-isolation.js"
+import { engineView, markEngineProcess } from "./engine-isolation.js"
 import { launchClaimsMemorySyncAtBoot } from "./memory-sync-boot.js"
 import { packageRoot } from "./package-paths.js"
 
@@ -29,5 +29,5 @@ if (process.env.SENPI_PRIVATE_FDS) {
     )
   }
 }
-markEngineForOneRead()
+markEngineProcess()
 await import(moduleUrl(cliPath))

@@ -15,19 +15,15 @@ export function engineView(env) {
 }
 
 /**
- * Answers the engine's one read of the marker (requiresIsolatedProcess(), dist/cli.js) from memory. Bun refuses an
- * accessor on process.env, so process.env is wrapped until that read puts it back. Call right before importing the CLI.
+ * Answers this process's reads of the marker from memory. senpi reads it in every copy of its CLI it loads here (the
+ * runtime snapshot is imported a second time), and a child's environment is built from the keys, which never hold it.
+ * Bun refuses an accessor on process.env, so process.env is wrapped. Call right before importing the CLI.
  */
-export function markEngineForOneRead() {
-  const environment = process.env
-  if (!keepsOneProcess(environment)) return
-  let unread = true
-  process.env = new Proxy(environment, {
-    get(target, key) {
-      if (key !== ISOLATED_CHILD_ENV || !unread) return Reflect.get(target, key)
-      unread = false
-      process.env = environment
-      return "1"
-    },
+export function markEngineProcess() {
+  if (!keepsOneProcess(process.env)) return
+  process.env = new Proxy(process.env, {
+    get: (environment, key) => (key === ISOLATED_CHILD_ENV ? "1" : Reflect.get(environment, key)),
+    // Without this a write would define the property on the wrapper's terms, not the real environment's.
+    set: (environment, key, value) => Reflect.set(environment, key, value),
   })
 }
