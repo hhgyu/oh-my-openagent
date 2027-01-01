@@ -432,7 +432,7 @@ describe("idle cold revival", () => {
         prompt: "RECORDED_PROMPT",
         instructions: "RECORDED_INSTRUCTIONS",
         toolAllowlist: ["read"],
-        toolDenylist: ["write"],
+        toolDenylist: ["write", "apply_patch"],
         model: "fixture/model",
       })
       expect(fake.followUpCalls).toEqual(["CONTINUE_SENTINEL"])
