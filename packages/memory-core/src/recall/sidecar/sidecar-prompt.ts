@@ -11,7 +11,7 @@
 //   2. every embedded body has a cap, so no transcript, tool argument or tool result is ever
 //      pushed whole;
 //   3. the envelope states the read-only contract (no memory write, nudge-only output) and the
-//      exact five tools the child may call - the child's registry and its instructions can never
+//      exact tools the child may call - the child's registry and its instructions can never
 //      disagree.
 //
 // The shared blocks (contract, task line, field primitives) live in `sidecar-prompt-blocks`, the

@@ -756,12 +756,13 @@ candidate it has not judged yet in its lifetime; unchanged candidates never wake
 admitted through a lease held as lock files under the memory identity's runtime directory, shared
 by every omo process on the machine that uses that memory, so at most `max_concurrent_wakes` run
 at once - a session that finds every slot busy keeps buffering events and tries again at its next
-hook. Inside a wake the sidecar has exactly five read-only tools:
-`read` and `grep` over the workspace, `session_entries` over the parent transcript, `memory` with
-`search` and `read` only, and `nudge`. It has no tool that writes memory or files, no shell, and
-each wake is limited to `tool_budget` tool calls and 90 seconds. When its own context passes 60%
-of `sidecar_max_tokens` it is replaced by a fresh sidecar seeded with what it already delivered
-or rejected, so a long session never runs the judge out of context. A sidecar whose model fails
+hook. Inside a wake the sidecar has only read-only tools: `session_entries` over the parent
+transcript, `memory` with `search` and `read` only, `nudge`, and, only when your session itself may
+read files, `read` and `grep` over the workspace. It has no tool that writes memory or files, no
+shell, and each wake is limited to `tool_budget` tool calls and 90 seconds. `sidecar_max_tokens` does
+not cap a request: once the sidecar's own context passes 60% of it, the next wake starts a fresh
+sidecar seeded with what the old one already delivered or rejected, so a long session does not run
+the judge out of context. A sidecar whose model fails
 is disposed and recreated after an exponential backoff (1 s doubling to 5 min); nothing it had
 buffered is lost. When no provider serving the `recall.category` chain is connected at all, that
 is a configuration state, not a failure: the session gets one warning notice naming the category

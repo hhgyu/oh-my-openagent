@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -7,7 +7,8 @@ import { join } from "node:path"
 import { createDeviceItemStore } from "./adapters/device-item-store"
 import { createGitSyncRepo } from "./adapters/git-sync-repo"
 import { type CycleProgress, SyncEngine } from "./engine"
-import type { BatchPayload, Clock, Sealer, Transport, Verifier, WriterLock } from "./ports"
+import { Outbox } from "./outbox"
+import type { BatchPayload, Clock, ItemStore, Sealer, Transport, Verifier, WriterLock } from "./ports"
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -40,14 +41,13 @@ const lock: WriterLock = {
   withLock: (fn) => fn(),
 }
 
-test("#16138: large first sync yields so event-loop timers fire on time, reports visible progress, and drains owed renders", async () => {
+async function largeFirstSync(fileCount: number, wrapStore: (store: ItemStore) => ItemStore = (store) => store) {
   const root = await mkdtemp(join(tmpdir(), "omo-sync-16138-"))
   const stateDir = await mkdtemp(join(tmpdir(), "omo-sync-16138-state-"))
   dirs.push(root, stateDir)
 
   git(root, ["init", "-q"])
   await mkdir(join(root, "notes"), { recursive: true })
-  const fileCount = 40
   const body = Array.from({ length: 120 }, (_, j) => `- fact line ${j}: detailed memory entry`).join("\n") + "\n"
   for (let i = 0; i < fileCount; i += 1) {
     await writeFile(
@@ -91,7 +91,7 @@ test("#16138: large first sync yields so event-loop timers fire on time, reports
   })
   const engine = new SyncEngine({
     repo,
-    store,
+    store: wrapStore(store),
     sealer,
     verifier,
     transport,
@@ -99,6 +99,13 @@ test("#16138: large first sync yields so event-loop timers fire on time, reports
     clock,
     space: "space-16138",
   })
+
+  return { engine, pushedPayloads }
+}
+
+test("#16138: large first sync yields so event-loop timers fire on time, reports visible progress, and drains owed renders", async () => {
+  const fileCount = 40
+  const { engine, pushedPayloads } = await largeFirstSync(fileCount)
 
   // Measure event-loop responsiveness while the full first sync runs on this same JS thread.
   let timerTicks = 0
@@ -124,4 +131,26 @@ test("#16138: large first sync yields so event-loop timers fire on time, reports
   } finally {
     clearInterval(ticker)
   }
+})
+
+test("#16138: a callback queued while one captured item is applied runs before the next one", async () => {
+  const order: string[] = []
+  // Everything between two items is answered in memory: a real file read would run the queued callback by itself.
+  const { engine } = await largeFirstSync(2, (store) => ({
+    ...store,
+    apply: async (key) => {
+      if (order.length === 0) setImmediate(() => order.push("queued callback"))
+      order.push(key)
+    },
+    markMaterialized: async () => undefined,
+  }))
+  const readOps = spyOn(Outbox.prototype, "readOps").mockImplementation(async () => new Uint8Array())
+
+  try {
+    await engine.runCycle()
+  } finally {
+    readOps.mockRestore()
+  }
+
+  expect(order.slice(0, 3)).toEqual(["notes/note-000.md", "queued callback", "notes/note-001.md"])
 })
