@@ -90,6 +90,7 @@ export type CancelResultDetails =
       readonly undelivered_messages?: number
       readonly unproved_child?: UnprovedChild
       readonly survived_child?: SurvivedChild
+      readonly unconfirmed_group?: number
     }
   | {
       readonly kind: "cancel_pending"

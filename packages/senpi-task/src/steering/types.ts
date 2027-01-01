@@ -153,6 +153,7 @@ export type CancelOutcome =
       readonly undelivered_messages?: number
       readonly unproved_child?: UnprovedChild
       readonly survived_child?: SurvivedChild
+      readonly unconfirmed_group?: number
     }
   // The child is unreachable right now: the cancel runs on its host before anything else once it is
   // reachable (or the child ends when its connection does not come back), and only then is it cancelled.

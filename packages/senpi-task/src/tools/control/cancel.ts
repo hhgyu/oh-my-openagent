@@ -54,12 +54,15 @@ export async function runTaskCancel(manager: CancelManager, params: TaskCancelIn
       const status = manager.get(outcome.task_id)?.status ?? ("cancelled" satisfies TaskStatus)
       const left = outcome.unproved_child
       const survived = outcome.survived_child
+      const group = outcome.unconfirmed_group
       const notice =
         left !== undefined
           ? ` The process at pid ${left.pid} could not be proved to be this task's child and was left alone; end it yourself if it is yours.`
           : survived !== undefined
             ? ` The process at pid ${survived.pid} ${survived.reason} and may still be running; end it yourself if it is yours.`
-            : ""
+            : group !== undefined
+              ? ` Process group ${group} is not confirmed ended: it has members that were never identified, and they were not signalled.`
+              : ""
       return toolResult(
         withDroppedSteeringNotice(
           `Cancelled ${outcome.task_id} (was ${outcome.previous_status}, now ${status}).${notice}`,
@@ -73,6 +76,7 @@ export async function runTaskCancel(manager: CancelManager, params: TaskCancelIn
           ...(outcome.undelivered_messages === undefined ? {} : { undelivered_messages: outcome.undelivered_messages }),
           ...(left === undefined ? {} : { unproved_child: left }),
           ...(survived === undefined ? {} : { survived_child: survived }),
+          ...(group === undefined ? {} : { unconfirmed_group: group }),
         },
       )
     }

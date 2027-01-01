@@ -196,7 +196,9 @@ describe("child identity round 4 — old records, unreadable identity and stop o
 
     const result = await runTaskCancel(manager, { task_id: id })
 
-    expect(result.details).toMatchObject({ kind: "cancelled", survived_child: { pid: 700013 } })
+    expect(result.details).toMatchObject({ kind: "cancelled", unconfirmed_group: 700013 })
+    // The root has exited: nothing here may call it alive.
+    expect(result.details).not.toHaveProperty("survived_child")
   })
 
   test("(e) a child that outlives SIGTERM is observed gone after SIGKILL before the outcome", async () => {
