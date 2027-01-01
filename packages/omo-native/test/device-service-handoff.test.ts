@@ -400,23 +400,38 @@ describe("omo account verbs and the device service", () => {
 
   test("#given an account read that never answers #when its limit passes #then the hand-off ends and says so", async () => {
     const s = await runningService()
-    const limit = spyOn(AbortSignal, "timeout").mockImplementation(() =>
-      AbortSignal.abort(new DOMException("The operation timed out.", "TimeoutError")),
-    )
+    const passing = new AbortController()
+    const limits: number[] = []
+    const limit = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms)
+      return passing.signal
+    })
     onTestFinished(() => limit.mockRestore())
-    const stalled = async (_url: unknown, init?: RequestInit) => {
-      init?.signal?.throwIfAborted()
-      return new Promise<Response>(() => undefined)
-    }
+    const asked = Promise.withResolvers<void>()
+    const stalled = (_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+        asked.resolve()
+      })
     const lines: string[] = []
-    await cliDeviceServiceHandoff({
+    let ended = false
+    const handOff = cliDeviceServiceHandoff({
       api: "http://127.0.0.1:9",
       stateDir: s.stateDir,
       connect: s.connect,
       fetch: Object.assign(stalled, { preconnect: fetch.preconnect }),
       log: (line) => lines.push(line),
-    }).adopt(signedIn())
-    expect(lines.join()).toContain("timed out")
+    })
+      .adopt(signedIn())
+      .finally(() => {
+        ended = true
+      })
+    await asked.promise
+    // The reply of `omo account adopt` waits for this, so the read may hold it back for ten seconds at most.
+    expect([ended, limits.length, Math.max(...limits) <= 10_000]).toEqual([false, 1, true])
+    passing.abort(new DOMException("the account read limit passed", "TimeoutError"))
+    expect(await handOff).toBe("not_handed_over")
+    expect(lines.join()).toContain("the account read limit passed")
   })
 
   test.each([
