@@ -145,6 +145,24 @@ describe("kibitzer child file access (OpenCode 2)", () => {
     ["a parent with no known agent", { unknownAgent: true }],
     ["a parent whose session denies everything", { sessionRules: [{ action: "*", resource: "*", effect: "deny" }] }],
     ["a parent that would have to be asked", { agentRules: [{ action: "*", resource: "*", effect: "ask" }] }],
+    [
+      "a parent whose deny spells the file actions with ?",
+      {
+        sessionRules: [
+          { action: "rea?", resource: "*", effect: "deny" },
+          { action: "gr?p", resource: "*", effect: "deny" },
+        ],
+      },
+    ],
+    [
+      "a parent whose deny names the file actions in another case with an optional tail",
+      {
+        sessionRules: [
+          { action: "READ", resource: "*", effect: "deny" },
+          { action: "grep *", resource: "*", effect: "deny" },
+        ],
+      },
+    ],
     ["a parent working where memory and sign-ins lie", { directory: "home" }],
   ]
   for (const [name, parent] of closed) {

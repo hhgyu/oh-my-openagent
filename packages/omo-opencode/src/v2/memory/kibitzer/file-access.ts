@@ -57,8 +57,15 @@ export interface KibitzerAccessInput {
   readonly closedRoots: readonly string[]
 }
 
-const matchesAction = (pattern: string, action: string): boolean =>
-  new RegExp(`^${pattern.replaceAll(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", ".*")}$`).test(action)
+/** The host's wildcard rule: `*` and `?` match, a trailing ` *` is optional, letter case is ignored. */
+const matchesAction = (pattern: string, action: string): boolean => {
+  const source = pattern
+    .replaceAll(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replaceAll("*", ".*")
+    .replaceAll("?", ".")
+    .replace(/ \.\*$/, "( .*)?")
+  return new RegExp(`^${source}$`, "si").test(action)
+}
 
 function fileRules(parent: readonly SessionRule[]): SessionRule[] {
   return FILE_ACTIONS.flatMap((action) =>
