@@ -39,6 +39,7 @@ export async function createOrGetSession(
       log(`[call_omo_agent] Failed to get parent session:`, err)
       return null
     })
+    if (toolContext.abort.aborted) throw new Error("Task aborted.")
     log(`[call_omo_agent] Parent session dir: ${parentSession?.data?.directory}, fallback: ${ctx.directory}`)
     const parentDirectory = parentSession?.data?.directory ?? ctx.directory
 

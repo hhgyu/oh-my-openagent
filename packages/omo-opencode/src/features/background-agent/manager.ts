@@ -335,8 +335,8 @@ export class BackgroundManager {
     }
   }
 
-  async assertCanSpawn(parentSessionID: string): Promise<SubagentSpawnContext> {
-    const spawnContext = await resolveSubagentSpawnContext(this.client, parentSessionID, this.directory)
+  async assertCanSpawn(parentSessionID: string, abort?: AbortSignal): Promise<SubagentSpawnContext> {
+    const spawnContext = await resolveSubagentSpawnContext(this.client, parentSessionID, this.directory, abort)
     const maxDepth = getMaxSubagentDepth(this.config)
     if (spawnContext.childDepth > maxDepth) {
       throw createSubagentDepthLimitError({
@@ -353,6 +353,7 @@ export class BackgroundManager {
   async reserveSubagentSpawn(
     parentSessionID: string,
     taskId = `sync_${crypto.randomUUID()}`,
+    abort?: AbortSignal,
   ): Promise<{
     spawnContext: SubagentSpawnContext
     descendantCount: number
@@ -360,7 +361,7 @@ export class BackgroundManager {
     rollback: () => void
     release: () => void
   }> {
-    const spawnContext = await this.assertCanSpawn(parentSessionID)
+    const spawnContext = await this.assertCanSpawn(parentSessionID, abort)
     if (this.shutdownTriggered) throw new Error("Subagent spawn blocked during shutdown")
     const descendantCount = this.registerRootDescendant(spawnContext.rootSessionID, parentSessionID, taskId)
     const release = () => this.unregisterRootDescendant({ rootSessionId: spawnContext.rootSessionID, id: taskId })

@@ -1,4 +1,5 @@
 import type { BackgroundTaskConfig } from "../../config/schema"
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import type { OpencodeClient } from "./constants"
 
 export const DEFAULT_MAX_SUBAGENT_DEPTH = 3
@@ -22,6 +23,7 @@ export async function resolveSubagentSpawnContext(
   client: OpencodeClient,
   parentSessionID: string,
   directory?: string,
+  abort?: AbortSignal,
 ): Promise<SubagentSpawnContext> {
   const visitedSessionIDs = new Set<string>()
   let rootSessionID = parentSessionID
@@ -34,10 +36,14 @@ export async function resolveSubagentSpawnContext(
     visitedSessionIDs.add(currentSessionID)
     let nextParentSessionID: string | undefined
     try {
-      const response = await client.session.get({
-        path: { id: currentSessionID },
-        ...(directory ? { query: { directory } } : {}),
-      })
+      const response = await boundedRead(
+        client.session.get({
+          path: { id: currentSessionID },
+          ...(directory ? { query: { directory } } : {}),
+        }),
+        abort,
+        SESSION_READ_TIMEOUT_MS,
+      )
       if (response.error) throw new Error(String(response.error))
       if (!response.data) throw new Error("No session data returned")
       nextParentSessionID = response.data.parentID

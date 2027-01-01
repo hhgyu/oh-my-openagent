@@ -1,5 +1,9 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import type { PluginInput } from "@opencode-ai/plugin"
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
+import { BackgroundManager } from "../../features/background-agent"
+import { createOrGetSession } from "../call-omo-agent/session-creator"
+import { createSyncSession } from "./sync-session-creator"
 import * as existence from "./sync-session-existence"
 import { pollSyncSession } from "./sync-session-poller"
 import * as sideEffects from "./sync-session-lifecycle"
@@ -121,5 +125,72 @@ describe("a session read that never answers", () => {
 
     // then
     expect(released).toHaveLength(1)
+  }, 2_000)
+
+  test("#given a hung lineage read under a blocking task #when the parent aborts #then it returns, frees its slot and creates nothing", async () => {
+    // given
+    const requested = Promise.withResolvers<undefined>()
+    const create = mock(async () => ({ data: { id: "ses_child" } }))
+    const client = {
+      session: {
+        get: () => {
+          requested.resolve(undefined)
+          return never()
+        },
+        create,
+        abort: async () => ({}),
+      },
+    }
+    const manager = new BackgroundManager({
+      pluginContext: unsafeTestValue<PluginInput>({ client, directory: "/tmp" }),
+    })
+    const release = spyOn(manager, "releaseSyncSubagentConcurrency")
+    const controller = new AbortController()
+
+    // when
+    const task = executeSyncTask(
+      { prompt: "p", description: "d", category: "test", load_skills: [], run_in_background: false },
+      context(controller.signal),
+      unsafeTestValue({ manager, client, directory: "/tmp" }),
+      { sessionID: "ses_parent", messageID: "msg_parent" },
+      "test-agent",
+      undefined,
+      undefined,
+    )
+    await requested.promise
+    controller.abort()
+
+    // then
+    expect(await answered(task)).toContain("Task aborted")
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(create).not.toHaveBeenCalled()
+    manager.shutdown()
+  }, 2_000)
+
+  test("#given a hung parent read #when the parent aborts #then neither creator makes a session", async () => {
+    // given
+    const create = mock(async () => ({ data: { id: "ses_child" } }))
+    const client = unsafeTestValue<OpencodeClient>({ session: { get: never, create } })
+    const controller = new AbortController()
+
+    // when
+    const delegated = createSyncSession(client, {
+      parentSessionID: "ses_parent",
+      agentToUse: "oracle",
+      description: "d",
+      defaultDirectory: "/tmp",
+      abort: controller.signal,
+    })
+    const called = createOrGetSession(
+      { subagent_type: "explore", description: "d", prompt: "p", run_in_background: false },
+      context(controller.signal),
+      unsafeTestValue<PluginInput>({ client, directory: "/tmp" }),
+    ).catch((error: Error) => error.message)
+    controller.abort()
+
+    // then
+    expect(await answered(delegated)).toEqual({ ok: false, error: "Task aborted." })
+    expect(await answered(called)).toBe("Task aborted.")
+    expect(create).not.toHaveBeenCalled()
   }, 2_000)
 })

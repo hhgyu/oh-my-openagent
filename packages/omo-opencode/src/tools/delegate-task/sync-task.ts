@@ -47,7 +47,7 @@ export async function executeSyncTask(
       await manager.acquireSyncSubagentConcurrency(concurrencyModel)
       concurrencyAcquired = true
     }
-    const spawn = await reserveSyncSubagentSpawn(executorCtx, parentContext)
+    const spawn = await reserveSyncSubagentSpawn(executorCtx, parentContext, ctx.abort)
     spawnReservation = spawn.reservation
     const { spawnContext } = spawn
 

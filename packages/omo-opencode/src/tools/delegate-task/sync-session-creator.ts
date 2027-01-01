@@ -20,6 +20,7 @@ export async function createSyncSession(
     input.abort,
     SESSION_READ_TIMEOUT_MS,
   ).catch(() => null)
+  if (input.abort?.aborted) return { ok: false, error: "Task aborted." }
   const parentDirectory = parentSession?.data?.directory ?? input.defaultDirectory
 
   const createResult = await client.session.create({
