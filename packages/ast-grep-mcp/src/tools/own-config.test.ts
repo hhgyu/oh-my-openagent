@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "bun:test"
@@ -12,19 +12,30 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** An ast-grep that writes down its arguments and the config it was given, and finds nothing. */
+/**
+ * An ast-grep that writes down its arguments and the config it was given, and finds nothing: node runs the file in the
+ * working folder named by the first argument, so the stand-in needs no shell and works on Windows too.
+ */
 function recordingSg(): { readonly workdir: string; readonly sgPath: string; calls(): string[] } {
   const workdir = mkdtempSync(join(tmpdir(), "omo-sg-own-config-"))
   roots.push(workdir)
   const log = join(workdir, "calls.log")
-  const sgPath = join(workdir, "sg.sh")
+  const sgPath = Bun.which("node")
+  if (sgPath === null) throw new Error("node is not on PATH")
   writeFileSync(join(workdir, "sgconfig.yml"), "ruleDirs: [from-the-project]\n")
-  writeFileSync(sgPath, `#!/bin/sh\necho "$1 $2 $(cat "$3")" >> "${log}"\n`)
-  chmodSync(sgPath, 0o755)
+  for (const command of ["run", "scan"]) {
+    writeFileSync(
+      join(workdir, command),
+      `const fs = require("node:fs")
+const [flag, config] = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(log)}, "${command} " + flag + " " + fs.readFileSync(config, "utf8").trim() + "\\n")
+`,
+    )
+  }
   return { workdir, sgPath, calls: () => readFileSync(log, "utf8").trim().split("\n") }
 }
 
-describe.skipIf(process.platform === "win32")("the search tools in a folder with its own sgconfig.yml", () => {
+describe("the search tools in a folder with its own sgconfig.yml", () => {
   const input = { language: "javascript", paths: ["."] } as const
   const defaults = { strictness: "smart", apply: false, maxMatches: 10, timeoutMs: 10_000 } as const
 
