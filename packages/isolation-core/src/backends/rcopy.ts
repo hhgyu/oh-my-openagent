@@ -11,9 +11,9 @@ export async function seedDirtyState(
   consume: (size: number) => void = () => {},
 ): Promise<void> {
   const staged = await git(lower, ["diff", ...PATCH_DIFF_OPTIONS, "--cached"])
-  if (staged.length) await git(merged, ["apply", "--index", "--binary", "-"], staged)
+  if (staged.length) await git(merged, ["apply", "--index", "--binary", "--whitespace=nowarn", "-"], staged)
   const unstaged = await git(lower, ["diff", ...PATCH_DIFF_OPTIONS])
-  if (unstaged.length) await git(merged, ["apply", "--binary", "-"], unstaged)
+  if (unstaged.length) await git(merged, ["apply", "--binary", "--whitespace=nowarn", "-"], unstaged)
   const untracked = await git(lower, ["ls-files", "--others", "--exclude-standard", "-z"])
   for (const entry of untracked.toString().split("\0").filter(Boolean)) {
     // Git reports an embedded repository as a single directory entry and does not
