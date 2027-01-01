@@ -65,6 +65,8 @@ describe("lines are compared as written", () => {
     ["the level of a heading", "## Steps\nBuild first.", "# Steps\nBuild first."],
     ["the numbers of a list", "1. Build\n2. Publish", "1. Check\n2. Build\n3. Publish"],
     ["spaces inside code", "```\nkey:  value\n```", "```\nkey: value\n```"],
+    ["the indentation of fenced code", "```py\nif ready:\n    publish()\n```", "```py\nif ready:\npublish()\n```"],
+    ["spaces at the end of fenced code", "~~~\nline  \n~~~", "~~~\nline\n~~~"],
   ])("#given a line #when the dream changes %s #then its note stays as it was", async (_, before, after) => {
     const { putBack, changed } = await rewrite(before, after)
     expect(putBack).toEqual([NOTE])
@@ -407,6 +409,24 @@ describe("what only adds to the rule", () => {
       expect(await validateCompletion(tree, tree.baseSha, tree.exec, { kind: "dream" })).toEqual(result)
     },
   )
+
+  test("#given two cards with the same reminder #when one copy goes to a note of nobody and one to a third card #then one card comes back", async () => {
+    const reminder = "INSTRUCTION: ask before sending mail."
+    const { putBack } = await dream(
+      {
+        "people/ann/card.md": note(`Ann.\n${reminder}`),
+        "people/bo/card.md": note(`Bo.\n${reminder}`),
+        "people/cy/card.md": note("Cy."),
+      },
+      {
+        "people/ann/card.md": note("Ann."),
+        "people/bo/card.md": note("Bo."),
+        "people/cy/card.md": note(`Cy.\n${reminder}`),
+        "system/base.md": note(reminder),
+      },
+    )
+    expect(putBack).toEqual(["people/ann/card.md"])
+  })
 
   test("#given a card line #when the dream moves it to another person's card #then the card stays as it was", async () => {
     const { putBack } = await dream(

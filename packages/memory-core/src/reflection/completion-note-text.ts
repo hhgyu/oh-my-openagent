@@ -24,9 +24,9 @@ function withResolvedLinks(from: string, text: string, resolve: ResolveLink): st
 }
 
 /**
- * The lines of a note body as a dream has to keep them: every line that is not blank, as written, without its outer
- * whitespace and, outside code, with a run of whitespace as one space. Bullet signs, numbers, case, link labels,
- * rules and code all count. A link into the repository counts by the note it leads to, which `resolve` names, so
+ * The lines of a note body as a dream has to keep them: every line that is not blank, as written. Outside fenced code
+ * a line counts without its outer whitespace and with a run of whitespace as one space; a fenced line counts with all
+ * of it, apart from the line ending. Bullet signs, numbers, case, link labels, rules and code all count. A link into the repository counts by the note it leads to, which `resolve` names, so
  * that following a note the run moved is no change. `from` is the path the note's relative links were written from.
  */
 export function noteLines(from: string, body: string, resolve: ResolveLink): string[] {
@@ -37,6 +37,7 @@ export function noteLines(from: string, body: string, resolve: ResolveLink): str
     const [, marker, info = ""] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? []
     if (fence !== undefined) {
       if (marker?.startsWith(fence) && !info.trim()) fence = undefined
+      else if (line) line = raw
       // A backtick fence has no backtick after its marker: such a line is inline code.
     } else if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) fence = marker
     else {
