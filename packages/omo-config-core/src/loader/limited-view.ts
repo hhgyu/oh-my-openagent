@@ -5,6 +5,7 @@ import { canonicalHarnessName, harnessBlockKey, type OmoHarnessId, type OmoLegac
 import { mergeOmoConfigRecords } from "./merge"
 import { resolveOmoConfigView, type ResolveOmoConfigViewResult } from "./resolution"
 import type { OmoConfigDiagnostic, OmoConfigRawLayer } from "./types"
+import { cappedPaths } from "./user-caps"
 import { keepUserLimits, type KeepUserLimitsOptions, LIMIT_FIELDS } from "./user-limits"
 
 export type ResolveLimitedOmoConfigViewOptions = KeepUserLimitsOptions & {
@@ -86,7 +87,10 @@ export function resolveLimitedOmoConfigView(options: ResolveLimitedOmoConfigView
   const resolved = view(layers)
   const own = view(layers.filter((layer) => layer.source.scope === "user")).config
   const config = keepUserLimits(own, resolved.config, limits)
-  const lifted = liftedPaths(resolved.config, config)
+  const capped = cappedPaths().filter(
+    (path) => !isDeepStrictEqual(valueAt(resolved.config, path), valueAt(config, path)),
+  )
+  const lifted = [...liftedPaths(resolved.config, config), ...capped]
   const prefixes = viewPrefixes(harness, resolved.profile)
   const reason = "it would lift a limit in your own settings"
   const ignored = layers.flatMap(({ config: file, source }): OmoConfigDiagnostic[] => {

@@ -55,6 +55,7 @@ A project's file cannot lift limits you set in the user layer:
 - A project's file can turn these off, never on: `computer.enabled`, `computer.allow_host_relay_only_stop`, `openclaw.enabled`, `monitor.enabled`, `device_service.enabled`, `memory.sync.enabled` and the `claude_code` switches. It can set `computer.macos_canary` to `session` and `computer.intervention` to `pause`.
 - What the user layer forbids an agent or a category (`disallowed_tools`, `allowed_subagents`, `tools`, `permission`, and on OpenCode 2 the `permissions` rules) stays forbidden, in every harness block and profile. A project's file can add limits. It can also not turn on an agent or a category you turned off (`disable`), or raise your `max_depth` or `max_turns`. Names of one tool count as the same tool: `bash` and `shell`; `edit`, `write`, `patch`, `multiedit` and `apply_patch`; `task`, `agent`, `subagent` and `call_omo_agent`.
 - On OmO Native and OpenCode 2, a user's `tools` with `true` entries lists what a task agent gets. A project's file can take tools off that list, not add to it.
+- A project cannot turn `telemetry.enabled` back on where you turned it off, or raise a `telemetry.rawTurnSampleRate` you set.
 - On OpenCode 1 and OpenCode 2, a project's `disabled_agents` adds to the user's list.
 
 A value that says more is ignored, and a notice names the file and the key.

@@ -2,6 +2,7 @@ import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
 import { isDeepStrictEqual } from "node:util"
 
 import { mergeOmoConfigRecords } from "./merge"
+import { keepUserCaps } from "./user-caps"
 import { isPattern, nameCovers, sameTool } from "./tool-names"
 
 type ReadonlyDocument = Readonly<Record<string, unknown>>
@@ -233,5 +234,5 @@ export function keepUserLimits(
       }),
     )
   }
-  return kept
+  return keepUserCaps(user, kept)
 }
