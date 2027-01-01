@@ -28,6 +28,15 @@ type MockAtlasInput = Parameters<typeof createAtlasHook>[0] & {
 describe("atlas hook", () => {
   let TEST_DIR: string
   let OMO_DIR: string
+  let networkRequests: string[] = []
+
+  const refuseNetwork = Object.assign(
+    async (input: RequestInfo | URL) => {
+      networkRequests.push(input instanceof Request ? input.url : String(input))
+      throw new Error("the atlas fixture answers every session call itself")
+    },
+    { preconnect: () => {} },
+  )
 
   function createMockPluginInput(overrides?: {
     promptMock?: ReturnType<typeof mock>
@@ -42,12 +51,17 @@ describe("atlas hook", () => {
           parentID: path.id.startsWith("ses_") ? "session-1" : "main-session-123",
         },
       }))
-    const client = createOpencodeClient({ baseUrl: "http://localhost" })
+    const client = createOpencodeClient({ baseUrl: "http://localhost", fetch: refuseNetwork })
     Reflect.set(client.session, "get", sessionGetMock)
     Reflect.set(
       client.session,
       "messages",
       mock(async () => ({ data: [] })),
+    )
+    Reflect.set(
+      client.session,
+      "status",
+      mock(async () => ({ data: {} })),
     )
     Reflect.set(client.session, "prompt", promptMock)
     Reflect.set(client.session, "promptAsync", promptMock)
@@ -101,6 +115,7 @@ describe("atlas hook", () => {
     }
     clearBoulderState(TEST_DIR)
     callerAgentBySession.clear()
+    networkRequests = []
   })
 
   afterEach(() => {
@@ -111,6 +126,7 @@ describe("atlas hook", () => {
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true })
     }
+    expect(networkRequests).toEqual([])
   })
 
   describe("tool.execute.after handler", () => {
