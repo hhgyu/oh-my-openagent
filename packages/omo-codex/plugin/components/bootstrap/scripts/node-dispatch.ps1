@@ -6,6 +6,10 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
+# A command PowerShell has to look up makes it search every installed module, which takes over 20 s where there are
+# hundreds. This script needs only PowerShell's own, and puts the path back for node.
+$modulePath = $env:PSModulePath
+$env:PSModulePath = $PSHOME + "\Modules"
 
 function Resolve-CodexHome {
 	if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) { return $env:CODEX_HOME.Trim() }
@@ -71,5 +75,6 @@ if ($null -eq $nodeExe) {
 	exit 127
 }
 
+$env:PSModulePath = $modulePath
 & $nodeExe $Target @RemainingArgs
 exit $LASTEXITCODE

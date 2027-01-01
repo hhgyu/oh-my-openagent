@@ -1,7 +1,8 @@
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import type { CodexAgentOverride } from "./codex-agent-config"
 import { isPlainRecord } from "./codex-cache-fs"
+import { replaceFileWithContent } from "./file-replace"
 import { readTextIfExists, replaceTopLevelStringSetting } from "./preserved-agent-settings"
 
 const RECEIPT_FILE = ".lazycodex-agent-models.json"
@@ -10,6 +11,10 @@ const RECEIPT_FILE = ".lazycodex-agent-models.json"
 // omo.jsonc reasoning when an override set it. An installed value that differs is a hand edit; one
 // that matches follows the next bundled default, so a removed override does not stick forever.
 export type AgentModelReceipt = CodexAgentOverride
+
+export async function removeAgentModelReceipts(codexHome: string): Promise<void> {
+  await rm(receiptPath(codexHome), { force: true })
+}
 
 export async function readAgentModelReceipts(codexHome: string): Promise<ReadonlyMap<string, AgentModelReceipt>> {
   const content = await readTextIfExists(receiptPath(codexHome))
@@ -38,7 +43,7 @@ export async function writeAgentModelReceipts(
     await rm(path, { force: true })
     return
   }
-  await writeFile(path, `${JSON.stringify(Object.fromEntries(receipts), null, "\t")}\n`)
+  await replaceFileWithContent(path, `${JSON.stringify(Object.fromEntries(receipts), null, "\t")}\n`)
 }
 
 export async function applyAgentOverride(input: {
@@ -55,7 +60,7 @@ export async function applyAgentOverride(input: {
       insertIfMissing: true,
     }).content
   }
-  await writeFile(input.linkPath, content)
+  await replaceFileWithContent(input.linkPath, content)
 }
 
 function receiptPath(codexHome: string): string {
