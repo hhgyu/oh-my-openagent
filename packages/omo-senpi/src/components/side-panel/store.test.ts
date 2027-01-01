@@ -140,6 +140,56 @@ describe("panel store child spend", () => {
   })
 })
 
+describe("panel store child spend after a row leaves the panel", () => {
+  function storeWithDroppedChild() {
+    const store = createPanelStore(clock())
+    const first = { id: "first", status: "finished", startedAt: 1, finishedAt: 2, cost: 0.5 } as const
+    store.upsertChild(first)
+    for (let index = 0; index < AGENT_ROW_CAP; index += 1) {
+      store.upsertChild({ id: `later-${index}`, status: "finished", startedAt: 10 + index, finishedAt: 20 + index })
+    }
+    expect(store.state().children.map((child) => child.id)).not.toContain("first")
+    return { store, first }
+  }
+
+  test("#given a dropped finished child #when the same record arrives again #then its cost is not added again", () => {
+    // given
+    const { store, first } = storeWithDroppedChild()
+
+    // when
+    store.upsertChild(first)
+    store.upsertChild(first)
+
+    // then
+    expect(store.state().childSpend).toBeCloseTo(0.5)
+  })
+
+  test("#given a dropped finished child #when a corrected cost arrives #then it replaces the earlier one", () => {
+    // given
+    const { store, first } = storeWithDroppedChild()
+
+    // when
+    store.upsertChild({ ...first, cost: 0.75 })
+
+    // then
+    expect(store.state().childSpend).toBeCloseTo(0.75)
+  })
+
+  test("#given a reset session #when the same child finishes #then it is counted again from zero", () => {
+    // given
+    const { store, first } = storeWithDroppedChild()
+
+    // when
+    store.reset()
+    const emptied = store.state().childSpend
+    store.upsertChild(first)
+
+    // then
+    expect(emptied).toBe(0)
+    expect(store.state().childSpend).toBeCloseTo(0.5)
+  })
+})
+
 describe("panel store tools", () => {
   test("#given more calls than the cap #when recorded #then only the most recent survive in order", () => {
     // given

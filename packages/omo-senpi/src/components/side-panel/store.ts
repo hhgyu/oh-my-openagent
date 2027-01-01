@@ -66,7 +66,8 @@ const TERMINAL: ReadonlySet<PanelChildStatus> = new Set<PanelChildStatus>(["fini
 export function createPanelStore(now: () => number = Date.now): PanelStore {
   const children = new Map<string, PanelChild>()
   let tools: PanelToolCall[] = []
-  let childSpend = 0
+  // What each stopped child cost, kept past its row: a later refresh of the same record must not count it again.
+  const spent = new Map<string, number>()
 
   const evict = (): void => {
     if (children.size <= AGENT_ROW_CAP) return
@@ -85,7 +86,7 @@ export function createPanelStore(now: () => number = Date.now): PanelStore {
       return {
         children: [...children.values()].sort((left, right) => left.startedAt - right.startedAt),
         tools: [...tools],
-        childSpend,
+        childSpend: [...spent.values()].reduce((total, cost) => total + cost, 0),
       }
     },
 
@@ -111,9 +112,7 @@ export function createPanelStore(now: () => number = Date.now): PanelStore {
         cost: update.cost ?? previous?.cost,
       }
       if (previous !== undefined && sameChild(previous, merged)) return false
-      // Count a child's cost once, at the moment it stops running.
-      const becameTerminal = TERMINAL.has(merged.status) && (previous === undefined || !TERMINAL.has(previous.status))
-      if (becameTerminal && merged.cost !== undefined) childSpend += merged.cost
+      if (TERMINAL.has(merged.status) && merged.cost !== undefined) spent.set(merged.id, merged.cost)
       children.set(merged.id, merged)
       evict()
       return true
@@ -131,7 +130,7 @@ export function createPanelStore(now: () => number = Date.now): PanelStore {
     reset(): void {
       children.clear()
       tools = []
-      childSpend = 0
+      spent.clear()
     },
   }
 }
