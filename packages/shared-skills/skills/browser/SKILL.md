@@ -134,8 +134,9 @@ changing the extension's automation settings.
   out everywhere. No flow here needs it.
 - **`focused: false` by default.** The browser belongs to someone who is probably using it.
 - **One short, named session per task,** always stopped.
-- **Bot-scored or WAF targets never go through the attached engine** — route them to the `ultimate-browsing` skill, whose browser step for them is the owned engine (`connectCloakProfile()`). The attached engine's daemon enables console
-  capture on every tab it drives, which is a known automation signal.
+- **Bot-scored or WAF targets never go through the attached engine**: open them with the owned engine
+  (`connectCloakProfile()`). The attached engine's daemon enables console capture on every tab it
+  drives, which is a known automation signal. The `ultimate-browsing` skill has the ways without a browser.
 
 ## Where the rest lives
 
