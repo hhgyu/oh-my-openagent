@@ -360,7 +360,7 @@ describe("TaskManager in-process respawn", () => {
       instructions: "persisted instructions",
       resolvedModel: record.resolved_model,
       toolAllowlist: ["read"],
-      toolDenylist: ["write", "apply_patch"],
+      toolDenylist: ["write"],
       memberScopedToolNames: ["team_ping"],
     })
   })

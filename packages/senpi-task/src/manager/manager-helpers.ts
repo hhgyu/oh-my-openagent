@@ -1,7 +1,5 @@
 import { join } from "node:path"
 
-import { withPatchToolDenied } from "@oh-my-opencode/utils"
-
 import { isSpawnSpecV1, type BackgroundMode, type SpawnSpecV1, type TaskRecord, type TaskRecordInput } from "../state"
 import type { ResolvedModelRecord } from "../state"
 import { resolvedReasoningFields } from "../state/resolved-reasoning"
@@ -156,8 +154,7 @@ export function childToolPolicy(record: TaskRecord): {
       : record.tool_allow
   return {
     ...(allow === undefined ? {} : { toolAllowlist: allow }),
-    // A record written before a write or edit deny covered apply_patch is rebuilt with it.
-    ...(record.tool_deny === undefined ? {} : { toolDenylist: withPatchToolDenied(record.tool_deny) }),
+    ...(record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }),
   }
 }
 

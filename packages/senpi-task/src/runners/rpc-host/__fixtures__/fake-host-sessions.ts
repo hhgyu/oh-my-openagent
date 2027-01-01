@@ -96,14 +96,8 @@ export class FakeSessionTable {
     if (recorded && payload.persona !== undefined && !isDeepStrictEqual(payload.persona, heldPersona)) {
       return { kind: "persona_mismatch" }
     }
-    const firstRecord = payload.persona !== undefined && !this.#personas.has(sessionPath)
     if (payload.persona !== undefined) this.#personas.set(sessionPath, payload.persona)
     const session = existing ?? this.#create(sessionPath, { ...payload, persona: payload.persona ?? heldPersona })
-    // The engine writes the first persona into the transcript, and that record is never replaced.
-    if (firstRecord && this.#transcripts) {
-      const record = { type: "custom", customType: "session-persona", data: { persona: payload.persona } }
-      appendFileSync(sessionPath, `${JSON.stringify(record)}\n`)
-    }
     // A session nobody holds is re-opened under a FRESH routing handle; one another connection
     // still holds keeps its handle and counts one more attachment, exactly like the real host.
     if (existing !== undefined && existing.attachments.size === 0) session.routingId = this.#mintRouting()

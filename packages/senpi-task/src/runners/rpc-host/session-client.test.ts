@@ -1,7 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, onTestFinished, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 
 import { HostUnavailableError } from "./daemon"
 import { HostSessionOpenError, SessionHeldElsewhereError } from "./session-client"
@@ -56,27 +53,6 @@ describe("HostSessionClient.open on a session the host holds under another perso
     expect(refusal).toBeInstanceOf(HostSessionOpenError)
     expect(refusal).toMatchObject({ code: "persona_mismatch" })
     expect(host.sessions()).toMatchObject([{ sessionPath, attachments: 1 }])
-    expect(host.commands.map((command) => command.type)).not.toContain("close_session")
-  })
-
-  test("#given a transcript that records a persona #when a client with a wider deny opens the path #then the session keeps the recorded one", async () => {
-    // given
-    const host = await fakeHost({ transcripts: true })
-    const directory = mkdtempSync(join(tmpdir(), "recorded-persona-"))
-    onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
-    const recordedPath = join(directory, "child.jsonl")
-    const before = hostClient(host)
-    await before.open({ ...childOpenInput(recordedPath), persona: { excludeTools: ["write"] } })
-    await before.detach()
-
-    // when
-    await hostClient(host).open({
-      ...childOpenInput(recordedPath),
-      persona: { excludeTools: ["write", "apply_patch"] },
-    })
-
-    // then
-    expect(host.sessions()).toMatchObject([{ sessionPath: recordedPath, persona: { excludeTools: ["write"] } }])
     expect(host.commands.map((command) => command.type)).not.toContain("close_session")
   })
 })

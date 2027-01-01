@@ -1,5 +1,3 @@
-import { createReadStream } from "node:fs"
-import { createInterface } from "node:readline"
 import type { RpcTransportGoneError } from "@code-yeongyu/senpi"
 import { log } from "@oh-my-opencode/utils"
 import { loadSenpiBarrel } from "../../lazy/senpi-barrel"
@@ -90,11 +88,7 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
       engineVersion: identity.engineVersion,
     })
   }
-  // A transcript's first persona is never replaced, and naming another is refused: a session that has one is opened
-  // naming none, so it goes on under exactly the policy it had.
-  const recorded = input.persona !== undefined && (await recordsPersona(input.sessionPath))
-  const requested = recorded ? withoutPersona(input) : input
-  const wire = toWireOpen(spawnedByHonored ? requested : withoutSpawnedBy(requested))
+  const wire = toWireOpen(spawnedByHonored ? input : withoutSpawnedBy(input))
   const open = () =>
     client.openSession(wire).catch(async (error: unknown) => {
       if (!isPersonaMismatch(error)) throw error
@@ -114,34 +108,6 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     throw toOpenFailure(error, input.sessionPath)
   })
   return { opened, identity }
-}
-
-/** Whether the transcript holds the engine's durable `session-persona` entry. */
-async function recordsPersona(sessionPath: string): Promise<boolean> {
-  const transcript = createReadStream(sessionPath, "utf8")
-  try {
-    for await (const line of createInterface({ input: transcript, crlfDelay: Number.POSITIVE_INFINITY })) {
-      if (line.includes('"session-persona"') && isPersonaEntry(line)) return true
-    }
-    return false
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false
-    throw error
-  } finally {
-    transcript.destroy()
-  }
-}
-
-function isPersonaEntry(line: string): boolean {
-  const entry: unknown = JSON.parse(line)
-  return (
-    typeof entry === "object" &&
-    entry !== null &&
-    "type" in entry &&
-    entry.type === "custom" &&
-    "customType" in entry &&
-    entry.customType === "session-persona"
-  )
 }
 
 /**
@@ -175,10 +141,5 @@ function missedHandshake(error: unknown): error is Error {
 
 function withoutSpawnedBy(input: HostSessionOpenInput): HostSessionOpenInput {
   const { spawnedBy: _spawnedBy, ...rest } = input
-  return rest
-}
-
-function withoutPersona(input: HostSessionOpenInput): HostSessionOpenInput {
-  const { persona: _persona, ...rest } = input
   return rest
 }
