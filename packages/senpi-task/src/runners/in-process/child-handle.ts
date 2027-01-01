@@ -358,6 +358,8 @@ function createTrackedChildHandle(
       const own = identity ?? { clientMessageId: randomUUID() }
       const queued = queue.call(session, text, undefined, own).then(async (disposition) => {
         ignoreQueuedInputDisposition(disposition)
+        const held = new Set(session.getQueuedInputs?.().map((entry) => entry.clientMessageId))
+        for (const used of queuedByUs) if (!held.has(used)) queuedByUs.delete(used)
         queuedByUs.add(own.clientMessageId)
         // Stopped while an input handler still held it: abort() had nothing to withdraw yet.
         if (signal?.aborted) await withdraw(own.clientMessageId)
