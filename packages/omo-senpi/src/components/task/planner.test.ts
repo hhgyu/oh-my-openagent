@@ -892,6 +892,21 @@ describe("createTaskChildPlanner category tools", () => {
     expect(resolved.plan.toolDenylist).toEqual(["edit", "apply_patch"])
   })
 
+  test("#given a category with a pinned model #when planned #then the category's denies still apply", () => {
+    // A workpool agent may name both; the model choice must not lift the category's tool policy.
+    const resolved = expectResolved(
+      planner({
+        prompt: "Look only.",
+        parent_session_id: "parent-1",
+        depth: 0,
+        category: "quick",
+        model: "openai/gpt-5.5",
+      }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["bash", "write", "apply_patch"])
+  })
+
   test("#given a category that switches nothing off #when planned #then its child keeps every tool", () => {
     const resolved = expectResolved(
       planner({ prompt: "Do it all.", parent_session_id: "parent-1", depth: 0, category: "deep" }),
