@@ -47,6 +47,18 @@ describe("woken session record", () => {
     expect(existsSync(gatewayWakeMarkerPath(h.agentDir))).toBe(true)
   })
 
+  test("#given a row that ended and was requested again #when it starts #then its generation is new and the earlier fence writes nothing", async () => {
+    const h = (harness = createGatewayHarness())
+    const store = h.store()
+    const first = await started(store, "s1")
+    await store.woken.end({ durable_id: "s1", generation: first })
+    const second = await started(store, "s1")
+
+    expect(second).toBeGreaterThan(first)
+    expect(await store.woken.end({ durable_id: "s1", generation: first })).toEqual({ kind: "lost_lease" })
+    expect(await store.woken.list()).toMatchObject([{ state: "opening", generation: second }])
+  })
+
   test("#given four rows past requested #when two store handles race to start a fifth and a sixth #then both start: no count caps woken sessions", async () => {
     const h = (harness = createGatewayHarness())
     const seed = h.store()

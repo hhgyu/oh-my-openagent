@@ -337,14 +337,16 @@ export function createCarrier(options: CarrierOptions): Carrier {
     | { readonly kind: "unreachable" }
     | { readonly kind: "held_here" }
   > => {
+    // Starting and reaching the host takes time, and the terminal may take the session during any of it.
+    const failed = () => (heldHere() ? ({ kind: "held_here" } as const) : ({ kind: "unreachable" } as const))
+    if (heldHere()) return { kind: "held_here" }
     let connection: CarrierHostConnection
     try {
       await options.ensureHost()
       connection = await options.connect()
     } catch {
-      return { kind: "unreachable" }
+      return failed()
     }
-    // Connecting takes time, and the terminal may have taken the session since the caller looked.
     if (heldHere()) {
       connection.close()
       return { kind: "held_here" }
@@ -354,7 +356,7 @@ export function createCarrier(options: CarrierOptions): Carrier {
       .catch(() => undefined)
     if (reply === undefined) {
       connection.close()
-      return { kind: "unreachable" }
+      return failed()
     }
     if (reply.success !== true) {
       connection.close()
@@ -435,8 +437,8 @@ export function createCarrier(options: CarrierOptions): Carrier {
 
     const opened = await open(target.session_path, target.cwd, () => selfHeldForeground(durableId, target))
     if (opened.kind === "held_here") {
-      await store.woken.end(fence)
-      return await leaveToForeground(durableId, target.session_path)
+      await store.woken.handBack(fence)
+      return { kind: "busy", code: "foreground_holder" }
     }
     if (opened.kind !== "opened") {
       if (opened.kind === "refused" && (HELD_ELSEWHERE.has(opened.code) || DEFINITIVE.has(opened.code))) {
@@ -497,12 +499,11 @@ export function createCarrier(options: CarrierOptions): Carrier {
       await store.woken.end({ durable_id: durableId, generation: taken.row.generation })
       return
     }
-    // The expired lease belonged to a dead carrier for this process's own foreground session: end it so the store
-    // republishes the session's queued inbox markers to its drain, and open nothing (#17475).
-    const heldHere = (): boolean => selfHeldForeground(durableId, target)
-    const opened = heldHere() ? ({ kind: "held_here" } as const) : await open(target.session_path, target.cwd, heldHere)
+    // A dead carrier's expired lease on this process's own foreground session: give it up, so the row gates no drain,
+    // and open nothing (#17475).
+    const opened = await open(target.session_path, target.cwd, () => selfHeldForeground(durableId, target))
     if (opened.kind === "held_here") {
-      await store.woken.end({ durable_id: durableId, generation: taken.row.generation })
+      await store.woken.handBack({ durable_id: durableId, generation: taken.row.generation })
       return
     }
     if (opened.kind !== "opened") return
