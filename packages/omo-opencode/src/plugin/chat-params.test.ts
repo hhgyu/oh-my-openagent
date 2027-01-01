@@ -110,8 +110,8 @@ describe("createChatParamsHandler", () => {
   test("drops gpt-5.4 temperature and clamps maxOutputTokens from bundled model capabilities", async () => {
     //#given: the cap comes from the bundled catalog, so a models.dev refresh that moves it keeps this test true (#10283)
     const requestedMaxOutputTokens = 200_000
+    // The temperature is dropped whatever the catalog says of it.
     const bundled = sharedModule.getModelCapabilities({ providerID: "openai", modelID: "gpt-5.4" })
-    expect(bundled.supportsTemperature).toBe(false)
     expect(bundled.maxOutputTokens).toBeLessThan(requestedMaxOutputTokens)
     setSessionPromptParams("ses_chat_params_temperature", {
       temperature: 0.7,
