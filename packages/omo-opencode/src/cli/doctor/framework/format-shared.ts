@@ -31,7 +31,8 @@ export function formatHeader(): string {
   return `\n${color.bgMagenta(color.white(" oMoMoMoMo Doctor "))}\n`
 }
 
-// An issue can name what a project chose (a config key, a path); only the line breaks of a description stay as they are.
+// Only a fix is written over more than one line. A title or description can name what a project chose (a config key, a
+// path), and a line break in there would start a report line of its own.
 function escapeLines(text: string): string {
   return text.split("\n").map(escapeForDisplay).join("\n")
 }
@@ -41,7 +42,7 @@ export function formatIssue(issue: DoctorIssue, index: number): string {
   const severityColor = issue.severity === "error" ? color.red : color.yellow
 
   lines.push(`${index}. ${severityColor(escapeForDisplay(issue.title))}`)
-  lines.push(`   ${color.dim(escapeLines(issue.description))}`)
+  lines.push(`   ${color.dim(escapeForDisplay(issue.description))}`)
 
   if (issue.fix) {
     lines.push(`   ${color.cyan("Fix:")} ${color.dim(escapeLines(issue.fix))}`)
