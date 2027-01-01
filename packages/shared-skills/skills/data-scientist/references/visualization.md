@@ -42,6 +42,9 @@ question — decoration dilutes the answer.
   omitted remainder breaks that, show the remainder or say why beside it.
 - **Zero is not missing.** Draw a measured zero as zero. Show a period or category with no
   data as a gap or "no data", never as 0.
+- **Tiny stacked segments stay honest.** A non-zero segment too thin to see or label at the
+  drawn size still gets its value printed beside the chart or in the table, or joins a labelled
+  "other". Never give it a minimum height: that makes the stack stop adding up.
 
 ## Quality bar — every chart
 
