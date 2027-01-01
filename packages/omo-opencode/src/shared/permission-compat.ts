@@ -3,6 +3,8 @@
  * This module only supports the new permission format.
  */
 
+import { withPatchToolDenied } from "@oh-my-opencode/utils"
+
 export type PermissionValue = "ask" | "allow" | "deny"
 
 export interface PermissionFormat {
@@ -39,9 +41,11 @@ export function createAgentToolAllowlist(allowTools: string[]): PermissionFormat
  * For migrating user configs from older versions.
  */
 export function migrateToolsToPermission(tools: Record<string, boolean>): Record<string, PermissionValue> {
-  return Object.fromEntries(
+  const permission: Record<string, PermissionValue> = Object.fromEntries(
     Object.entries(tools).map(([key, value]) => [key, value ? ("allow" as const) : ("deny" as const)]),
   )
+  for (const tool of withPatchToolDenied(Object.keys(tools).filter((key) => !tools[key]))) permission[tool] = "deny"
+  return permission
 }
 
 /**
@@ -64,6 +68,11 @@ export function migrateAgentConfig(config: Record<string, unknown>): Record<stri
       perm["task"] = perm["delegate_task"]
       delete perm["delegate_task"]
       result.permission = perm
+    }
+    // The host checks edit, write and apply_patch under "edit" and ignores a "write" rule, which is also
+    // how it reads an agent's own `tools` record. A path-scoped edit rule is the user's and stays.
+    if (perm["write"] === "deny" && typeof perm["edit"] !== "object") {
+      result.permission = { ...perm, edit: "deny" }
     }
   }
 

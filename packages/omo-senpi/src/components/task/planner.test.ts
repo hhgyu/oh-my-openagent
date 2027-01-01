@@ -901,3 +901,27 @@ describe("createTaskChildPlanner category tools", () => {
     expect(resolved.plan.toolAllowlist).toBeUndefined()
   })
 })
+
+describe("createTaskChildPlanner agent denies", () => {
+  const cases = [
+    { name: "write", definition: { disallowedTools: ["write"] }, denied: ["write", "apply_patch"] },
+    { name: "edit", definition: { disallowedTools: ["edit"] }, denied: ["edit", "apply_patch"] },
+    { name: "rule", definition: { tools: [{ pattern: "write", allow: false }] }, denied: ["write", "apply_patch"] },
+    { name: "bash", definition: { disallowedTools: ["bash"] }, denied: ["bash"] },
+  ]
+
+  test.each(cases)(
+    "#given an agent that denies through $name #when planned #then its child is denied $denied",
+    ({ name, definition, denied }) => {
+      const planner = createTaskChildPlanner({}, { [name]: { name, model: "openai/gpt-5.5", ...definition } }, () =>
+        registry([model("openai", "gpt-5.5")]),
+      )
+
+      const resolved = expectResolved(
+        planner({ prompt: "Read only.", parent_session_id: "parent-1", depth: 0, subagent_type: name }),
+      )
+
+      expect(resolved.plan.toolDenylist).toEqual(denied)
+    },
+  )
+})
