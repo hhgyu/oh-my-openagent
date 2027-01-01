@@ -134,7 +134,7 @@ async function deliverRevivedTerminal(
       return lazyRevivalFailure(record, reason)
     }
     try {
-      const restored = restorePreparedRevival(port, prior, revived, handle, requireTicket(), nowIso)
+      const restored = restorePriorRecord(port, prior, revived, handle, requireTicket(), nowIso)
       if (!restored) {
         preparedReservation.release()
         return lazyRevivalFailure(record, "ownership changed before proven unstarted delivery could be restored")
@@ -145,6 +145,23 @@ async function deliverRevivedTerminal(
       return retain(
         `known unadmitted turn; rollback unconfirmed: ${error instanceof Error ? error.message : String(error)}`,
       )
+    }
+  }
+  // A refused message admitted nothing: a cold revival is torn down again, and a warm child gets its finished record
+  // and result back.
+  async function undoRefused(): Promise<void> {
+    if (rollbackOnFailure) {
+      if (priorRecord !== undefined) await bestEffortRollback(port, priorRecord)
+      return
+    }
+    if (deliveryAcknowledged || !prior || !revived || handle.hasExited?.() === true) return
+    try {
+      restorePriorRecord(port, prior, revived, handle, undefined, nowIso)
+    } catch (error) {
+      log("senpi-task refused revival restore failed", {
+        taskId: record.task_id,
+        error: error instanceof Error ? error.message : String(error),
+      })
     }
   }
   try {
@@ -246,6 +263,7 @@ async function deliverRevivedTerminal(
       )
     }
     if (error instanceof InputConflictError) {
+      await undoRefused()
       reservation.release()
       return {
         kind: "failed",
@@ -323,7 +341,7 @@ async function deliverRevivedTerminal(
       reservation.release()
       return lazyRevivalFailure(record, "the revived run was terminalized before the message was acknowledged")
     }
-    if (rollbackOnFailure && priorRecord !== undefined) await bestEffortRollback(port, priorRecord)
+    await undoRefused()
     reservation.release()
     return lazyRevivalFailure(record, error instanceof Error ? error.message : String(error))
   } finally {
@@ -332,12 +350,12 @@ async function deliverRevivedTerminal(
 }
 
 /** Native owns this exact-epoch restore; an issued undone epoch is burnt in the SAME write. */
-function restorePreparedRevival(
+function restorePriorRecord(
   port: SteeringPort,
   prior: TaskRecord,
   admitted: TaskRecord,
   handle: ManagedChildHandle,
-  ticket: PreparedFollowUp,
+  ticket: PreparedFollowUp | undefined,
   nowIso: () => string,
 ): boolean {
   let restored = false
@@ -376,8 +394,12 @@ function restorePreparedRevival(
       if (identity.some((key) => current[key] !== expected[key])) return fresh
     }
     handle.assertOwned?.()
-    const owned = ticket.restoreOwnedReference(prior)
     const next = { ...fresh }
+    if (ticket) {
+      const owned = ticket.restoreOwnedReference(prior)
+      if (owned === undefined) Reflect.deleteProperty(next, "owned_session")
+      else next.owned_session = owned
+    }
     const fields = [
       "final_response",
       "error_message",
@@ -398,8 +420,6 @@ function restorePreparedRevival(
       if (Object.hasOwn(prior, key)) Object.assign(next, { [key]: prior[key] })
       else Reflect.deleteProperty(next, key)
     }
-    if (owned === undefined) Reflect.deleteProperty(next, "owned_session")
-    else next.owned_session = owned
     restored = true
     return {
       ...next,
