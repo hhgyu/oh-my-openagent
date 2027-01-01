@@ -278,6 +278,13 @@ describe("omo login switches remote sessions on and says so", () => {
     expect([installs, backgroundStarts, out]).toEqual([[], ["bootstrap"], [REMOTE_KEPT_OFF_AFTER_SIGN_IN]])
   })
 
+  test("a sign-in that did not reach the service: login never says other devices can reach this one", async () => {
+    const { out, io, remote, background } = await signedInDeviceWithSwitchOff(false)
+    const unlinked = { ...remote, linkDevice: async () => "not_linked" as const }
+    expect(await runLoginSetup(io, testBootstrap(), unlinked, background)).toBe("on")
+    expect(out).not.toContain(REMOTE_ON_AFTER_SIGN_IN)
+  })
+
   test("switches the service on, links the device, installs the unit and prints the one line", async () => {
     const { owner, out, coldWake, io, remote, background, backgroundStarts } = await signedInDeviceWithSwitchOff(false)
     expect(await runLoginSetup(io, testBootstrap(), remote, background)).toBe("on")

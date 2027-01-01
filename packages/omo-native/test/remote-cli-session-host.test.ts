@@ -155,6 +155,14 @@ describe("omo remote enable links a sign-in the service has not seen", () => {
     expect([reads, owner.state.adoptions]).toEqual([[], 0])
   })
 
+  test("reports the switch on and, separately, a device the sign-in did not reach", async () => {
+    const { owner } = await serviceWithoutDevice(false)
+    const { code, out, err } = await run(["enable"], owner.stateDir, SIGNED_IN, testBootstrap(), undefined, {
+      linkDevice: async () => "not_linked",
+    })
+    expect([code, out.length, err.length, owner.state.status.enabled]).toEqual([REMOTE_EXIT.ok, 1, 1, true])
+  })
+
   test("says to sign in when there is no signed-in session to hand over", async () => {
     const { owner } = await serviceWithoutDevice(false)
     const { code, err } = await run(["enable"], owner.stateDir, SIGNED_IN, testBootstrap(), undefined, {

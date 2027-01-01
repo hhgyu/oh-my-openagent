@@ -126,10 +126,12 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
   )
   if (refused !== undefined || adopted === undefined) return refused ?? ACCOUNT_EXIT.failed
   // The marker is gone, so the keys go to the device service. The reply waits for it: a renewal can end the sign-in.
+  let handedOver = true
   if (dependencies.deviceService !== undefined)
     try {
-      if ((await handOverSignIn(dependencies.deviceService, session, adopted)) === "signed_out")
-        return signedOut(dependencies, session)
+      const outcome = await handOverSignIn(dependencies.deviceService, session, adopted)
+      if (outcome === "signed_out") return signedOut(dependencies, session)
+      handedOver = outcome === "signed_in"
     } catch (error) {
       if (!(error instanceof CredentialIdentityChanged))
         return sessionFailure(dependencies, session, error, "omo account adopt: the hand-over failed")
@@ -137,11 +139,16 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
       if (held === null) return signedOut(dependencies, session)
       return reply(dependencies, { conflict: { device: deviceOf(held) } }, ACCOUNT_EXIT.conflict)
     }
-  return reply(dependencies, {
-    adopted: true,
-    device: deviceOf(incoming),
-    ...(storage === undefined ? {} : { storage }),
-  })
+  return reply(
+    dependencies,
+    {
+      adopted: true,
+      ...(handedOver ? {} : { handedOver }),
+      device: deviceOf(incoming),
+      ...(storage === undefined ? {} : { storage }),
+    },
+    handedOver ? ACCOUNT_EXIT.ok : ACCOUNT_EXIT.handOverFailed,
+  )
 }
 
 async function token(dependencies: AccountCommandDependencies): Promise<number> {

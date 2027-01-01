@@ -87,11 +87,13 @@ const bootstrap = async (io: BootstrapIo, setup: BootstrapSetup, json: boolean, 
 
 /**
  * Hands the signed-in session's device keys to the running service through the handoff a fresh `omo login` uses;
- * "signed_out" when there is no signed-in session to hand over.
+ * "signed_out" when there is no signed-in session to hand over, "not_linked" when the service did not take it.
  */
-export type DeviceLink = () => Promise<"linked" | "signed_out">
+export type DeviceLink = () => Promise<"linked" | "signed_out" | "not_linked">
 
 const NOT_LINKED = "This device is not linked to the OmO device service yet. Run omo login to link it."
+const LINK_FAILED =
+  "This device is not linked to the OmO device service: the sign-in did not reach it. Run omo remote enable to try again."
 
 /** What turns remote sessions on for this device beyond the bootstrap itself (omo#13602). */
 export type RemoteSetup = {
@@ -141,7 +143,7 @@ async function enableRemote(
   afterLogin: boolean,
   report: (enabled: boolean) => void,
   quietSuppressed = false,
-): Promise<boolean | "stopped"> {
+): Promise<boolean | "on_unlinked" | "stopped"> {
   const outcome = await bootstrap(io, setup, json, quietSuppressed)
   if (outcome.kind === "stopped") return "stopped"
   // Re-read after the install, which can take minutes (#13724 review M1): a `omo remote disable` typed meanwhile found
@@ -159,9 +161,11 @@ async function enableRemote(
   }
   if (enabled) remote.optOut.clear()
   report(enabled)
-  if (outcome.status.device === null && (await remote.linkDevice()) === "signed_out") io.error(NOT_LINKED)
+  const link = outcome.status.device === null ? await remote.linkDevice() : "linked"
+  if (link === "signed_out") io.error(NOT_LINKED)
+  if (link === "not_linked") io.error(LINK_FAILED)
   await applyColdWake(remote.coldWake, enabled, io.error)
-  return enabled
+  return enabled && link !== "linked" ? "on_unlinked" : enabled
 }
 
 /**
@@ -178,6 +182,8 @@ export const REMOTE_TURNING_ON_AFTER_SIGN_IN =
 /** What `omo login` prints, and the desktop app shows after sign-in, once remote sessions are on (Q, omo#13602). */
 export const REMOTE_ON_AFTER_SIGN_IN =
   "Remote is on for this device: other signed-in devices can reach it. Turn off: omo remote disable"
+export const REMOTE_ON_UNLINKED_AFTER_SIGN_IN =
+  "Remote is on for this device, but other devices cannot reach it until it is linked."
 export const REMOTE_KEPT_OFF_AFTER_SIGN_IN =
   "Remote is off for this device, as you set it with omo remote disable. Turn on: omo remote enable"
 
@@ -220,8 +226,8 @@ export async function runLoginSetup(
     io.output(REMOTE_TURNING_ON_AFTER_SIGN_IN)
     return "background"
   }
-  if (enabled !== true) return "not_on"
-  io.output(REMOTE_ON_AFTER_SIGN_IN)
+  if (enabled === false || enabled === "stopped") return "not_on"
+  io.output(enabled === true ? REMOTE_ON_AFTER_SIGN_IN : REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
   return "on"
 }
 
@@ -247,7 +253,8 @@ export async function runBootstrapVerb(
   let status = outcome.status
   try {
     if (optedOut && status.enabled) await outcome.service.setEnabled(false)
-    if (!optedOut && status.enabled && status.device === null) await remote.linkDevice()
+    if (!optedOut && status.enabled && status.device === null && (await remote.linkDevice()) === "not_linked")
+      io.error(LINK_FAILED)
     if (optedOut || status.device === null) status = await outcome.service.status()
     if (json) io.output(JSON.stringify({ state: "connected", status }))
     else for (const line of statusLines(status, outcome.service.serviceVersion)) io.output(line)

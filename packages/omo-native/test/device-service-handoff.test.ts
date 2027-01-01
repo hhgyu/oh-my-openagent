@@ -291,7 +291,14 @@ describe("omo account verbs and the device service", () => {
   test.each([
     ["is renewed", renewed, ACCOUNT_EXIT.ok, "adopted", ["acct_renewed"], 0],
     ["has ended", () => refusal("invalid_grant", undefined, 401), ACCOUNT_EXIT.ended, "ended", [], 1],
-    ["cannot be renewed now", () => refusal("rate_limited", undefined, 429), ACCOUNT_EXIT.ok, "adopted", [], 1],
+    [
+      "cannot be renewed now",
+      () => refusal("rate_limited", undefined, 429),
+      ACCOUNT_EXIT.handOverFailed,
+      "adopted",
+      [],
+      1,
+    ],
   ])(
     "#given an adopted sign-in without an account whose token expired #when it %s #then the reply and the service agree (#16675)",
     async (_name, refresh, exit, key, accounts, notHanded) => {
@@ -343,6 +350,51 @@ describe("omo account verbs and the device service", () => {
       const handoff = cliDeviceServiceHandoff({ api, stateDir: s.stateDir, connect: s.connect, log: () => {} })
       expect(await linkStoredSignIn(api, handoff, store)).toBe(answer)
       expect(s.owner.state.adoptRequests.map((request) => request["account"])).toEqual([...accounts])
+    },
+  )
+
+  test.each([
+    ["the account read refuses the token", 401, undefined],
+    ["the device service refuses the keys", 200, "refused by the device service"],
+  ])(
+    "#given a hand-over where %s #when adopting and linking #then the sign-in stays saved and both answers say it was not handed over",
+    async (_name, meStatus, adoptRefusal) => {
+      const s = await runningService()
+      const api = "http://127.0.0.1:9"
+      const handoff = cliDeviceServiceHandoff({
+        api,
+        stateDir: s.stateDir,
+        connect: async () => {
+          const service = await s.connect()
+          if (adoptRefusal === undefined) return service
+          return { ...service, adopt: async () => Promise.reject(new Error(adoptRefusal)) }
+        },
+        fetch: Object.assign(async () => Response.json({ account: { id: "acct_from_me" } }, { status: meStatus }), {
+          preconnect: fetch.preconnect,
+        }),
+        log: () => {},
+      })
+      const home = temp()
+      const store = { secrets: memorySecrets().api, lockProbe: async () => "unlocked" as const, notice: () => {}, home }
+      const replies: Record<string, unknown>[] = []
+      const credential = signedIn()
+      const code = await runAccountVerb(
+        {
+          api,
+          store: createCredentialStore(api, store),
+          home,
+          deviceService: handoff,
+          pinDir: () => join(home, "pins"),
+          readStdin: async () => JSON.stringify(credential),
+          output: (line) => replies.push(JSON.parse(line)),
+          error: () => {},
+        },
+        ["adopt"],
+      )
+      expect(code).toBe(ACCOUNT_EXIT.handOverFailed)
+      expect(replies).toEqual([expect.objectContaining({ adopted: true, handedOver: false })])
+      expect((await createCredentialStore(api, store).read())?.refreshToken).toBe(credential.refreshToken)
+      expect(await linkStoredSignIn(api, handoff, store)).toBe("not_linked")
     },
   )
 

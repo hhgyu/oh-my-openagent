@@ -95,6 +95,7 @@ export function cliDeviceServiceHandoff(options: {
         })
       } catch (error) {
         report("handing this sign-in to it")(error)
+        return "not_handed_over"
       }
     },
     machineDevice: async () => {
@@ -151,24 +152,24 @@ const linkSession = (api: string, store: LinkStore): Session => {
 
 /**
  * Links the device service with the stored sign-in; "signed_out" when there is none, or when it turned out to have
- * ended. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
+ * ended, "not_linked" when the sign-in is kept but did not reach the service. It runs inside enable and the bootstrap, never in front of a person answering a dialog, so it is a session
  * read: it gives up at SESSION_READ_WAIT instead of waiting on an unanswered keychain approval (#11999).
  */
 export async function linkStoredSignIn(
   api: string,
   deviceService: Pick<DeviceServiceHandoff, "adopt">,
   store: LinkStore = {},
-): Promise<"linked" | "signed_out"> {
+): Promise<"linked" | "signed_out" | "not_linked"> {
   const stored = await createCredentialStore(api, { ...store, wait: SESSION_READ_WAIT }).read()
   if (stored === null) return "signed_out"
   try {
-    return (await handOverSignIn(deviceService, linkSession(api, store), stored)) === "signed_out"
-      ? "signed_out"
-      : "linked"
+    const outcome = await handOverSignIn(deviceService, linkSession(api, store), stored)
+    if (outcome === "signed_out") return outcome
+    return outcome === "signed_in" ? "linked" : "not_linked"
   } catch (error) {
     if (error instanceof SessionEnded) return "signed_out"
     // The hand-off has reported it; like any other failed hand-off, it does not stop remote from being enabled.
-    if (error instanceof CredentialStoreError || error instanceof CredentialIdentityChanged) return "linked"
+    if (error instanceof CredentialStoreError || error instanceof CredentialIdentityChanged) return "not_linked"
     throw error
   }
 }
