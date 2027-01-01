@@ -146,9 +146,10 @@ export function childToolPolicy(record: TaskRecord): {
   readonly toolAllowlist?: readonly string[]
   readonly toolDenylist?: readonly string[]
 } {
-  // A team member reports through task_send, so an allowlist keeps it. A deny of task_send still removes it.
+  // A process member reports through task_send, so its allowlist keeps it; a deny of task_send still removes it.
+  // An in-process host binds the send tool itself and refuses a grant that differs from the stored allowlist.
   const allow =
-    record.tool_allow !== undefined && record.team_role === "member"
+    record.tool_allow !== undefined && record.team_role === "member" && record.execution_mode === "process"
       ? [...new Set([...record.tool_allow, "task_send"])]
       : record.tool_allow
   return {

@@ -8,6 +8,7 @@ import { createTaskRecord, type TaskRecord } from "../state"
 import { createTaskRecordStore } from "../store"
 import { categoryPlanner, cleanupProjects, makeHandle, settings, tempProject } from "./__fixtures__/manager-fakes"
 import { createTaskManager } from "./manager"
+import { childToolPolicy } from "./manager-helpers"
 
 afterEach(cleanupProjects)
 
@@ -106,5 +107,27 @@ describe.each([
 
     // then
     expect(spec.toolAllowlist).toEqual(["read", "task_send"])
+  })
+
+  test("#given a restricted in-process member record #when its spec is rebuilt #then the allowlist stays the stored one", () => {
+    // given: an in-process host binds task_send itself and approves the stored allowlist only
+    const record: TaskRecord = {
+      ...createTaskRecord(
+        {
+          parent_session_id: "parent-policy",
+          root_session_id: "parent-policy",
+          depth: 1,
+          execution_mode: "in-process",
+          model: "fake-model",
+          notify_on_terminal: false,
+        },
+        Date.parse("2026-09-07T00:00:00.000Z"),
+      ),
+      tool_allow: ["read"],
+      team_role: "member",
+    }
+
+    // when / then
+    expect(childToolPolicy(record).toolAllowlist).toEqual(["read"])
   })
 })

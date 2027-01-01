@@ -568,6 +568,40 @@ test("G3 a member denied task_send by its category starts without the send tool 
   })
 })
 
+test("G3 an in-process member with an allowlist starts with exactly that list and its send tool", async () => {
+  await guardFixture(async (g) => {
+    const binder = createNativeChildGuardBinding({
+      assertGeneration() {},
+      network: { guard: g.owner },
+      member: {
+        teamConfigFor: () => TeamModeConfigSchema.parse({ enabled: true }),
+        owner: {
+          hostID: "omo_team_send",
+          isBound: () => true,
+          bindChild: () => ({ assertCurrent() {}, revoke() {}, async join() {} }),
+        },
+      },
+    })
+    await withOwnedRuntimeUnit(
+      async (runtime) => {
+        // when
+        const { category: _category, ...member } = memberStart()
+        const started = await runtime.start({ ...member, subagent_type: "reader" })
+        // then
+        if (started.kind !== "started") throw Error(JSON.stringify(started))
+        await runtime.wait(started.task_id)
+      },
+      {
+        childToolGuard: g.owner,
+        authorizePlannedStart: async (spec, plan) => approved(spec, plan),
+        childGuardBinding: binder,
+        agents: { reader: { name: "reader", model: "qa/model", tools: [{ pattern: "read", allow: true }] } },
+      },
+      ["read", "omo_team_send", "task_send"],
+    )
+  })
+})
+
 type ParkedInfo = { permissions?: unknown[]; metadata?: Record<string, unknown> }
 const userRule = { action: "read", resource: "*", effect: "allow" as const }
 const guardedOptions = (
