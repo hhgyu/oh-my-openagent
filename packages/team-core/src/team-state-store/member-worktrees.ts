@@ -1,4 +1,4 @@
-import { lstat, realpath, rm, rmdir } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm, rmdir, stat } from "node:fs/promises"
 import path from "node:path"
 
 /** What tells the directory `mkdir` made from another one that took its place. */
@@ -18,6 +18,41 @@ export interface MemberWorktree {
   readonly worktreePath?: string
   /** The topmost directory `mkdir` made for `worktreePath`; absent when the path already existed. */
   readonly worktreeCreated?: string
+  /** The parents made with it, nearest first. Teardown removes only these, and only while they are still the same. */
+  readonly worktreeParentIdentities?: WorktreeIdentity[]
+}
+
+/** False for a directory that is already there: it is somebody else's. */
+async function makeOne(directory: string): Promise<boolean> {
+  try {
+    await mkdir(directory)
+    return true
+  } catch (error) {
+    if (codeOf(error) === "EEXIST" && (await stat(directory)).isDirectory()) return false
+    throw error
+  }
+}
+
+/** Makes `directory` and what is missing above it. Lists only what this call itself made, nearest first. */
+async function makeOwn(directory: string): Promise<string[]> {
+  try {
+    return (await makeOne(directory)) ? [directory] : []
+  } catch (error) {
+    const parent = path.dirname(directory)
+    if (codeOf(error) !== "ENOENT" || parent === directory) throw error
+    const above = await makeOwn(parent)
+    return (await makeOne(directory)) ? [directory, ...above] : []
+  }
+}
+
+/** Makes the member's directory. What was already there is not claimed, so teardown leaves it. */
+export async function claimWorktree(worktreePath: string): Promise<MemberWorktree & { readonly worktreePath: string }> {
+  const target = path.resolve(worktreePath)
+  const made = await makeOwn(target)
+  const worktreeCreated = made.at(-1)
+  if (worktreeCreated === undefined) return { worktreePath: target }
+  const [worktreeIdentity, ...worktreeParentIdentities] = await Promise.all(made.map(identifyDirectory))
+  return { worktreePath: target, worktreeCreated, worktreeIdentity, worktreeParentIdentities }
 }
 
 /** `path.resolve` removes "..", but the system follows a link first, so such a path can name another directory. */
@@ -87,8 +122,8 @@ export async function removeMemberWorktrees(
   const removed: string[] = []
   const kept: string[] = []
   const errors: Error[] = []
-  const parents = new Set<string>()
-  for (const { worktreePath, worktreeCreated, worktreeIdentity } of members) {
+  const parents = new Map<string, WorktreeIdentity>()
+  for (const { worktreePath, worktreeCreated, worktreeIdentity, worktreeParentIdentities } of members) {
     if (!worktreePath || !worktreeCreated) continue
     try {
       const isPlain = isPlainAbsolute(worktreePath) && isPlainAbsolute(worktreeCreated)
@@ -119,14 +154,21 @@ export async function removeMemberWorktrees(
         continue
       }
       removed.push(worktreePath)
-      for (const parent of above) parents.add(parent)
+      for (const [index, parent] of above.entries()) {
+        const identity = worktreeParentIdentities?.[index]
+        if (identity) parents.set(parent, identity)
+      }
     } catch (error) {
       errors.push(asError(error))
       if (stopOnError) return { removed, kept, errors }
     }
   }
-  for (const parent of [...parents].sort((a, b) => b.length - a.length)) {
-    await removeEmpty(parent).catch((error: unknown) => errors.push(asError(error)))
+  for (const [parent, identity] of [...parents].sort(([a], [b]) => b.length - a.length)) {
+    try {
+      if ((await ownershipOf(parent, identity)) === "owned") await removeEmpty(parent)
+    } catch (error) {
+      errors.push(asError(error))
+    }
   }
   return { removed, kept, errors }
 }

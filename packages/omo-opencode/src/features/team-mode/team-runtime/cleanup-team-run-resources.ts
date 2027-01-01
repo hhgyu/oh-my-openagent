@@ -1,7 +1,4 @@
-import {
-  removeMemberWorktrees,
-  type WorktreeIdentity,
-} from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
+import { type MemberWorktree, removeMemberWorktrees } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
 import type { BackgroundManager } from "../../background-agent/manager"
 import type { TmuxSessionManager } from "../../tmux-subagent/manager"
@@ -11,12 +8,7 @@ import { loadRuntimeState, transitionRuntimeState } from "../team-state-store/st
 import type { TeamRunCreateError } from "./create"
 import { unregisterTeamRunForSessionCleanup } from "./session-team-run-registry"
 
-type SpawnedMemberResource = {
-  taskId?: string
-  worktreePath?: string
-  worktreeCreated?: string
-  worktreeIdentity?: WorktreeIdentity
-}
+export type SpawnedMemberResource = MemberWorktree & { taskId?: string }
 
 function normalizeError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))

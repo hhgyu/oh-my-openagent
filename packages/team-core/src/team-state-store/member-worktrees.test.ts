@@ -4,21 +4,13 @@ import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { identifyDirectory, removeMemberWorktrees } from "./member-worktrees"
+import { claimWorktree, identifyDirectory, removeMemberWorktrees } from "./member-worktrees"
 import { removeRecoveredWorktrees } from "./runtime-cleanup"
 
 describe("removeMemberWorktrees", () => {
   let root: string
   const at = (...segments: string[]) => path.join(root, ...segments)
-  const member = async (...segments: string[]) => {
-    const worktreeCreated = await mkdir(at(...segments), { recursive: true })
-    if (worktreeCreated === undefined) return { worktreePath: at(...segments) }
-    return {
-      worktreePath: at(...segments),
-      worktreeCreated,
-      worktreeIdentity: await identifyDirectory(at(...segments)),
-    }
-  }
+  const member = (...segments: string[]) => claimWorktree(at(...segments))
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), "omo-member-worktrees-"))
   })
@@ -127,13 +119,9 @@ describe("removeMemberWorktrees", () => {
 
   test("#given a member path that ends in a dot #when the team goes #then the made directories go", async () => {
     const worktreePath = at("wt", "a") + path.sep + "."
-    const worktreeCreated = await mkdir(worktreePath, { recursive: true })
+    const claim = await claimWorktree(at("wt", "a"))
 
-    const worktreeIdentity = await identifyDirectory(worktreePath)
-
-    expect((await removeMemberWorktrees([{ worktreePath, worktreeCreated, worktreeIdentity }])).removed).toEqual([
-      worktreePath,
-    ])
+    expect((await removeMemberWorktrees([{ ...claim, worktreePath }])).removed).toEqual([worktreePath])
 
     expect(existsSync(at("wt"))).toBe(false)
   })
@@ -181,6 +169,32 @@ describe("removeMemberWorktrees", () => {
     expect(await removeMemberWorktrees([mine])).toEqual({ removed: [], kept: [mine.worktreePath], errors: [] })
 
     expect(existsSync(at("elsewhere", "a", "note.txt"))).toBe(true)
+  })
+
+  test("#given the made parent was moved away and replaced #when the team goes #then the new folder stays", async () => {
+    const mine = await claimWorktree(at("wt", "a"))
+    await rename(at("wt"), at("moved"))
+    await mkdir(at("wt"))
+
+    await removeMemberWorktrees([mine])
+
+    expect(existsSync(at("wt"))).toBe(true)
+  })
+
+  test("#given many claims of one new directory at once #when they finish #then exactly one owns it", async () => {
+    for (let round = 0; round < 10; round++) {
+      const target = at(String(round), "wt", "deep", "a")
+
+      const claims = await Promise.all(Array.from({ length: 8 }, () => claimWorktree(target)))
+
+      expect(claims.filter((claim) => claim.worktreeCreated !== undefined)).toHaveLength(1)
+    }
+  })
+
+  test("#given a file in place of the directory #when it is claimed #then the claim fails", async () => {
+    await writeFile(at("a"), "foreign")
+
+    await expect(claimWorktree(at("a"))).rejects.toThrow("EEXIST")
   })
 
   test("#given another directory took the place of the made one #when the team goes #then it stays", async () => {

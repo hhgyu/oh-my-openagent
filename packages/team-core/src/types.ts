@@ -173,6 +173,7 @@ const RuntimeStateMemberSchema = z
     worktreeCreated: z.string().optional(),
     /** What made worktreePath that directory when the team created it. Without it teardown leaves the path alone. */
     worktreeIdentity: z.object({ realPath: z.string(), dev: z.string(), ino: z.string() }).optional(),
+    worktreeParentIdentities: z.array(z.object({ realPath: z.string(), dev: z.string(), ino: z.string() })).optional(),
     lastInjectedTurnMarker: z.string().optional(),
     pendingInjectedMessageIds: z.array(z.string()).default([]),
   })
