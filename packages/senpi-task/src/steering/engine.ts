@@ -63,6 +63,36 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     return new Date(port.now()).toISOString()
   }
 
+  // A warm revival publishes its new run before the child has admitted the message, and a refusal takes that run
+  // back. A later send therefore waits for that decision and then reads the record again.
+  const admissions = new Map<string, Promise<undefined>>()
+
+  async function sendAfterAdmission(
+    record: TaskRecord,
+    decided: Promise<undefined>,
+    input: SendInput,
+    reservation: ReviveReservation | undefined,
+  ): Promise<SendOutcome> {
+    const deadline = port.admissionDeadline?.() ?? new Promise<void>((done) => setTimeout(done, 30_000).unref())
+    const inTime = await Promise.race([decided.then(() => true), deadline.then(() => false)])
+    const fresh = tryLoad(record.task_id)
+    // A cancel or interrupt that arrived during the wait covers this message too.
+    const stopped =
+      fresh !== undefined &&
+      (fresh.status === "cancelled" || fresh.status === "interrupted") &&
+      (fresh.notification.run_epoch > record.notification.run_epoch ||
+        (fresh.notification.run_epoch === record.notification.run_epoch && fresh.status !== record.status))
+    if (inTime && !stopped) return sendToTask(input, reservation)
+    if (reservation?.ok) reservation.release()
+    if (!stopped) return { kind: "admission_refused", task_id: record.task_id, reason: "revival_in_progress" }
+    return {
+      kind: "not_continuable",
+      task_id: record.task_id,
+      reason: `Task ${record.task_id} was stopped while this message waited; it was not sent.`,
+      suggestion: TASK_OUTPUT_SUGGESTION,
+    }
+  }
+
   async function sendToTask(input: SendInput, reservation?: ReviveReservation): Promise<SendOutcome> {
     const record = resolve(input.idOrName)
     if (record === undefined) {
@@ -78,6 +108,8 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     // terminal, cross-session alike), and an unauthorized caller learns only the scope denial.
     const oneShot = oneShotPolicyDenial(record)
     if (oneShot !== undefined) return oneShot
+    const admission = admissions.get(record.task_id)
+    if (admission !== undefined) return sendAfterAdmission(record, admission, input, reservation)
     if (record.failure_kind === "suspended_unresumable" && record.status === "error") {
       return {
         kind: "not_continuable",
@@ -210,7 +242,14 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
       return queue()
     }
     if (mode === "steer") return steerRunning(record, handle, input, deliverAs)
-    return reviveTerminal(port, record, handle, input.message, nowIso, beginSend, endSend, reservation)
+    const admitted = Promise.withResolvers<undefined>()
+    admissions.set(record.task_id, admitted.promise)
+    try {
+      return await reviveTerminal(port, record, handle, input.message, nowIso, beginSend, endSend, reservation)
+    } finally {
+      admissions.delete(record.task_id)
+      admitted.resolve(undefined)
+    }
   }
 
   async function steerRunning(
