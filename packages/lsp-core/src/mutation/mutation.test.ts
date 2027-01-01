@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { ChildProcess } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -182,6 +183,24 @@ describe("neutral formatter required host port", () => {
     expect(
       (await createFormatterStep({ ...base, config: { mode: "required", timeoutMs: 10 } })(event, f.root)).error,
     ).toBe(`Formatter biome is unavailable for ${f.a}`)
+  })
+  test("a formatter that cannot start gets no signal once its time limit passes", async () => {
+    const f = fixture()
+    const timeoutMs = 20
+    const kill = spyOn(ChildProcess.prototype, "kill").mockReturnValue(true)
+    try {
+      await createFormatterStep({
+        markers: () => ["biome.json"],
+        daemonFormat: async () => ({ details: { status: "unavailable" } }),
+        resolveBinary: () => join(f.root, "not-an-installed-formatter"),
+        config: { timeoutMs },
+      })({ toolName: "write", input: { path: f.a } }, f.root)
+      // A timer of the same length that starts later fires after the formatter's own.
+      await new Promise((resolve) => setTimeout(resolve, timeoutMs))
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+    }
   })
   test("prettier probes exact Bun path only after applicable language/marker gates", async () => {
     const f = fixture()

@@ -22,7 +22,7 @@ function probe(path: string, spawnChild: EngineSpawn, timeoutMs: number): Promis
       clearTimeout(timer)
       lines.close()
       child.stdin.end()
-      if (child.exitCode === null) child.kill()
+      if (child.pid !== undefined && child.exitCode === null) child.kill()
       resolve(text)
     }
     const timer = setTimeout(
