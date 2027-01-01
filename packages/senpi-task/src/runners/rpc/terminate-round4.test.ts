@@ -181,12 +181,10 @@ describe("terminate child identity round 4", () => {
     "a group that exits on SIGTERM is noticed without waiting the whole delay",
     async () => {
       const { root, grandchild } = await spawnRootWithGroupChild(true)
-      const started = Date.now()
-      await terminateRpcChild(root, { sigkillDelayMs: 1000 })
-      const elapsed = Date.now() - started
+      // The delay cannot elapse within the test, so this settles only if the group's end is noticed.
+      await terminateRpcChild(root, { sigkillDelayMs: 3_600_000 })
       await waitUntil("the grandchild has ended", () => !alive(grandchild))
       expect(alive(grandchild)).toBe(false)
-      expect(elapsed).toBeLessThan(700)
     },
   )
 })
