@@ -5,7 +5,6 @@ import { afterEach, describe, expect, onTestFinished, test } from "bun:test"
 
 import { HostUnavailableError } from "./daemon"
 import { HostSessionOpenError, SessionHeldElsewhereError } from "./session-client"
-import { RecordedPersonaError } from "./session-wire"
 import { CHILD_CONTEXT, childOpenInput, sessionClientHarness } from "./session-client.test-support"
 
 const harness = sessionClientHarness()
@@ -60,7 +59,7 @@ describe("HostSessionClient.open on a session the host holds under another perso
     expect(host.commands.map((command) => command.type)).not.toContain("close_session")
   })
 
-  test("#given a transcript that records another persona #when a client with a wider deny opens the path #then it is refused with what to do and the session is left alone", async () => {
+  test("#given a transcript that records a persona #when a client with a wider deny opens the path #then the session keeps the recorded one", async () => {
     // given
     const host = await fakeHost({ transcripts: true })
     const directory = mkdtempSync(join(tmpdir(), "recorded-persona-"))
@@ -71,20 +70,14 @@ describe("HostSessionClient.open on a session the host holds under another perso
     await before.detach()
 
     // when
-    const refusal = await hostClient(host)
-      .open({ ...childOpenInput(recordedPath), persona: { excludeTools: ["write", "apply_patch"] } })
-      .catch((error: unknown) => error)
+    await hostClient(host).open({
+      ...childOpenInput(recordedPath),
+      persona: { excludeTools: ["write", "apply_patch"] },
+    })
 
     // then
-    expect(refusal).toBeInstanceOf(RecordedPersonaError)
-    expect(refusal).toMatchObject({
-      code: "persona_mismatch",
-      message: expect.stringContaining("start the task again"),
-    })
     expect(host.sessions()).toMatchObject([{ sessionPath: recordedPath, persona: { excludeTools: ["write"] } }])
-    const sent = host.commands.map((command) => command.type)
-    expect(sent.filter((type) => type === "open_session")).toHaveLength(2)
-    expect(sent).not.toContain("close_session")
+    expect(host.commands.map((command) => command.type)).not.toContain("close_session")
   })
 })
 

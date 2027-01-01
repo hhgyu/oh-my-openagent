@@ -39,17 +39,6 @@ export class HostSessionOpenError extends Error {
   }
 }
 
-/** The transcript records another persona than the open names. A recorded one never changes, so no later open succeeds. */
-export class RecordedPersonaError extends HostSessionOpenError {
-  constructor(sessionPath: string) {
-    super(
-      "persona_mismatch",
-      sessionPath,
-      "the child's transcript records another tool policy, which the engine does not change, so the child was not resumed; start the task again",
-    )
-  }
-}
-
 /** A session command was issued with no live transport (detached, parked, closed or lost). */
 export class HostSessionDetachedError extends Error {
   override readonly name = "HostSessionDetachedError"

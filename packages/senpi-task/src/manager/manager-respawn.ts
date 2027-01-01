@@ -19,13 +19,7 @@ import type { ManagedRunner, TrustedRespawnLaunchResolver } from "./types"
 import { modelSelector } from "../runners/in-process/runtime-fallback-settings"
 import { HOST_RESPAWN_CONTINUATION } from "../runners/rpc-host/reconcile-turn"
 import { reconcileDaemonTurn } from "./reconcile-daemon-turn"
-import {
-  classifyResumeFailure,
-  failure,
-  hostRefusal,
-  recordedPersonaRefusal,
-  isTeamRuntimeUnavailable,
-} from "./respawn-failure"
+import { classifyResumeFailure, failure, hostRefusal, isTeamRuntimeUnavailable } from "./respawn-failure"
 
 const CONTINUATION_MESSAGE = HOST_RESPAWN_CONTINUATION
 const RESPAWN_CLEANUP_FAILURE_REASON = "rpc respawn cleanup failed"
@@ -240,7 +234,7 @@ async function respawnProcess(input: {
         ...(hold.retryAfterMs === undefined ? {} : { retryAfterMs: hold.retryAfterMs }),
       }
     }
-    const refused = hostRefusal(error) ?? recordedPersonaRefusal(error)
+    const refused = hostRefusal(error)
     if (refused !== undefined) return refused
     log("senpi-task rpc respawn failed", { taskId: input.record.task_id, error: String(error) })
     return failure("retryable", "respawn_failed", cleaned ? "rpc respawn failed" : RESPAWN_CLEANUP_FAILURE_REASON)

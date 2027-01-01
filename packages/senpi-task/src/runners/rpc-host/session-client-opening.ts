@@ -17,7 +17,7 @@ import {
   type HostRpcClientFactory,
   type HostSessionOpenInput,
 } from "./session-transport"
-import { HostSessionOpenError, isPersonaMismatch, RecordedPersonaError, toOpenFailure } from "./session-wire"
+import { HostSessionOpenError, isPersonaMismatch, toOpenFailure } from "./session-wire"
 
 interface SessionOpeningPorts {
   readonly socketPath: string
@@ -90,12 +90,14 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
       engineVersion: identity.engineVersion,
     })
   }
-  const wire = toWireOpen(spawnedByHonored ? input : withoutSpawnedBy(input))
+  // A transcript's first persona is never replaced, and naming another is refused: a session that has one is opened
+  // naming none, so it goes on under exactly the policy it had.
+  const recorded = input.persona !== undefined && (await recordsPersona(input.sessionPath))
+  const requested = recorded ? withoutPersona(input) : input
+  const wire = toWireOpen(spawnedByHonored ? requested : withoutSpawnedBy(requested))
   const open = () =>
     client.openSession(wire).catch(async (error: unknown) => {
       if (!isPersonaMismatch(error)) throw error
-      // Closing cannot help a persona the transcript holds: the reopen reads the same record and is refused again.
-      if (await recordsPersona(input.sessionPath)) throw new RecordedPersonaError(input.sessionPath)
       await closeSessionUnderAnotherPersona(client, input.sessionPath)
       return client.openSession(wire)
     })
@@ -173,5 +175,10 @@ function missedHandshake(error: unknown): error is Error {
 
 function withoutSpawnedBy(input: HostSessionOpenInput): HostSessionOpenInput {
   const { spawnedBy: _spawnedBy, ...rest } = input
+  return rest
+}
+
+function withoutPersona(input: HostSessionOpenInput): HostSessionOpenInput {
+  const { persona: _persona, ...rest } = input
   return rest
 }

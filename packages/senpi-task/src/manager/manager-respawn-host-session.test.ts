@@ -388,7 +388,7 @@ describe("respawn of a daemon-hosted child", () => {
     expect(host.commands.filter((command) => command.type === "switch_session")).toHaveLength(0)
   })
 
-  test("#given a transcript that records a narrower deny #when respawn reopens it under the wider one #then it is unrecoverable and says to start the task again", async () => {
+  test("#given a running child whose transcript records a narrower deny #when respawn takes it over #then it resumes under the recorded deny", async () => {
     // given - the host recorded ["write"], and the rebuilt record also denies apply_patch
     const project = tempProject()
     const transcript = join(project, "recorded.jsonl")
@@ -408,11 +408,8 @@ describe("respawn of a daemon-hosted child", () => {
     })
 
     // then
-    expect(result).toMatchObject({
-      ok: false,
-      disposition: "unrecoverable",
-      reason: expect.stringContaining("start the task again"),
-    })
+    expect(result.ok).toBe(true)
+    expect(host.sessions()).toMatchObject([{ sessionPath: transcript, persona: { excludeTools: ["write"] } }])
     expect(host.commands.map((command) => command.type)).not.toContain("close_session")
   })
 

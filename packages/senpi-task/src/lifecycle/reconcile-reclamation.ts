@@ -275,10 +275,7 @@ export async function reviveClaimed(
       return { task_id: fresh.task_id, kind: "resumed", reason: respawned.reason }
     }
     if (TERMINAL_STATUSES.has(fresh.status))
-      return {
-        ...rollbackOrDeferred(context, fresh.task_id, rollbackResidency, deferredCode(respawned.code), fresh),
-        detail: respawned.reason,
-      }
+      return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, deferredCode(respawned.code), fresh)
     if (context.deferUnresumable)
       return {
         ...rollbackOrDeferred(context, fresh.task_id, rollbackResidency, deferredCode(respawned.code), fresh),

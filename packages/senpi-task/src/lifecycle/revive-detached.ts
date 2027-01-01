@@ -132,7 +132,7 @@ export async function reviveDetachedTerminal(
   if (outcome.kind === "resumed") return { ok: true }
   return outcome.reason === "capacity"
     ? refused("lane_capacity")
-    : { ok: false, reason: outcome.detail ?? outcome.reason ?? "task revival failed" }
+    : { ok: false, reason: outcome.reason ?? "task revival failed" }
 }
 
 function refused(reason: string): DetachedRevivalResult {
