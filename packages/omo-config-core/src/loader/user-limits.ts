@@ -33,6 +33,12 @@ export const LIMIT_FIELDS = [
   "max_turns",
 ] as const
 
+/** A permission written as one word is a rule for every tool; only as a rule can it be merged and kept. */
+export function withWildcardPermission<Entry>(entry: Entry): Entry | Record<string, unknown> {
+  if (!isPlainRecord(entry) || typeof entry["permission"] !== "string") return entry
+  return { ...entry, permission: { "*": entry["permission"] } }
+}
+
 /** The later rule wins, so what the user wrote keeps their order; what only a project adds, and can only stop, follows. */
 function inUsersOrder(user: unknown, entries: Record<string, unknown>): Record<string, unknown> {
   if (!isPlainRecord(user)) return entries
@@ -92,7 +98,9 @@ const permissionLevels = (value: unknown): readonly number[] =>
 
 const isOwn = (field: unknown, name: string): boolean => isPlainRecord(field) && Object.hasOwn(field, name)
 
-function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimitsOptions): unknown {
+function keepWorkerLimits(ownEntry: unknown, mergedEntry: unknown, options: KeepUserLimitsOptions): unknown {
+  const user = withWildcardPermission(ownEntry)
+  const merged = withWildcardPermission(mergedEntry)
   if (!isPlainRecord(user)) return merged
   if (!isPlainRecord(merged)) return user
   const { tools, permission } = user
@@ -161,17 +169,20 @@ function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimit
     kept["permission"] = inUsersOrder(
       permission,
       Object.fromEntries(
-        Object.entries(merged["permission"]).flatMap(([name, value]) => {
-          if (isPlainRecord(permission) && isOwn(permission, name))
-            return [[name, keepPermission(permission[name], value, level(name))]]
-          if (strictness(value) === DENY) return [[name, value]]
-          if (isPattern(name)) return limited ? [] : [[name, value]]
-          if (forbids(name)) return [[name, "deny"]]
-          const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
-          const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
-          const left = withoutLooser(within, ruleLevel(name))
-          return left === undefined ? [] : [[name, left]]
-        }),
+        // A map a project's single word replaced no longer has the user's rules in it.
+        Object.entries({ ...(isPlainRecord(permission) ? permission : {}), ...merged["permission"] }).flatMap(
+          ([name, value]) => {
+            if (isPlainRecord(permission) && isOwn(permission, name))
+              return [[name, keepPermission(permission[name], value, level(name))]]
+            if (strictness(value) === DENY) return [[name, value]]
+            if (isPattern(name)) return limited ? [] : [[name, value]]
+            if (forbids(name)) return [[name, "deny"]]
+            const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool))
+            const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value)
+            const left = withoutLooser(within, ruleLevel(name))
+            return left === undefined ? [] : [[name, left]]
+          },
+        ),
       ),
     )
   else if (isPlainRecord(permission)) kept["permission"] = permission

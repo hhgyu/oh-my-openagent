@@ -915,6 +915,43 @@ describe("applyAgentConfig builtin override protection", () => {
       })
     }
 
+    test("a user's one-word permission stays when the host's merged entry says otherwise", async () => {
+      // given
+      readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: "deny" } })
+      const config = createBaseConfig()
+      ;(config as Record<string, unknown>).agent = { reviewer: { prompt: "from-host", permission: "allow" } }
+
+      // when
+      const result = await applyAgentConfig({
+        config,
+        pluginConfig: createPluginConfig(),
+        ctx: { directory: "/tmp" },
+        pluginComponents: createPluginComponents(),
+      })
+
+      // then
+      expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": "deny" })
+    })
+
+    test("the user's later one-word permission overrules their earlier agent file", async () => {
+      // given
+      loadUserAgentsSpy.mockReturnValue({ reviewer: { prompt: "from-user", mode: "subagent", tools: { bash: false } } })
+      readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: "allow" } })
+      const config = createBaseConfig()
+      ;(config as Record<string, unknown>).agent = { reviewer: { prompt: "from-host", permission: "allow" } }
+
+      // when
+      const result = await applyAgentConfig({
+        config,
+        pluginConfig: createPluginConfig(),
+        ctx: { directory: "/tmp" },
+        pluginComponents: createPluginComponents(),
+      })
+
+      // then
+      expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": "allow" })
+    })
+
     test("precedence: agent_definitions overrides project agents", async () => {
       // given
       loadProjectAgentsSpy.mockReturnValue({

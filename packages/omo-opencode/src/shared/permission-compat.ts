@@ -3,6 +3,8 @@
  * This module only supports the new permission format.
  */
 
+import { withWildcardPermission } from "@oh-my-opencode/omo-config-core"
+
 export type PermissionValue = "ask" | "allow" | "deny"
 
 export interface PermissionFormat {
@@ -49,7 +51,7 @@ export function migrateToolsToPermission(tools: Record<string, boolean>): Record
  * If config has `tools`, converts to `permission`.
  */
 export function migrateAgentConfig(config: Record<string, unknown>): Record<string, unknown> {
-  const result = { ...config }
+  const result: Record<string, unknown> = { ...withWildcardPermission(config) }
 
   if (result.tools && typeof result.tools === "object") {
     const existingPermission = (result.permission as Record<string, PermissionValue>) || {}

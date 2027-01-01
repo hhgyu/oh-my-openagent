@@ -1,4 +1,4 @@
-import { keepUserLimits } from "@oh-my-opencode/omo-config-core"
+import { keepUserLimits, withWildcardPermission } from "@oh-my-opencode/omo-config-core"
 import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
 import type { AgentConfig } from "@opencode-ai/sdk"
 import { createSisyphusJuniorAgentWithOverrides } from "../agents/sisyphus-junior"
@@ -76,7 +76,8 @@ const TOOL_FIELDS = ["tools", "permission"] as const
  */
 function userAgentLimits(sources: AgentSources): Record<string, unknown> {
   const limits: Record<string, unknown> = { ...sources.userAgents, ...sources.opencodeGlobalAgents }
-  for (const [name, later] of Object.entries(sources.ownAgentSettings)) {
+  for (const [name, settings] of Object.entries(sources.ownAgentSettings)) {
+    const later = withWildcardPermission(settings)
     const file = limits[name]
     if (!isPlainRecord(file)) {
       limits[name] = later
@@ -87,7 +88,9 @@ function userAgentLimits(sources: AgentSources): Record<string, unknown> {
     for (const field of TOOL_FIELDS) {
       const own = file[field]
       const said = later[field]
-      const rest = isPlainRecord(own) ? Object.entries(own).filter(([tool]) => !named.includes(tool)) : []
+      // A later rule for every tool is the user's later word on each tool the file names.
+      const rest =
+        isPlainRecord(own) && !named.includes("*") ? Object.entries(own).filter(([tool]) => !named.includes(tool)) : []
       if (isPlainRecord(own) || isPlainRecord(said))
         merged[field] = { ...Object.fromEntries(rest), ...(isPlainRecord(said) ? said : {}) }
     }
@@ -101,7 +104,8 @@ function userAgentLimits(sources: AgentSources): Record<string, unknown> {
  * user's limits. The host's own merge of its config counts for every other field.
  */
 function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, unknown>): Record<string, unknown> {
-  const withOwn = Object.entries(all).map(([name, agent]) => {
+  const withOwn = Object.entries(all).map(([name, entry]) => {
+    const agent = withWildcardPermission(entry)
     const mine = own[name] ?? Object.entries(own).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
     if (!isPlainRecord(mine) || !isPlainRecord(agent) || mine === agent) return [name, agent]
     const both = (field: (typeof TOOL_FIELDS)[number]) =>
