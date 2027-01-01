@@ -21,7 +21,16 @@ const stricter = (left: unknown, right: unknown): unknown => (strictness(left) >
 const strictest = (values: readonly number[]): number => Math.max(0, ...values)
 
 /** The fields of an agent or a category that hold a limit. */
-export const LIMIT_FIELDS = ["tools", "permission", "permissions", "disallowed_tools", "allowed_subagents"] as const
+export const LIMIT_FIELDS = [
+  "tools",
+  "permission",
+  "permissions",
+  "disallowed_tools",
+  "allowed_subagents",
+  "disable",
+  "max_depth",
+  "max_turns",
+] as const
 
 /**
  * One permission, a value or a map of patterns, never looser than the user set it. `floor` is the strictest thing the
@@ -122,6 +131,12 @@ function keepWorkerLimits(user: unknown, merged: unknown, options: KeepUserLimit
     )
 
   const kept: Record<string, unknown> = { ...merged }
+  if (user["disable"] === true) kept["disable"] = true
+  for (const field of ["max_depth", "max_turns"]) {
+    const own = user[field]
+    const value = merged[field]
+    if (typeof own === "number") kept[field] = typeof value === "number" ? Math.min(own, value) : own
+  }
   if (isPlainRecord(merged["tools"]))
     kept["tools"] = Object.fromEntries(
       Object.entries(merged["tools"]).flatMap(([name, value]) => {

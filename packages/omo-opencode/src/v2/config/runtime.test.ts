@@ -123,6 +123,15 @@ describe("OpenCode runtime config snapshot", () => {
     expect(snapshot.config.agents?.explore).not.toHaveProperty("displayName")
   })
 
+  it("adds a project's disabled skills to the user's", () => {
+    const load = (own: string[]) =>
+      loadRuntimeConfig(
+        fixture({ [user]: { disabled_skills: ["computer-use"] }, [project]: { disabled_skills: own } }).options,
+      ).config.disabled_skills
+    expect(load([])).toEqual(["computer-use"])
+    expect(load(["debugging"])).toEqual(["computer-use", "debugging"])
+  })
+
   it("retains diagnostics, valid siblings and null-prototype host map without logging values", () => {
     const input = fixture(
       {

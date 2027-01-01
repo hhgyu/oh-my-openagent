@@ -183,6 +183,17 @@ describe("ways around a limit the user set", () => {
     expect(ignored).toEqual(row.ignored.map((key) => `agents.a.permission.${key}`))
   })
 
+  test("#given an agent the user turned off or capped #when a project turns it on or raises the cap #then the user's values hold, and lower ones count", () => {
+    const user = { disable: true, max_depth: 1, max_turns: 5 }
+    const raised = worker(user, { disable: false, max_depth: 9, max_turns: 50 })
+    expect<unknown>(raised.agent).toEqual(user)
+    expect(raised.ignored.toSorted()).toEqual(["agents.a.disable", "agents.a.max_depth", "agents.a.max_turns"])
+
+    const lowered = worker({ disable: false, max_depth: 3 }, { disable: true, max_depth: 0, max_turns: 2 })
+    expect<unknown>(lowered.agent).toEqual({ disable: true, max_depth: 0, max_turns: 2 })
+    expect(lowered.ignored).toEqual([])
+  })
+
   test("#given a user's list of tools #when a project adds one #then the task agent does not get it, and can lose one", () => {
     const { agent, ignored } = worker({ tools: { read: true, grep: true } }, { tools: { bash: true, grep: false } })
     expect(agent?.tools).toEqual({ read: true, grep: false })

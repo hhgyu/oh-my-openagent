@@ -1,4 +1,5 @@
 import {
+  collectDisabledSkills,
   loadOmoConfig,
   resolveLimitedOmoConfigView,
   resolveModelReferences,
@@ -92,8 +93,13 @@ export function loadRuntimeConfig(options: LoadOmoConfigOptions = {}): RuntimeCo
   const names = z.array(z.string()).catch([])
   // As in OpenCode 1, a project's list adds to the agents the user turned off.
   const disabledAgents = [...new Set([...names.parse(own.disabled_agents), ...names.parse(resolved.disabled_agents)])]
+  const disabledSkills = collectDisabledSkills({
+    layers: loaded.layers,
+    harness: "opencode",
+    ...(loaded.profile === undefined ? {} : { profile: loaded.profile }),
+  })
   return {
-    config: expanded.view,
+    config: disabledSkills.length === 0 ? expanded.view : { ...expanded.view, disabled_skills: [...disabledSkills] },
     agents: { agents, disabled_agents: disabledAgents, nativeAgents: expanded.view.agents },
     ...(loaded.profile === undefined ? {} : { profile: loaded.profile }),
     sources: loaded.sources,
