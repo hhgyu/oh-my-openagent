@@ -41,6 +41,31 @@ describe("resolveCategoryExecution", () => {
     sisyphusJuniorModel: undefined,
   })
 
+  test("#given a retired category name #when resolved #then the settings of its current category apply", async () => {
+    //#given
+    const args = {
+      prompt: PROMPT_INPUT_SENTINEL,
+      description: DESCRIPTION_INPUT_SENTINEL,
+      run_in_background: false,
+      load_skills: [],
+      blockedBy: undefined,
+      enableSkillTools: false,
+    }
+    const executorCtx = createMockExecutorContext()
+    executorCtx.userCategories = {
+      "deep-low": { model: "anthropic/claude-sonnet-4-6", variant: "max", prompt_append: "USER_APPEND_SENTINEL" },
+    }
+
+    //#when
+    const current = await resolveCategoryExecution({ ...args, category: "deep-low" }, executorCtx, undefined, undefined)
+    const retired = await resolveCategoryExecution({ ...args, category: "deep" }, executorCtx, undefined, undefined)
+
+    //#then
+    expect(current.categoryModel?.variant).toBe("max")
+    expect(current.categoryPromptAppend).toContain("USER_APPEND_SENTINEL")
+    expect(retired).toEqual(current)
+  })
+
   test("returns unpinned resolution when category cache is not ready on first run", async () => {
     //#given
     const args = {

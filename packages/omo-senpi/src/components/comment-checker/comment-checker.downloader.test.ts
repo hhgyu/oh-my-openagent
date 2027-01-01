@@ -2,11 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import {
-  COMMENT_CHECKER_RELEASE_VERSION,
-  COMMENT_CHECKER_VERSION_MARKER,
-  type CommentCheckerReleaseAsset,
-} from "@oh-my-opencode/comment-checker-core"
+import { COMMENT_CHECKER_RELEASE_VERSION, COMMENT_CHECKER_VERSION_MARKER } from "@oh-my-opencode/comment-checker-core"
 import { resolveTarCommand } from "@oh-my-opencode/utils/zip-entry-listing"
 
 import { CACHE_DIR_NAME } from "../../../../omo-opencode/src/shared/plugin-identity"
@@ -20,7 +16,9 @@ afterEach(() => {
   while (servers.length > 0) servers.pop()?.stop(true)
 })
 
-async function serveArchive(status = 200): Promise<{ url: string; requests: () => number }> {
+async function serveArchive(
+  status = 200,
+): Promise<{ source: { url: string; sha256: string }; requests: () => number }> {
   const stage = createTempCwd()
   writeFileSync(join(stage, "comment-checker"), "#!/bin/sh\necho fixture-checker\n", { mode: 0o755 })
   const archive = join(createTempCwd(), "fixture.tar.gz")
@@ -41,10 +39,9 @@ async function serveArchive(status = 200): Promise<{ url: string; requests: () =
     },
   })
   servers.push(server)
-  return { url: `http://127.0.0.1:${server.port}/asset.tar.gz`, requests: () => requests }
+  const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
+  return { source: { url: `http://127.0.0.1:${server.port}/asset.tar.gz`, sha256 }, requests: () => requests }
 }
-
-const toLocal = (url: string) => (_asset: CommentCheckerReleaseAsset) => url
 
 describe("omo-senpi comment-checker downloader", () => {
   it("#given both editions #when the cache dir name is compared #then one download serves both", () => {
@@ -55,7 +52,7 @@ describe("omo-senpi comment-checker downloader", () => {
     // given
     const cacheDir = join(createTempCwd(), "bin")
     const logger = createRecordingLogger()
-    const { url, requests } = await serveArchive()
+    const { source, requests } = await serveArchive()
 
     // when
     const binaryPath = await downloadSenpiCommentCheckerBinary({
@@ -63,7 +60,7 @@ describe("omo-senpi comment-checker downloader", () => {
       platform: "linux",
       arch: "x64",
       cacheDir,
-      resolveAssetUrl: toLocal(url),
+      resolveSource: () => source,
     })
 
     // then
@@ -82,7 +79,7 @@ describe("omo-senpi comment-checker downloader", () => {
     writeFileSync(join(cacheDir, "comment-checker"), "#!/bin/sh\n", { mode: 0o755 })
     writeFileSync(join(cacheDir, COMMENT_CHECKER_VERSION_MARKER), `${COMMENT_CHECKER_RELEASE_VERSION}\n`)
     const logger = createRecordingLogger()
-    const { url, requests } = await serveArchive()
+    const { source, requests } = await serveArchive()
 
     // when
     const binaryPath = await downloadSenpiCommentCheckerBinary({
@@ -90,7 +87,7 @@ describe("omo-senpi comment-checker downloader", () => {
       platform: "linux",
       arch: "x64",
       cacheDir,
-      resolveAssetUrl: toLocal(url),
+      resolveSource: () => source,
     })
 
     // then
@@ -103,7 +100,7 @@ describe("omo-senpi comment-checker downloader", () => {
     // given
     const cacheDir = join(createTempCwd(), "bin")
     const logger = createRecordingLogger()
-    const { url } = await serveArchive(503)
+    const { source } = await serveArchive(503)
 
     // when
     const binaryPath = await downloadSenpiCommentCheckerBinary({
@@ -111,7 +108,7 @@ describe("omo-senpi comment-checker downloader", () => {
       platform: "linux",
       arch: "x64",
       cacheDir,
-      resolveAssetUrl: toLocal(url),
+      resolveSource: () => source,
     })
 
     // then
@@ -121,10 +118,32 @@ describe("omo-senpi comment-checker downloader", () => {
     expect(existsSync(cacheDir) ? readdirSync(cacheDir) : []).toEqual([])
   })
 
+  it("#given an archive that is not the pinned one #when downloading #then it returns null with one warning and no files", async () => {
+    // given
+    const cacheDir = join(createTempCwd(), "bin")
+    const logger = createRecordingLogger()
+    const { source, requests } = await serveArchive()
+
+    // when: only the address is the local one, the expected checksum stays the release's
+    const binaryPath = await downloadSenpiCommentCheckerBinary({
+      logger,
+      platform: "linux",
+      arch: "x64",
+      cacheDir,
+      resolveSource: (asset) => ({ url: source.url, sha256: asset.sha256 }),
+    })
+
+    // then
+    expect(binaryPath).toBeNull()
+    expect(requests()).toBe(1)
+    expect(logger.entries.map((entry) => entry.level)).toEqual(["info", "warn"])
+    expect(existsSync(cacheDir) ? readdirSync(cacheDir) : []).toEqual([])
+  })
+
   it("#given an unsupported platform #when downloading #then it returns null without contacting the network", async () => {
     // given
     const logger = createRecordingLogger()
-    const { url, requests } = await serveArchive()
+    const { source, requests } = await serveArchive()
 
     // when
     const binaryPath = await downloadSenpiCommentCheckerBinary({
@@ -132,7 +151,7 @@ describe("omo-senpi comment-checker downloader", () => {
       platform: "freebsd",
       arch: "x64",
       cacheDir: createTempCwd(),
-      resolveAssetUrl: toLocal(url),
+      resolveSource: () => source,
     })
 
     // then
