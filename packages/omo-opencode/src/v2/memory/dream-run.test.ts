@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-my-opencode/memory-core"
+import { notesUnchangedSincePutBack } from "@oh-my-opencode/memory-core/dream-selection"
 import { OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
 import { underSystemTokenPressure } from "./dream-budget"
@@ -119,11 +120,11 @@ describe("dream runs", () => {
     expect(existsSync(join(bound.paths.repo, "reference", "other.md"))).toBe(false)
   })
 
-  test("#given a targeted dream whose target another note links #when the child deletes the target #then it merges with the gate's link repair instead of failing invalid_target", async () => {
+  test("#given a targeted dream whose target without text another note links #when the child deletes the target #then it merges with the gate's link repair instead of failing invalid_target", async () => {
     // given
     const { bound, ports, run, change } = setup()
     await seedNotes(bound, {
-      "reference/target.md": note("Target", "t\n"),
+      "reference/target.md": note("Target", ""),
       "reference/user.md": note("User", "See [[reference/target.md|the target]].\n"),
     })
     const running = run({ targetDoc: "reference/target.md" })
@@ -157,20 +158,20 @@ describe("dream runs", () => {
       reason: "chore(dream): maintain the target",
       file_path: "reference/target.md",
       old_string: "t\n",
-      new_string: "t2\n",
+      new_string: "t\nt2\n",
     })
     await change(child.sessionID, {
       command: "str_replace",
       reason: "chore(memory): repoint links to removed notes\n\nOmo-Link-Repair: 1",
       file_path: "reference/other.md",
       old_string: "o\n",
-      new_string: "rewritten\n",
+      new_string: "o\nrewritten\n",
     })
     child.finish()
     const report = await running
     // then
     expect(outcomeOf(report)).toMatchObject({ outcome: "failed", reason: "invalid_target" })
-    expect(readFileSync(join(bound.paths.repo, "reference", "other.md"), "utf8")).toContain("o\n")
+    expect(readFileSync(join(bound.paths.repo, "reference", "other.md"), "utf8")).toBe(note("Other", "o\n"))
   })
 
   test("#given notes linking a note the dream archives #when the run merges #then UTF-8 links point at ARCHIVE.md and a non-UTF-8 note stays byte-identical", async () => {
@@ -195,7 +196,7 @@ describe("dream runs", () => {
       reason: "chore(dream): archive the old note",
       file_path: "ARCHIVE.md",
       old_string: "Archived notes:\n",
-      new_string: "Archived notes:\n- reference/old.md\n",
+      new_string: "Archived notes:\n- reference/old.md\nold\n",
     })
     await change(child.sessionID, {
       command: "delete",
@@ -210,6 +211,27 @@ describe("dream runs", () => {
       "See [[ARCHIVE.md|old notes (archived)]].\n",
     )
     expect(readFileSync(join(bound.paths.repo, "reference", "latin1.md")).equals(latin1)).toBe(true)
+  })
+
+  test("#given an idle dream #when the child deletes a note that has text #then the note stays and the next automatic dream is held", async () => {
+    // given
+    const { bound, ports, run, change, final } = setup()
+    await seedNotes(bound, { "reference/target.md": note("Target", "t\n") })
+    const running = run({ origin: "idle" })
+    const child = await ports.started(1)
+    // when
+    await change(child.sessionID, {
+      command: "delete",
+      reason: "chore(dream): retire the target",
+      file_path: "reference/target.md",
+    })
+    child.finish()
+    const report = await running
+    // then
+    expect(outcomeOf(report)?.outcome).toBe("no_changes")
+    expect(String(final()["detail"] ?? JSON.stringify(final()))).toContain("reference/target.md")
+    expect(readFileSync(join(bound.paths.repo, "reference", "target.md"), "utf8")).toBe(note("Target", "t\n"))
+    expect(await notesUnchangedSincePutBack(bound.paths)).toBe(true)
   })
 
   test("#given a committed system tree over the soft target #when a pressure dream merges without trimming it #then it stays merged and records budget_not_met", async () => {

@@ -27,6 +27,7 @@ import {
 import {
   computeUnreflectedVolumeFast,
   loadConversations,
+  notesUnchangedSincePutBack,
   selectLoadedConversations,
   type DreamSelectorOptions,
 } from "@oh-my-opencode/memory-core/dream-selection"
@@ -71,6 +72,7 @@ export async function fireDream(input: DreamFireInput): Promise<DreamFireOutcome
   const decision = await evaluateDreamGates(origin, settings, {
     nowMs: now(),
     lastDreamAtMs: () => readLastDreamAtMs(bound.paths.runtime),
+    notesUnchangedSincePutBack: () => notesUnchangedSincePutBack(bound.paths),
     unreflectedBytes: () =>
       origin === "pressure" || request.conversationIds !== undefined
         ? Promise.resolve(0)

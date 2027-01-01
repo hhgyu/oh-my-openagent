@@ -16,6 +16,7 @@
 import {
   cleanupReflectionWorktree,
   describeDroppedEntries,
+  dropReasonOf,
   integrateValidatedReflection,
   pathsOutsideTarget,
   preflightReflectionDescriptions,
@@ -47,16 +48,14 @@ export async function decideReflection(input: {
   const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
     kind: run.request.trigger === "dream" ? "dream" : "reflection",
   })
-  const droppedNote =
-    validation.status === "valid" || validation.status === "no_changes"
-      ? validation.dropped?.length
-        ? describeDroppedEntries(validation.dropped)
-        : undefined
-      : undefined
+  const dropped = validation.status === "valid" || validation.status === "no_changes" ? (validation.dropped ?? []) : []
+  const droppedNote = dropped.length > 0 ? describeDroppedEntries(dropped) : undefined
+  const putBack = dropReasonOf(dropped) === "lost_text"
   if (validation.status === "no_changes")
     return {
       outcome: "no_changes",
       ...(droppedNote === undefined ? {} : { detail: droppedNote, allEntriesDropped: true }),
+      ...(putBack ? { notesPutBackAt: worktree.baseSha } : {}),
     }
   if (validation.status !== "valid")
     return { outcome: validation.status, reason: "completion_validation", detail: validation.detail }
@@ -76,6 +75,7 @@ export async function decideReflection(input: {
     outcome: integrated.outcome,
     ...(detail === "" ? {} : { detail }),
     ...(integrated.integrationSha === undefined ? {} : { integrationSha: integrated.integrationSha }),
+    ...(putBack ? { notesPutBackAt: integrated.integrationSha ?? worktree.baseSha } : {}),
   }
 }
 

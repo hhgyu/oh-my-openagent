@@ -18,6 +18,8 @@ export interface ReflectionDecision {
   readonly integrationSha?: string
   /** A `no_changes` run whose every entry the completion gate dropped: it must not clear the park streak. */
   readonly allEntriesDropped?: boolean
+  /** A dream left notes as they were: the commit they stand at, which holds the next automatic dream. */
+  readonly notesPutBackAt?: string
 }
 
 // Reasons that cannot heal on their own: the child's environment or output is wrong, not busy.

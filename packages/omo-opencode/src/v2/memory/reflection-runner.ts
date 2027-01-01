@@ -166,13 +166,14 @@ export function createReflectionRunner(deps: ReflectionRunnerDeps) {
     cleanedUp: boolean,
   ): Promise<ExecutedRun> {
     const failure = classifyReflectionFailure(decision)
+    const held = decision.notesPutBackAt === undefined ? undefined : { notesPutBackAt: decision.notesPutBackAt }
     const completion = await reflectionStore(bound, deps).complete(
       run.runId,
       decision.outcome,
       decision.allEntriesDropped === true
-        ? { allEntriesDropped: true }
+        ? { allEntriesDropped: true, ...held }
         : failure === undefined
-          ? undefined
+          ? held
           : { failure },
     )
     const at = (deps.now?.() ?? new Date()).toISOString()
