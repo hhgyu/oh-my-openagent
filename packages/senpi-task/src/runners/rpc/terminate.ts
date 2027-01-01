@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process"
 import type { TerminateOptions } from "../types"
 import {
   endWindowsDescendant,
+  hasRunningGroupMember,
   readProcessGroupMembers,
   readProcessStartIdentity,
   readProcessStartTime,
@@ -75,7 +76,11 @@ async function terminatePosixProcessGroup(child: ChildProcess, pid: number, dela
   else await waitForExitOrDelay(exited, delay)
   const deadline = performance.now() + PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   if (processGroupExists(pid)) {
-    signalGroupMembers(pid, identified, "SIGKILL")
+    if (!signalGroupMembers(pid, identified, "SIGKILL") && hasRunningGroupMember(pid)) {
+      throw new Error(
+        `RPC child teardown unconfirmed: process group ${pid} still runs members that were never identified`,
+      )
+    }
     await waitForCondition(() => processGroupExists(pid), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
   }
   // A root the kernel cannot end yet sends no exit event: one window covers the group and the event.
@@ -224,9 +229,9 @@ function processGroupExists(pid: number): boolean {
 
 // A group id is not reused while the group has members, so one identified member that is still there proves the
 // group, and with it everyone now in it. Without one nothing is signalled.
-function signalGroupMembers(group: number, identified: Map<number, bigint>, signal: NodeJS.Signals): void {
+function signalGroupMembers(group: number, identified: Map<number, bigint>, signal: NodeJS.Signals): boolean {
   const current = readProcessGroupMembers(group)
-  if (![...identified].some(([pid, born]) => current.get(pid) === born)) return
+  if (![...identified].some(([pid, born]) => current.get(pid) === born)) return false
   for (const [pid, born] of current) {
     identified.set(pid, born)
     try {
@@ -235,6 +240,7 @@ function signalGroupMembers(group: number, identified: Map<number, bigint>, sign
       if (!isGroupEnded(error)) throw error
     }
   }
+  return true
 }
 
 // macOS answers EPERM, not success as Linux does, for a group in which only ended processes are left that

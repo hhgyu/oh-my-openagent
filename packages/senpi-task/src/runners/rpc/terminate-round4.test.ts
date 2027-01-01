@@ -183,6 +183,30 @@ describe("terminate child identity round 4", () => {
   )
 
   test.skipIf(process.platform === "win32")(
+    "a group left to members that were never identified is reported, not called ended",
+    async () => {
+      const script = [
+        'const { spawn } = require("node:child_process")',
+        'process.on("SIGTERM", () => { const late = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" }); process.stdout.write(late.pid + String.fromCharCode(10), () => process.exit(0)) })',
+        'process.stdout.write("ready" + String.fromCharCode(10)); setInterval(()=>{},1000)',
+      ].join(";")
+      const root = spawn("node", ["-e", script], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
+      if (root.pid !== undefined) groups.push(root.pid)
+      rememberRpcChildRootStart(root)
+      let output = ""
+      root.stdout?.on("data", (chunk) => {
+        output += String(chunk)
+      })
+      await waitUntil("the root listens for SIGTERM", () => output.includes("ready"))
+
+      await expect(terminateRpcChild(root, { sigkillDelayMs: 2000 })).rejects.toThrow("unconfirmed")
+
+      const late = Number(output.split("\n")[1])
+      expect(alive(late)).toBe(true)
+    },
+  )
+
+  test.skipIf(process.platform === "win32")(
     "a group that exits on SIGTERM is noticed without waiting the whole delay",
     async () => {
       const { root, grandchild } = await spawnRootWithGroupChild(true)

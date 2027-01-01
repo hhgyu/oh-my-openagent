@@ -313,6 +313,12 @@ export function readProcessGroupMembers(group: number): Map<number, bigint> {
   return members
 }
 
+/** Linux also lists the ended members nobody collected yet; they are not running. */
+export function hasRunningGroupMember(group: number): boolean {
+  const members = [...readProcessGroupMembers(group).keys()]
+  return members.some((pid) => process.platform !== "linux" || linuxStatFields(pid)?.[0] !== "Z")
+}
+
 /** Every live process's parent pid, or null when the process table cannot be read. */
 export function readParentPids(): Map<number, number> | null {
   const parents = new Map<number, number>()
