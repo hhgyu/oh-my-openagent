@@ -12,6 +12,7 @@ import {
   type HostGrantPreparationInput,
   type HostGrantRecoveryInput,
 } from "./host-grant"
+import { createTaskChildPlanner } from "@oh-my-opencode/senpi-task/task-planner"
 import { acquireEffectPermissionApi } from "../../host/effect-permission-api"
 import { createToolKernel } from "../../host/tool-kernel"
 import { createToolRegistry } from "../../host/tool-registry"
@@ -830,4 +831,33 @@ test("the CodeMode ls counterpart is accepted as a custom grant and a stock name
   expect(() =>
     prepareHostTaskGrant({ ...input, customCounterparts: [{ nativeName: "find", hostID: "omo_native_ls" }] }),
   ).toThrow("overriding")
+})
+
+test("a category with its shell switched off never gets the host shell, at spawn or after recovery", () => {
+  const planner = createTaskChildPlanner(
+    {
+      categories: {
+        quick: { model: "unit/model", tools: { bash: false } },
+        deep: { model: "unit/model" },
+      },
+    },
+    {},
+    () => ({
+      getAvailable: () => [{ provider: "unit", id: "model" }],
+      find: () => ({ provider: "unit", id: "model" }),
+    }),
+  )
+  const planned = (category: string) => {
+    const result = planner({ prompt: "unit", parent_session_id: "ses_grant_unit", depth: 0, category })
+    if (result.kind !== "resolved") throw new Error(`category ${category} did not resolve`)
+    return result.plan
+  }
+  const denied = planned("quick")
+  const atSpawn = prepareHostTaskGrant(selection({ plan: denied }))
+  expect(atSpawn.selected.map((pair) => pair.hostID)).not.toContain("shell")
+  expect(atSpawn.deniedHostIDs).toEqual(["shell"])
+  expect(checkHostGrantTarget(atSpawn, "shell")).toBe("denied")
+  expect(prepareRecoveryHostGrant(recovery({ toolDenylist: denied.toolDenylist })).deniedHostIDs).toEqual(["shell"])
+  const kept = prepareHostTaskGrant(selection({ plan: planned("deep") }))
+  expect(kept.selected.map((pair) => pair.hostID)).toContain("shell")
 })

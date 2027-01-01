@@ -360,6 +360,13 @@ describe("buildChildArgs", () => {
     expect(extensionArgs(catalogArgs)).toEqual(extensionArgs(args))
   })
 
+  test("#given a spec that denies tools #when building child args #then the child launches with them excluded", () => {
+    // when
+    const args = buildChildArgs({ ...baseSpec, toolDenylist: ["bash", "write"] })
+    // then
+    expect(args).toEqual(["--no-extensions", "--no-ask-user", "--exclude-tools", "bash,write"])
+  })
+
   test("#given a spec with neither model nor extensions #when building child args #then no-extensions then no-ask-user are present", () => {
     // when
     const args = buildChildArgs(baseSpec)

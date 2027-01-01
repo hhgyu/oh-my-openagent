@@ -119,6 +119,9 @@ export function buildChildArgs(spec: RpcRunnerSpec): readonly string[] {
     args.push("--thinking", thinkingLevel)
   }
   if (spec.permissionPreset !== undefined) args.push("--permission-preset", spec.permissionPreset)
+  if (spec.toolDenylist !== undefined && spec.toolDenylist.length > 0) {
+    args.push("--exclude-tools", spec.toolDenylist.join(","))
+  }
   return args
 }
 

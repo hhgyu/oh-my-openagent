@@ -41,6 +41,9 @@ export type RpcRunnerSpec = {
   readonly reasoning?: string
   // The resolved variant the child must apply as its thinking level (`--thinking`).
   readonly variant?: string
+  // Tools this child must not have: `--exclude-tools` on a per-child process, `open_session.persona` on a
+  // daemon-hosted child.
+  readonly toolDenylist?: readonly string[]
   // The child's own fallback chain after `model`, as `provider/model[:thinking]` selectors in try order.
   // A daemon-hosted child sends it as `open_session.retryFallback` (#9512) and a per-child process as
   // `set_retry_fallback` (#9582); a child whose engine cannot hold it is never started (#12006).

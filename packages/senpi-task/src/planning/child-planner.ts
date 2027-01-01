@@ -14,6 +14,7 @@ import { agentModelFailureText, categoryModelFailureText } from "./model-error-t
 import { resolveAgent, type ResolvedAgentResult } from "../agents/resolve-agent"
 import type { AgentDefinition } from "../agents/types"
 import { resolveCategory } from "../category/resolver"
+import { categoryToolPolicy } from "../category/tool-policy"
 import type { SenpiModelPort, SenpiModelRegistryPort } from "../category/types"
 import type { ChildPlanner, PlanResolution } from "../manager/types"
 import { withinAllowedProviders } from "../model-exclusion"
@@ -314,6 +315,8 @@ function toPlanResolution(
         },
         ...(appliedVariant !== undefined ? { variant: appliedVariant } : {}),
         category: resolution.category,
+        // The category's switched-off tools travel like an agent's denylist (record tool_deny -> the child).
+        ...categoryToolPolicy(resolution.spec.tools),
         ...(resolution.spec.prompt_append !== undefined && { promptAppend: resolution.spec.prompt_append }),
       },
     }

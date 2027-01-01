@@ -866,3 +866,29 @@ describe("createTaskChildPlanner model refusals", () => {
     expect(result.error.message).toContain("categories.quick.model")
   })
 })
+
+describe("createTaskChildPlanner category tools", () => {
+  const categories = {
+    quick: { model: "openai/gpt-5.5", tools: { bash: false, write: false, read: true } },
+    deep: { model: "openai/gpt-5.5", tools: { read: true } },
+  }
+  const planner = createTaskChildPlanner({ categories }, {}, () => registry([model("openai", "gpt-5.5")]))
+
+  test("#given a category that switches tools off #when planned #then exactly those are denied to its child", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Look only.", parent_session_id: "parent-1", depth: 0, category: "quick" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["bash", "write"])
+    expect(resolved.plan.toolAllowlist).toBeUndefined()
+  })
+
+  test("#given a category that switches nothing off #when planned #then its child keeps every tool", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Do it all.", parent_session_id: "parent-1", depth: 0, category: "deep" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toBeUndefined()
+    expect(resolved.plan.toolAllowlist).toBeUndefined()
+  })
+})

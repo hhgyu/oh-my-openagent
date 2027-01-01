@@ -71,6 +71,11 @@ export interface HostRetryFallbackProfile {
   readonly modelConfigFallback?: boolean
 }
 
+/** A session's own tool policy, which the host records in the session file (senpi `session_persona_durable`). */
+export interface HostSessionPersona {
+  readonly excludeTools: readonly string[]
+}
+
 /** The wire shape of `open_session`, in the engine's names. */
 export interface HostOpenSessionWire {
   readonly spawnedBy?: NewSessionOptions["spawnedBy"]
@@ -85,6 +90,7 @@ export interface HostOpenSessionWire {
   readonly auto_title: boolean
   readonly retryFallback?: HostRetryFallbackProfile
   readonly permissionPreset?: string
+  readonly persona?: HostSessionPersona
 }
 
 /** The immutable launch profile of one child session, in omo's names. */
@@ -105,6 +111,8 @@ export interface HostSessionOpenInput {
   readonly retryFallback?: HostRetryFallbackProfile
   /** The parent's approval mode a child in the task host opens with (#6189 F2c); the host cannot see the parent. */
   readonly permissionPreset?: string
+  /** The tools this child never has; a host that cannot hold that across reopens never opens it. */
+  readonly persona?: HostSessionPersona
 }
 
 export interface HostRpcClientOptions {
@@ -151,6 +159,7 @@ export function toWireOpen(input: HostSessionOpenInput): HostOpenSessionWire {
     auto_title: input.autoTitle,
     ...(input.retryFallback === undefined ? {} : { retryFallback: input.retryFallback }),
     ...(input.permissionPreset === undefined ? {} : { permissionPreset: input.permissionPreset }),
+    ...(input.persona === undefined ? {} : { persona: input.persona }),
   }
 }
 

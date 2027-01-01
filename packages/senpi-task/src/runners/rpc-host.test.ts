@@ -9,6 +9,7 @@ import { HostUnavailableError } from "./rpc-host/daemon"
 import { SessionHeldElsewhereError } from "./rpc-host/session-client"
 import { CHILD_STATE_DIR, childSpec, fakeFallbackRunner, hostRunnerHarness, stubChannel } from "./rpc-host.test-support"
 import type { FakeHostCommand } from "./rpc-host/__fixtures__/fake-host"
+import { FAKE_HOST_CAPABILITIES } from "./rpc-host/__fixtures__/fake-host-probe"
 import type { RpcRunnerSpec } from "./types"
 
 const harness = hostRunnerHarness()
@@ -124,6 +125,45 @@ describe("RpcHostRunner start", () => {
     expect(ofType(host.commands, "prompt").map((command) => command.payload)).toMatchObject([
       { message: "keep going", streamingBehavior: "followUp" },
     ])
+  })
+})
+
+describe("RpcHostRunner tool denial", () => {
+  test("#given a child that is denied tools #when it opens in the task host #then the session opens with them excluded", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec({ toolDenylist: ["bash"] }))
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([{ excludeTools: ["bash"] }])
+  })
+
+  test("#given a child that is denied nothing #when it opens in the task host #then the session carries no persona", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec())
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([undefined])
+  })
+
+  test("#given a host that cannot hold a session's tool denial #when a denied child starts #then it runs as its own process", async () => {
+    // given
+    const host = await fakeHost({
+      capabilities: FAKE_HOST_CAPABILITIES.filter((capability) => capability !== "session_persona_durable"),
+    })
+    const fallback = fakeFallbackRunner()
+
+    // when
+    await runnerOver(host, { fallback }).start(childSpec({ toolDenylist: ["bash"] }))
+
+    // then
+    expect(host.sessions()).toEqual([])
+    expect(fallback.starts.map((spec) => spec.toolDenylist)).toEqual([["bash"]])
   })
 })
 

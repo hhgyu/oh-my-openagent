@@ -18,6 +18,7 @@ export interface FakeHostSession {
   readonly context: unknown
   readonly retainOnDisconnect: unknown
   readonly autoTitle: unknown
+  readonly persona?: unknown
   readonly attachments: number
   readonly parked: boolean
   /** The session's own long-running process, while the session lives (`sessionProcesses`). */
@@ -58,6 +59,7 @@ interface LiveSession {
   readonly contextOverlay: Record<string, unknown>
   readonly retainOnDisconnect: unknown
   readonly autoTitle: unknown
+  readonly persona?: unknown
   readonly attachments: Set<Socket>
   parked: boolean
   streaming: boolean
@@ -215,6 +217,7 @@ export class FakeSessionTable {
       context: publishedContext(session),
       retainOnDisconnect: session.retainOnDisconnect,
       autoTitle: session.autoTitle,
+      persona: session.persona,
       attachments: session.attachments.size,
       parked: session.parked,
       ...(session.process?.pid === undefined ? {} : { processPid: session.process.pid }),
@@ -240,6 +243,7 @@ export class FakeSessionTable {
       contextOverlay: {},
       retainOnDisconnect: payload.retain_on_disconnect,
       autoTitle: payload.auto_title,
+      persona: payload.persona,
       attachments: new Set<Socket>(),
       parked: false,
       streaming: false,

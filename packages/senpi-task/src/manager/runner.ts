@@ -97,6 +97,7 @@ export function createRpcManagedRunner(runner: RpcRunnerLike): ManagedRunner {
         ...(spec.model !== undefined ? { model: spec.model } : {}),
         ...(spec.reasoning !== undefined ? { reasoning: spec.reasoning } : {}),
         ...(spec.variant !== undefined ? { variant: spec.variant } : {}),
+        ...(spec.toolDenylist !== undefined ? { toolDenylist: spec.toolDenylist } : {}),
         ...(spec.fallbackModels !== undefined ? { fallbackModels: spec.fallbackModels.map(modelSelector) } : {}),
         ...(spec.extensions !== undefined ? { extensions: spec.extensions } : {}),
         ...(spec.memberEnv !== undefined ? { memberEnv: spec.memberEnv } : {}),

@@ -58,6 +58,17 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
       detail: `task.allowedProviders is set and this host's engine (${identity.engineVersion ?? "unknown"}) predates senpi ${PROVIDER_REFUSAL_MIN_ENGINE_VERSION}, so the child could not refuse a provider request outside the list`,
     })
   }
+  // A host without both ignores the persona, or drops it on a reopen, and the child gets every denied tool back.
+  const denied = input.persona?.excludeTools
+  const personaGaps = ["session_persona", "session_persona_durable"].filter(
+    (capability) => !identity.capabilities.includes(capability),
+  )
+  if (denied !== undefined && personaGaps.length > 0) {
+    throw new HostUnavailableError("capability", {
+      fallbackAllowed: true,
+      detail: `missing ${personaGaps.join(", ")}; the child's denied tools (${denied.join(", ")}) cannot be held to on this host`,
+    })
+  }
   const client = await ports.createClient({
     socketPath: ports.socketPath,
     onDisconnect: ports.onDisconnect,
