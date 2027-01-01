@@ -140,6 +140,32 @@ describe("RpcHostRunner tool denial", () => {
     expect(host.sessions().map((session) => session.persona)).toEqual([{ excludeTools: ["bash"] }])
   })
 
+  test("#given a child limited to no tools #when it opens in the task host #then the session opens with an empty allowlist", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec({ toolAllowlist: [] }))
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([{ tools: [] }])
+  })
+
+  test("#given a host that cannot hold a session's allowlist #when a limited child starts #then it runs as its own process", async () => {
+    // given
+    const host = await fakeHost({
+      capabilities: FAKE_HOST_CAPABILITIES.filter((capability) => capability !== "session_persona"),
+    })
+    const fallback = fakeFallbackRunner()
+
+    // when
+    await runnerOver(host, { fallback }).start(childSpec({ toolAllowlist: ["read"] }))
+
+    // then
+    expect(host.sessions()).toEqual([])
+    expect(fallback.starts.map((spec) => spec.toolAllowlist)).toEqual([["read"]])
+  })
+
   test("#given a child that is denied nothing #when it opens in the task host #then the session carries no persona", async () => {
     // given
     const host = await fakeHost()

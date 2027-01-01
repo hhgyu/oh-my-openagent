@@ -73,7 +73,9 @@ export interface HostRetryFallbackProfile {
 
 /** A session's own tool policy, which the host records in the session file (senpi `session_persona_durable`). */
 export interface HostSessionPersona {
-  readonly excludeTools: readonly string[]
+  /** The only tools the session may have; an empty list means none. */
+  readonly tools?: readonly string[]
+  readonly excludeTools?: readonly string[]
 }
 
 /** The wire shape of `open_session`, in the engine's names. */
@@ -111,7 +113,7 @@ export interface HostSessionOpenInput {
   readonly retryFallback?: HostRetryFallbackProfile
   /** The parent's approval mode a child in the task host opens with (#6189 F2c); the host cannot see the parent. */
   readonly permissionPreset?: string
-  /** The tools this child never has; a host that cannot hold that across reopens never opens it. */
+  /** The tools this child is limited to or never has; a host that cannot hold that across reopens never opens it. */
   readonly persona?: HostSessionPersona
 }
 

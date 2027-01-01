@@ -128,7 +128,6 @@ export function buildManagedSpec(input: {
     ...(plan.variant !== undefined ? { reasoning: plan.variant, variant: plan.variant } : {}),
     ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
     ...(instructions !== undefined ? { instructions } : {}),
-    ...(plan.toolAllowlist !== undefined ? { toolAllowlist: plan.toolAllowlist } : {}),
     ...childToolPolicy(record),
     includeTaskTools: record.owner?.kind !== "dag",
     ...(spec.memberScopedTools !== undefined ? { memberScopedTools: spec.memberScopedTools } : {}),
@@ -143,8 +142,19 @@ export function buildManagedSpec(input: {
 }
 
 // The tool policy resolved when the child was created. Every later launch of the same child reads it here.
-export function childToolPolicy(record: TaskRecord): { readonly toolDenylist?: readonly string[] } {
-  return record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }
+export function childToolPolicy(record: TaskRecord): {
+  readonly toolAllowlist?: readonly string[]
+  readonly toolDenylist?: readonly string[]
+} {
+  // A team member reports through task_send, so an allowlist keeps it. A deny of task_send still removes it.
+  const allow =
+    record.tool_allow !== undefined && record.team_role === "member"
+      ? [...new Set([...record.tool_allow, "task_send"])]
+      : record.tool_allow
+  return {
+    ...(allow === undefined ? {} : { toolAllowlist: allow }),
+    ...(record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }),
+  }
 }
 
 // The v1 spec persisted at spawn for BOTH execution modes: the effective post-planner prompt (never
@@ -194,7 +204,6 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       ...resolvedReasoningFields(record.resolved_model),
       ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
       ...(spawnSpec.instructions !== undefined ? { instructions: spawnSpec.instructions } : {}),
-      ...(record.tool_allow !== undefined ? { toolAllowlist: record.tool_allow } : {}),
       ...childToolPolicy(record),
       includeTaskTools: record.owner?.kind !== "dag",
       ...(spawnSpec.member_scoped_tool_names !== undefined

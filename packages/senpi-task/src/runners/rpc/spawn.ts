@@ -119,6 +119,10 @@ export function buildChildArgs(spec: RpcRunnerSpec): readonly string[] {
     args.push("--thinking", thinkingLevel)
   }
   if (spec.permissionPreset !== undefined) args.push("--permission-preset", spec.permissionPreset)
+  if (spec.toolAllowlist !== undefined) {
+    // `--tools` cannot spell an empty list; `--no-tools` is the engine's flag for it.
+    args.push(...(spec.toolAllowlist.length === 0 ? ["--no-tools"] : ["--tools", spec.toolAllowlist.join(",")]))
+  }
   if (spec.toolDenylist !== undefined && spec.toolDenylist.length > 0) {
     args.push("--exclude-tools", spec.toolDenylist.join(","))
   }

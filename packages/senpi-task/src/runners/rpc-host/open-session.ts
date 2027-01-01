@@ -190,8 +190,11 @@ function sessionFailureReason(error: unknown): TaskStartFailureReason | undefine
 }
 
 function childPersona(spec: RpcRunnerSpec): Pick<HostSessionOpenInput, "persona"> {
-  const excludeTools = spec.toolDenylist
-  return excludeTools === undefined || excludeTools.length === 0 ? {} : { persona: { excludeTools } }
+  const persona = {
+    ...(spec.toolAllowlist === undefined ? {} : { tools: spec.toolAllowlist }),
+    ...(spec.toolDenylist === undefined || spec.toolDenylist.length === 0 ? {} : { excludeTools: spec.toolDenylist }),
+  }
+  return Object.keys(persona).length === 0 ? {} : { persona }
 }
 
 /** Every child with a model sends its designated chain, so the host's own settings never extend it. */

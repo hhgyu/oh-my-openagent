@@ -41,6 +41,8 @@ export type RpcRunnerSpec = {
   readonly reasoning?: string
   // The resolved variant the child must apply as its thinking level (`--thinking`).
   readonly variant?: string
+  // The only tools the child may have; an empty list means none. Absent, the engine's defaults.
+  readonly toolAllowlist?: readonly string[]
   // Tools this child must not have: `--exclude-tools` on a per-child process, `open_session.persona` on a
   // daemon-hosted child.
   readonly toolDenylist?: readonly string[]

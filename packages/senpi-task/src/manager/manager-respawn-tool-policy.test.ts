@@ -83,4 +83,28 @@ describe.each([
     expect(args[args.indexOf("--exclude-tools") + 1]).toBe("write,apply_patch")
     expect((await hostOpenRequest(spec)).persona).toEqual({ excludeTools: ["write", "apply_patch"] })
   })
+
+  test.each([
+    { allow: ["read", "grep"], argv: ["--tools", "read,grep"], tools: ["read", "grep"] },
+    // An empty allowlist is the strictest policy there is, not the absence of one.
+    { allow: [], argv: ["--no-tools"], tools: [] },
+  ])(
+    "#given a persisted allowlist of $tools #when respawned #then the child is limited to it",
+    async ({ allow, argv, tools }) => {
+      // given / when
+      const spec = await respawnedSpec({ tool_allow: allow }, sessionPath)
+
+      // then
+      expect(buildChildArgs(spec).slice(-argv.length)).toEqual([...argv])
+      expect((await hostOpenRequest(spec)).persona).toEqual({ tools })
+    },
+  )
+
+  test("#given a restricted team member #when respawned #then it keeps the tool it reports with", async () => {
+    // given / when
+    const spec = await respawnedSpec({ tool_allow: ["read"], team_role: "member" }, sessionPath)
+
+    // then
+    expect(spec.toolAllowlist).toEqual(["read", "task_send"])
+  })
 })
