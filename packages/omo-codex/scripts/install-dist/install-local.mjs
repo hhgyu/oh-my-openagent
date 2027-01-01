@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:9d8243ec9f4bdc84fa33270e0684965ee497a7fd20ed5b54dc937e9ff90367df:3ab1cb59dfb69476be871df643653887967b70921f28e6be7fdea8beb7f3d4d7
+// omo-codex-install:e7042cb1f3f2f5652552a3482c13098579d239e335c321e1b39bc86db64550c2:09b037173021fb178afd8e78951916448d20264deab19a8a3dfc51e1bcb9e7dd
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -21039,6 +21039,12 @@ function withWildcardPermission(entry) {
     return entry;
   return { ...entry, permission: { "*": entry["permission"] } };
 }
+function atLeastAsStrict(rules, word) {
+  return Object.fromEntries(Object.entries(rules).map(([name, value]) => [
+    name,
+    isPlainRecord2(value) ? atLeastAsStrict(value, word) : stricter(value, word)
+  ]));
+}
 function inUsersOrder(user, entries) {
   if (!isPlainRecord2(user))
     return entries;
@@ -21141,7 +21147,10 @@ function keepWorkerLimits(ownEntry, mergedEntry, options) {
   else if (isPlainRecord2(tools))
     kept["tools"] = tools;
   if (isPlainRecord2(merged["permission"]))
-    kept["permission"] = inUsersOrder(permission, Object.fromEntries(Object.entries({ ...isPlainRecord2(permission) ? permission : {}, ...merged["permission"] }).flatMap(([name, value]) => {
+    kept["permission"] = inUsersOrder(permission, Object.fromEntries(Object.entries({
+      ...isPlainRecord2(permission) && isPlainRecord2(mergedEntry) ? atLeastAsStrict(permission, mergedEntry["permission"]) : {},
+      ...merged["permission"]
+    }).flatMap(([name, value]) => {
       if (isPlainRecord2(permission) && isOwn(permission, name))
         return [[name, keepPermission(permission[name], value, level(name))]];
       if (strictness(value) === DENY)
@@ -21243,7 +21252,7 @@ function isLifted(merged, kept) {
     return merged.length === 0 || merged.some((entry) => !kept.some((left) => isDeepStrictEqual2(left, entry)));
   if (!isPlainRecord2(kept))
     return true;
-  return isPlainRecord2(merged) ? Object.entries(merged).some(([pattern, value]) => kept[pattern] !== value) : Object.values(kept).some((value) => value !== merged);
+  return isPlainRecord2(merged) ? Object.entries(merged).some(([pattern, value]) => kept[pattern] !== value) : Object.values(kept).some((value) => isLifted(merged, value));
 }
 function liftedPaths(merged, kept) {
   return ["agents", "categories"].flatMap((section) => {
