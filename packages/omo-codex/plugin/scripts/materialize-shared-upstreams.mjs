@@ -41,12 +41,12 @@ function describePinnedSubmodules() {
   return upstreamPaths.map((path) => `${path}@${pins.get(path) ?? "unknown (pinned SHA unavailable)"}`).join(", ")
 }
 
-// The three downloads take under a minute in CI. git can also hang without an error, and then nothing would be retried
+// The downloads take under a minute in CI. git can also hang without an error, and then nothing would be retried
 // before the job's own limit ends the job.
 const CI_ATTEMPT_LIMIT_MS = 120_000
 
 async function updateSubmodules(attempt) {
-  // git clones all three before it fills the first folder. If an attempt ends in between, the next one finds the right
+  // git clones all of them before it fills the first folder. If an attempt ends in between, the next one finds the right
   // commit already there and leaves that folder empty, unless it is forced. Outside of CI a folder may hold changes.
   const force = process.env.CI && attempt > 1 ? ["--force"] : []
   const args = ["submodule", "update", "--init", "--recursive", ...force, ...upstreamPaths]

@@ -290,7 +290,7 @@ test("#given a real download that ends after the clones but before the first fol
   }
   delete env.OMO_SKIP_MATERIALIZE
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, stdio: "pipe", windowsHide: true })
-  const names = ["open-design", "taste-skill", "designpowers"]
+  const names = ["open-design", "taste-skill", "ui-ux-pro-max", "designpowers"]
   const root = join(base, "root")
   git(base, "init", "-q", root)
   for (const name of names) {
@@ -324,7 +324,7 @@ test("#given a real download that ends after the clones but before the first fol
     'export const stageOmowrightRuntime = async () => ({ version: "fixture" })\n',
   )
   // git clones in the order of .gitmodules. The last source is missing at first, and comes back with the backoff.
-  const last = join(base, names[2])
+  const last = join(base, names.at(-1))
   const preload = join(base, "late-source.mjs")
   writeFileSync(
     preload,
