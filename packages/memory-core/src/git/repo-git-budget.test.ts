@@ -25,7 +25,10 @@ async function tempDir(): Promise<string> {
   return dir
 }
 
-function countingExec(traceFile?: string): { readonly exec: GitExec; readonly runs: string[][] } {
+function countingExec(
+  traceFile?: string,
+  gitEnv: NodeJS.ProcessEnv = {},
+): { readonly exec: GitExec; readonly runs: string[][] } {
   const base = createNodeGitExec()
   const runs: string[][] = []
   return {
@@ -33,8 +36,8 @@ function countingExec(traceFile?: string): { readonly exec: GitExec; readonly ru
     exec: {
       run(argv, options) {
         runs.push([...argv])
-        if (traceFile === undefined) return base.run(argv, options)
-        return base.run(argv, { ...options, env: { ...(options.env ?? process.env), GIT_TRACE2_EVENT: traceFile } })
+        const trace = traceFile === undefined ? {} : { GIT_TRACE2_EVENT: traceFile }
+        return base.run(argv, { ...options, env: { ...(options.env ?? process.env), ...gitEnv, ...trace } })
       },
     },
   }
@@ -60,8 +63,10 @@ async function rejectedError(operation: Promise<unknown>): Promise<Error> {
 
 describe("GitMemoryRepo git process budget", () => {
   it("#given a fresh directory and edited notes #when init and commitWrite run #then each stays within its git process budget", async () => {
-    // given
-    const counting = countingExec()
+    // given: no fsync setting of the host's own, which would spare init the write of one
+    const globalConfig = join(await tempDir(), "global.gitconfig")
+    await writeFile(globalConfig, "")
+    const counting = countingExec(undefined, { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" })
     const repo = new GitMemoryRepo({ dir: await tempDir(), agentId: "agent", exec: counting.exec })
 
     // when
@@ -82,7 +87,8 @@ describe("GitMemoryRepo git process budget", () => {
     const expectedOwnerOnlyRuns = process.platform === "win32" ? [] : [["config", "--local", "omo.ownerOnly", "1"]]
     expect(ownerOnlyRuns).toEqual(expectedOwnerOnlyRuns)
     expect({ initRuns, singleRuns, multiRuns }).toEqual({
-      initRuns: 8 + expectedOwnerOnlyRuns.length,
+      // Two of these run once per repository: asking whether anyone set fsync, then setting it.
+      initRuns: 10 + expectedOwnerOnlyRuns.length,
       singleRuns: 4,
       multiRuns: 4,
     })
