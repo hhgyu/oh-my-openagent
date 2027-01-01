@@ -16,6 +16,7 @@ import {
 import { resolveAgentHome } from "../agent-home/resolve-agent-home"
 import { resolveThreadSocket } from "../thread/live-surface-paths"
 import { LocalEngineUnavailable } from "./codes"
+import { refusalReason } from "./local-wire"
 import type { JsonObject, SnapshotBody } from "./types"
 
 // A session on THIS device, attached through its engine's operator endpoint (#13414 local watch). The device service
@@ -134,7 +135,7 @@ const ARGUMENT_REFUSALS: ReadonlySet<string> = new Set(["not_found", "invalid_ar
 /** A reply's data, or the engine's refusal as the local API error the client already maps. */
 function dataOf(reply: JsonObject, what: string): JsonObject {
   if (reply["success"] === true) return isObject(reply["data"]) ? reply["data"] : {}
-  const code = text(reply["errorCode"]) ?? text(reply["error"]) ?? "refused"
+  const code = refusalReason(text(reply["errorCode"]) ?? text(reply["error"]) ?? "")
   const reason = `${what}: ${code}`
   if (code === "unknown_session" || code === "session_identity_mismatch")
     throw new LocalApiError("session_not_found", reason)

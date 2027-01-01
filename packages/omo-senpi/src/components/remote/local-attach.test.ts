@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { Socket } from "node:net"
+import { createConnection, Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withContractHost } from "../../../../senpi-task/src/runners/rpc-host/testing/contract-host"
@@ -152,6 +152,40 @@ describe("a session on this device (local watch)", () => {
       await opened.value.detach()
     })
   })
+
+  test.each([
+    ["ENOSPC: no space left writing /private/notes", "unsupported"],
+    ["private_notes", "unsupported"],
+    ["unknown_session: /private/notes", "not_found"],
+  ])(
+    "#given an engine refusing attach_session with %s #when attach opens #then %s, carrying none of the engine's own words",
+    async (error, code) => {
+      const owner = await startOwner(selfWorld())
+      await withContractHost({ silent: ["attach_session"] }, async (host) => {
+        const connect = (address: string): Socket => {
+          const socket = createConnection(address)
+          socket.write = new Proxy(socket.write, {
+            apply: (write, self, args: unknown[]) => {
+              const written = Reflect.apply(write, self, args)
+              const [chunk] = args
+              if (typeof chunk === "string" && chunk.includes('"type":"attach_session"')) {
+                const reply = { id: JSON.parse(chunk).id, type: "response", success: false, error }
+                socket.emit("data", Buffer.from(`${JSON.stringify(reply)}\n`))
+              }
+              return written
+            },
+          })
+          return socket
+        }
+        const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+          localAttach: createLocalAttach({ socket: host.socket, keyRoot: host.root, connect }),
+        })
+        const failure = failureOf(await client.attach(THREAD))
+        expect(failure).toMatchObject({ code })
+        expect(JSON.stringify(failure)).not.toMatch(/private[_/]notes/)
+      })
+    },
+  )
 
   // Ended by this side (detach), or by the endpoint closing first (the connection lost before release answered).
   test.each([

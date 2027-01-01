@@ -66,9 +66,21 @@ export const probing =
 // The engine's words for a session it does not hold.
 const NO_SESSION: ReadonlySet<string> = new Set(["unknown_session", "session_not_found", "session_not_attached"])
 
-// A failure carries codes only: an engine's or the transport's words can hold paths and other local text.
-const engineErrorCode = (part: string | undefined): string | undefined =>
-  part !== undefined && /^[a-z][a-z0-9_]*$/.test(part) ? part : undefined
+// Refusals an engine names that the shared engine mapping does not rename.
+const OWN_REFUSALS: ReadonlySet<string> = new Set(["session_identity_mismatch", "invalid_argument"])
+
+// A failure carries known codes only: an engine's or the transport's words can hold paths and other local text.
+const partsOf = (text: string): readonly string[] => {
+  const parts = text.split(/:\s*/)
+  if (parts[0] === "open_failed" && parts.length > 1) parts.shift()
+  return parts
+}
+
+/** The first code this client knows in an engine's refusal text, or "unsupported". */
+export const refusalReason = (text: string): string =>
+  partsOf(text).find(
+    (part) => NO_SESSION.has(part) || OWN_REFUSALS.has(part) || engineCode(part).details?.["engine_code"] === undefined,
+  ) ?? "unsupported"
 
 function transportReason(error: unknown): string {
   const message = error instanceof Error ? error.message : ""
@@ -94,13 +106,8 @@ function transportReason(error: unknown): string {
  * (`open_failed: model_unavailable: ...`), and the first part the shared engine mapping knows decides it.
  */
 function engineRefusal(text: string, self: string): RemoteFailure {
-  const parts = text.split(/:\s*/)
-  if (parts[0] === "open_failed" && parts.length > 1) parts.shift()
-  const reason =
-    parts.find((part) => NO_SESSION.has(part) || engineCode(part).details?.["engine_code"] === undefined) ??
-    engineErrorCode(parts[0]) ??
-    "unsupported"
-  if (parts.some((part) => NO_SESSION.has(part)))
+  const reason = refusalReason(text)
+  if (partsOf(text).some((part) => NO_SESSION.has(part)))
     return remoteFailure(
       "not_found",
       `Device ${self} holds no session by that handle.`,

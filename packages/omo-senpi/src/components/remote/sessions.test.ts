@@ -1190,15 +1190,20 @@ describe("an open on this device", () => {
     },
   )
 
-  test("#given this device's engine refuses a read with free text #when get reads it #then the failure carries a code and none of that text", async () => {
-    await withContractHost({ silent: ["get_state"] }, async (host) => {
-      const { client } = await localClient(host, selfWorld(), (frame, socket) => {
-        if (frame["type"] === "get_state")
-          fakeReply(socket, frame, { success: false, error: "ENOSPC: no space left writing /private/notes" })
+  test.each([
+    ["free text", "ENOSPC: no space left writing /private/notes"],
+    ["a word this client does not know", "private_notes: nothing to read"],
+  ])(
+    "#given this device's engine refuses a read with %s #when get reads it #then the failure carries a code and none of that text",
+    async (_what, error) => {
+      await withContractHost({ silent: ["get_state"] }, async (host) => {
+        const { client } = await localClient(host, selfWorld(), (frame, socket) => {
+          if (frame["type"] === "get_state") fakeReply(socket, frame, { success: false, error })
+        })
+        const failure = failureOf(await client.sessions.get(SELF_SESSION))
+        expect(failure).toMatchObject({ code: "unsupported", details: { device: SELF, reason: "unsupported" } })
+        expect(JSON.stringify(failure)).not.toMatch(/private[_/]notes/)
       })
-      const failure = failureOf(await client.sessions.get(SELF_SESSION))
-      expect(failure).toMatchObject({ code: "unsupported", details: { device: SELF, reason: "unsupported" } })
-      expect(JSON.stringify(failure)).not.toContain("/private/notes")
-    })
-  })
+    },
+  )
 })
