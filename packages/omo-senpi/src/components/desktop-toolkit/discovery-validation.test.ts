@@ -137,7 +137,12 @@ describe("desktop thread tool discovery validation", () => {
       const stub = await mcp({ holdList: held.promise })
       const host = await setup({ timeoutMs: 60_000, discoveryTimeoutMs, reply: () => ({ grant: stub.grant }) })
       const starting = host.start()
-      await stub.listStarted
+      await Promise.race([
+        stub.listStarted,
+        starting.then(() => {
+          throw new Error("startup ended before tools/list was held")
+        }),
+      ])
       expect(deadlines).toHaveLength(1)
       // when
       deadlines[0]?.abort(new DOMException("discovery limit reached", "TimeoutError"))
