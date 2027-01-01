@@ -149,10 +149,29 @@ async function reflect(
   const told = (requests.at(-1)?.messages ?? [])
     .filter((message) => message.role === "tool")
     .map((message) => JSON.stringify(message.content))
-  return { validation, landed, told, committed }
+  const log = await worktree.exec.run(["log", "-1", "--format=%s"], { cwd: worktree.dir, timeoutMs: 30_000 })
+  return { validation, landed, told, committed, subject: log.stdout.trim() }
 }
 
 describe("a reflection run (#16207)", () => {
+  test("#given a model that puts its commit message into the memory repository #when the run ends #then no message file lands and the message still names the commit", async () => {
+    const message = "chore(reflection): keep\n"
+    const { validation, told, subject } = await reflect("reflection", { "reference/a.md": note(3) }, [
+      write("commit-message.txt", message),
+      write("commit-message.md", message),
+      write("reference/new.md", note(1)),
+      write("skills/demo/scripts/run.sh", "echo demo\n"),
+      write("../../sessions/run-1/commit-message.txt", message),
+    ])
+
+    for (const index of [0, 1]) expect(told[index]).toContain("COMMIT_MESSAGE_PATH=")
+    expect(validation).toMatchObject({
+      status: "valid",
+      changedPaths: ["reference/new.md", "skills/demo/scripts/run.sh"],
+    })
+    expect(subject).toBe("chore(reflection): keep")
+  })
+
   test("#given short notes #when the model writes over them, blindly, after a read, or to undo itself #then they stay and it is told how to change them", async () => {
     const seed = { "reference/a.md": note(46), "reference/b.md": note(31), "people/x/observations.md": note(40) }
 

@@ -88,6 +88,9 @@ function excluded(canonicalPath) {
 
 const FACTS = "notes/facts/"
 const NEVER_DELETED = ["system/agreements.md", "system/boundaries.md"]
+// The commit message file lies outside MEMORY_DIR; a model that names a file for it inside would commit it as memory.
+const NAMED_FOR_THE_MESSAGE = /^\\$?commit[-_]?message([-_]path)?\\.md$/i
+const SKILL_FILE = /^skills\\/[^/]+\\//i
 const READ_ONLY = /^---\\r?\\n(?:(?!---).*\\r?\\n)*?read_only:[ \\t]*["']?true["']?[ \\t]*\\r?\\n/
 
 function exists(target) {
@@ -113,7 +116,16 @@ function protection(action, target) {
   if (!ROOTS.dream && path.toLowerCase().startsWith(FACTS)) {
     return path + ": only the facts writer and dreams change " + FACTS + ". Put what you learned into another note."
   }
-  if (!exists(target)) return undefined
+  if (!exists(target)) {
+    const isNote = path.toLowerCase().endsWith(".md") ? !NAMED_FOR_THE_MESSAGE.test(path) : SKILL_FILE.test(path)
+    if (action !== "create" || isNote) return undefined
+    return (
+      path +
+      " is not a memory file: new files are \`.md\` notes or files of a skill. The commit message is not kept in memory; write it to COMMIT_MESSAGE_PATH=" +
+      ROOTS.commitMessage +
+      "."
+    )
+  }
   if (action === "create") {
     return (
       path +
