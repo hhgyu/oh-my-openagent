@@ -49,6 +49,25 @@ describe("model-capabilities-snapshot", () => {
     })
   })
 
+  test("takes the limit that most providers give, whatever their order, and the smaller one of two equally common", () => {
+    const provider = (limit: Record<string, number>) => ({ models: { shared: { id: "shared", limit } } })
+    const limitOf = (...limits: Record<string, number>[]) =>
+      buildModelCapabilitiesSnapshotFromModelsDev(
+        Object.fromEntries(limits.map((limit, index) => [`provider-${index}`, provider(limit)])),
+      ).models["shared"]?.limit
+
+    const usual = { context: 1_000_000, output: 65_536 }
+    expect(limitOf(usual, usual, { context: 1_000_000, input: 900_000, output: 1_048_576 })).toEqual(usual)
+    expect(limitOf({ context: 262_144, output: 262_144 }, { context: 1_000_000, output: 131_072 })).toEqual({
+      context: 262_144,
+      output: 131_072,
+    })
+    expect(limitOf({ context: 1_000_000 }, { context: 1_000_000, output: 8_192 }, { output: 0 })).toEqual({
+      context: 1_000_000,
+      output: 8_192,
+    })
+  })
+
   test("ignores malformed provider entries and missing fields", () => {
     const raw = {
       invalidProvider: null,

@@ -91,20 +91,37 @@ function mergeSnapshotEntries(
           ...incoming.modalities,
         }
       : undefined
-  const mergedLimit =
-    existing.limit || incoming.limit
-      ? {
-          ...existing.limit,
-          ...incoming.limit,
-        }
-      : undefined
 
   return {
     ...existing,
     ...incoming,
     ...(mergedModalities ? { modalities: mergedModalities } : {}),
-    ...(mergedLimit ? { limit: mergedLimit } : {}),
   }
+}
+
+type SnapshotLimit = NonNullable<ModelCapabilitiesSnapshotEntry["limit"]>
+const LIMIT_FIELDS = ["context", "input", "output"] as const
+
+/**
+ * Providers disagree about the limits of a model they share, and a single one may be far off. The value most of them
+ * give counts; of two equally common ones, the smaller. Zero stands for an unknown limit. An input limit is the
+ * exception of a few providers, so it counts only when most of them have one.
+ */
+function commonLimit(limits: readonly SnapshotLimit[]): SnapshotLimit | undefined {
+  const common: { -readonly [K in keyof SnapshotLimit]: SnapshotLimit[K] } = {}
+  for (const field of LIMIT_FIELDS) {
+    const counts = new Map<number, number>()
+    for (const limit of limits) {
+      const value = limit[field]
+      if (value !== undefined && value > 0) counts.set(value, (counts.get(value) ?? 0) + 1)
+    }
+    const [best] = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    if (best === undefined) continue
+    const given = [...counts.values()].reduce((total, count) => total + count, 0)
+    if (field === "input" && given * 2 <= limits.length) continue
+    common[field] = best[0]
+  }
+  return Object.keys(common).length > 0 ? common : undefined
 }
 
 export function buildModelCapabilitiesSnapshotFromModelsDev(
@@ -112,6 +129,7 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(
   includeModel?: IncludeModel,
 ): ModelCapabilitiesSnapshot {
   const models: Record<string, ModelCapabilitiesSnapshotEntry> = {}
+  const limits = new Map<string, SnapshotLimit[]>()
   const providers = isRecord(raw) ? raw : {}
 
   for (const providerValue of Object.values(providers)) {
@@ -131,11 +149,16 @@ export function buildModelCapabilitiesSnapshotFromModelsDev(
         continue
       }
 
-      models[normalizedEntry.id.toLowerCase()] = mergeSnapshotEntries(
-        models[normalizedEntry.id.toLowerCase()],
-        normalizedEntry,
-      )
+      const key = normalizedEntry.id.toLowerCase()
+      const { limit, ...entry } = normalizedEntry
+      models[key] = mergeSnapshotEntries(models[key], entry)
+      if (limit) limits.set(key, [...(limits.get(key) ?? []), limit])
     }
+  }
+  for (const [key, given] of limits) {
+    const limit = commonLimit(given)
+    const entry = models[key]
+    if (limit && entry) models[key] = { ...entry, limit }
   }
 
   return {
