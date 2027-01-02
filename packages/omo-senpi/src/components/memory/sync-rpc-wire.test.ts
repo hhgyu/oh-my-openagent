@@ -125,22 +125,14 @@ async function setup(empty = false) {
         }
       },
     }
-    // The core at the task's base predates the observation hooks. These adapters observe the
-    // real HTTP result, while all pairing, signing, verification and pinning remain core code.
+    // These adapters only watch the codes and the join. The core reports each pairing row itself; reporting it here too
+    // starts a second claim write that nothing waits for.
     const runtime: SyncRpcRuntime = {
       enableSync,
       disableSync,
       joinAccount: async (input) => {
         const result = await joinAccount({
           ...input,
-          pairing: {
-            ...input.pairing,
-            openPending: async (account, commitment) => {
-              const row = await input.pairing.openPending(account, commitment)
-              input.onPending(row)
-              return row
-            },
-          },
           showCode: (value) => {
             input.showCode(value)
             code.resolve(value)
@@ -152,14 +144,6 @@ async function setup(empty = false) {
       approveDevice: (input) =>
         approveDevice({
           ...input,
-          pairing: {
-            ...input.pairing,
-            answerPending: async (id, principal, nonce) => {
-              const row = await input.pairing.answerPending(id, principal, nonce)
-              input.onAnswered(row)
-              return row
-            },
-          },
           confirmCode: (value) => {
             const answer = input.confirmCode(value)
             code.resolve(value)

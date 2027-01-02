@@ -69,18 +69,7 @@ const coordinator = registerSyncRpc(
       enableSync,
       disableSync,
       approveDevice,
-      joinAccount: (input) =>
-        joinAccount({
-          ...input,
-          pairing: {
-            ...input.pairing,
-            openPending: async (account, commitment) => {
-              const row = await input.pairing.openPending(account, commitment)
-              input.onPending(row)
-              return row
-            },
-          },
-        }),
+      joinAccount,
     },
   },
 )
