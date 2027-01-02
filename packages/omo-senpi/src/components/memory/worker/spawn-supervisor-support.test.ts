@@ -68,4 +68,15 @@ describe("supervisorFailureCause", () => {
     // then
     expect(`${cause}${await readFile(path, "utf8")}`).not.toContain(token.slice(-12))
   })
+
+  test("#given error output with a secret split by a colour code #when the cause is read #then the secret is masked", async () => {
+    // given
+    const path = await errorOutput("Error: rejected ghp_AAAABBBB\u001b[mCCCCDDDD1111 by the server\n")
+
+    // when
+    const cause = supervisorFailureCause(path)
+
+    // then
+    expect(cause).toBe("Error: rejected *** by the server")
+  })
 })

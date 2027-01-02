@@ -105,4 +105,23 @@ describe("failureFingerprint", () => {
     // when / then
     expect(failureFingerprint(undefined, undefined)).toBe("failed:")
   })
+
+  test.each([
+    ["a bare colour reset", "\u001b[m"],
+    ["a colon-form colour code", "\u001b[38:5:196m"],
+    ["a terminal title sequence", "\u001b]0;build log\u0007"],
+    ["a hyperlink sequence", "\u001b]8;;https://example.invalid\u001b\\"],
+  ])(
+    "#given a secret split by %s #when distilled #then the sequence is gone and the secret is masked",
+    (_name, sequence) => {
+      // given
+      const detail = `Error: rejected ghp_AAAABBBB${sequence}CCCCDDDD1111 by the server`
+
+      // when
+      const cause = childFailureCause(detail)
+
+      // then
+      expect(cause).toBe("Error: rejected *** by the server")
+    },
+  )
 })

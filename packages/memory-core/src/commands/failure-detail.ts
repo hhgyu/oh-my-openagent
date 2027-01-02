@@ -11,6 +11,8 @@
  * diagnosis, and records written before this existed are cleaned up as they are read.
  */
 
+import { plainText } from "../display-text"
+
 /** Bounds one pathological line (a minified frame, a JSON blob); notices excerpt further. */
 export const FAILURE_CAUSE_MAX_CHARS = 200
 
@@ -18,9 +20,6 @@ export const FAILURE_CAUSE_MAX_CHARS = 200
 export const FAILURE_FINGERPRINT_DETAIL_CHARS = 60
 
 const ELLIPSIS = "…"
-
-// CSI escape sequence: a coloured child error would otherwise hide its shape behind \e[31m.
-const TERMINAL_CONTROL = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 
 const MACHINERY = [
   /^\d+\s*\|/, // code frame row: `345 |   dark: JSON.parse(...)`
@@ -36,9 +35,10 @@ const CAUSE_SHAPED = /^(?:[A-Z][A-Za-z]*(?:Error|Exception)|E[A-Z]{2,}|[Ee]rror|
 
 export function childFailureCause(detail: string | undefined): string | undefined {
   if (detail === undefined) return detail
-  const lines = detail
+  // Plain text first: a coloured child error would otherwise hide its shape behind \e[31m.
+  const lines = plainText(detail)
     .split("\n")
-    .map((line) => line.replace(TERMINAL_CONTROL, "").replace(/\s+/g, " ").trim())
+    .map((line) => line.replace(/\s+/g, " ").trim())
     .filter((line) => line.length > 0 && !MACHINERY.some((pattern) => pattern.test(line)))
   const cause = lines.find((line) => CAUSE_SHAPED.test(line)) ?? lines[0]
   if (cause === undefined) return undefined

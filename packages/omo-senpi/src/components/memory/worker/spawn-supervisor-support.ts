@@ -1,4 +1,3 @@
-import { redactSecretLikeMaterial } from "@oh-my-opencode/memory-core"
 import {
   closeSync,
   existsSync,
@@ -93,7 +92,7 @@ export function supervisorFailureCause(path: string): string | undefined {
       content = wholeLines.toString("utf8").trim().length > 0 ? wholeLines : tail.subarray(CUT_LINE_MARGIN_BYTES)
       writeFileSync(path, content)
     }
-    return childFailureCause(redactSecretLikeMaterial(content.toString("utf8")))
+    return childFailureCause(content.toString("utf8"))
   } catch (error) {
     return error instanceof Error ? `its error output could not be read: ${error.message}` : undefined
   }

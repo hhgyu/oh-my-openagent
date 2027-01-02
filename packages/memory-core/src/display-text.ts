@@ -9,9 +9,11 @@ export function stripDisplayControls(value: string, replacement = ""): string {
   return value.replace(UNSAFE, replacement)
 }
 
-// Colour codes and other complete control sequences. A stray escape keeps the words after it.
+// Colour codes, OSC strings (titles, links) and other complete sequences. A stray escape keeps the words after it,
+// also a finished one without the command number every real OSC string starts with.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal sequences start with a control character
-const SEQUENCE = /(?:\u001b\[|\u009b)(?:[0-9;:?]+[@-~]|[mKJH])/g
+const SEQUENCE =
+  /(?:\u001b\[|\u009b)(?:[0-9;:?]+[@-~]|[mKJH])|(?:\u001b\]|\u009d)\d+(?:;[^\u0007\u001b\n]*)?(?:\u0007|\u001b\\)/g
 
 // Both are format characters, which the secret scanner reads as a boundary and as nothing at all.
 const DROPPED = "\u200b"
