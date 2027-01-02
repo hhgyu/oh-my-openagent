@@ -193,6 +193,9 @@ const builtExtensionPath = join(packageRoot, "plugin", "extensions", "omo.js")
 // bun 1.4.4); budget = measured + 4 KiB (lead rule) = 1,567,208.
 // Upstream memory ports (no automatic run removes a person's notes) on #265 (1,564,839 B): the regenerated omo.js
 // measures 1,578,548 B (+13,709; windows x64, bun 1.4.4); budget = measured + 4 KiB (lead rule) = 1,582,644.
+// Upstream #17576 (the reflection child gets no shell and writes only its run files) on the merged memory ports
+// (omo.js 1,603,311 B with the child guard embedded): with the guard shipped as its own file the regenerated omo.js
+// measures 1,582,764 B (-20,547; windows x64, bun 1.4.4); budget = measured + 4 KiB (lead rule) = 1,586,860.
 const BUDGET_BYTES = bundleBudget.omoJsBytes
 
 describe("omo-senpi bundle size budget", () => {
