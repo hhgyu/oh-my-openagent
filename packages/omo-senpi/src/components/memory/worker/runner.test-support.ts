@@ -119,6 +119,7 @@ export async function createRunnerHarness(options: {
   readonly terminationGraceMs?: number
   readonly now?: () => Date
   readonly resolveAndPreflightLaunch?: ResolveAndPreflightMemoryLaunch
+  readonly confinementGuardPath?: string
   readonly resolveSessionModel?: () =>
     { readonly provider: string; readonly id: string; readonly thinking?: string } | undefined
   /** Rewrites the fake child's spawn arguments after the harness prepared them. */
@@ -224,6 +225,7 @@ export async function createRunnerHarness(options: {
     terminationGraceMs: options.terminationGraceMs,
     now: options.now,
     supervisorPath: supervisorFixture,
+    confinementGuardPath: options.confinementGuardPath,
     senpiCommand: process.execPath,
     senpiPrefixArgs: [senpiLauncher],
     resolveAndPreflightLaunch: options.resolveAndPreflightLaunch,

@@ -127,6 +127,25 @@ describe("reflection model-chain integration", () => {
     expect(item.spawnCalls).toHaveLength(2)
   }, 60_000)
 
+  for (const [state, guardPath] of [
+    ["missing", join(import.meta.dir, "__fixtures__", "no-such-guard.mjs")],
+    ["unreadable", join(import.meta.dir, "__fixtures__")],
+  ] as const) {
+    test(`#given the shipped write guard is ${state} #when launched #then the run fails to launch and no child starts`, async () => {
+      // given
+      const item = await harness({ childMode: "commit", confinementGuardPath: guardPath })
+
+      // when
+      const result = await item.runner.launch(item.run)
+
+      // then
+      expect(result).toMatchObject({ outcome: "failed", reason: "spawn_failed" })
+      expect(result.detail).toContain(state === "missing" ? "ENOENT" : "EISDIR")
+      expect(item.spawnCalls).toHaveLength(0)
+      await assertWorktreesClean(item)
+    })
+  }
+
   test("#given a reserved run whose repository cannot initialize #when launched #then it fails without retaining the reservation", async () => {
     const item = await harness({ childMode: "commit" })
     const repo = item.identity.paths.repo

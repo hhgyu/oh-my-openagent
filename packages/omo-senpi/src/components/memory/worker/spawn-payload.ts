@@ -93,6 +93,7 @@ export async function prepareReflectionSpawn(input: PrepareReflectionSpawnInput)
       commitMessage,
       baseSha: input.worktree.baseSha,
       kind: isDream ? "dream" : "reflection",
+      programPath: input.confinementGuardPath,
     }),
     ...(dreamPaths === undefined
       ? []

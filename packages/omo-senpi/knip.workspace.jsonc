@@ -40,6 +40,8 @@
         "src/components/memory/worker/__fixtures__/supervisor-exits-unpublished.ts",
         // spawned by path under node from child-path-spelling.test.ts
         "src/components/memory/worker/child-disk-spy.test-support.mjs",
+        // read as text and shipped beside the bundle: the reflection child loads it, nothing imports it
+        "src/components/memory/worker/write-confinement-guard.mjs",
         "src/components/onboarding/session-history/runtime.ts",
         "src/components/onboarding/session-history/test-support.ts",
         "src/components/onboarding/test-harness.ts",
@@ -665,6 +667,8 @@
     // pre-existing at origin dev 4686e425b5: unused export(s) getMemoryRepo
     // the senpi engine loads this extension's default export by path (`senpi -e <file>` in index-engine.test.ts)
     "packages/omo-senpi/src/components/memory/index-engine.fixture.ts": ["default"],
+    // the reflection child's senpi loads the guard's default export by path (`--extension <copy of this file>`)
+    "packages/omo-senpi/src/components/memory/worker/write-confinement-guard.mjs": ["default"],
     // pre-existing at origin dev 4686e425b5: unused export(s) UNAVAILABLE_CATEGORY_MAX_CHARS, GATE_MODEL_MAX_CHARS
     "packages/omo-senpi/src/components/memory/kibitzer/notice.ts": ["UNAVAILABLE_CATEGORY_MAX_CHARS", "GATE_MODEL_MAX_CHARS"],
     // pre-existing at origin dev 4686e425b5: unused export(s) encodeKibitzerSessionId, kibitzerSidecarsRoot, kibitzerWakeRecord, redactKibitzerWakeReason

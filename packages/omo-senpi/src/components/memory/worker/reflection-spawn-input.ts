@@ -23,6 +23,7 @@ type ReflectionSpawnInput = {
   readonly env: NodeJS.ProcessEnv
   readonly senpiCommand?: string
   readonly senpiPrefixArgs?: readonly string[]
+  readonly confinementGuardPath?: string
 }
 
 export function prepareReflectionCandidateSpawn(input: ReflectionSpawnInput) {
@@ -61,5 +62,6 @@ export function prepareReflectionCandidateSpawn(input: ReflectionSpawnInput) {
     systemTokenTarget: Math.floor(MEMORY_PRESSURE_SOFT_RATIO * systemTokenBudget),
     senpiCommand: input.senpiCommand,
     senpiPrefixArgs: input.senpiPrefixArgs,
+    confinementGuardPath: input.confinementGuardPath,
   })
 }

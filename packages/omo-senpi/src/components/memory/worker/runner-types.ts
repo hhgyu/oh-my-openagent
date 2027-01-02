@@ -65,6 +65,7 @@ export interface SenpiSubprocessRunnerOptions {
   readonly senpiPrefixArgs?: readonly string[]
   readonly resolveAndPreflightLaunch?: ResolveAndPreflightMemoryLaunch
   readonly supervisorPath?: string
+  readonly confinementGuardPath?: string
   readonly withWriterLock?: <T>(operation: () => Promise<T>) => Promise<T>
 }
 

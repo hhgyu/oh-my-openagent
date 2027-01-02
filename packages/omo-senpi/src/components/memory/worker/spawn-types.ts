@@ -85,4 +85,5 @@ export interface PrepareReflectionSpawnInput {
   readonly senpiCommand?: string
   readonly senpiPrefixArgs?: readonly string[]
   readonly chmodFile?: (path: string, mode: number) => Promise<void>
+  readonly confinementGuardPath?: string
 }

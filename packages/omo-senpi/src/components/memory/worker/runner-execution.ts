@@ -105,6 +105,7 @@ export async function executeReflectionRun(input: {
           env,
           senpiCommand: options.senpiCommand,
           senpiPrefixArgs: options.senpiPrefixArgs,
+          confinementGuardPath: options.confinementGuardPath,
         })
         if (!launched) {
           await input.appendLaunched()

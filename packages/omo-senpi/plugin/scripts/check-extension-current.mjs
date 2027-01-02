@@ -7,6 +7,7 @@ import { artifactsMatch } from "./build-artifact.mjs"
 import {
   buildExtension,
   COMPUTER_PRELUDE_ASSET_NAME,
+  CONFINEMENT_GUARD_NAME,
   COMPUTER_RUN_WASM_NAME,
   COMPUTER_RUN_WORKER_NAME,
   computerRunWasmSourcePath,
@@ -230,6 +231,11 @@ export async function checkExtensionCurrent(options = {}) {
     )
     if (currentPrelude !== expectedPrelude) {
       return { ok: false, reason: "stale-output", output: join(dirname(output), COMPUTER_PRELUDE_ASSET_NAME) }
+    }
+    const expectedGuard = await readFile(join(tempRoot, CONFINEMENT_GUARD_NAME), "utf8")
+    const currentGuard = await readFile(join(dirname(output), CONFINEMENT_GUARD_NAME), "utf8").catch(() => undefined)
+    if (currentGuard !== expectedGuard) {
+      return { ok: false, reason: "stale-output", output: join(dirname(output), CONFINEMENT_GUARD_NAME) }
     }
     return {
       ok: true,

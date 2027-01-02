@@ -86,6 +86,7 @@ describe("build:omo-native staged payload", () => {
             join("extensions", "dream-persona.md"),
             join("extensions", "facts-persona.md"),
             join("extensions", "kibitzer-persona.md"),
+            join("extensions", "write-confinement-guard.mjs"),
             join("runtime", "ast-grep-mcp", "cli.js"),
             join("runtime", "lsp-daemon", "dist", "cli.js"),
             join("runtime", "category-coverage", "index.js"),

@@ -28,6 +28,7 @@ const PACKED_ARTIFACTS = [
   "plugin/CHANGELOG.md",
   "plugin/extensions/omo.js",
   "plugin/extensions/gateway-store-worker.mjs",
+  "plugin/extensions/write-confinement-guard.mjs",
   "plugin/extensions/omo-device-account.js",
   "plugin/extensions/omo-feedback.js",
   "plugin/skills-conditional/x-search/SKILL.md",
