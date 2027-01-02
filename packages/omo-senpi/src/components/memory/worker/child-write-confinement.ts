@@ -8,8 +8,18 @@ export const CHILD_WRITE_CONFINEMENT_FILENAME = "write-confinement.mjs"
  */
 export const CHILD_WRITE_CONFINEMENT_FLAG = "omo-write-confinement"
 
-/** A name git keeps for itself: `.git*`, and the Windows 8.3 short names of such files (`GIT~1`, `GITATT~1`). */
-export const GIT_OWN_NAME = /^(\.git|(git[a-z0-9_-]{0,3}|gi[0-9a-f]{4})~\d+(\.|$))/i
+// Characters HFS+ leaves out when it compares names, so git does too.
+const UNSEEN = "[\\u200c-\\u200f\\u202a-\\u202e\\u206a-\\u206f\\ufeff]*"
+const spelled = (name: string) => [...name].map((char) => (char === "." ? "\\." : char) + UNSEEN).join("")
+const CONTROL_NAMES = [".git", ".gitattributes", ".gitignore", ".gitmodules"].map(spelled).join("|")
+// The Windows 8.3 short names of those: `GIT~1`, `GITATT~1`, and the hashed `GI7D29~1` form.
+const SHORT_NAMES = "(git|gitatt|gitign|gitmod|gi7d29?|gi250a?|gi7eba?)~\\d+"
+
+/**
+ * A name git reads as one of its control files, in any case. Like git, it looks past characters HFS+ ignores and the
+ * trailing dots, spaces and stream names NTFS drops. `.github` or `.gitkeep` are ordinary names.
+ */
+export const GIT_OWN_NAME = new RegExp(`^${UNSEEN}(${CONTROL_NAMES}|${SHORT_NAMES})[. ]*([:\\\\]|$)`, "i")
 
 /**
  * The reflection or dream child may write only inside its own worktree (MEMORY_DIR), outside every name git keeps for itself, plus the

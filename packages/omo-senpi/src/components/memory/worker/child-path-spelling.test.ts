@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { openChildSession } from "./child-session.test-support"
-import { CHILD_WRITE_CONFINEMENT_FILENAME, writeChildWriteConfinement } from "./child-write-confinement"
+import { CHILD_WRITE_CONFINEMENT_FILENAME, GIT_OWN_NAME, writeChildWriteConfinement } from "./child-write-confinement"
 
 const roots: string[] = []
 afterEach(() => {
@@ -194,6 +194,39 @@ test("#given a name git keeps for itself at any depth #when a tool is given it #
   expect(accepted).toEqual([])
   expect(readFileSync(at("memory/notes/.git/config"), "utf8")).toBe("marker\n")
   expect(existsSync(at("memory/.gitattributes"))).toBe(false)
+})
+
+test("#given a name that only starts like git's own #when the child writes and reads it #then the file holds its text", async () => {
+  const { at, guard } = await guardedRun()
+  const session = await openChildSession({ cwd: at("memory"), agentDir: at("agent"), guard, tools: ["read", "write"] })
+  try {
+    for (const path of ["skills/triage/.github/review-template.md", "notes/.gitkeep.md", "notes/gitfoo~1.md"]) {
+      expect(await session.answer("write", { path, content: "kept text\n" })).not.toStartWith("refused:")
+      expect(await session.answer("read", { path })).toContain("kept text")
+    }
+  } finally {
+    await session.close()
+  }
+})
+
+test("#given every way git reads one of its control names #when a name is matched #then only those count", () => {
+  const own = [
+    ".GIT",
+    ".git. ",
+    ".g\u200cit",
+    ".Gitattributes\ufeff",
+    ".gitmodules::$DATA",
+    ".gitignore .",
+    "git~1",
+    "GITATT~1",
+    "gitmod~2",
+    "GI250A~1",
+    "gi7d29~1",
+  ]
+  const ordinary = [".github", ".gitkeep", ".gitlab-ci.yml", ".gitignore.md", "git.md", "gitfoo~1", "GIT~1.md"]
+
+  expect(own.filter((name) => !GIT_OWN_NAME.test(name))).toEqual([])
+  expect(ordinary.filter((name) => GIT_OWN_NAME.test(name))).toEqual([])
 })
 
 /** Makes `root` tell `memory` from `MEMORY`; false where this file system cannot. */

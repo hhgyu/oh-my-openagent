@@ -267,9 +267,22 @@ describe("#given a git file only the file system shows", () => {
   }
 
   test("#when the repository already tracks such a file and the child leaves it alone #then its edits are committed", async () => {
-    const run = await seededRun({ "system/base.md": SEED_NOTE, ".gitignore": "*.tmp\n", "notes/.gitkeep": "" })
+    const run = await seededRun({ "system/base.md": SEED_NOTE, ".gitignore": "*.tmp\n", "notes/.gitattributes": "" })
     await writeFile(join(run.worktree.dir, "system", "base.md"), `${SEED_NOTE}more\n`)
 
     expect(await run.commit()).toEqual({ status: "committed" })
   })
+})
+
+test("#given files whose names only start like git's own #when the child's edits are committed #then they land", async () => {
+  const run = await seededRun({ "system/base.md": SEED_NOTE, ".gitignore": "*.tmp\n" })
+  const paths = ["skills/triage/.github/review-template.md", "notes/.gitkeep"]
+  for (const path of paths) {
+    await mkdir(join(run.worktree.dir, path, ".."), { recursive: true })
+    await writeFile(join(run.worktree.dir, path), "text\n")
+  }
+
+  expect(await run.commit()).toEqual({ status: "committed" })
+  const tracked = await run.worktree.exec.run(["ls-files"], { cwd: run.worktree.dir, timeoutMs: 30_000 })
+  expect(tracked.stdout.split("\n")).toEqual(expect.arrayContaining(paths))
 })
