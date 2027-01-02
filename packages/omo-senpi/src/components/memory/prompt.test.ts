@@ -323,6 +323,7 @@ describe("createMemoryPromptHandler", () => {
         "",
         "<memory_metadata>",
         `- AGENT_ID: ${IDENTITY}`,
+        `- MEMORY_DIR: ${repo.dir}`,
         "</memory_metadata>",
         `<!-- senpi-memory:${IDENTITY}:end -->`,
       ].join("\n"),
