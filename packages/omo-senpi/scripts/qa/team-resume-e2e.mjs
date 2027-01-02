@@ -12,6 +12,7 @@ import { join, resolve } from "node:path"
 
 import { createSandbox, seedSandbox } from "./drive.mjs"
 import {
+  bash,
   childSessionHasAssistant,
   pollUntil,
   revivedAfterSuspend,
@@ -97,7 +98,7 @@ async function runMemberResumeLane(senpiBin, outDir, startRun, checks) {
               members: [{ name: "quick", kind: "category", category: "quick", prompt: QUICK_PROMPT }],
             },
           }),
-          toolCall("bash", { command: waitForFileCommand(sentinel1) }),
+          bash(waitForFileCommand(sentinel1)),
           text("lead run one settled, quitting"),
         ],
         quick: [text("quick ready and idle")],
@@ -133,7 +134,7 @@ async function runMemberResumeLane(senpiBin, outDir, startRun, checks) {
             to: "quick",
             message: `${LEAD2QUICK_TOKEN} revive handshake`,
           }),
-          toolCall("bash", { command: waitForFileCommand(sentinel2) }),
+          bash(waitForFileCommand(sentinel2)),
           text("lead observed the post-resume member report"),
         ],
         quick: [
@@ -226,13 +227,13 @@ async function runShutdownLane(senpiBin, outDir, startRun, checks) {
             },
           }),
           toolCall("task_send", { team_run_id: "__TEAM_RUN_ID__", to: "quick", message: { type: "shutdown_request" } }),
-          toolCall("bash", { command: waitForFileCommand(sentinel1) }),
+          bash(waitForFileCommand(sentinel1)),
           toolCall("task_send", {
             team_run_id: "__TEAM_RUN_ID__",
             to: "quick",
             message: { type: "shutdown_response", approve: true },
           }),
-          toolCall("bash", { command: waitForFileCommand(sentinel2) }),
+          bash(waitForFileCommand(sentinel2)),
           text("shutdown lane settled, quitting"),
         ],
         // The member must be MID-TURN (running) when the approval lands: approving an already
