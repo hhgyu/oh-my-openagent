@@ -1,10 +1,11 @@
-import type { OmoComputerSettings } from "@oh-my-opencode/omo-config-core"
+import { type OmoComputerSettings, resolveHomeDir } from "@oh-my-opencode/omo-config-core"
 import {
   type ComputerSettings,
   type ComputerSettingsInput,
   isSupportedHost,
   resolveComputerSettings,
 } from "@oh-my-opencode/senpi-desktop-tool/registration"
+import { resolve } from "node:path"
 import { loadRuntimeConfig } from "../config/runtime"
 
 /**
@@ -32,7 +33,8 @@ export function toComputerSettingsInput(block: OmoComputerSettings | undefined):
             staleMs: block.screenshot_gc.stale_ms,
             scanIntervalMs: block.screenshot_gc.scan_interval_ms,
           },
-    enginePath: block.engine_path,
+    // A relative path would be looked up in the folder OpenCode runs in.
+    enginePath: block.engine_path === undefined ? undefined : resolve(resolveHomeDir(), block.engine_path),
     cuaAdapter: block.cua_adapter,
     runSandbox: block.run_sandbox,
     intervention: block.intervention,
@@ -58,9 +60,11 @@ export function loadComputerAvailability(cwd: string, platform: string = process
   if (!isSupportedHost(platform)) return { unavailable: "unsupported_host" }
   try {
     const { config, diagnostics } = loadRuntimeConfig({ cwd })
-    // The loader drops an invalid block with a diagnostic; computer use then stays off, as Native intends.
+    // The loader drops an invalid block with a diagnostic; computer use then stays off, as Native intends. A project's
+    // value that only the user may set is ignored with a reason: what is left is valid.
     const invalid = diagnostics.find(
       (diagnostic) =>
+        !("reason" in diagnostic) &&
         "issuePaths" in diagnostic &&
         diagnostic.issuePaths?.some((path) => path === "computer" || path.startsWith("computer.")),
     )

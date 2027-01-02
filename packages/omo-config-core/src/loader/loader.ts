@@ -11,10 +11,11 @@ import {
 } from "../schema"
 import { collectAllowedProviders, collectExcludedModels } from "./disabled-skills"
 import { invalidValueDiagnostics, validateConfigLayer, validationDiagnostic } from "./layer-validation"
+import { resolveLimitedOmoConfigView } from "./limited-view"
 import { mergeOmoConfigRecords } from "./merge"
 import { configPathExists, resolveOmoConfigPaths } from "./paths"
 import { pruneInvalidConfigPaths } from "./prune-invalid-leaves"
-import { resolveOmoConfigView, resolveOmoProfileName } from "./resolution"
+import { resolveOmoProfileName } from "./resolution"
 import {
   DEFAULT_READ_FILE_SYSTEM,
   MERGED_OMO_CONFIG_PATH,
@@ -25,7 +26,8 @@ import {
   type OmoConfigReadFileSystem,
   type OmoConfigSource,
 } from "./types"
-import { userOnlyRecallPaths, withUserRecallChoice } from "./user-only-recall"
+import { dropUserOnlyKeys } from "./user-only-keys"
+import { userOnlyRecallPaths } from "./user-only-recall"
 
 type JsoncParseResult<T> = {
   readonly data: T | null
@@ -145,19 +147,19 @@ function legacyHarnessDiagnostic(path: string, renames: readonly LegacyHarnessRe
 }
 
 function userOnlyDiagnostic(path: string, issuePaths: readonly string[]): OmoConfigDiagnostic {
+  const reason = "only your own settings can set it"
   return {
     kind: "invalid-value",
-    message: `${issuePaths.join(", ")} ignored in ${path}: only your own settings can set it`,
+    message: `${issuePaths.join(", ")} ignored in ${path}: ${reason}`,
     path,
     issuePaths,
+    reason,
   }
 }
 
 export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfigResult {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM
   const cwd = options.cwd ?? process.cwd()
-  let merged: Record<string, unknown> = {}
-  let userMerged: Record<string, unknown> = {}
   const diagnostics: OmoConfigDiagnostic[] = []
   const layers: OmoConfigRawLayer[] = []
   const sources: OmoConfigSource[] = []
@@ -186,14 +188,13 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
       if (harnessCanonicalized.renames.length > 0) {
         diagnostics.push(legacyHarnessDiagnostic(candidate.path, harnessCanonicalized.renames))
       }
-      const { document } = harnessCanonicalized
-      if (candidate.scope === "user") userMerged = mergeOmoConfigRecords(userMerged, document)
-      else {
-        const ignored = userOnlyRecallPaths(document)
-        if (ignored.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, ignored))
-      }
+      const { document, dropped } =
+        candidate.scope === "project"
+          ? dropUserOnlyKeys(harnessCanonicalized.document)
+          : { document: harnessCanonicalized.document, dropped: [] }
+      const ignored = candidate.scope === "project" ? [...dropped, ...userOnlyRecallPaths(document)] : []
+      if (ignored.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, ignored))
       layers.push({ config: document, source: loaded.source })
-      merged = mergeOmoConfigRecords(merged, document)
     }
   }
 
@@ -201,15 +202,14 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.profile === undefined ? {} : { profile: options.profile }),
   })
-  const view = {
+  const resolved = resolveLimitedOmoConfigView({
+    layers,
+    toolAllowlist: options.harness !== undefined,
     ...(options.harness === undefined ? {} : { harness: options.harness }),
     ...(requestedProfile === undefined ? {} : { profile: requestedProfile }),
-  }
-  const resolved = resolveOmoConfigView({ config: merged, ...view })
-  const finalInput = mergeOmoConfigRecords(
-    DEFAULT_RAW_CONFIG,
-    withUserRecallChoice(resolved.config, resolveOmoConfigView({ config: userMerged, ...view }).config),
-  )
+  })
+  diagnostics.push(...resolved.ignored)
+  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, resolved.config)
   const finalConfig = OmoConfigSchema.safeParse(finalInput)
   // The generic merge lets a later array replace an earlier one; the model denylist is a union.
   const excludeModels = collectExcludedModels({

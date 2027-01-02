@@ -49,6 +49,17 @@ One unified file configures every omo harness: the OpenCode plugin, Senpi (task,
 1. User layer (lowest precedence): `~/.omo/omo.jsonc` on every platform (`omo.json` is accepted as a fallback basename).
 2. Project layers: `.omo/omo.jsonc` (then `.omo/omo.json`) in every directory from the working directory up to `$HOME`. Farther ancestors merge first, so the nearest project file wins and beats the user layer. `$HOME` itself is skipped by the walk because `~/.omo` is already the user layer. If the working directory is outside `$HOME`, the walk continues to the filesystem root.
 
+A project's file cannot lift limits you set in the user layer:
+
+- Only the user layer sets `computer.engine_path`, `computer.stop_hotkey`, `computer.audit_log`, `openclaw.gateways`, `openclaw.hooks`, `openclaw.replyListener`, `git_master.git_env_prefix`, `monitor.allowed_commands` and `model_capabilities.source_url`.
+- A project's file can turn these off, never on: `computer.enabled`, `computer.allow_host_relay_only_stop`, `openclaw.enabled`, `monitor.enabled`, `device_service.enabled`, `memory.sync.enabled` and the `claude_code` switches. It can set `computer.macos_canary` to `session` and `computer.intervention` to `pause`.
+- What the user layer forbids an agent or a category (`disallowed_tools`, `allowed_subagents`, `tools`, `permission`, and on OpenCode 2 the `permissions` rules) stays forbidden, in every harness block and profile. A project's file can add limits. It can also not turn on an agent or a category you turned off (`disable`), or raise your `max_depth` or `max_turns`. Names of one tool count as the same tool: `bash` and `shell`; `edit`, `write`, `patch`, `multiedit` and `apply_patch`; `task`, `agent`, `subagent` and `call_omo_agent`.
+- On OmO Native and OpenCode 2, a user's `tools` with `true` entries lists what a task agent gets. A project's file can take tools off that list, not add to it.
+- A number you set stays your ceiling; a project can only lower it. This covers the `task` concurrency, depth, residency, team and DAG limits, the `background_task` concurrency, depth, descendant and tool-call limits, `session_wake.wake_limit`, `memory.runtime.max_bytes` and `telemetry.rawTurnSampleRate`. Where `0` or `"unlimited"` means no limit, that counts as the highest value. Under a provider you capped, a project cannot add a model's own concurrency key, which would be a second queue. A project also cannot turn `telemetry.enabled` back on, or list `allowed_subagents` (they start at any depth) where you set `max_depth` and no list of your own.
+- On OpenCode 1 and OpenCode 2, a project's `disabled_agents` adds to the user's list.
+
+A value that says more is ignored, and a notice names the file and the key.
+
 #### Resolution Order
 
 Within the merged document each harness resolves its own view VSCode-style, later layers winning:

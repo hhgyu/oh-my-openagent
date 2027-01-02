@@ -58,6 +58,8 @@ const LAZY: ReadonlySet<string> = new Set(["remote-cli.ts -> ../omo-senpi/src/co
 
 const allowed = (specifier: string): boolean =>
   specifier.startsWith("node:") ||
+  // A dependency-free leaf module, allowed like node:*.
+  specifier === "@oh-my-opencode/utils/inherited-runtime-args" ||
   /^\.\/(remote-[\w-]+|thread-[\w-]+\.js)$/.test(specifier) ||
   /^\.\.\/omo-senpi\/src\/components\/remote\/(index|types)$/.test(specifier)
 

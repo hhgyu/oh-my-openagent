@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:c0539f115d0f259f784d930b2d898406b69ddc4ee440e121964e9e89f19031b2:2f8f01aa92d99ced562bc73def5fc189b1b06ec9d8937d366ae23af6d789892a
+// omo-codex-install:ccca313b9a0b7dbc477a73834666567a0e5ad5b99fa0f5305b3bcf63ebe107ce:d9194b30dee23a77f92e29108024e8ba13a3562358a4aaf7b5fa7380815d414c
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -20959,6 +20959,600 @@ function collectUnionedList(key, options) {
   return [...names];
 }
 
+// packages/utils/src/record-type-guard.ts
+function isPlainRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// packages/omo-config-core/src/loader/limited-view.ts
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+
+// packages/omo-config-core/src/loader/merge.ts
+var DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function isUnsafeObjectKey(key) {
+  return DANGEROUS_KEYS.has(key);
+}
+function isPlainObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]";
+}
+function sanitizeOmoConfigValue(value) {
+  if (Array.isArray(value))
+    return value.map((entry) => sanitizeOmoConfigValue(entry));
+  if (!isPlainObject2(value))
+    return value;
+  const sanitized = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (isUnsafeObjectKey(key))
+      continue;
+    sanitized[key] = sanitizeOmoConfigValue(entry);
+  }
+  return sanitized;
+}
+function mergeOmoConfigRecords(base, override) {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    if (isUnsafeObjectKey(key))
+      continue;
+    const safeValue = sanitizeOmoConfigValue(value);
+    const baseValue = result[key];
+    result[key] = isPlainObject2(baseValue) && isPlainObject2(safeValue) ? mergeOmoConfigRecords(baseValue, safeValue) : safeValue;
+  }
+  return result;
+}
+
+// packages/omo-config-core/src/loader/resolution.ts
+var HARNESS_KEYS = [...new Set([...HARNESS_IDS, ...OMO_CONFIG_HARNESS_IDS, ...OMO_CONFIG_LEGACY_HARNESS_IDS])].map((harness) => harnessBlockKey(harness));
+function profileName(value) {
+  return value === "" ? undefined : value;
+}
+function profileNameFromOpenCodeConfigDir(path) {
+  const match = path?.match(/(?:^|[\\/])profiles[\\/]([^\\/]+)[\\/]*$/);
+  return profileName(match?.[1]);
+}
+function resolveOmoProfileName(options = {}) {
+  const env = options.env ?? process.env;
+  return profileName(options.profile) ?? profileName(env["OMO_PROFILE"]) ?? profileName(env["OCX_PROFILE"]) ?? profileNameFromOpenCodeConfigDir(env["OPENCODE_CONFIG_DIR"]);
+}
+function toRecord2(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return;
+  return Object.fromEntries(Object.entries(value));
+}
+function withoutControlKeys(config) {
+  const result = {};
+  for (const [key, value] of Object.entries(config)) {
+    if (key === "profiles" || HARNESS_KEYS.includes(key))
+      continue;
+    result[key] = value;
+  }
+  return result;
+}
+function harnessLayer(config, harness) {
+  if (harness === undefined)
+    return {};
+  const canonical = canonicalHarnessName(harness);
+  const legacyKeys = Object.entries(OMO_CONFIG_LEGACY_HARNESS_ALIASES).filter(([, target]) => target === canonical).map(([legacy]) => harnessBlockKey(legacy));
+  let layer = {};
+  for (const key of [...legacyKeys, harnessBlockKey(canonical)]) {
+    layer = mergeOmoConfigRecords(layer, toRecord2(config[key]) ?? {});
+  }
+  return layer;
+}
+function resolveOmoConfigView(options) {
+  const profiles = toRecord2(options.config["profiles"]);
+  const profile = options.profile === undefined ? undefined : toRecord2(profiles?.[options.profile]);
+  const diagnostics = profile === undefined && options.profile !== undefined ? [
+    {
+      kind: "profile",
+      message: `Activated omo profile "${options.profile}" does not exist; using the base configuration`,
+      path: `profiles.${options.profile}`
+    }
+  ] : [];
+  const layers = [
+    withoutControlKeys(options.config),
+    harnessLayer(options.config, options.harness),
+    profile === undefined ? {} : withoutControlKeys(profile),
+    profile === undefined ? {} : harnessLayer(profile, options.harness)
+  ];
+  let config = {};
+  for (const layer of layers)
+    config = mergeOmoConfigRecords(config, layer);
+  const resolvedProfile = options.profile !== undefined && profile !== undefined ? options.profile : undefined;
+  return {
+    config: withoutControlKeys(config),
+    diagnostics,
+    ...resolvedProfile === undefined ? {} : { profile: resolvedProfile }
+  };
+}
+
+// packages/omo-config-core/src/loader/user-caps.ts
+var UNLIMITED = Number.POSITIVE_INFINITY;
+var wholeFrom = (min) => (value) => typeof value === "number" && Number.isInteger(value) && value >= min ? value : undefined;
+var count = wholeFrom(0);
+var positive = wholeFrom(1);
+var toolCalls = wholeFrom(10);
+var share = (value) => typeof value === "number" && value >= 0 && value <= 1 ? value : undefined;
+var zeroIsUnlimited = (value) => {
+  const rank = count(value);
+  return rank === 0 ? UNLIMITED : rank;
+};
+var slots = (value) => typeof value === "number" && value >= 0 ? value || UNLIMITED : undefined;
+var children = (value) => value === "unlimited" ? UNLIMITED : count(value);
+var offIsStricter = (value) => {
+  if (value === false)
+    return 0;
+  return value === true || isPlainRecord2(value) ? 1 : undefined;
+};
+var CAPS = [
+  { at: "telemetry", rank: offIsStricter },
+  { at: "telemetry.enabled", rank: offIsStricter },
+  { at: "telemetry.rawTurnSampleRate", rank: share },
+  { at: "session_wake.wake_limit", rank: zeroIsUnlimited },
+  { at: "memory.runtime.max_bytes", rank: zeroIsUnlimited },
+  { at: "memory.agents.*.runtime.max_bytes", rank: zeroIsUnlimited, otherwise: "memory.runtime.max_bytes" },
+  { at: "task.default_concurrency", rank: zeroIsUnlimited },
+  { at: "task.global_concurrency", rank: zeroIsUnlimited },
+  { at: "task.provider_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
+  { at: "task.model_concurrency.*", rank: zeroIsUnlimited, otherwise: "task.default_concurrency" },
+  { at: "task.residency_max_children", rank: children },
+  { at: "task.max_depth", rank: count },
+  { at: "task.team.max_members", rank: positive },
+  { at: "task.team.max_parallel_members", rank: positive },
+  { at: "task.team.max_wall_clock_minutes", rank: positive },
+  { at: "task.dag.max_nodes_per_run", rank: positive },
+  { at: "task.dag.max_runs_per_session", rank: positive },
+  { at: "agents.*.max_depth", rank: count, otherwise: "task.max_depth" },
+  { at: "background_task.defaultConcurrency", rank: slots },
+  {
+    at: "background_task.providerConcurrency.*",
+    rank: slots,
+    otherwise: "background_task.defaultConcurrency"
+  },
+  { at: "background_task.modelConcurrency.*", rank: slots, otherwise: "background_task.defaultConcurrency" },
+  { at: "background_task.maxDepth", rank: positive },
+  { at: "background_task.maxLiveDescendantsPerRoot", rank: zeroIsUnlimited },
+  { at: "background_task.maxToolCalls", rank: toolCalls },
+  { at: "background_task.circuitBreaker.maxToolCalls", rank: toolCalls, otherwise: "background_task.maxToolCalls" }
+];
+var OWN_LANES = {
+  "task.model_concurrency.*": "task.provider_concurrency",
+  "background_task.modelConcurrency.*": "background_task.providerConcurrency"
+};
+function valueAt(document, path) {
+  return path.reduce((node, key) => isPlainRecord2(node) && Object.hasOwn(node, key) ? node[key] : undefined, document);
+}
+function places(document, pattern, path = [], name = "") {
+  const [head, ...rest] = pattern;
+  if (head === undefined)
+    return [[path, name]];
+  if (!isPlainRecord2(document))
+    return [];
+  const keys = head === "*" ? Object.keys(document) : Object.hasOwn(document, head) ? [head] : [];
+  return keys.flatMap((key) => places(document[key], rest, [...path, key], head === "*" ? key : name));
+}
+function withValue(document, path, value) {
+  const [head = "", ...rest] = path;
+  const copy = { ...document };
+  const child = copy[head];
+  if (rest.length > 0)
+    copy[head] = withValue(isPlainRecord2(child) ? child : {}, rest, value);
+  else if (value === undefined)
+    delete copy[head];
+  else
+    copy[head] = value;
+  return copy;
+}
+function cappedPaths(document) {
+  return CAPS.flatMap(({ at }) => at.startsWith("agents.") ? [] : places(document, at.split(".")).map(([path]) => path).filter((path) => !isPlainRecord2(valueAt(document, path))));
+}
+function ceilingAt(own, path, name, otherwise) {
+  const set = valueAt(own, path);
+  if (set !== undefined || otherwise === undefined)
+    return set;
+  return valueAt(own, otherwise.split(".").map((key) => key === "*" ? name : key));
+}
+function keepUserCaps(own, merged) {
+  let kept = { ...merged };
+  for (const { at, rank, otherwise } of CAPS) {
+    const pattern = at.split(".");
+    const lanes = OWN_LANES[at];
+    const targets = new Map([...places(merged, pattern), ...places(own, pattern)].map((place) => [place[0].join("."), place]));
+    for (const [path, name] of targets.values()) {
+      const set = valueAt(own, path);
+      const value = valueAt(kept, path);
+      const provider = name.split("/")[0] ?? name;
+      if (set === undefined && lanes !== undefined && valueAt(own, [...lanes.split("."), provider]) !== undefined) {
+        if (value !== undefined)
+          kept = withValue(kept, path, undefined);
+        continue;
+      }
+      const ceiling = ceilingAt(own, path, name, otherwise);
+      const limit = ceiling === undefined ? undefined : rank(ceiling);
+      if (limit === undefined)
+        continue;
+      if (value === undefined) {
+        if (set !== undefined)
+          kept = withValue(kept, path, set);
+        continue;
+      }
+      const asked = rank(value);
+      if (asked === undefined)
+        kept = withValue(kept, path, set);
+      else if (asked > limit)
+        kept = withValue(kept, path, ceiling);
+    }
+  }
+  return kept;
+}
+
+// packages/omo-config-core/src/loader/user-limits.ts
+import { isDeepStrictEqual } from "node:util";
+
+// packages/omo-config-core/src/loader/tool-names.ts
+var SAME_TOOLS = [
+  ["edit", "write", "patch", "multiedit", "apply_patch"],
+  ["bash", "shell"],
+  ["task", "delegate_task", "agent", "subagent", "call_omo_agent"]
+];
+var sameTool = (name) => SAME_TOOLS.find((names) => names.includes(name.toLowerCase())) ?? [name];
+var isPattern = (name) => /[*?]/.test(name);
+var nameCovers = (own, name) => isPattern(own) ? new RegExp(`^${own.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`, "is").test(name) : own.toLowerCase() === name.toLowerCase();
+
+// packages/omo-config-core/src/loader/user-limits.ts
+var STRICTNESS = { allow: 0, ask: 1, deny: 2 };
+var DENY = 2;
+var strictness = (value) => typeof value === "string" ? STRICTNESS[value] ?? 0 : 0;
+var stricter = (left, right) => strictness(left) >= strictness(right) ? left : right;
+var strictest = (values) => Math.max(0, ...values);
+var LIMIT_FIELDS = [
+  "tools",
+  "permission",
+  "permissions",
+  "disallowed_tools",
+  "allowed_subagents",
+  "disable",
+  "max_depth",
+  "max_turns"
+];
+function withWildcardPermission(entry) {
+  if (!isPlainRecord2(entry) || typeof entry["permission"] !== "string")
+    return entry;
+  return { ...entry, permission: { "*": entry["permission"] } };
+}
+function atLeastAsStrict(rules, word) {
+  return Object.fromEntries(Object.entries(rules).map(([name, value]) => [
+    name,
+    isPlainRecord2(value) ? atLeastAsStrict(value, word) : stricter(value, word)
+  ]));
+}
+function inUsersOrder(user, entries) {
+  if (!isPlainRecord2(user))
+    return entries;
+  const names = [...Object.keys(user).filter((name) => Object.hasOwn(entries, name)), ...Object.keys(entries)];
+  return Object.fromEntries(names.map((name) => [name, entries[name]]));
+}
+function keepPermission(user, merged, floor) {
+  if (user === undefined)
+    return merged;
+  if (!isPlainRecord2(user)) {
+    if (!isPlainRecord2(merged))
+      return stricter(user, merged);
+    return Object.fromEntries([
+      ["*", user],
+      ...Object.entries(merged).map(([pattern, value]) => [pattern, stricter(user, value)])
+    ]);
+  }
+  if (!isPlainRecord2(merged)) {
+    if (strictness(merged) === DENY)
+      return merged;
+    return Object.fromEntries([
+      ...strictness(merged) > 0 ? [["*", merged]] : [],
+      ...Object.entries(user).map(([pattern, value]) => [pattern, stricter(value, merged)])
+    ]);
+  }
+  const kept = Object.entries(merged).flatMap(([pattern, value]) => {
+    if (Object.hasOwn(user, pattern))
+      return [[pattern, stricter(user[pattern], value)]];
+    return strictness(value) >= floor ? [[pattern, value]] : [];
+  });
+  return inUsersOrder(user, Object.fromEntries(kept));
+}
+function withoutLooser(value, floor) {
+  if (!isPlainRecord2(value))
+    return strictness(value) >= floor ? value : undefined;
+  const kept = Object.entries(value).filter(([, effect]) => strictness(effect) >= floor);
+  return kept.length === 0 ? undefined : Object.fromEntries(kept);
+}
+var strings = (value) => Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+function ownEntries(field, name) {
+  if (!isPlainRecord2(field))
+    return [];
+  const entries = Object.entries(field);
+  const named = entries.filter(([key]) => key.toLowerCase() === name.toLowerCase());
+  const found = named.length > 0 ? named : entries.filter(([key]) => isPattern(key) && nameCovers(key, name));
+  return found.map(([, value]) => value);
+}
+var permissionLevels = (value) => isPlainRecord2(value) ? Object.values(value).map(strictness) : [strictness(value)];
+var isOwn = (field, name) => isPlainRecord2(field) && Object.hasOwn(field, name);
+function keepWorkerLimits(ownEntry, mergedEntry, options) {
+  const user = withWildcardPermission(ownEntry);
+  const merged = withWildcardPermission(mergedEntry);
+  if (!isPlainRecord2(user))
+    return merged;
+  if (!isPlainRecord2(merged))
+    return user;
+  const { tools, permission } = user;
+  const disallowed = strings(user["disallowed_tools"]);
+  const rules = Array.isArray(user["permissions"]) ? user["permissions"].filter(isPlainRecord2) : [];
+  const strictestLimit = strictest([
+    ...disallowed.length > 0 ? [DENY] : [],
+    ...isPlainRecord2(tools) && Object.values(tools).includes(false) ? [DENY] : [],
+    ...isPlainRecord2(permission) ? Object.values(permission).flatMap(permissionLevels) : [],
+    ...rules.map((rule) => strictness(rule["effect"]))
+  ]);
+  const limited = strictestLimit > 0;
+  const isAllowlist = options.toolAllowlist === true && isPlainRecord2(tools);
+  const isDisallowed = (tool) => disallowed.some((entry) => nameCovers(entry, tool));
+  const ruleLevel = (name) => strictest(rules.flatMap(({ action, effect }) => typeof action === "string" && sameTool(name).some((tool) => nameCovers(action, tool)) ? [strictness(effect)] : []));
+  const level = (name) => strictest([
+    ruleLevel(name),
+    ...sameTool(name).flatMap((tool) => [
+      ...isDisallowed(tool) || ownEntries(tools, tool).includes(false) ? [DENY] : [],
+      ...ownEntries(permission, tool).flatMap(permissionLevels)
+    ])
+  ]);
+  const forbids = (name) => sameTool(name).some((tool) => isDisallowed(tool) || ownEntries(tools, tool).includes(false) || ownEntries(permission, tool).some((value) => strictness(value) === DENY));
+  const kept = { ...merged };
+  if (user["disable"] === true)
+    kept["disable"] = true;
+  for (const field of ["max_depth", "max_turns"]) {
+    const own = user[field];
+    const value = merged[field];
+    const counts = typeof value === "number" && Number.isInteger(value) && value >= 0;
+    if (typeof own === "number")
+      kept[field] = counts ? Math.min(own, value) : own;
+  }
+  if (isPlainRecord2(merged["tools"]))
+    kept["tools"] = inUsersOrder(tools, Object.fromEntries(Object.entries(merged["tools"]).flatMap(([name, value]) => {
+      if (isPlainRecord2(tools) && isOwn(tools, name))
+        return [[name, tools[name] === false ? false : value]];
+      if (value === false)
+        return [[name, value]];
+      if (isPattern(name))
+        return limited || isAllowlist ? [] : [[name, value]];
+      if (forbids(name))
+        return [[name, false]];
+      return level(name) > 0 || isAllowlist ? [] : [[name, value]];
+    })));
+  else if (isPlainRecord2(tools))
+    kept["tools"] = tools;
+  if (isPlainRecord2(merged["permission"]))
+    kept["permission"] = inUsersOrder(permission, Object.fromEntries(Object.entries({
+      ...isPlainRecord2(permission) && isPlainRecord2(mergedEntry) ? atLeastAsStrict(permission, mergedEntry["permission"]) : {},
+      ...merged["permission"]
+    }).flatMap(([name, value]) => {
+      if (isPlainRecord2(permission) && isOwn(permission, name))
+        return [[name, keepPermission(permission[name], value, level(name))]];
+      if (strictness(value) === DENY)
+        return [[name, value]];
+      if (isPattern(name))
+        return limited ? [] : [[name, value]];
+      if (forbids(name))
+        return [[name, "deny"]];
+      const own = sameTool(name).flatMap((tool) => ownEntries(permission, tool));
+      const within = own.reduce((result, entry) => keepPermission(entry, result, level(name)), value);
+      const left = withoutLooser(within, ruleLevel(name));
+      return left === undefined ? [] : [[name, left]];
+    })));
+  else if (isPlainRecord2(permission))
+    kept["permission"] = permission;
+  if (Array.isArray(merged["permissions"])) {
+    if (limited) {
+      const added = merged["permissions"].filter((rule) => {
+        if (!isPlainRecord2(rule) || rules.some((own) => isDeepStrictEqual(own, rule)))
+          return false;
+        const { action, effect } = rule;
+        return typeof action === "string" && strictness(effect) >= (isPattern(action) ? strictestLimit : level(action));
+      });
+      kept["permissions"] = [...rules, ...added];
+    }
+  } else if (Array.isArray(user["permissions"]))
+    kept["permissions"] = user["permissions"];
+  if (disallowed.length > 0)
+    kept["disallowed_tools"] = [...new Set([...disallowed, ...strings(merged["disallowed_tools"])])];
+  if (Array.isArray(user["allowed_subagents"])) {
+    const allowed = strings(user["allowed_subagents"]);
+    kept["allowed_subagents"] = Array.isArray(merged["allowed_subagents"]) ? strings(merged["allowed_subagents"]).filter((name) => allowed.includes(name)) : allowed;
+  }
+  return kept;
+}
+function withoutDepthBypass(user, section, merged) {
+  if (!isPlainRecord2(merged))
+    return merged;
+  const own = user[section];
+  const task = user["task"];
+  const taskCapped = isPlainRecord2(task) && typeof task["max_depth"] === "number";
+  return Object.fromEntries(Object.entries(merged).map(([name, value]) => {
+    if (!isPlainRecord2(value) || !Object.hasOwn(value, "allowed_subagents"))
+      return [name, value];
+    const entries = isPlainRecord2(own) ? Object.entries(own) : [];
+    const exact = entries.filter(([key]) => key === name);
+    const spellings = exact.length > 0 ? exact : entries.filter(([key]) => key.toLowerCase() === name.toLowerCase());
+    const mine = spellings.map(([, entry]) => isPlainRecord2(entry) ? entry : {});
+    const excepted = exact.length > 0 && Array.isArray(mine[0]?.["allowed_subagents"]);
+    if (excepted || !(taskCapped || mine.some((entry) => typeof entry["max_depth"] === "number")))
+      return [name, value];
+    const { allowed_subagents: _bypass, ...rest } = value;
+    return [name, rest];
+  }));
+}
+function withOwnLimits(user, merged) {
+  if (!isPlainRecord2(user) || !isPlainRecord2(merged))
+    return merged;
+  const limits = Object.fromEntries(LIMIT_FIELDS.flatMap((field) => Object.hasOwn(user, field) ? [[field, user[field]]] : []));
+  return mergeOmoConfigRecords(limits, merged);
+}
+function keepUserLimits(user, merged, options = {}) {
+  const kept = { ...merged };
+  for (const section of ["agents", "categories"]) {
+    const own = user[section];
+    const all = merged[section];
+    if (!isPlainRecord2(own) || all === undefined)
+      continue;
+    if (!isPlainRecord2(all)) {
+      kept[section] = own;
+      continue;
+    }
+    const sameName = (name) => Object.keys(own).find((key) => key.toLowerCase() === name.toLowerCase());
+    kept[section] = Object.fromEntries(Object.entries(all).map(([name, value]) => {
+      if (Object.hasOwn(own, name))
+        return [name, keepWorkerLimits(own[name], value, options)];
+      const other = sameName(name);
+      if (other === undefined || !isPlainRecord2(value))
+        return [name, value];
+      return [name, keepWorkerLimits(own[other], withOwnLimits(own[other], value), options)];
+    }));
+  }
+  for (const section of ["agents", "categories"]) {
+    if (kept[section] !== undefined)
+      kept[section] = withoutDepthBypass(user, section, kept[section]);
+  }
+  return keepUserCaps(user, kept);
+}
+
+// packages/omo-config-core/src/loader/user-only-recall.ts
+var KEY = "session_model_fallback";
+function isRecord9(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function record2(value) {
+  return isRecord9(value) ? value : {};
+}
+function userOnlyRecallPaths(document, prefix = "") {
+  const inRecall = (owner, path) => record2(record2(owner)["recall"])[KEY] === undefined ? [] : [`${path}recall.${KEY}`];
+  return Object.entries(document).flatMap(([name, value]) => {
+    if (!isRecord9(value))
+      return [];
+    const path = `${prefix}${name}.`;
+    if (name === "memory") {
+      const agents = Object.entries(record2(value["agents"]));
+      return [...inRecall(value, path), ...agents.flatMap(([id, agent]) => inRecall(agent, `${path}agents.${id}.`))];
+    }
+    if (name === "profiles") {
+      return Object.entries(value).flatMap(([profile, view]) => userOnlyRecallPaths(record2(view), `${path}${profile}.`));
+    }
+    return name.startsWith("[") && name.endsWith("]") ? userOnlyRecallPaths(value, path) : [];
+  });
+}
+function withUserChoice(owner, user) {
+  const choice = record2(record2(user)["recall"])[KEY];
+  if (choice !== undefined) {
+    return { ...record2(owner), recall: { ...record2(record2(owner)["recall"]), [KEY]: choice } };
+  }
+  if (!isRecord9(owner) || !isRecord9(owner["recall"]))
+    return owner;
+  const { [KEY]: _project, ...recall } = owner["recall"];
+  return { ...owner, recall };
+}
+function withUserRecallChoice(view, userView) {
+  const userMemory = record2(userView["memory"]);
+  const userAgents = record2(userMemory["agents"]);
+  const memory = withUserChoice(view["memory"], userMemory);
+  if (memory === undefined && Object.keys(userAgents).length === 0)
+    return { ...view };
+  const viewAgents = record2(record2(memory)["agents"]);
+  const agents = Object.fromEntries([...new Set([...Object.keys(viewAgents), ...Object.keys(userAgents)])].map((id) => [id, withUserChoice(viewAgents[id], userAgents[id])]).filter(([, agent]) => agent !== undefined));
+  if (Object.keys(agents).length === 0)
+    return memory === undefined ? { ...view } : { ...view, memory };
+  return { ...view, memory: { ...record2(memory), agents } };
+}
+
+// packages/omo-config-core/src/loader/limited-view.ts
+var mergeLayers = (layers) => layers.reduce((merged, layer) => mergeOmoConfigRecords(merged, layer.config), {});
+function valueAt2(document, path) {
+  return path.reduce((node, key) => isPlainRecord2(node) && Object.hasOwn(node, key) ? node[key] : undefined, document);
+}
+function isLifted(merged, kept) {
+  if (isDeepStrictEqual2(merged, kept))
+    return false;
+  if (Array.isArray(merged) && Array.isArray(kept))
+    return merged.length === 0 || merged.some((entry) => !kept.some((left) => isDeepStrictEqual2(left, entry)));
+  if (!isPlainRecord2(kept))
+    return true;
+  return isPlainRecord2(merged) ? Object.entries(merged).some(([pattern, value]) => kept[pattern] !== value) : Object.values(kept).some((value) => isLifted(merged, value));
+}
+function liftedPaths(merged, kept) {
+  return ["agents", "categories"].flatMap((section) => {
+    const all = valueAt2(merged, [section]);
+    if (all === undefined)
+      return [];
+    if (!isPlainRecord2(all))
+      return isDeepStrictEqual2(all, valueAt2(kept, [section])) ? [] : [[section]];
+    return Object.entries(all).flatMap(([name, worker]) => {
+      const left = valueAt2(kept, [section, name]);
+      if (!isPlainRecord2(worker))
+        return isDeepStrictEqual2(worker, left) ? [] : [[section, name]];
+      return LIMIT_FIELDS.flatMap((field) => {
+        const value = worker[field];
+        const path = [section, name, field];
+        if (value === undefined)
+          return [];
+        if (!isPlainRecord2(value))
+          return isLifted(value, valueAt2(left, [field])) ? [path] : [];
+        return Object.entries(value).flatMap(([key, entry]) => isLifted(entry, valueAt2(left, [field, key])) ? [[...path, key]] : []);
+      });
+    });
+  });
+}
+function viewPrefixes(harness, profile) {
+  const block = harness === undefined ? [] : [[harnessBlockKey(canonicalHarnessName(harness))]];
+  const places = [[], ...block];
+  return profile === undefined ? places : [...places, ...places.map((place) => ["profiles", profile, ...place])];
+}
+function resolveLimitedOmoConfigView(options) {
+  const { layers, harness, profile, ...limits } = options;
+  const view = (from) => resolveOmoConfigView({
+    config: mergeLayers(from),
+    ...harness === undefined ? {} : { harness },
+    ...profile === undefined ? {} : { profile }
+  });
+  const resolved = view(layers);
+  const own = view(layers.filter((layer) => layer.source.scope === "user")).config;
+  const config = withUserRecallChoice(keepUserLimits(own, resolved.config, limits), own);
+  const capped = [...cappedPaths(resolved.config), ...cappedPaths(own)].filter((path) => !isDeepStrictEqual2(valueAt2(resolved.config, path), valueAt2(config, path)));
+  const lifted = [...liftedPaths(resolved.config, config), ...capped];
+  const prefixes = viewPrefixes(harness, resolved.profile);
+  const reason = "it would lift a limit in your own settings";
+  const ignored = layers.flatMap(({ config: file, source }) => {
+    if (source.scope === "user")
+      return [];
+    const found = lifted.flatMap((path) => prefixes.flatMap((prefix) => {
+      const full = [...prefix, ...path];
+      const broken = full.findIndex((_, index) => {
+        const parent = valueAt2(file, full.slice(0, index + 1));
+        return index >= prefix.length && index < full.length - 1 && parent !== undefined && !isPlainRecord2(parent);
+      });
+      if (broken !== -1)
+        return [full.slice(0, broken + 1).join(".")];
+      const value = valueAt2(file, full);
+      return value === undefined || !isLifted(value, valueAt2(config, path)) ? [] : [full.join(".")];
+    }));
+    const issuePaths = [...new Set(found)];
+    if (issuePaths.length === 0)
+      return [];
+    return [
+      {
+        kind: "invalid-value",
+        message: `${issuePaths.join(", ")} ignored in ${source.path}: ${reason}`,
+        path: source.path,
+        issuePaths,
+        reason
+      }
+    ];
+  });
+  return { ...resolved, config, own, ignored };
+}
+
 // node_modules/.bun/jsonc-parser@3.3.1/node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
   const len = text.length;
@@ -21803,39 +22397,6 @@ function printParseErrorCode(code) {
 // packages/omo-config-core/src/loader/layer-validation.ts
 import { createHash as createHash2 } from "node:crypto";
 
-// packages/omo-config-core/src/loader/merge.ts
-var DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-function isUnsafeObjectKey(key) {
-  return DANGEROUS_KEYS.has(key);
-}
-function isPlainObject2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]";
-}
-function sanitizeOmoConfigValue(value) {
-  if (Array.isArray(value))
-    return value.map((entry) => sanitizeOmoConfigValue(entry));
-  if (!isPlainObject2(value))
-    return value;
-  const sanitized = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (isUnsafeObjectKey(key))
-      continue;
-    sanitized[key] = sanitizeOmoConfigValue(entry);
-  }
-  return sanitized;
-}
-function mergeOmoConfigRecords(base, override) {
-  const result = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    if (isUnsafeObjectKey(key))
-      continue;
-    const safeValue = sanitizeOmoConfigValue(value);
-    const baseValue = result[key];
-    result[key] = isPlainObject2(baseValue) && isPlainObject2(safeValue) ? mergeOmoConfigRecords(baseValue, safeValue) : safeValue;
-  }
-  return result;
-}
-
 // packages/omo-config-core/src/loader/prune-invalid-leaves.ts
 var MAX_PRUNE_PASSES = 32;
 function isContainer(value) {
@@ -21981,7 +22542,7 @@ function invalidValueDiagnostics(path, dropped) {
 function unrecognizedKeyIssues(issues) {
   return issues.flatMap((issue) => issue.code === "unrecognized_keys" ? [{ keys: issue.keys, path: issue.path.map((segment) => String(segment)) }] : []);
 }
-function isRecord9(value) {
+function isRecord10(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 var RETIRED_SECTION_DIGESTS = new Set([
@@ -22002,7 +22563,7 @@ function sanitizeUnsafeKeys(value, path = []) {
     });
     return { issues, value: sanitized };
   }
-  if (!isRecord9(value))
+  if (!isRecord10(value))
     return { issues: [], value };
   const issues = [];
   if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
@@ -22031,13 +22592,13 @@ function containerAt(record, path) {
       if (!Number.isInteger(index) || index < 0 || index >= node.length)
         return null;
       node = node[index];
-    } else if (isRecord9(node) && Object.hasOwn(node, segment)) {
+    } else if (isRecord10(node) && Object.hasOwn(node, segment)) {
       node = node[segment];
     } else {
       return null;
     }
   }
-  return isRecord9(node) ? node : null;
+  return isRecord10(node) ? node : null;
 }
 function stripUnrecognizedKeys(record, issues) {
   const stripped = structuredClone(record);
@@ -22053,7 +22614,7 @@ function stripUnrecognizedKeys(record, issues) {
   }
   return { issuePaths, stripped };
 }
-function toRecord2(value) {
+function toRecord3(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return null;
   const record = {};
@@ -22070,7 +22631,7 @@ function validateConfigLayer(path, data) {
   const unsafeSanitized = sanitizeUnsafeKeys(data);
   const allowlists = denyMalformedAllowlists(unsafeSanitized.value);
   const sanitized = { ...unsafeSanitized, value: allowlists.value };
-  const record = toRecord2(sanitized.value);
+  const record = toRecord3(sanitized.value);
   const unsafeIssuePaths = sanitized.issues.flatMap((issue) => issue.keys.map((key) => [...issue.path, key].join(".")));
   const unsafeDiagnostics = [
     ...unsafeIssuePaths.length === 0 ? [] : [
@@ -22134,16 +22695,16 @@ function validateConfigLayer(path, data) {
 function denyMalformedAllowlists(value) {
   const issuePaths = [];
   const visit = (node, at) => {
-    if (!isRecord9(node))
+    if (!isRecord10(node))
       return node;
     const next = { ...node };
     const task = next["task"];
-    if (isRecord9(task) && Object.hasOwn(task, "allowedProviders") && !isProviderList(task["allowedProviders"])) {
+    if (isRecord10(task) && Object.hasOwn(task, "allowedProviders") && !isProviderList(task["allowedProviders"])) {
       next["task"] = { ...task, allowedProviders: [] };
       issuePaths.push([...at, "task", "allowedProviders"].join("."));
     }
     for (const [key, child] of Object.entries(next)) {
-      if (key === "profiles" && isRecord9(child)) {
+      if (key === "profiles" && isRecord10(child)) {
         next[key] = Object.fromEntries(Object.entries(child).map(([name, profile]) => [name, visit(profile, [...at, key, name])]));
       } else if (key.startsWith("[") && key.endsWith("]")) {
         next[key] = visit(child, [...at, key]);
@@ -22248,116 +22809,90 @@ function resolveOmoConfigPaths(options, diagnostics) {
   ];
 }
 
-// packages/omo-config-core/src/loader/resolution.ts
-var HARNESS_KEYS = [...new Set([...HARNESS_IDS, ...OMO_CONFIG_HARNESS_IDS, ...OMO_CONFIG_LEGACY_HARNESS_IDS])].map((harness) => harnessBlockKey(harness));
-function profileName(value) {
-  return value === "" ? undefined : value;
-}
-function profileNameFromOpenCodeConfigDir(path) {
-  const match = path?.match(/(?:^|[\\/])profiles[\\/]([^\\/]+)[\\/]*$/);
-  return profileName(match?.[1]);
-}
-function resolveOmoProfileName(options = {}) {
-  const env = options.env ?? process.env;
-  return profileName(options.profile) ?? profileName(env["OMO_PROFILE"]) ?? profileName(env["OCX_PROFILE"]) ?? profileNameFromOpenCodeConfigDir(env["OPENCODE_CONFIG_DIR"]);
-}
-function toRecord3(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    return;
-  return Object.fromEntries(Object.entries(value));
-}
-function withoutControlKeys(config) {
+// packages/omo-config-core/src/loader/user-only-keys.ts
+var PROJECT_VALUES = {
+  computer: {
+    enabled: [false],
+    engine_path: [],
+    stop_hotkey: [],
+    allow_host_relay_only_stop: [false],
+    macos_canary: ["session"],
+    audit_log: [],
+    intervention: ["pause"]
+  },
+  openclaw: { enabled: [false], gateways: [], hooks: [], replyListener: [] },
+  git_master: { git_env_prefix: [] },
+  monitor: { enabled: [false], allowed_commands: [] },
+  device_service: { enabled: [false] },
+  memory: { sync: [false] },
+  model_capabilities: { source_url: [] },
+  claude_code: {
+    mcp: [false],
+    commands: [false],
+    skills: [false],
+    agents: [false],
+    hooks: [false],
+    plugins: [false],
+    plugins_override: [false]
+  }
+};
+function dropUserOnlyKeys(document, prefix = "") {
   const result = {};
-  for (const [key, value] of Object.entries(config)) {
-    if (key === "profiles" || HARNESS_KEYS.includes(key))
-      continue;
-    result[key] = value;
+  const dropped = [];
+  for (const [name, value] of Object.entries(document)) {
+    const path = `${prefix}${name}`;
+    const rules = Object.hasOwn(PROJECT_VALUES, name) ? PROJECT_VALUES[name] : undefined;
+    if (rules !== undefined && !isPlainRecord2(value)) {
+      dropped.push(path);
+    } else if (!isPlainRecord2(value))
+      result[name] = value;
+    else if (rules !== undefined) {
+      const permitted = (key) => Object.hasOwn(rules, key) ? rules[key] : undefined;
+      const section = keepPermitted(value, permitted, `${path}.`);
+      const agents = name === "memory" ? section.document["agents"] : undefined;
+      if (isPlainRecord2(agents))
+        section.document["agents"] = Object.fromEntries(Object.entries(agents).map(([agent, override]) => {
+          if (!isPlainRecord2(override))
+            return [agent, override];
+          const kept = keepPermitted(override, permitted, `${path}.agents.${agent}.`);
+          dropped.push(...kept.dropped);
+          return [agent, kept.document];
+        }));
+      dropped.push(...section.dropped);
+      if (section.dropped.length === 0 || Object.keys(section.document).length > 0)
+        result[name] = section.document;
+    } else if (name === "profiles") {
+      const profiles = {};
+      for (const [profile, view] of Object.entries(value)) {
+        const kept = isPlainRecord2(view) ? dropUserOnlyKeys(view, `${path}.${profile}.`) : undefined;
+        profiles[profile] = kept?.document ?? view;
+        dropped.push(...kept?.dropped ?? []);
+      }
+      result[name] = profiles;
+    } else if (name.startsWith("[") && name.endsWith("]")) {
+      const kept = dropUserOnlyKeys(value, `${path}.`);
+      result[name] = kept.document;
+      dropped.push(...kept.dropped);
+    } else
+      result[name] = value;
   }
-  return result;
+  return { document: result, dropped };
 }
-function harnessLayer(config, harness) {
-  if (harness === undefined)
-    return {};
-  const canonical = canonicalHarnessName(harness);
-  const legacyKeys = Object.entries(OMO_CONFIG_LEGACY_HARNESS_ALIASES).filter(([, target]) => target === canonical).map(([legacy]) => harnessBlockKey(legacy));
-  let layer = {};
-  for (const key of [...legacyKeys, harnessBlockKey(canonical)]) {
-    layer = mergeOmoConfigRecords(layer, toRecord3(config[key]) ?? {});
+function keepPermitted(section, permittedFor, prefix) {
+  const document = {};
+  const dropped = [];
+  for (const [key, value] of Object.entries(section)) {
+    const permitted = permittedFor(key);
+    if (permitted === undefined || permitted.includes(value))
+      document[key] = value;
+    else if (permitted.length > 0 && isPlainRecord2(value)) {
+      const entries = keepPermitted(value, () => permitted, `${prefix}${key}.`);
+      document[key] = entries.document;
+      dropped.push(...entries.dropped);
+    } else
+      dropped.push(`${prefix}${key}`);
   }
-  return layer;
-}
-function resolveOmoConfigView(options) {
-  const profiles = toRecord3(options.config["profiles"]);
-  const profile = options.profile === undefined ? undefined : toRecord3(profiles?.[options.profile]);
-  const diagnostics = profile === undefined && options.profile !== undefined ? [
-    {
-      kind: "profile",
-      message: `Activated omo profile "${options.profile}" does not exist; using the base configuration`,
-      path: `profiles.${options.profile}`
-    }
-  ] : [];
-  const layers = [
-    withoutControlKeys(options.config),
-    harnessLayer(options.config, options.harness),
-    profile === undefined ? {} : withoutControlKeys(profile),
-    profile === undefined ? {} : harnessLayer(profile, options.harness)
-  ];
-  let config = {};
-  for (const layer of layers)
-    config = mergeOmoConfigRecords(config, layer);
-  const resolvedProfile = options.profile !== undefined && profile !== undefined ? options.profile : undefined;
-  return {
-    config: withoutControlKeys(config),
-    diagnostics,
-    ...resolvedProfile === undefined ? {} : { profile: resolvedProfile }
-  };
-}
-
-// packages/omo-config-core/src/loader/user-only-recall.ts
-var KEY = "session_model_fallback";
-function isRecord10(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function record2(value) {
-  return isRecord10(value) ? value : {};
-}
-function userOnlyRecallPaths(document, prefix = "") {
-  const inRecall = (owner, path) => record2(record2(owner)["recall"])[KEY] === undefined ? [] : [`${path}recall.${KEY}`];
-  return Object.entries(document).flatMap(([name, value]) => {
-    if (!isRecord10(value))
-      return [];
-    const path = `${prefix}${name}.`;
-    if (name === "memory") {
-      const agents = Object.entries(record2(value["agents"]));
-      return [...inRecall(value, path), ...agents.flatMap(([id, agent]) => inRecall(agent, `${path}agents.${id}.`))];
-    }
-    if (name === "profiles") {
-      return Object.entries(value).flatMap(([profile, view]) => userOnlyRecallPaths(record2(view), `${path}${profile}.`));
-    }
-    return name.startsWith("[") && name.endsWith("]") ? userOnlyRecallPaths(value, path) : [];
-  });
-}
-function withUserChoice(owner, user) {
-  const choice = record2(record2(user)["recall"])[KEY];
-  if (choice !== undefined) {
-    return { ...record2(owner), recall: { ...record2(record2(owner)["recall"]), [KEY]: choice } };
-  }
-  if (!isRecord10(owner) || !isRecord10(owner["recall"]))
-    return owner;
-  const { [KEY]: _project, ...recall } = owner["recall"];
-  return { ...owner, recall };
-}
-function withUserRecallChoice(view, userView) {
-  const userMemory = record2(userView["memory"]);
-  const userAgents = record2(userMemory["agents"]);
-  const memory = withUserChoice(view["memory"], userMemory);
-  if (memory === undefined && Object.keys(userAgents).length === 0)
-    return { ...view };
-  const viewAgents = record2(record2(memory)["agents"]);
-  const agents = Object.fromEntries([...new Set([...Object.keys(viewAgents), ...Object.keys(userAgents)])].map((id) => [id, withUserChoice(viewAgents[id], userAgents[id])]).filter(([, agent]) => agent !== undefined));
-  if (Object.keys(agents).length === 0)
-    return memory === undefined ? { ...view } : { ...view, memory };
-  return { ...view, memory: { ...record2(memory), agents } };
+  return { document, dropped };
 }
 
 // packages/omo-config-core/src/loader/loader.ts
@@ -22442,18 +22977,18 @@ function legacyHarnessDiagnostic(path, renames) {
   };
 }
 function userOnlyDiagnostic(path, issuePaths) {
+  const reason = "only your own settings can set it";
   return {
     kind: "invalid-value",
-    message: `${issuePaths.join(", ")} ignored in ${path}: only your own settings can set it`,
+    message: `${issuePaths.join(", ")} ignored in ${path}: ${reason}`,
     path,
-    issuePaths
+    issuePaths,
+    reason
   };
 }
 function loadOmoConfig(options = {}) {
   const fileSystem = options.fileSystem ?? DEFAULT_READ_FILE_SYSTEM;
   const cwd = options.cwd ?? process.cwd();
-  let merged = {};
-  let userMerged = {};
   const diagnostics = [];
   const layers = [];
   const sources = [];
@@ -22475,28 +23010,25 @@ function loadOmoConfig(options = {}) {
       if (harnessCanonicalized.renames.length > 0) {
         diagnostics.push(legacyHarnessDiagnostic(candidate.path, harnessCanonicalized.renames));
       }
-      const { document } = harnessCanonicalized;
-      if (candidate.scope === "user")
-        userMerged = mergeOmoConfigRecords(userMerged, document);
-      else {
-        const ignored = userOnlyRecallPaths(document);
-        if (ignored.length > 0)
-          diagnostics.push(userOnlyDiagnostic(candidate.path, ignored));
-      }
+      const { document, dropped } = candidate.scope === "project" ? dropUserOnlyKeys(harnessCanonicalized.document) : { document: harnessCanonicalized.document, dropped: [] };
+      const ignored = candidate.scope === "project" ? [...dropped, ...userOnlyRecallPaths(document)] : [];
+      if (ignored.length > 0)
+        diagnostics.push(userOnlyDiagnostic(candidate.path, ignored));
       layers.push({ config: document, source: loaded.source });
-      merged = mergeOmoConfigRecords(merged, document);
     }
   }
   const requestedProfile = resolveOmoProfileName({
     ...options.env === undefined ? {} : { env: options.env },
     ...options.profile === undefined ? {} : { profile: options.profile }
   });
-  const view = {
+  const resolved = resolveLimitedOmoConfigView({
+    layers,
+    toolAllowlist: options.harness !== undefined,
     ...options.harness === undefined ? {} : { harness: options.harness },
     ...requestedProfile === undefined ? {} : { profile: requestedProfile }
-  };
-  const resolved = resolveOmoConfigView({ config: merged, ...view });
-  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, withUserRecallChoice(resolved.config, resolveOmoConfigView({ config: userMerged, ...view }).config));
+  });
+  diagnostics.push(...resolved.ignored);
+  const finalInput = mergeOmoConfigRecords(DEFAULT_RAW_CONFIG, resolved.config);
   const finalConfig = OmoConfigSchema.safeParse(finalInput);
   const excludeModels = collectExcludedModels({
     layers,
@@ -24954,6 +25486,7 @@ function shellQuote(value) {
 // packages/omo-codex/src/install/lazycodex-manual-update.ts
 import { spawn as spawn3, spawnSync as spawnSync2 } from "node:child_process";
 import { readFileSync as readFileSync7, statSync as statSync3 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
 import { delimiter, dirname as dirname15, isAbsolute as isAbsolute9, join as join42 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -25021,7 +25554,7 @@ async function runLazyCodexManualUpdate(input = {}) {
       log(`${DEFAULT_UPDATE_COMMAND} ${DEFAULT_UPDATE_ARGS.join(" ")}`);
     return 0;
   }
-  await commandRunner(plan.command, plan.args, { cwd: process.cwd(), env });
+  await commandRunner(plan.command, plan.args, { cwd: homeDirectory(env), env });
   if (plan.postUpdate === "bun-global-trust") {
     await handleBunGlobalTrust({
       env,
@@ -25029,7 +25562,7 @@ async function runLazyCodexManualUpdate(input = {}) {
       commandRunner,
       isInteractive: input.isInteractive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true)
     });
-    await commandRunner(DEFAULT_UPDATE_COMMAND, DEFAULT_UPDATE_ARGS, { cwd: process.cwd(), env });
+    await commandRunner(DEFAULT_UPDATE_COMMAND, DEFAULT_UPDATE_ARGS, { cwd: homeDirectory(env), env });
   }
   return 0;
 }
@@ -25076,11 +25609,15 @@ function resolveCurrentVersion(env) {
   const pluginRoot = dirname15(dirname15(fileURLToPath(import.meta.url)));
   return readVersionManifest(resolveInstalledVersionPath(env, pluginRoot)) ?? readVersionManifest(join42(pluginRoot, "..", "..", "..", "package.json")) ?? readVersionManifest(join42(pluginRoot, ".codex-plugin", "plugin.json"));
 }
+function homeDirectory(env) {
+  return (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir4();
+}
 function resolveLatestVersion(env, log) {
   if (env.LAZYCODEX_LATEST_VERSION?.trim())
     return env.LAZYCODEX_LATEST_VERSION.trim();
   const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env);
   const result = spawnSync2(npm.command, npm.args, {
+    cwd: homeDirectory(env),
     encoding: "utf8",
     env: npm.env,
     stdio: ["ignore", "pipe", "ignore"],
@@ -25106,7 +25643,7 @@ ${trustCommand}`);
     return;
   }
   if (await confirmBunGlobalTrust(packageNames)) {
-    await input.commandRunner(BUN_UPDATE_COMMAND, trustArgs, { cwd: process.cwd(), env: input.env });
+    await input.commandRunner(BUN_UPDATE_COMMAND, trustArgs, { cwd: homeDirectory(input.env), env: input.env });
     return;
   }
   input.log(`Skipped Bun postinstall trust. To run it later:
@@ -25114,6 +25651,7 @@ ${trustCommand}`);
 }
 function resolveKnownBunGlobalUntrustedPackages(env) {
   const result = spawnSync2(BUN_UPDATE_COMMAND, BUN_GLOBAL_UNTRUSTED_ARGS, {
+    cwd: homeDirectory(env),
     encoding: "utf8",
     env,
     stdio: ["ignore", "pipe", "ignore"]

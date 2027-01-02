@@ -37,7 +37,7 @@ describe("loadOmoConfig", () => {
         "agents": {
           "reviewer": { "model": "user-agent", "tools": { "bash": false } }
         },
-        "task": { "default_concurrency": 2, "wait": { "default_ms": 11000 } },
+        "task": { "ttl_ms": 2, "wait": { "default_ms": 11000 } },
         "teams": {
           "alpha": {
             "members": [{ "name": "one", "kind": "category", "category": "quick", "prompt": "go" }]
@@ -53,7 +53,7 @@ describe("loadOmoConfig", () => {
           "deep-low": { "model": "deep-model" }
         },
         "agents": { "reviewer": { "temperature": 0.3 } },
-        "task": { "default_concurrency": 4, "wait": { "max_ms": 90000 } }
+        "task": { "ttl_ms": 4, "wait": { "max_ms": 90000 } }
       }`,
     )
     writeJsonc(
@@ -61,11 +61,11 @@ describe("loadOmoConfig", () => {
       `{
         "categories": { "quick": { "model": "near-model" } },
         "agents": { "reviewer": { "model": "near-agent" } },
-        "task": { "default_concurrency": 7 }
+        "task": { "ttl_ms": 7 }
       }`,
     )
-    writeJsonc(join(fixture.projectDir, ".omo", "oh-my-openagent.jsonc"), `{"task":{"default_concurrency":99}}`)
-    writeJsonc(join(fixture.projectDir, ".omo", "oh-my-opencode.jsonc"), `{"task":{"default_concurrency":98}}`)
+    writeJsonc(join(fixture.projectDir, ".omo", "oh-my-openagent.jsonc"), `{"task":{"ttl_ms":99}}`)
+    writeJsonc(join(fixture.projectDir, ".omo", "oh-my-opencode.jsonc"), `{"task":{"ttl_ms":98}}`)
 
     // when
     const result = loadOmoConfig({
@@ -76,7 +76,7 @@ describe("loadOmoConfig", () => {
 
     // then
     expect(result.diagnostics).toEqual([])
-    expect(result.config.task?.default_concurrency).toBe(7)
+    expect(result.config.task?.ttl_ms).toBe(7)
     expect(result.config.task?.wait.default_ms).toBe(11000)
     expect(result.config.task?.wait.max_ms).toBe(90000)
     expect(result.config.categories?.quick?.model).toBe("near-model")
@@ -274,9 +274,9 @@ test("#given cwd outside home #when loading #then ancestor project configs are r
   const outsideProject = join(root, "elsewhere", "project")
   mkdirSync(outsideProject, { recursive: true })
   mkdirSync(homeDir, { recursive: true })
-  writeJsonc(join(homeDir, ".omo", "omo.jsonc"), `{"task":{"default_concurrency":2}}`)
-  writeJsonc(join(outsideProject, ".omo", "omo.jsonc"), `{"task":{"default_concurrency":7}}`)
-  writeJsonc(join(root, "elsewhere", ".omo", "omo.jsonc"), `{"task":{"default_concurrency":9}}`)
+  writeJsonc(join(homeDir, ".omo", "omo.jsonc"), `{"task":{"ttl_ms":2}}`)
+  writeJsonc(join(outsideProject, ".omo", "omo.jsonc"), `{"task":{"ttl_ms":7}}`)
+  writeJsonc(join(root, "elsewhere", ".omo", "omo.jsonc"), `{"task":{"ttl_ms":9}}`)
 
   // when
   const result = loadOmoConfig({
@@ -286,6 +286,6 @@ test("#given cwd outside home #when loading #then ancestor project configs are r
   })
 
   // then
-  expect(result.config.task?.default_concurrency).toBe(7)
+  expect(result.config.task?.ttl_ms).toBe(7)
   expect(result.sources.some((source) => source.path.endsWith(join("elsewhere", ".omo", "omo.jsonc")))).toBe(true)
 })

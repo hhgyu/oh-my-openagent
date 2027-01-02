@@ -92,7 +92,8 @@ describe("task RPC launch profile parity", () => {
 
     // then
     expect(descriptor.command).toBe(process.execPath)
-    expect(descriptor.args[0]).toBe(join(senpiPackageDir, "dist", "cli.js"))
+    // The launcher's own Bun options come before the entry.
+    expect(descriptor.args.find((arg) => !arg.startsWith("--"))).toBe(join(senpiPackageDir, "dist", "cli.js"))
   })
 
   test("#given an explicit provider extension #when process model admission runs #then its model is visible without credentials", async () => {

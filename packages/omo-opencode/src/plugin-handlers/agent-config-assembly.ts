@@ -1,3 +1,5 @@
+import { atLeastAsStrict, keepUserLimits, withWildcardPermission } from "@oh-my-opencode/omo-config-core"
+import { isPlainRecord } from "@oh-my-opencode/utils/record-type-guard"
 import type { AgentConfig } from "@opencode-ai/sdk"
 import { createSisyphusJuniorAgentWithOverrides } from "../agents/sisyphus-junior"
 import type { OhMyOpenCodeConfig } from "../config"
@@ -49,10 +51,12 @@ function defaultSubagentMode(agents: AgentSourceMap): Record<string, unknown> {
   )
 }
 
+type CustomAgentSources = Omit<AgentSources, "configAgent" | "customAgentSummaries" | "ownAgentSettings">
+
 function filterCustomAgentSources(
   sources: AgentSources,
   protectedBuiltinAgentNames: ReadonlySet<string>,
-): Omit<AgentSources, "configAgent" | "customAgentSummaries"> {
+): CustomAgentSources {
   return {
     userAgents: filterProtectedAgentOverrides(sources.userAgents, protectedBuiltinAgentNames),
     projectAgents: filterProtectedAgentOverrides(sources.projectAgents, protectedBuiltinAgentNames),
@@ -64,8 +68,81 @@ function filterCustomAgentSources(
   }
 }
 
+const TOOL_FIELDS = ["tools", "permission"] as const
+
+/**
+ * What the user's own files say about each agent. Their OpenCode config is their later word, so a tool it names is
+ * taken from there and not from their agent file.
+ */
+function userAgentLimits(sources: AgentSources): Record<string, unknown> {
+  const limits: Record<string, unknown> = { ...sources.userAgents, ...sources.opencodeGlobalAgents }
+  for (const [name, settings] of Object.entries(sources.ownAgentSettings)) {
+    const later = withWildcardPermission(settings)
+    const file = limits[name]
+    if (!isPlainRecord(file)) {
+      limits[name] = later
+      continue
+    }
+    const named = TOOL_FIELDS.flatMap((field) => (isPlainRecord(later[field]) ? Object.keys(later[field]) : []))
+    const merged: Record<string, unknown> = { ...file }
+    for (const field of TOOL_FIELDS) {
+      const own = file[field]
+      const said = later[field]
+      // A later rule for every tool is the user's later word on each tool the file names.
+      const rest =
+        isPlainRecord(own) && !named.includes("*") ? Object.entries(own).filter(([tool]) => !named.includes(tool)) : []
+      if (isPlainRecord(own) || isPlainRecord(said))
+        merged[field] = { ...Object.fromEntries(rest), ...(isPlainRecord(said) ? said : {}) }
+    }
+    limits[name] = merged
+  }
+  return limits
+}
+
+const isRefusal = (word: unknown): boolean => word === "deny" || word === "ask"
+
+/**
+ * Applied once, after every source of agents is put together: whichever entry counts for a name, it stays within the
+ * user's limits. The host's own merge of its config counts for every other field.
+ */
+function keepOwnAgentLimits(own: Record<string, unknown>, all: Record<string, unknown>): Record<string, unknown> {
+  // Also under the entry's spelling, so the rules put back below are not merged under it a second time.
+  const named = { ...own }
+  const withOwn = Object.entries(all).map(([name, entry]) => {
+    const agent = withWildcardPermission(entry)
+    const mine = own[name] ?? Object.entries(own).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+    if (!isPlainRecord(mine) || !isPlainRecord(agent) || mine === agent) return [name, agent]
+    named[name] = mine
+    // The entry's rule for every tool also covers the tools only the user's rules name.
+    const word = isPlainRecord(agent.permission) ? agent.permission["*"] : undefined
+    const inherited = {
+      // A tool switched on says "allow", which a stricter rule for every tool does not leave standing.
+      tools: (rules: Record<string, unknown>) =>
+        isRefusal(word) ? Object.fromEntries(Object.entries(rules).filter(([, on]) => on === false)) : rules,
+      permission: (rules: Record<string, unknown>) => atLeastAsStrict(rules, word),
+    }
+    const both = (field: (typeof TOOL_FIELDS)[number]) =>
+      isPlainRecord(mine[field])
+        ? { [field]: { ...inherited[field](mine[field]), ...(isPlainRecord(agent[field]) ? agent[field] : {}) } }
+        : {}
+    const kept: Record<string, unknown> = { ...agent, ...both("tools"), ...both("permission") }
+    // The host lays a project's one word beside what the user switched on or allowed by name, which would stand above
+    // it. Where the word is the user's own, so are the exceptions beside it, and they stay.
+    const theirs = isPlainRecord(mine.permission) ? mine.permission["*"] : undefined
+    if (isRefusal(word) && word !== theirs && isPlainRecord(kept.permission)) {
+      const allowed = Object.entries(kept.permission).filter(
+        ([tool]) => tool !== "*" && TOOL_FIELDS.some((field) => isPlainRecord(mine[field]) && tool in mine[field]),
+      )
+      kept.permission = { ...kept.permission, ...atLeastAsStrict(Object.fromEntries(allowed), word) }
+    }
+    return [name, kept]
+  })
+  const { agents } = keepUserLimits({ agents: named }, { agents: Object.fromEntries(withOwn) })
+  return isPlainRecord(agents) ? agents : all
+}
+
 function orderedCustomAgentSources(
-  sources: Omit<AgentSources, "configAgent" | "customAgentSummaries">,
+  sources: CustomAgentSources,
   disabledAgentNames: ReadonlySet<string>,
 ): Record<string, unknown> {
   return {
@@ -78,7 +155,6 @@ function orderedCustomAgentSources(
     ...filterDisabledAgents(sources.opencodeConfigAgents, disabledAgentNames),
   }
 }
-
 async function createCoreAgentConfig(params: AssembleAgentConfigParams): Promise<Record<string, unknown>> {
   const { builtinAgents, pluginConfig, sources, currentModel, useTaskSystem } = params
   const agentConfig: Record<string, unknown> = {
@@ -213,6 +289,12 @@ export async function assembleAgentConfig(params: AssembleAgentConfigParams): Pr
   } else {
     assembleSisyphusDisabledConfig(params)
   }
+  // A builtin agent's limits come from the OmO config, where they are already kept.
+  const limits = filterProtectedAgentOverrides(
+    userAgentLimits(params.sources) as AgentSourceMap,
+    createProtectedAgentNameSet(Object.keys(params.builtinAgents)),
+  )
+  params.config.agent = keepOwnAgentLimits(limits, params.config.agent as Record<string, unknown>)
 
   return { configuredDefaultAgent }
 }

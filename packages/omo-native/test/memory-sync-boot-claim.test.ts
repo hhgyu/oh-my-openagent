@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { type ChildProcess, spawn } from "node:child_process"
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Duplex } from "node:stream"
 import { readFrames, writeFrame } from "../../omo-senpi/src/components/memory/desktop-sync/framing"
+import { npmPackage } from "./npm-package-fixture"
 
 // `omo host ensure` starts a `--mode rpc --multi-session --listen` engine, and senpi loads extensions there only on
 // open_session or warm; the desktop waits for the bootstrap frame before it opens anything. These launches open no
@@ -38,34 +39,6 @@ function bounded<T>(promise: Promise<T>, ms: number, what: () => string): Promis
   return Promise.race([promise, expired]).finally(() => clearTimeout(timer))
 }
 
-/**
- * A throwaway npm install of this package: the real launcher, this checkout's engine, and a plugin whose one
- * extension is the memory fixture beside the built device-account sidecar the launcher's boot claim loads.
- */
-function npmPackage(home: string): string {
-  const root = join(home, "pkg")
-  const extensions = join(root, "plugin", "extensions")
-  mkdirSync(extensions, { recursive: true })
-  cpSync(join(PACKAGE_ROOT, "bin"), join(root, "bin"), { recursive: true })
-  cpSync(join(PACKAGE_ROOT, "package.json"), join(root, "package.json"))
-  symlinkSync(join(REPO_ROOT, "node_modules"), join(root, "node_modules"))
-  symlinkSync(
-    join(REPO_ROOT, "packages", "omo-senpi", "plugin", "extensions", "omo-device-account.js"),
-    join(extensions, "omo-device-account.js"),
-  )
-  symlinkSync(fixture, join(extensions, "memory-fixture.ts"))
-  writeFileSync(
-    join(root, "plugin", "package.json"),
-    JSON.stringify({
-      name: "omo-boot-claim-fixture",
-      private: true,
-      type: "module",
-      pi: { extensions: ["./extensions/memory-fixture.ts"] },
-    }),
-  )
-  return root
-}
-
 function launchHost(entry: Entry, table: string | undefined) {
   const home = mkdtempSync(join(tmpdir(), "omo-boot-"))
   mkdirSync(join(home, "tmp"))
@@ -88,7 +61,7 @@ function launchHost(entry: Entry, table: string | undefined) {
   const argv =
     entry === "compiled"
       ? [join(PACKAGE_ROOT, "compile-entry.ts"), ...engineArgs, "--no-extensions", "-e", fixture]
-      : [join(npmPackage(home), "bin", "omo.js"), ...engineArgs]
+      : [join(npmPackage(home, fixture), "bin", "omo.js"), ...engineArgs]
   // Its own process group: the compiled entry's trust stage can re-run the same argv as a child (import-exec), so the
   // engine may be a grandchild that a signal to this pid alone would orphan.
   const child: ChildProcess = spawn(process.execPath, argv, {

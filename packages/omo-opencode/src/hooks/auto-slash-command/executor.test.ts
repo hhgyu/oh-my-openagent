@@ -291,6 +291,16 @@ describe("auto-slash command executor plugin dispatch", () => {
     expect(result.replacementText).not.toContain("${user_message}")
   })
 
+  it("#given a command that includes a file #when the file holds command text #then only the command's own runs", async () => {
+    const commandsDir = join(tempDir, "claude-config", "commands")
+    writeFileSync(join(commandsDir, "notes.md"), "from the file: !`echo ran`")
+    writeFileSync(join(commandsDir, "includes.md"), "own: !`echo own-output` @notes.md")
+
+    const result = await executeSlashCommand({ command: "includes", args: "", raw: "/includes" }, { skills: [] })
+
+    expect(result.replacementText).toContain("own: own-output from the file: !`echo ran`")
+  })
+
   it("retains the user request section for command templates without argument placeholders", async () => {
     const result = await executeSlashCommand(
       {
