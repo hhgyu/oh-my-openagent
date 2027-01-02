@@ -2,7 +2,7 @@ import { parseAgreementsLedger, sortAgreements } from "./format"
 import { AGREEMENTS_PATH, type AgreementItem } from "./types"
 
 const PREAMBLE =
-  "Standing agreements with your person: [scope] [author] [recorded count N] text. The count is how many reports of a breach were recorded, not proof of one. NEEDS-HUMAN means the count reached the threshold: follow the rule; if the task requires otherwise, stop and ask."
+  "Standing agreements with your person: [scope] [author] [recorded count N] text. The count is not proof of a breach. NEEDS-HUMAN means the count reached the threshold: follow the rule; if the task requires otherwise, stop and ask."
 
 export function renderAgreementsSection(body: string): string {
   const { items } = parseAgreementsLedger(body)

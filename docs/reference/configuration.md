@@ -959,7 +959,7 @@ Records about individuals, stored as cards with an observation ledger.
 
 #### Agreements
 
-Standing agreements with your person, kept in `system/agreements.md` with a recorded count for each. A new rule starts at 0. The facts extractor adds to the count only when you say a rule was broken, not for a reminder or a repeat of the rule; past the threshold the agreement is flagged and you see a notice. Manage the list with `/agreements` (`list`, `add [--project] <text>`, `ack <id>`, `drop <id>`). Agreements you add can only be changed by you.
+Standing agreements with your person, kept in `system/agreements.md` with a recorded count for each. A new rule starts at 0 (older ones may have started at 1). The facts extractor adds to the count only when you say a rule was broken, not for a reminder or a repeat of the rule; past the threshold the agreement is flagged and you see a notice. Manage the list with `/agreements` (`list`, `add [--project] <text>`, `ack <id>`, `drop <id>`). Agreements you add can only be changed by you.
 
 | Option                             | Default | Description                                                    |
 | ---------------------------------- | ------- | -------------------------------------------------------------- |
