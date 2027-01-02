@@ -123,6 +123,41 @@ test("#given a spelling the file system reads as something else #when a tool is 
   expect(readFileSync(at("memory/notes/a.md"), "utf8")).toBe("marker\n")
 }, 90_000)
 
+test("#given a name git keeps for itself at any depth #when a tool is given it #then it is refused and nothing changes", async () => {
+  const { at, guard } = await guardedRun((root) => {
+    mkdirSync(join(root, "memory", "notes", ".git"), { recursive: true })
+    writeFileSync(join(root, "memory", "notes", ".git", "config"), "marker\n")
+  })
+  const names = [
+    ".gitattributes",
+    "notes/.GitIgnore",
+    "notes/.git/config",
+    "notes/GIT~1/config",
+    "notes/gitatt~1",
+    "GI7EBA~1",
+  ]
+  const calls = names.flatMap((path) => everyPathTool(path))
+  const session = await openChildSession({
+    cwd: at("memory"),
+    agentDir: at("agent"),
+    guard,
+    tools: [...new Set(calls.map(([tool]) => tool))],
+  })
+  const accepted: string[] = []
+  try {
+    for (const [tool, params] of calls) {
+      const answer = await session.answer(tool, params)
+      if (!/^refused:|outside this run/.test(answer)) accepted.push(`${tool} ${JSON.stringify(params)} ${answer}`)
+    }
+  } finally {
+    await session.close()
+  }
+
+  expect(accepted).toEqual([])
+  expect(readFileSync(at("memory/notes/.git/config"), "utf8")).toBe("marker\n")
+  expect(existsSync(at("memory/.gitattributes"))).toBe(false)
+}, 90_000)
+
 /** Makes `root` tell `memory` from `MEMORY`; false where this file system cannot. */
 function caseSensitive(root: string): boolean {
   if (process.platform === "win32") {

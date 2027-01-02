@@ -8,8 +8,11 @@ export const CHILD_WRITE_CONFINEMENT_FILENAME = "write-confinement.mjs"
  */
 export const CHILD_WRITE_CONFINEMENT_FLAG = "omo-write-confinement"
 
+/** A name git keeps for itself: `.git*`, and the Windows 8.3 short names of such files (`GIT~1`, `GITATT~1`). */
+export const GIT_OWN_NAME = /^(\.git|(git[a-z0-9_-]{0,3}|gi[0-9a-f]{4})~\d+(\.|$))/i
+
 /**
- * The reflection or dream child may write only inside its own worktree (MEMORY_DIR), outside its `.git`, plus the
+ * The reflection or dream child may write only inside its own worktree (MEMORY_DIR), outside every name git keeps for itself, plus the
  * commit message file the harness reads (#17576). It may read only there and the files prepared for the run.
  * The child sees absolute paths of the parent memory repository in
  * its transcript; an edit there lands outside the run, which then ends `no_changes` and leaves the parent dirty, so
@@ -59,7 +62,11 @@ export function writeChildWriteConfinement(
     baseSha: input.baseSha,
     dream: input.kind === "dream",
   }
-  return writeFile(path, `const ROOTS = ${JSON.stringify(roots)}\n${CONFINEMENT_MODULE}`, "utf8")
+  return writeFile(
+    path,
+    `const ROOTS = ${JSON.stringify(roots)}\nconst GIT_OWN_NAME = ${GIT_OWN_NAME}\n${CONFINEMENT_MODULE}`,
+    "utf8",
+  )
 }
 
 const CONFINEMENT_MODULE = `import { execFileSync } from "node:child_process"
@@ -72,7 +79,7 @@ function insideTree(root, target) {
   if (rest === "" || rest === ".." || rest.startsWith(".." + sep) || isAbsolute(rest)) return false
   // relative() ignores case on Windows, where a folder can still tell two cases apart.
   if (!target.startsWith(root + sep)) return false
-  return rest.split(sep)[0].toLowerCase() !== ".git"
+  return !rest.split(sep).some((part) => GIT_OWN_NAME.test(part))
 }
 
 function allowed(target) {

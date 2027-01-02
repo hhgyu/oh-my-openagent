@@ -1,11 +1,11 @@
-import { lstat, readFile, rm, unlink, writeFile } from "@oh-my-opencode/memory-core/fs"
-import { basename, join } from "node:path"
+import { lstat, readdir, readFile, rm, unlink, writeFile } from "@oh-my-opencode/memory-core/fs"
+import { join } from "node:path"
 
 import { droppedTrailerLine, type DroppedEntry, type ReflectionWorktree } from "@oh-my-opencode/memory-core"
 
 import { childCommitEnvironment } from "./child-credential-env"
 import { dropRefusedNotes, type ChildGit } from "./child-edits-screen"
-import { CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
+import { CHILD_WRITE_CONFINEMENT_FILENAME, GIT_OWN_NAME } from "./child-write-confinement"
 
 const GIT_TIMEOUT_MS = 30_000
 const MAX_MESSAGE_CHARS = 16 * 1024
@@ -13,6 +13,7 @@ const MAX_MESSAGE_CHARS = 16 * 1024
 export const CHILD_COMMIT_MESSAGE_FILENAME = "commit-message.txt"
 /** A run directory holding this file keeps its worktree: the child's edits in it could not be committed. */
 export const KEPT_WORKTREE_FILENAME = "worktree-kept"
+const GIT_OWN_FILE = "is one of git's own files, which a run may not add or change"
 const HARNESS_TRAILER = /^(agent-id|omo-(?!provenance-stripped\s*:|writer\s*:\s*dream$)[a-z0-9-]*)\s*:/i
 
 export type ChildEditsCommit =
@@ -42,13 +43,24 @@ export async function commitReflectionChildEdits(
   const status = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
   if (status.code !== 0) return failed("git status", status.stderr)
   const paths = porcelainPaths(status.stdout)
-  if (paths.length === 0) return { status: "untouched" }
+  const refused = (path: string, reason: string): ChildEditsCommit => ({
+    status: "failed",
+    detail: `The child's edits were not committed: ${path} ${reason}.`,
+  })
   for (const { path } of paths) {
-    const refusal = await unsafeChange(worktree.dir, path)
-    if (refusal !== undefined) {
-      return { status: "failed", detail: `The child's edits were not committed: ${path} ${refusal}.` }
-    }
+    const reason = await unsafeChange(worktree.dir, path)
+    if (reason !== undefined) return refused(path, reason)
   }
+  // `git status` leaves ignored files out, and git still obeys an ignored .gitattributes: look on disk too.
+  const gitNamed = await gitNamedFiles(worktree.dir)
+  if (gitNamed.length > 0) {
+    const tracked = await git(["ls-files", "-z"])
+    if (tracked.code !== 0) return failed("git ls-files", tracked.stderr)
+    const known = new Set(tracked.stdout.split("\0"))
+    const added = gitNamed.find((path) => !known.has(path))
+    if (added !== undefined) return refused(added, GIT_OWN_FILE)
+  }
+  if (paths.length === 0) return { status: "untouched" }
   const emptied: string[] = []
   for (const { path, isNew } of paths) {
     if ((await settleEdit(join(worktree.dir, path), isNew)) === "emptied") emptied.push(path)
@@ -108,13 +120,25 @@ function porcelainPaths(stdout: string): { readonly path: string; readonly isNew
   return paths
 }
 
+/** Every file in the worktree under a name git keeps for itself, bar the worktree's own `.git` file. */
+async function gitNamedFiles(root: string, folder = "", inside = false): Promise<string[]> {
+  const found: string[] = []
+  for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
+    const path = folder === "" ? entry.name : `${folder}/${entry.name}`
+    if (path === ".git") continue
+    const named = inside || GIT_OWN_NAME.test(entry.name)
+    if (entry.isDirectory()) found.push(...(await gitNamedFiles(root, path, named)))
+    else if (named) found.push(path)
+  }
+  return found
+}
+
 /** Why this change may not be staged: it must be a deletion or a regular file reached through real folders. */
 async function unsafeChange(root: string, path: string): Promise<string | undefined> {
-  if (basename(path).toLowerCase() === ".gitattributes") return "would change how git reads memory files"
   const parts = path.split("/").filter(Boolean)
+  if (parts.some((part) => GIT_OWN_NAME.test(part))) return GIT_OWN_FILE
   let current = root
   for (const [index, part] of parts.entries()) {
-    if (part.toLowerCase() === ".git") return "is inside git's own files"
     current = join(current, part)
     try {
       const stats = await lstat(current)

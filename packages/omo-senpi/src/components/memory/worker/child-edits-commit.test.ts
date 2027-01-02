@@ -229,3 +229,47 @@ test("#given a message carrying trailers the harness writes #when the child's ed
   const body = (await git(["log", "-1", "--format=%B"])).stdout
   expect(body.trim().split("\n")).toEqual(["chore(dream): tidy", "", ...kept, "Agent-ID: agent-test"])
 })
+
+const SEED_NOTE = "---\ndescription: Base\n---\nbase\n"
+
+async function seededRun(seeds: Record<string, string>) {
+  const root = await mkdtemp(join(tmpdir(), "child-edits-"))
+  roots.push(root)
+  const repo = new GitMemoryRepo({ dir: join(root, "repo"), agentId: "agent-test" })
+  await repo.init({ seedFiles: Object.entries(seeds).map(([relativePath, content]) => ({ relativePath, content })) })
+  const worktree = await createReflectionWorktree(repo, "run-1", join(root, "worktrees"))
+  const commit = async () =>
+    commitReflectionChildEdits(worktree, {
+      runDir: await guardedRunDir(root),
+      agentId: "agent-test",
+      kind: "reflection",
+    })
+  const head = async () =>
+    (await worktree.exec.run(["rev-parse", "HEAD"], { cwd: worktree.dir, timeoutMs: 30_000 })).stdout.trim()
+  return { worktree, commit, head }
+}
+
+describe("#given a git file only the file system shows", () => {
+  for (const path of ["notes/.gitattributes", ".GitModules", "notes/GIT~1", "notes/.git/config"]) {
+    test(`#when the child left an ignored ${path} #then nothing is committed and the failure names it`, async () => {
+      const run = await seededRun({ "system/base.md": SEED_NOTE, ".gitignore": ".gitattributes\n.GitModules\nGIT~1\n" })
+      await mkdir(join(run.worktree.dir, path, ".."), { recursive: true })
+      await writeFile(join(run.worktree.dir, path), "* filter=x\n")
+
+      const result = await run.commit()
+
+      expect(result.status).toBe("failed")
+      expect(result.status === "failed" ? result.detail.toLowerCase() : "").toContain(
+        path.toLowerCase().replace("/config", ""),
+      )
+      expect(await run.head()).toBe(run.worktree.baseSha)
+    })
+  }
+
+  test("#when the repository already tracks such a file and the child leaves it alone #then its edits are committed", async () => {
+    const run = await seededRun({ "system/base.md": SEED_NOTE, ".gitignore": "*.tmp\n", "notes/.gitkeep": "" })
+    await writeFile(join(run.worktree.dir, "system", "base.md"), `${SEED_NOTE}more\n`)
+
+    expect(await run.commit()).toEqual({ status: "committed" })
+  })
+})
