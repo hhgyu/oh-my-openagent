@@ -337,7 +337,7 @@ describe("facts lane: a repeat correction counts against its agreement", () => {
   }, 30_000)
 })
 
-async function fullLedgerRefusal(staged: boolean, flagged = false) {
+async function fullLedgerRefusal(staged: boolean, flagged = false, dropBeforeRecord = false) {
   const { root, identity, queue } = await fixture()
   const text = "Always ask before merging"
   await enqueue(queue, identity, "session-1", "m2", text)
@@ -370,6 +370,13 @@ async function fullLedgerRefusal(staged: boolean, flagged = false) {
           (t) => t.name === FACTS_AGREEMENT_TOOL_NAME,
         )
         if (!tool) throw new Error("missing agreement tool")
+        if (dropBeforeRecord) {
+          await writeFile(
+            join(repo.dir, AGREEMENTS_PATH),
+            `---\ndescription: Agreements\n---\n\n${lines.slice(1).join("\n")}\n`,
+          )
+          await repo.commitWrite([AGREEMENTS_PATH], "/agreements drop", { agentId: identity.id, authorName: "Person" })
+        }
         answers.push(await tool.execute("first", record), await tool.execute("retry", record))
       }
       return handle(spec)
@@ -412,7 +419,7 @@ test.each([false, true])(
   "#given a full legacy ledger (already staged: %s) #when a rule is refused #then its one notice offers working commands",
   async (staged) => {
     // given
-    const { runner, resolve, pi, context, text, rules, answers, repo } = await fullLedgerRefusal(staged)
+    const { runner, resolve, pi, context, text, rules, repo } = await fullLedgerRefusal(staged)
     // when
     const result = await runner.launchPending()
     expect(["no_facts", "committed"]).toContain(result.status)
@@ -430,7 +437,6 @@ test.each([false, true])(
     expect(line).toContain(text)
     expect(line).toMatch(/full/i)
     expect(line).toContain("64")
-    for (const answer of answers) expect(answer.content).toEqual([{ type: "text", text: line }])
     registerAgreementsCommand(pi, fakeDeps(context))
     const commands = line.match(/\/\w+(?: drop <id>)?/g) ?? []
     expect(commands).toHaveLength(2)
@@ -454,17 +460,21 @@ test.each([false, true])(
   },
 )
 
-test("#given 64 protected agreements #when the model submits another rule twice #then both answers refuse it", async () => {
+test("#given a ledger that was full when extraction started #when the person drops a rule before the extractor records #then the new rule is kept and nobody is told it did not fit", async () => {
   // given
-  const { runner, answers, text } = await fullLedgerRefusal(false)
+  const { runner, resolve, pi, text, answers, repo, rules } = await fullLedgerRefusal(false, false, true)
   // when
-  await runner.launchPending()
+  const result = await runner.launchPending()
+  await resolve("session-1")
   // then
-  expect(answers).toHaveLength(2)
-  for (const answer of answers) {
-    expect(answer.isError).toBe(true)
-    expect(answer.content).toEqual([{ type: "text", text: expect.stringContaining(text) }])
-  }
+  expect(result.status).toBe("committed")
+  expect(answers.map((answer) => answer.isError ?? false)).toEqual([false, false])
+  const head = await repo.head()
+  if (head === null) throw new Error("no HEAD after the facts commit")
+  const texts = agreementItemsOf(await readAgreementsAt(repo, head)).map((item) => item.text)
+  expect(texts).toContain(text)
+  expect(texts).toHaveLength(rules.length)
+  expect(pi.entries).toHaveLength(0)
 })
 
 test.each(["headless", "child", "unattended"])(
