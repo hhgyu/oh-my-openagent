@@ -26,6 +26,7 @@ import {
   type ReflectionReservationPort,
   type ReflectionSessionModel,
 } from "./worker"
+import { DreamFinalizationHeldError } from "./worker/runner-finalization-result"
 import type { ReflectionSpawnArgs } from "./worker"
 export { resolveMemorySettings } from "./reflection-settings"
 
@@ -178,11 +179,21 @@ export function createIdentityRuntime(
   }
   const launchInScope = (run: ReservedRun): Promise<void> => {
     const tracked: Promise<void> = ensureRuntimeDirsOnce()
-      .then(() => runner.launch(run))
-      .then((result) => {
+      .then(async () => {
+        // A live settlement can promote a waiting dream without a reconciliation pass.
+        const disabled = runner.automaticDream.disabled(run.request)
+        if (disabled) {
+          const next = await store.releaseFailedLaunch(run, disabled === "hold" ? "requeue" : "promote")
+          if (disabled === true) runner.automaticDream.logDisabled(run.runId)
+          if (next) void launch(next)
+          return
+        }
+        const result = await runner.launch(run)
         if (result.launch !== undefined) void launch(result.launch)
       })
       .catch((error: unknown) => {
+        // Not a failure: the run keeps its reservation and the runner has told the person why.
+        if (error instanceof DreamFinalizationHeldError) return
         deps.logger?.warn("memory reflection launch failed", { error: describe(error) })
       })
       .finally(() => inFlight.delete(tracked))
@@ -204,6 +215,7 @@ export function createIdentityRuntime(
       // The per-turn pass never waits on a run's deadline, so it does not join or start the shared flight.
       if (options?.waitPolicy === "none") {
         await reconcileReflectionRuns({
+          automaticDream: runner.automaticDream,
           identity: asMemoryIdentity(identity),
           reservation: store,
           launch,
@@ -221,6 +233,7 @@ export function createIdentityRuntime(
         const flight = (reconciliation ??= {
           signal,
           promise: reconcileReflectionRuns({
+            automaticDream: runner.automaticDream,
             identity: asMemoryIdentity(identity),
             reservation: store,
             launch,

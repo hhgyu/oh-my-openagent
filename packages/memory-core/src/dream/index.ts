@@ -7,6 +7,7 @@ export {
   type DreamScoredConversation,
   type DreamSelection,
 } from "./scoring"
+export { notesUnchangedSincePutBack } from "./put-back-hold"
 export {
   computeUnreflectedVolumeFast,
   loadConversations,

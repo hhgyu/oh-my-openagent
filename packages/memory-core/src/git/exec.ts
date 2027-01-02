@@ -14,6 +14,8 @@ export interface GitExecOptions {
   stdin?: string | Buffer
   /** Stops the Git tree and rejects once the stop has completed. */
   signal?: AbortSignal
+  /** Runs once this git may start (activity lock held), directly before the spawn; a throw means it never starts. */
+  beforeSpawn?: () => void
   /** After a timeout's SIGTERM, how long git gets to exit before SIGKILL (default GIT_KILL_GRACE_MS). */
   killGraceMs?: number
   /** After git exits normally, how long to wait for its pipes to close (default GIT_EXIT_DRAIN_MS). */

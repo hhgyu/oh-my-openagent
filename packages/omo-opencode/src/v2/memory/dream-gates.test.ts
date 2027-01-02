@@ -64,10 +64,11 @@ function setup() {
 describe("dream gates", () => {
   test("#given each origin #when the gates are evaluated #then manual bypasses, disabled and spacing refuse, and only idle needs volume", async () => {
     // given
-    const probe = (lastDreamAtMs: number | null, bytes: number) => ({
+    const probe = (lastDreamAtMs: number | null, bytes: number, held = false) => ({
       nowMs: NOW,
       lastDreamAtMs: async () => lastDreamAtMs,
       unreflectedBytes: async () => bytes,
+      notesUnchangedSincePutBack: async () => held,
     })
     // when
     const results = await Promise.all([
@@ -78,6 +79,7 @@ describe("dream gates", () => {
       evaluateDreamGates("idle", settings, probe(NOW - 25 * 3_600_000, 8193)),
       evaluateDreamGates("pressure", settings, probe(null, 0)),
       evaluateDreamGates("pressure", settings, probe(NOW - 3_600_000, 0)),
+      evaluateDreamGates("pressure", settings, probe(NOW - 25 * 3_600_000, 0, true)),
     ])
     // then
     expect(results).toEqual([
@@ -88,6 +90,7 @@ describe("dream gates", () => {
       { allowed: true },
       { allowed: true },
       { allowed: false, rejection: "too_soon" },
+      { allowed: false, rejection: "unchanged_notes" },
     ])
   })
 

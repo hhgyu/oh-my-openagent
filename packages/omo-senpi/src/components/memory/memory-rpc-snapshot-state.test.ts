@@ -32,8 +32,8 @@ async function fixtureRepo(): Promise<{ dir: string; repo: GitMemoryRepo; head: 
   const repo = new GitMemoryRepo({ dir, agentId: "omo-memory-rpc" })
   const head = await repo.init({
     seedFiles: [
-      { relativePath: "system/persona.md", content: "persona\n" },
-      { relativePath: "system/nested/guide.md", content: "guide 🧠\n" },
+      { relativePath: "system/persona.md", content: "---\ndescription: d\n---\npersona\n" },
+      { relativePath: "system/nested/guide.md", content: "---\ndescription: d\n---\nguide 🧠\n" },
       { relativePath: "system/theme.css", content: "/* not markdown */\n" },
       { relativePath: "notes.md", content: "working notes\n" },
       { relativePath: "journal/day.md", content: "journal\n" },
@@ -42,25 +42,16 @@ async function fixtureRepo(): Promise<{ dir: string; repo: GitMemoryRepo; head: 
   return { dir, repo, head }
 }
 
-async function estimateSystemTokensLegacy(repo: GitMemoryRepo, head: string): Promise<number> {
-  const paths = (await repo.lsTree(head)).filter((path) => path.startsWith("system/") && path.endsWith(".md"))
-  const contents = await Promise.all(paths.map((path) => repo.show(head, path)))
-  const totalBytes = contents.reduce((sum, content) => sum + Buffer.byteLength(content, "utf8"), 0)
-  return Math.floor(totalBytes / 4)
-}
-
 describe("estimateSystemTokens", () => {
-  test("#given system and non-system markdown #when estimated from lsTreeSized #then the result matches the old per-path show loop", async () => {
-    // given
-    const { dir, repo, head } = await fixtureRepo()
-    const reference = await estimateSystemTokensLegacy(repo, head)
+  test("#given system and non-system markdown #when estimated #then it counts the prompt text of the system notes", async () => {
+    // given - persona carries its body (7 bytes), another note its description and body (12 bytes)
+    const { dir, head } = await fixtureRepo()
 
     // when
     const estimate = await estimateSystemTokens(createMemoryRpcGitRepo(dir), head, new Map())
 
     // then
-    expect(reference).toBeGreaterThan(0)
-    expect(estimate).toBe(reference)
+    expect(estimate).toBe(Math.ceil(7 / 4) + Math.ceil(12 / 4))
   })
 })
 
@@ -82,12 +73,11 @@ describe("memoryTreeStats", () => {
       totalBytes: 80,
       fileCount: 4,
       systemBytes: 48,
-      systemMarkdownBytes: 48,
       byTopLevel: { system: 48, "notes.md": 20, journal: 12 },
     })
   })
 
-  test("#given non-markdown files under system/ #when summarized #then systemBytes counts them but systemMarkdownBytes does not", () => {
+  test("#given non-markdown files under system/ #when summarized #then systemBytes counts them", () => {
     // given
     const entries = [
       { path: "system/persona.md", bytes: 40 },
@@ -99,7 +89,6 @@ describe("memoryTreeStats", () => {
 
     // then
     expect(stats.systemBytes).toBe(65)
-    expect(stats.systemMarkdownBytes).toBe(40)
   })
 })
 

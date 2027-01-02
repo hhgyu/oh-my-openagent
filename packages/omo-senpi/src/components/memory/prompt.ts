@@ -102,14 +102,16 @@ export function createMemoryPromptHandler(options: MemoryPromptInjectionOptions)
     let pending = pressureInFlight.get(revision)
     if (pending === undefined) {
       // estimateSystemTokens throws on a failed read, so a stored estimate is always the commit's own.
+      let expiring = false
       pending = cache
-        .remember(repo, "system-token-estimate", revision, async () => ({
-          value: String(await estimateSystemTokensCached(repo, revision, pressureEstimates)),
-          persist: true,
-        }))
+        .remember(repo, "system-prompt-token-estimate", revision, async () => {
+          const value = String(await estimateSystemTokensCached(repo, revision, pressureEstimates))
+          expiring = !pressureEstimates.has(revision)
+          return { value, persist: !expiring }
+        })
         .then((stored) => {
           const tokens = Number(stored)
-          pressureEstimates.set(revision, tokens)
+          if (!expiring) pressureEstimates.set(revision, tokens)
           return tokens
         })
       pressureInFlight.set(revision, pending)

@@ -153,6 +153,7 @@ export function createSessionBinder(deps: SessionBinderDeps): SessionBinder {
       durableRoot: run.durableRoot,
       binding,
       projectScope: { memoryRoot, autoIdentity: sessionConfig.auto_identity },
+      oneShot,
     })
     memoryModuleSupervisor.acquire()
     if (!oneShot) {

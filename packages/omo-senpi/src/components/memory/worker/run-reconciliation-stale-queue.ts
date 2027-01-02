@@ -15,6 +15,9 @@ const STALE_QUEUE_GRACE_MS = 24 * 60 * 60_000
 const LAUNCH_WINDOW_MS = 60_000
 
 /**
+ * A queued automatic dream is set aside at once while dreams are off, and holds the queue while the setting
+ * cannot be read. Otherwise:
+ *
  * A run queued behind a reservation whose holder is gone must not be replayed days later (#15917). Before
  * anything promotes `pending.json`, it is set aside (moved, never deleted, with a receipt) when either:
  * - the active reservation's launcher is proven dead on this machine (by the shared machine-aware ownership rule,
@@ -26,7 +29,7 @@ const LAUNCH_WINDOW_MS = 60_000
  * run on purpose by copying it back (worker/AGENTS.md). The active reservation itself is settled by the
  * rest of the pass as before; the triggers then request whatever the current state needs.
  */
-export async function setAsideStaleQueue(context: ReconcileContext): Promise<"defer" | "continue"> {
+export async function setAsideStaleQueue(context: ReconcileContext): Promise<"defer" | "continue" | "hold"> {
   // Promotion without an archival port could launch a queued run that must never run late.
   if (context.reservation.setAsidePending === undefined) {
     const state = await context.reservation.readState(
@@ -35,8 +38,11 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
     return state.pending === undefined ? "continue" : "defer"
   }
   let deferPromotion = false
+  let disabled: boolean | "hold" | undefined
   const setAside = await context.reservation.setAsidePending(
-    async ({ active }, pendingWrittenAt) => {
+    async ({ active, pending }, pendingWrittenAt) => {
+      disabled = pending && context.automaticDream?.disabled(pending.request)
+      if (disabled) return disabled === true
       const now = context.now()
       if (active === undefined) {
         if (pendingWrittenAt === undefined || now - pendingWrittenAt <= STALE_QUEUE_GRACE_MS) return false
@@ -57,7 +63,11 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
     },
     context.deferOnSchedulerContention ? { waitTimeoutMs: 0 } : undefined,
   )
-  if (setAside === undefined) return deferPromotion ? "defer" : "continue"
+  if (setAside === undefined) {
+    if (disabled === "hold") return "hold"
+    return deferPromotion ? "defer" : "continue"
+  }
+  if (disabled) context.automaticDream?.logDisabled(setAside.runId)
   const { trigger, origin } = setAside.request
   await emitMemoryReceipt(
     context.identity.paths.runtime,
@@ -67,7 +77,7 @@ export async function setAsideStaleQueue(context: ReconcileContext): Promise<"de
       trigger: origin ?? trigger,
       event: "abandoned",
       generation: new Date(context.now()).toISOString(),
-      reason: "queue_stale",
+      reason: disabled ? "stale_dream" : "queue_stale",
     },
     context.receipts,
     context.warn,

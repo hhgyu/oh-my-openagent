@@ -228,7 +228,10 @@ const detachedRows: readonly Row[] = [
       }
       const f = await dreamFixture({
         work,
-        reservationStore: { tryReserve: async () => (await gatedStep(held).step(), { status: "active", run }) },
+        reservationStore: {
+          tryReserve: async () => (await gatedStep(held).step(), { status: "active", run }),
+          releaseFailedLaunch: async () => undefined,
+        },
       })
       await f.pi.dispatch("agent_settled", { type: "agent_settled" }, f.eventCtx)
       f.scheduler.latest().fire()

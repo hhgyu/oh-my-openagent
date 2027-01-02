@@ -50,6 +50,11 @@ export interface MemoryCommands {
   readonly definitions: readonly CommandDefinition[]
   /** Resolves once every command output started so far has been posted (or dropped). */
   settled(): Promise<void>
+  /**
+   * A notice the memory component posts on its own, on the same display + record route. False when the record was not
+   * posted.
+   */
+  notify(sessionID: string, command: string, text: string): Promise<boolean>
 }
 
 interface Output {
@@ -74,14 +79,15 @@ interface Output {
  * post is logged and never thrown into the host.
  */
 export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
-  const chains = new Map<string, Promise<void>>()
+  const chains = new Map<string, Promise<boolean>>()
 
-  function post(sessionID: string, run: () => Promise<unknown>): Promise<void> {
+  function post(sessionID: string, run: () => Promise<unknown>): Promise<boolean> {
     const previous = chains.get(sessionID) ?? Promise.resolve()
     const next = previous.then(run).then(
-      () => undefined,
+      () => true,
       (error: unknown) => {
         deps.logger.warn("memory command output was not posted", { sessionID, error: describeError(error) })
+        return false
       },
     )
     chains.set(sessionID, next)
@@ -106,8 +112,8 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
     }
   }
 
-  async function postOutput(output: Output): Promise<void> {
-    if (deps.isClosed()) return
+  async function postOutput(output: Output): Promise<boolean> {
+    if (deps.isClosed()) return false
     // Shared memory-core texts name the Native commands; the user sees the V2 names.
     const text = rewriteCommandMentions(
       output.level === "error" ? `/${output.command} failed: ${output.text}` : output.text,
@@ -115,7 +121,7 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
     await display(output, text)
     // The ID is chosen before the call so the record is strippable from the first request that could see it.
     const id = newOutputID()
-    await post(output.sessionID, () =>
+    return post(output.sessionID, () =>
       deps.session.synthetic({
         sessionID: output.sessionID,
         id,
@@ -216,6 +222,7 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
 
   return {
     definitions,
+    notify: (sessionID, command, text) => postOutput({ sessionID, command, text, level: "warning" }),
     async settled() {
       await Promise.allSettled([...chains.values()])
     },

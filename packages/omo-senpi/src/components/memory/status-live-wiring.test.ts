@@ -9,6 +9,7 @@ import { buildIdentityPaths } from "@oh-my-opencode/memory-core"
 
 import { createMemoryIdentityContext, type MemoryIdentityContext } from "./context"
 import { MEMORY_STATUS_KEY, refreshMemoryStatus, type GitRepoForStatus } from "./status"
+import { systemNotes } from "./system-notes.test-support"
 import { type MemoryFooterTimers } from "./status-live"
 import { createMemoryFooterStatusLive } from "./status-live-wiring"
 
@@ -76,8 +77,7 @@ function stubRepo(overrides: Partial<GitRepoForStatus> = {}): GitRepoForStatus {
   return {
     head: async () => "sha-1",
     headCommitTimestamp: async () => Date.parse("2026-08-10T00:00:00.000Z") / 1000,
-    lsTree: async () => [],
-    show: async () => "",
+    ...systemNotes({}),
     status: async () => "",
     ...overrides,
   }

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import {
   cleanupReflectionWorktree,
   describeDroppedEntries,
+  dropReasonOf,
   integrateValidatedReflection,
   maybeKillAt,
   pathsOutsideTarget,
@@ -11,25 +12,27 @@ import {
   probeReflectionIntegration,
   preflightReflectionDescriptions,
   readDroppedTrailers,
+  rememberObjectReads,
   validateCompletion,
-  validateDreamTokenBudget,
   type ReflectionOutcome,
   type ValidatedReflectionTip,
 } from "@oh-my-opencode/memory-core"
 
-import { estimateSystemTokens } from "../commands/tokens"
-import { childFailureCause } from "./failure-detail"
 import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { withReflectionWriterLock } from "./reflection-writer-lock"
+import { validateSystemBudget } from "./system-budget"
 
 export async function validateRunTip(context: RunFinalizationContext, runDir: string, ledger: ReservationRunLedger) {
   const worktree = worktreeFromLedger(context.identity, ledger)
   await preflightReflectionDescriptions(worktree, ledger.baseSha, worktree.exec, context.warn)
-  return validateCompletion(worktree, ledger.baseSha, worktree.exec, async (entries) => {
-    // A rejected final entry leaves no Git trailer after the branch returns to base.
-    await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries))
+  return validateCompletion(worktree, ledger.baseSha, worktree.exec, {
+    kind: ledger.kind,
+    beforeDrop: async (entries) => {
+      // A rejected final entry leaves no Git trailer after the branch returns to base.
+      await updateRunLedger(join(runDir, "ledger.json"), dropMetadata(entries, worktree.dir))
+    },
   })
 }
 
@@ -38,7 +41,7 @@ export async function resolveFinalizationDecision(
   runDir: string,
   inputLedger: ReservationRunLedger,
   child: RunOutcome,
-): Promise<DurableFinalizationDecision> {
+): Promise<DurableFinalizationDecision | undefined> {
   const ledgerPath = join(runDir, "ledger.json")
   let ledger = await readFinalizationLedger(runDir, inputLedger)
   if (child.runId !== ledger.runId) {
@@ -62,13 +65,66 @@ export async function resolveFinalizationDecision(
     return checkpointed
   }
 
-  const worktree = worktreeFromLedger(context.identity, ledger)
+  const recorded = worktreeFromLedger(context.identity, ledger)
+  // The steps of one pass ask for the same tree listings and diffs: each is read once.
+  const worktree = { ...recorded, exec: rememberObjectReads(recorded.exec) }
   let validated = validatedFromLedger(ledger)
-  if (validated === undefined && existsSync(worktree.dir)) {
+  const mode = ledger.mergePolicy === "auto" ? "auto" : "integration"
+  const finishIfPublished = async () => {
+    if (validated === undefined || validated.tipSha === ledger.baseSha) return undefined
+    const probe = await probeReflectionIntegration(worktree, {
+      mode,
+      runId: ledger.runId,
+      validatedTipSha: validated.tipSha,
+    })
+    if (probe.status !== "integrated") return undefined
+    // Only the integration receipt names the commit this run produced; without it there is nothing to measure.
+    const budget =
+      probe.evidence === "receipt"
+        ? await validateSystemBudget(context, ledger, worktree, {
+            revision: probe.integrationSha,
+            validatedTipSha: validated.tipSha,
+            finishedAt: child.finishedAt,
+          })
+        : {}
+    // The parent shares the validated commit even after the child worktree is removed.
+    const dropped =
+      ledger.droppedCount === undefined
+        ? await readDroppedTrailers(worktree.exec, worktree.parent.dir, ledger.baseSha, validated.tipSha)
+        : []
+    const decision = {
+      outcome: "merged" as const,
+      integrationSha: probe.integrationSha,
+      ...dropMetadata(dropped, worktree.dir),
+      ...ledgerDrop(ledger),
+      ...budget,
+    }
+    await checkpointIntegrated(ledgerPath, decision)
+    await cleanupAndRecord(context, ledger, runDir)
+    return decision
+  }
+  const discard = async () => {
+    const decision = { outcome: "no_changes" as const, reason: "stale_dream" }
+    // Dropped whole: a note an earlier check put back is not reported as left either.
+    await updateRunLedger(ledgerPath, { droppedCount: undefined, dropReason: undefined })
+    await checkpointDecision(ledgerPath, decision)
+    context.automaticDream?.logDisabled(ledger.runId)
+    await cleanupAndRecord(context, ledger, runDir)
+    return decision
+  }
+  // With dreams off, only what already landed is finished: nothing more is validated or merged.
+  const disabled = context.automaticDream?.disabled(ledger)
+  if (disabled === "hold") return undefined
+  if (disabled && validated !== undefined) return (await finishIfPublished()) ?? discard()
+  // A dream is checked again after a checkpoint: a version without the lost-text rule may have written it.
+  if (!disabled && (validated === undefined || ledger.kind === "dream") && existsSync(worktree.dir)) {
     const validation = await validateRunTip(context, runDir, ledger)
     const dropped = "dropped" in validation ? (validation.dropped ?? []) : []
     // A failing validation carries no dropped list, but its drops were already recorded in the ledger.
-    const drop = dropped.length > 0 ? dropMetadata(dropped) : ledgerDrop(await readFinalizationLedger(runDir, ledger))
+    const drop =
+      dropped.length > 0
+        ? dropMetadata(dropped, worktree.dir)
+        : ledgerDrop(await readFinalizationLedger(runDir, ledger))
     if (validation.status === "valid") {
       maybeKillAt("after-validate")
       if (ledger.targetDoc !== undefined && pathsOutsideTarget(validation, [ledger.targetDoc]).length > 0) {
@@ -90,16 +146,32 @@ export async function resolveFinalizationDecision(
         ...drop,
       })
     } else if (validation.status === "no_changes") {
+      // Asked again before this settles: it would consume the journal and record what was put back.
+      const stopped = context.automaticDream?.disabled(ledger)
+      if (stopped === "hold") return undefined
+      if (stopped) return discard()
       // Every entry the run wrote was refused: say so instead of reading as "nothing to do".
       const note = validation.dropped?.length ? describeDroppedEntries(validation.dropped) : undefined
-      const decision = { outcome: "no_changes" as const, ...drop, ...(note === undefined ? {} : { detail: note }) }
+      const budget = await validateSystemBudget(context, ledger, worktree, {
+        revision: ledger.baseSha,
+        validatedTipSha: validation.tipSha,
+        finishedAt: child.finishedAt,
+      })
+      const detail = [note, budget.detail].filter(Boolean).join("; ") || undefined
+      const decision = {
+        outcome: "no_changes" as const,
+        ...drop,
+        ...(budget.reason === undefined ? {} : { reason: budget.reason }),
+        ...(detail === undefined ? {} : { detail }),
+      }
       await updateRunLedger(ledgerPath, {
         finalizePhase: "validated",
         validatedTipSha: validation.tipSha,
         validatedChangedPaths: [],
         ...drop,
         finalizeOutcome: decision.outcome,
-        ...(note === undefined ? {} : { finalizeDetail: note }),
+        ...(decision.reason === undefined ? {} : { finalizeReason: decision.reason }),
+        ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
       })
       await cleanupAndRecord(context, ledger, runDir)
       return decision
@@ -121,13 +193,17 @@ export async function resolveFinalizationDecision(
     if (ledger.mergePolicy === "auto") {
       const legacy = await probeLegacyAutoRunReceipt(worktree, ledger.runId)
       if (legacy.status === "integrated") {
-        const budget = await validateIntegratedDreamBudget(context, ledger)
+        const budget = await validateSystemBudget(context, ledger, worktree, {
+          revision: legacy.integrationSha,
+          finishedAt: child.finishedAt,
+        })
         const decision = { outcome: "merged" as const, integrationSha: legacy.integrationSha, ...budget }
         await checkpointIntegrated(ledgerPath, decision)
         await cleanupAndRecord(context, ledger, runDir)
         return decision
       }
     }
+    if (disabled) return discard()
     const decision = { outcome: "failed" as const, reason: "missing_validated_tip" }
     await checkpointDecision(ledgerPath, decision)
     await cleanupAndRecord(context, ledger, runDir)
@@ -135,35 +211,20 @@ export async function resolveFinalizationDecision(
   }
 
   if (validated.tipSha === ledger.baseSha) {
-    const decision = { outcome: "no_changes" as const }
+    const decision = {
+      outcome: "no_changes" as const,
+      ...(await validateSystemBudget(context, ledger, worktree, {
+        revision: ledger.baseSha,
+        validatedTipSha: validated.tipSha,
+        finishedAt: child.finishedAt,
+      })),
+    }
     await checkpointDecision(ledgerPath, decision)
     await cleanupAndRecord(context, ledger, runDir)
     return decision
   }
-  const mode = ledger.mergePolicy === "auto" ? "auto" : "integration"
-  const probe = await probeReflectionIntegration(worktree, {
-    mode,
-    runId: ledger.runId,
-    validatedTipSha: validated.tipSha,
-  })
-  if (probe.status === "integrated") {
-    const budget = await validateIntegratedDreamBudget(context, ledger)
-    // The parent shares the validated commit even after the child worktree is removed.
-    const dropped =
-      ledger.droppedCount === undefined
-        ? await readDroppedTrailers(worktree.exec, worktree.parent.dir, ledger.baseSha, validated.tipSha)
-        : []
-    const decision = {
-      outcome: "merged" as const,
-      integrationSha: probe.integrationSha,
-      ...dropMetadata(dropped),
-      ...ledgerDrop(ledger),
-      ...budget,
-    }
-    await checkpointIntegrated(ledgerPath, decision)
-    await cleanupAndRecord(context, ledger, runDir)
-    return decision
-  }
+  const published = await finishIfPublished()
+  if (published !== undefined) return published
   if (!existsSync(worktree.dir)) {
     const decision = { outcome: "failed" as const, reason: "missing_worktree" }
     await checkpointDecision(ledgerPath, decision)
@@ -172,18 +233,34 @@ export async function resolveFinalizationDecision(
   // Keep the existing diagnostic detail for a partial drop, including for older validated checkpoints.
   const dropped = await readDroppedTrailers(worktree.exec, worktree.dir, ledger.baseSha, validated.tipSha)
   const droppedNote = dropped.length > 0 ? describeDroppedEntries(dropped) : undefined
-  const integrated = await integrateValidatedReflection(worktree, {
-    mode,
-    runId: ledger.runId,
-    summary: `${ledger.trigger} ${ledger.runId}`,
-    validated,
-    withWriterLock: (operation) => withReflectionWriterLock(context, operation),
+  const tip = validated
+  // Asked again inside the lock: the setting can change, or the commit land, while the run waits for it.
+  const integrated = await withReflectionWriterLock(context, async () => {
+    const stopped = context.automaticDream?.disabled(ledger)
+    if (stopped) return stopped
+    return integrateValidatedReflection(worktree, {
+      mode,
+      runId: ledger.runId,
+      summary: `${ledger.trigger} ${ledger.runId}`,
+      validated: tip,
+      withWriterLock: (operation) => operation(),
+      stopped: () => context.automaticDream?.disabled(ledger) ?? false,
+    })
   })
+  if (integrated === "hold") return undefined
+  if (integrated === true) return (await finishIfPublished()) ?? discard()
   maybeKillAt("after-merge")
-  const budget = integrated.outcome === "merged" ? await validateIntegratedDreamBudget(context, ledger) : {}
+  const budget =
+    integrated.outcome === "merged" && integrated.integrationSha !== undefined
+      ? await validateSystemBudget(context, ledger, worktree, {
+          revision: integrated.integrationSha,
+          validatedTipSha: validated.tipSha,
+          finishedAt: child.finishedAt,
+        })
+      : {}
   const decision: DurableFinalizationDecision = {
     outcome: integrated.outcome,
-    ...dropMetadata(dropped),
+    ...dropMetadata(dropped, worktree.dir),
     ...ledgerDrop(ledger),
     ...(integrated.detail === undefined && droppedNote === undefined
       ? {}
@@ -198,17 +275,15 @@ export async function resolveFinalizationDecision(
 }
 
 function dropMetadata(
-  entries: readonly { readonly reason: string }[],
+  entries: readonly { readonly path: string; readonly reason: string }[],
+  worktreeDir: string,
 ): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {
   if (entries.length === 0) return {}
-  const causes = entries.map((entry) => childFailureCause(entry.reason))
-  const frontmatter = causes.some((cause) => cause?.startsWith("invalid frontmatter:"))
-  const secret = causes.some((cause) => cause?.startsWith("secret_like_content:"))
-  return {
-    droppedCount: entries.length,
-    dropReason:
-      frontmatter && secret ? "mixed" : frontmatter ? "frontmatter" : secret ? "secret_like_content" : "validation",
-  }
+  const dropReason = dropReasonOf(entries)
+  // That notice counts the notes left as they were: a new note that was left out is not in the worktree, and not one.
+  const counted =
+    dropReason === "lost_text" ? entries.filter((entry) => existsSync(join(worktreeDir, entry.path))) : entries
+  return { droppedCount: counted.length, dropReason }
 }
 
 function ledgerDrop(ledger: ReservationRunLedger): Pick<DurableFinalizationDecision, "droppedCount" | "dropReason"> {
@@ -255,25 +330,6 @@ async function checkpointIntegrated(path: string, decision: DurableFinalizationD
     ...(decision.detail === undefined ? {} : { finalizeDetail: decision.detail }),
     integrationSha: decision.integrationSha,
   })
-}
-
-async function validateIntegratedDreamBudget(
-  context: RunFinalizationContext,
-  ledger: ReservationRunLedger,
-): Promise<Pick<DurableFinalizationDecision, "reason" | "detail">> {
-  if (ledger.kind !== "dream" || ledger.origin === undefined || ledger.systemTokenTarget === undefined) return {}
-  const estimate = await estimateSystemTokens(context.identity.paths.repo)
-  const validation = validateDreamTokenBudget({
-    origin: ledger.origin,
-    totalTokens: estimate.totalTokens,
-    targetTokens: ledger.systemTokenTarget,
-  })
-  if (validation.status === "budget_not_met") {
-    return { reason: "budget_not_met", detail: validation.detail }
-  }
-  return {
-    detail: `Committed system/ estimate is ${validation.totalTokens} tokens; dream target is below ${validation.targetTokens} tokens`,
-  }
 }
 
 /**

@@ -136,8 +136,9 @@ export async function executeReflectionRun(input: {
     return finalizeExecutionFailure(input, worktree, launchedLedger, error)
   }
   if (!launchedLedger) throw new Error("Missing reflection launch ledger")
-  const finalized = await finalizeRecordedOutcome(input.finalizationContext(), runDir, launchedLedger)
-  return requireFinalizedResult(finalized)
+  const context = input.finalizationContext()
+  const finalized = await finalizeRecordedOutcome(context, runDir, launchedLedger)
+  return requireFinalizedResult(finalized, context, launchedLedger)
 }
 
 async function finalizeExecutionFailure(
@@ -149,13 +150,14 @@ async function finalizeExecutionFailure(
   const runDir = join(input.options.identity.paths.reflection, "runs", input.run.runId)
   if (existsSync(join(runDir, "ledger.json"))) {
     if (!ledger) throw new Error(`Finalization ledger mismatch: ${input.run.runId}`)
+    const context = input.finalizationContext()
     const finalized =
       error instanceof MemoryModelExhaustedError
-        ? await overrideFailedReservationRun(input.finalizationContext(), runDir, ledger, error.message)
-        : await failReservationRun(input.finalizationContext(), runDir, ledger, "failed", errorMessage(error), {
+        ? await overrideFailedReservationRun(context, runDir, ledger, error.message)
+        : await failReservationRun(context, runDir, ledger, "failed", errorMessage(error), {
             recoverWorktreeTip: isSupervisorDeathWithoutOutcome(error),
           })
-    return requireFinalizedResult(finalized)
+    return requireFinalizedResult(finalized, context, ledger)
   }
   const discarded = worktree === undefined ? undefined : await discardWorktree(worktree)
   return {

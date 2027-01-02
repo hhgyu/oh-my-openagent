@@ -31,6 +31,8 @@ interface DreamTriggerDeps {
   readonly settings: (bound: BoundMemorySession) => DreamTriggerSettings
   /** The bind-time pressure probe (`dream-budget.ts` `underSystemTokenPressure`). */
   readonly pressure: (bound: BoundMemorySession) => Promise<boolean>
+  /** Tells the person what an earlier dream left for them, once a turn of theirs settled. */
+  readonly notice: (bound: BoundMemorySession) => Promise<void>
   readonly hasUserActivity: (sessionID: string) => boolean
   readonly isOwnedSession: (sessionID: string) => boolean
   readonly logger: MemoryLogger
@@ -102,11 +104,18 @@ export function createDreamTriggers(deps: DreamTriggerDeps) {
     })
   }
 
+  /** A pressure request never waits behind other memory work, so a busy refusal is retried at the next settle. */
+  async function requestPressure(bound: BoundMemorySession): Promise<void> {
+    const outcome = await deps.request(bound, "pressure")
+    if (!closed && !outcome.fired && outcome.rejection === "busy") deferredPressure.add(bound.sessionID)
+  }
+
   async function arm(sessionID: string): Promise<void> {
     const epoch = epochs.get(sessionID) ?? 0
     const bound = await deps.resolve(sessionID)
     if (bound === undefined || !eligible(sessionID) || (epochs.get(sessionID) ?? 0) !== epoch) return
-    if (deferredPressure.delete(sessionID)) await deps.request(bound, "pressure")
+    await deps.notice(bound)
+    if (deferredPressure.delete(sessionID)) await requestPressure(bound)
     const idleMinutes = deps.settings(bound).idleMinutes
     if (closed || idleMinutes <= 0 || (epochs.get(sessionID) ?? 0) !== epoch) return
     const previous = armed.get(sessionID)
@@ -135,7 +144,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps) {
       if (closed || deps.isOwnedSession(bound.sessionID)) return
       track(async () => {
         if (!(await deps.pressure(bound)) || closed) return
-        if (deps.hasUserActivity(bound.sessionID)) await deps.request(bound, "pressure")
+        if (deps.hasUserActivity(bound.sessionID)) await requestPressure(bound)
         else deferredPressure.add(bound.sessionID)
       })
     },

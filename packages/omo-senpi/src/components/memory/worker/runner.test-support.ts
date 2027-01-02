@@ -18,6 +18,7 @@ import type { SenpiOmoConfigResult } from "../../config-resolution"
 import type { ResolveAndPreflightMemoryLaunch } from "./memory-launch-preflight"
 import type { ReflectionCompletionApi } from "./completion"
 import { SenpiSubprocessRunner } from "./runner"
+import type { SenpiSubprocessRunnerOptions } from "./runner-types"
 import type { ReflectionSpawnArgs } from "./spawn"
 
 export class CapturedCompletionApi implements ReflectionCompletionApi {
@@ -122,6 +123,8 @@ export async function createRunnerHarness(options: {
   readonly resolveParentContextTokens?: () => number | undefined
   readonly resolveParentSessionFile?: () => string | undefined
   readonly resolveParentCacheReusable?: () => boolean
+  /** Rewrites the fake child's spawn arguments after the harness prepared them. */
+  readonly sandbox?: SenpiSubprocessRunnerOptions["sandbox"]
 }): Promise<RunnerHarness> {
   const root = options.root ?? (await mkdtemp(join(tmpdir(), "memory-reflection-worker-")))
   const identity: MemoryIdentity = {
@@ -265,11 +268,12 @@ export async function createRunnerHarness(options: {
                 : options.childMode === "extension-provider-unreachable"
                   ? "model-not-found"
                   : options.childMode
-      return {
+      const prepared = {
         ...spawnArgs,
         command: process.execPath,
         args: [childFixture, mode],
       }
+      return options.sandbox?.(prepared) ?? prepared
     },
   })
 

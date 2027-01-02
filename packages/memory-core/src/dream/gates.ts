@@ -56,7 +56,29 @@ export function resolveDreamTriggerSettings(settings: DreamSettingsSource, agent
   }
 }
 
-export type DreamGateRejection = "disabled" | "shutdown_disabled" | "too_soon" | "insufficient_volume"
+/** The parts of a loaded omo config that say whether its dream setting could be read. */
+export interface LoadedDreamConfig {
+  readonly sources: readonly { readonly exists: boolean; readonly loaded: boolean }[]
+  readonly diagnostics: readonly object[]
+}
+
+const DREAM_SETTING_PATH = /(^|\.)memory\.(agents\.[^.]+\.)?dream(\.|$)/
+
+/** A dream setting that cannot be read is neither on nor off. */
+export function isDreamSettingUnreadable(loaded: LoadedDreamConfig): boolean {
+  return (
+    loaded.sources.some((source) => source.exists && !source.loaded) ||
+    loaded.diagnostics.some(
+      (diagnostic) =>
+        "issuePaths" in diagnostic &&
+        Array.isArray(diagnostic.issuePaths) &&
+        diagnostic.issuePaths.some((path) => DREAM_SETTING_PATH.test(String(path))),
+    )
+  )
+}
+
+export type DreamGateRejection =
+  "unchanged_notes" | "disabled" | "shutdown_disabled" | "too_soon" | "insufficient_volume"
 
 export type DreamGateDecision =
   { readonly allowed: true } | { readonly allowed: false; readonly rejection: DreamGateRejection }
@@ -65,6 +87,8 @@ export type DreamGateDecision =
 export interface DreamGateProbe {
   readonly nowMs: number
   readonly lastDreamAtMs: () => Promise<number | null>
+  /** The last dream left notes as they were (it would have lost text) and the notes are the same since. */
+  readonly notesUnchangedSincePutBack: () => Promise<boolean>
   readonly unreflectedBytes: () => Promise<number>
 }
 
@@ -72,7 +96,8 @@ export interface DreamGateProbe {
  * The single dream gate evaluation. Manual bypasses every automatic gate. Pressure applies
  * dream.enabled and the shared min_hours_between spacing, but not transcript volume. Idle and
  * shutdown additionally require unreflected volume strictly greater than 8192 bytes, while
- * shutdown also requires shutdown_launch.
+ * shutdown also requires shutdown_launch. After a dream that left notes as they were, every automatic origin
+ * also waits for a change in the notes, on top of its spacing.
  */
 export async function evaluateDreamGates(
   origin: DreamOrigin,
@@ -83,9 +108,14 @@ export async function evaluateDreamGates(
   if (!settings.enabled) return { allowed: false, rejection: "disabled" }
   if (origin === "shutdown" && !settings.shutdownLaunch) return { allowed: false, rejection: "shutdown_disabled" }
   const lastDreamAtMs = await probe.lastDreamAtMs()
-  if (lastDreamAtMs !== null && probe.nowMs - lastDreamAtMs <= settings.minHoursBetween * 3_600_000) {
+  if (
+    lastDreamAtMs !== null &&
+    lastDreamAtMs <= probe.nowMs &&
+    probe.nowMs - lastDreamAtMs <= settings.minHoursBetween * 3_600_000
+  ) {
     return { allowed: false, rejection: "too_soon" }
   }
+  if (await probe.notesUnchangedSincePutBack()) return { allowed: false, rejection: "unchanged_notes" }
   if (origin !== "pressure" && (await probe.unreflectedBytes()) <= DREAM_VOLUME_GATE_BYTES) {
     return { allowed: false, rejection: "insufficient_volume" }
   }
@@ -94,6 +124,14 @@ export async function evaluateDreamGates(
 
 /** Reads the todo 13 dream ledger (runtime/dream/state.json); absent or malformed means never. */
 export async function readLastDreamAtMs(runtimeDir: string): Promise<number | null> {
+  const state = await readDreamState(runtimeDir)
+  if (typeof state?.last_dream_at !== "string") return null
+  const parsedMs = Date.parse(state.last_dream_at)
+  return Number.isFinite(parsedMs) ? parsedMs : null
+}
+
+/** The dream ledger as written, or null when it is absent or malformed. */
+export async function readDreamState(runtimeDir: string): Promise<Record<string, unknown> | null> {
   let raw: string
   try {
     raw = await readFile(join(runtimeDir, "dream", "state.json"), "utf8")
@@ -103,9 +141,7 @@ export async function readLastDreamAtMs(runtimeDir: string): Promise<number | nu
   }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed) || typeof parsed.last_dream_at !== "string") return null
-    const parsedMs = Date.parse(parsed.last_dream_at)
-    return Number.isFinite(parsedMs) ? parsedMs : null
+    return isRecord(parsed) ? parsed : null
   } catch (error) {
     if (error instanceof SyntaxError) return null
     throw error

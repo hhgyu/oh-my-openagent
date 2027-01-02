@@ -28,7 +28,15 @@ export interface ReservationStatePort extends ReflectionReservationPort {
   ): Promise<ReservedRun | undefined>
 }
 
+/** Whether an automatic dream may still change anything, asked again at every step that would. */
+export interface AutomaticDreamPort {
+  /** "hold": the setting cannot be read, so nothing is published or dropped until it can. */
+  disabled(request: Pick<ReservedRun["request"], "trigger" | "origin">): boolean | "hold"
+  logDisabled(runId: string): void
+}
+
 export interface RunFinalizationContext extends RunLivenessSeams {
+  readonly automaticDream?: AutomaticDreamPort
   readonly identity: MemoryIdentity
   readonly reservation: ReservationStatePort
   /** The reservation a caller observed before its liveness decision; finalization completes against exactly this. */

@@ -25,7 +25,9 @@ describe("memory pressure dream wiring", () => {
     const identityName = "pressure-dream-agent"
     const paths = buildIdentityPaths(root, identityName)
     const repo = new GitMemoryRepo({ dir: paths.repo, agentId: identityName })
-    await repo.init({ seedFiles: [{ relativePath: "system/persona.md", content: "P".repeat(320) }] })
+    await repo.init({
+      seedFiles: [{ relativePath: "system/persona.md", content: `---\ndescription: d\n---\n${"P".repeat(320)}` }],
+    })
     const identity = createMemoryIdentityContext({
       identity: identityName,
       identityPaths: paths,

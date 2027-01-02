@@ -39,6 +39,7 @@ export async function fireDream(input: {
   const decision = await evaluateDreamGates(origin, settings, {
     nowMs: now(),
     lastDreamAtMs: () => readLastDreamAtMs(session.identityPaths.runtime),
+    notesUnchangedSincePutBack: async () => (await loadSelection()).notesUnchangedSincePutBack(session.identityPaths),
     unreflectedBytes: async () => {
       if (!shouldLoadConversations) return 0
       return (await loadSelection()).computeUnreflectedVolumeFast({
@@ -105,10 +106,15 @@ export async function fireDream(input: {
     if (stopped()) return { fired: false, rejection: "aborted" }
     throw error
   }
-  if (stopped()) return { fired: false, rejection: "aborted" }
+  if (result.status === "busy" || result.status === "unchanged_system")
+    return { fired: false, rejection: result.status }
+  if (stopped()) {
+    // Nothing will launch this run, so it must not keep the slot.
+    if (result.status === "active") await session.store.releaseFailedLaunch(result.run)
+    return { fired: false, rejection: "aborted" }
+  }
   if (result.status === "parked") return { fired: false, rejection: "parked" }
   if (result.status === "active") {
-    if (stopped()) return { fired: false, rejection: "aborted" }
     try {
       session.launch(result.run)
     } catch (error: unknown) {

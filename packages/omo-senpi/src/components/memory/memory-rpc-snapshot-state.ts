@@ -2,6 +2,7 @@ import { join } from "node:path"
 
 import { GitMemoryRepo, createNodeGitExec, type GitTreeSizedEntry } from "@oh-my-opencode/memory-core"
 
+import { estimateCommittedSystemTokens, type CommittedNotesReader } from "@oh-my-opencode/memory-core/commands/tokens"
 import type { MemoryIdentityContext } from "./context"
 import type { MemoryRpcActiveRun, MemoryRpcGitRepo, MemoryRpcLastOutcome, MemoryRpcSnapshot } from "./memory-rpc-bridge"
 import { readMemoryRpcJournalState } from "./memory-rpc-journal-state"
@@ -115,14 +116,12 @@ export async function readMemoryRpcRepoState(
 ): Promise<MemoryRpcSnapshot["repo"]> {
   const [head, dirtyPaths] = await Promise.all([repo.head(), readDirtyPaths(repo)])
   if (head === null) return { dirty: dirtyPaths > 0, dirtyPaths, systemTokensEstimate: 0 }
-  const [committedAt, subject, stats] = await Promise.all([
+  const [committedAt, subject, stats, systemTokensEstimate] = await Promise.all([
     repo.headCommitTimestamp().catch(() => null),
     repo.headSubject().catch(() => null),
     readTreeStats(asTreeRepo(repo), head, treeStats),
+    estimateSystemTokens(repo, head, tokenEstimates),
   ])
-  const systemTokensEstimate =
-    stats === undefined ? (tokenEstimates.get(head) ?? 0) : Math.floor(stats.systemMarkdownBytes / 4)
-  if (stats !== undefined) tokenEstimates.set(head, systemTokensEstimate)
   return {
     headSha: head,
     ...(subject === null ? {} : { headSubject: subject }),
@@ -141,7 +140,7 @@ export async function readMemoryRpcRepoState(
 }
 
 /**
- * One sized-tree walk per commit feeds both the token estimate and the size fields; a repeat sync
+ * One sized-tree walk per commit feeds the size fields; a repeat sync
  * on the same HEAD reuses the cached stats, and a failed walk yields `undefined` so every derived
  * field is omitted rather than reported as a bogus zero.
  */
@@ -177,44 +176,46 @@ export interface MemoryTreeStats {
   readonly totalBytes: number
   readonly fileCount: number
   readonly systemBytes: number
-  /** `system/**\/*.md` only: the compiled-memory surface behind `systemTokensEstimate`. */
-  readonly systemMarkdownBytes: number
   readonly byTopLevel: Record<string, number>
 }
 
-/** Walks `system/*.md` once per commit; a repeat sync on the same HEAD reuses the cached estimate. */
+/**
+ * The prompt size of the `system/` notes, once per commit unless one is still to expire. This is a display
+ * field the snapshot always carries, so a repo that cannot be read keeps 0, as it did before.
+ */
 export async function estimateSystemTokens(
-  repo: MemoryRpcTreeRepo,
+  repo: Partial<CommittedNotesReader>,
   head: string,
   cache: Map<string, number>,
 ): Promise<number> {
   const cached = cache.get(head)
   if (cached !== undefined) return cached
-  const stats = await readTreeStats(repo, head, undefined)
-  if (stats === undefined) return 0
-  const estimate = Math.floor(stats.systemMarkdownBytes / 4)
-  cache.set(head, estimate)
-  return estimate
+  const { lsTreeBlobs, readBlobs } = repo
+  if (lsTreeBlobs === undefined || readBlobs === undefined) return 0
+  try {
+    const estimate = await estimateCommittedSystemTokens(
+      { lsTreeBlobs: lsTreeBlobs.bind(repo), readBlobs: readBlobs.bind(repo) },
+      head,
+    )
+    if (estimate.nextExpiryAtMs === undefined) cache.set(head, estimate.totalTokens)
+    return estimate.totalTokens
+  } catch {
+    return 0
+  }
 }
 
 export function memoryTreeStats(entries: readonly GitTreeSizedEntry[]): MemoryTreeStats {
   const byTopLevel: Record<string, number> = {}
   let totalBytes = 0
   let systemBytes = 0
-  let systemMarkdownBytes = 0
   for (const entry of entries) {
     totalBytes += entry.bytes
     if (entry.path.startsWith("system/")) systemBytes += entry.bytes
-    if (isSystemMarkdown(entry.path)) systemMarkdownBytes += entry.bytes
     const slash = entry.path.indexOf("/")
     const topLevel = slash === -1 ? entry.path : entry.path.slice(0, slash)
     byTopLevel[topLevel] = (byTopLevel[topLevel] ?? 0) + entry.bytes
   }
-  return { totalBytes, fileCount: entries.length, systemBytes, systemMarkdownBytes, byTopLevel }
-}
-
-function isSystemMarkdown(path: string): boolean {
-  return path.startsWith("system/") && path.endsWith(".md")
+  return { totalBytes, fileCount: entries.length, systemBytes, byTopLevel }
 }
 
 interface HealthState {
@@ -258,6 +259,8 @@ export function createMemoryRpcGitRepo(repoPath: string): MemoryRpcGitRepo & Mem
     lsTree: (revision, path) => repo.lsTree(revision, path),
     lsTreeSized: (revision) => repo.lsTreeSized(revision),
     show: (revision, path) => repo.show(revision, path),
+    lsTreeBlobs: (revision) => repo.lsTreeBlobs(revision),
+    readBlobs: (oids) => repo.readBlobs(oids),
     countCommitsSince: (sinceISO) => countCommitsSince(repoPath, sinceISO),
     recentCommits: (limit) => repo.log({ limit }),
   }

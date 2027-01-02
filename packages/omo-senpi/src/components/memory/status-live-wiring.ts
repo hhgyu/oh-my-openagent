@@ -122,8 +122,8 @@ function defaultGitRepo(repoPath: string): GitRepoForStatus {
   return {
     head: () => repo.head(),
     headCommitTimestamp: () => repo.headCommitTimestamp(),
-    lsTree: (revision, path) => repo.lsTree(revision, path),
-    show: (revision, path) => repo.show(revision, path),
+    lsTreeBlobs: (revision) => repo.lsTreeBlobs(revision),
+    readBlobs: (oids) => repo.readBlobs(oids),
     status: (paths) => repo.status(paths ?? []),
   }
 }

@@ -22,6 +22,7 @@ export { planFactsMutation, FactsPlanParentDirtyError } from "@oh-my-opencode/me
 export {
   computeUnreflectedVolumeFast,
   loadConversations,
+  notesUnchangedSincePutBack,
   selectLoadedConversations,
 } from "@oh-my-opencode/memory-core/dream-selection"
 // The background maintenance pass runs runtime retention and the host sweep only when one is due, so the entry bundle loads them from here.
@@ -29,9 +30,19 @@ export { retentionResumePending, runMaintenanceHostSweep, runMaintenanceRetentio
 // The stale reflection-lock reaper runs once per session on the first settled turn, on a stuck holder, and from
 // /doctor fix, so the entry bundle loads it from here.
 export { formatStaleLockFixLines, reclaimDeadOwnerLocks, runStaleLockReaper } from "@oh-my-opencode/memory-core"
-// memory-core's `#memory-completion-links` (the dream archive link repair, #12642) maps here in the plugin manifest:
+// memory-core's `#memory-completion-links` (the dream archive link repair, #12642, and the note checks) maps here in the plugin manifest:
 // it runs only when a dream or reflection run is finalized, so the entry bundle loads it from here.
-export { applyLinkRepair, recognizeLinkRepair } from "@oh-my-opencode/memory-core/completion-links"
+export { deliverDreamBudgetNotice } from "../dream-budget-delivery"
+export {
+  applyLinkRepair,
+  dreamBudget,
+  findLinkedRemovals,
+  findLostLines,
+  findProtectedNotes,
+  findShrunkNotes,
+  recognizeLinkRepair,
+  squashWithoutPaths,
+} from "@oh-my-opencode/memory-core/completion-links"
 
 type CommandRegistrar = (pi: MemoryCommandPort, deps: MemoryCommandDeps) => void
 

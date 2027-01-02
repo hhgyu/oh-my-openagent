@@ -16,6 +16,7 @@
 import {
   cleanupReflectionWorktree,
   describeDroppedEntries,
+  dropReasonOf,
   integrateValidatedReflection,
   pathsOutsideTarget,
   preflightReflectionDescriptions,
@@ -35,26 +36,32 @@ export async function decideReflection(input: {
   readonly child: ReflectionChildResult
   readonly withWriterLock: WriterLock
   readonly warn: Warn
+  /** Asked again at every step that would publish: the dream setting can change while the child runs. */
+  readonly stopped: () => boolean
 }): Promise<ReflectionDecision> {
   const { child, worktree, run } = input
   if (child.status === "deadline") return { outcome: "timed_out", reason: "deadline_exceeded", detail: child.detail }
   if (child.status === "failed") return { outcome: "failed", reason: "child_exit", detail: child.detail }
   if (child.status === "cancelled")
     return { outcome: "failed", reason: "cancelled", detail: "the reflection child was cancelled before it settled" }
+  const discarded = { outcome: "no_changes", reason: "stale_dream", discarded: true } as const
+  if (input.stopped()) return discarded
   await preflightReflectionDescriptions(worktree, worktree.baseSha, worktree.exec, (message, fields) => {
     input.warn(message, { ...fields })
   })
-  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
-  const droppedNote =
-    validation.status === "valid" || validation.status === "no_changes"
-      ? validation.dropped?.length
-        ? describeDroppedEntries(validation.dropped)
-        : undefined
-      : undefined
+  const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec, {
+    kind: run.request.trigger === "dream" ? "dream" : "reflection",
+  })
+  const dropped = validation.status === "valid" || validation.status === "no_changes" ? (validation.dropped ?? []) : []
+  const droppedNote = dropped.length > 0 ? describeDroppedEntries(dropped) : undefined
+  const putBack = dropReasonOf(dropped) === "lost_text"
+  if (validation.status === "no_changes" && input.stopped()) return discarded
   if (validation.status === "no_changes")
     return {
       outcome: "no_changes",
       ...(droppedNote === undefined ? {} : { detail: droppedNote, allEntriesDropped: true }),
+      ...(putBack ? { notesPutBackAt: worktree.baseSha } : {}),
+      validatedTipSha: validation.tipSha,
     }
   if (validation.status !== "valid")
     return { outcome: validation.status, reason: "completion_validation", detail: validation.detail }
@@ -62,18 +69,27 @@ export async function decideReflection(input: {
   if (target !== undefined && pathsOutsideTarget(validation, [target]).length > 0) {
     return { outcome: "failed", reason: "invalid_target", detail: "Dream changed paths outside targetDoc" }
   }
-  const integrated = await integrateValidatedReflection(worktree, {
-    mode: "auto",
-    runId: run.runId,
-    summary: `${run.request.trigger} ${run.runId}`,
-    validated: { tipSha: validation.tipSha, changedPaths: validation.changedPaths },
-    withWriterLock: input.withWriterLock,
-  })
+  // Asked inside the lock: the setting can change while the run waits for it.
+  const integrated = await input.withWriterLock(async () =>
+    input.stopped()
+      ? true
+      : integrateValidatedReflection(worktree, {
+          mode: "auto",
+          runId: run.runId,
+          summary: `${run.request.trigger} ${run.runId}`,
+          validated: { tipSha: validation.tipSha, changedPaths: validation.changedPaths },
+          withWriterLock: (operation) => operation(),
+          stopped: input.stopped,
+        }),
+  )
+  if (integrated === true) return discarded
   const detail = [integrated.detail, droppedNote].filter(Boolean).join("; ")
   return {
     outcome: integrated.outcome,
+    validatedTipSha: validation.tipSha,
     ...(detail === "" ? {} : { detail }),
     ...(integrated.integrationSha === undefined ? {} : { integrationSha: integrated.integrationSha }),
+    ...(putBack ? { notesPutBackAt: integrated.integrationSha ?? worktree.baseSha } : {}),
   }
 }
 

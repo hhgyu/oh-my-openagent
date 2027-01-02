@@ -16,8 +16,14 @@ export interface ReflectionDecision {
   readonly reason?: string
   readonly detail?: string
   readonly integrationSha?: string
+  /** The completion-checked tip of a run that got that far. */
+  readonly validatedTipSha?: string
   /** A `no_changes` run whose every entry the completion gate dropped: it must not clear the park streak. */
   readonly allEntriesDropped?: boolean
+  /** An automatic dream whose setting stopped it: nothing is published and its transcripts stay unread. */
+  readonly discarded?: true
+  /** A dream left notes as they were: the commit they stand at, which holds the next automatic dream. */
+  readonly notesPutBackAt?: string
 }
 
 // Reasons that cannot heal on their own: the child's environment or output is wrong, not busy.
