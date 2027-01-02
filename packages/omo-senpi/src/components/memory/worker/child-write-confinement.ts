@@ -17,6 +17,10 @@ export const CHILD_WRITE_CONFINEMENT_FLAG = "omo-write-confinement"
  * does not run under `sandbox: "off"`, an unavailable sandbox under `"auto"`, or on Windows; this extension holds
  * everywhere.
  *
+ * A path's spelling is checked before anything looks at the disk: opening a UNC path makes Windows contact that
+ * server and offer the user's sign-in. senpi's permission stage looks a `read` path up before any extension hook
+ * runs, so the refusal of remote paths also sits on the `fs.promises` calls that stage makes.
+ *
  * Inside the worktree it also keeps existing notes (#16207): `write` only creates files, a note marked `read_only: true`
  * stays as it is, and only a dream changes `notes/facts/`. `revert_file` takes an edit back to the run's launch commit and
  * `delete_file` deletes, so neither needs an empty `write`.
@@ -59,12 +63,15 @@ export function writeChildWriteConfinement(
 }
 
 const CONFINEMENT_MODULE = `import { execFileSync } from "node:child_process"
-import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { lstatSync, mkdirSync, promises, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
+import { fileURLToPath } from "node:url"
 
 function insideTree(root, target) {
   const rest = relative(root, target)
   if (rest === "" || rest === ".." || rest.startsWith(".." + sep) || isAbsolute(rest)) return false
+  // relative() ignores case on Windows, where a folder can still tell two cases apart.
+  if (!target.startsWith(root + sep)) return false
   return rest.split(sep)[0].toLowerCase() !== ".git"
 }
 
@@ -74,6 +81,64 @@ function allowed(target) {
 
 function readable(target) {
   return target === ROOTS.root || insideTree(ROOTS.root, target) || ROOTS.inputs.includes(target)
+}
+
+// UNC and device paths, in both slash styles.
+const REMOTE = /^[\\\\/]{2}|^[\\\\/]\\?\\?[\\\\/]/
+const UNICODE_SPACES = /[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g
+
+/** A UNC or device path outside the run's own folders, which may themselves be on a share. */
+function remote(path) {
+  if (!REMOTE.test(path)) return false
+  const spelled = normalize(path)
+  return ![ROOTS.memoryDir, ROOTS.root, ...ROOTS.inputs].some((own) => spelled === normalize(own) || spelled.startsWith(normalize(own) + sep))
+}
+
+/** What is wrong with the way a path is written, or undefined. Reads no file system. */
+function misspelling(written) {
+  // The forms senpi's tools accept for one path: other spaces, a leading @, quotes, a file URL.
+  let path = written.replace(UNICODE_SPACES, " ").replace(/^@/, "")
+  path = /^\\s*@?(["'])(.+)\\1\\s*$/.exec(path)?.[2] ?? path
+  if (/^\\s*file:/i.test(path)) {
+    try {
+      path = fileURLToPath(path.trim())
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error
+      return "it is not the URL of a local file"
+    }
+  }
+  if (remote(path.trimStart())) return "it is a network or device path"
+  const drive = /^\\s*[A-Za-z]:/.exec(path)?.[0] ?? ""
+  const rest = path.slice(drive.length)
+  if (drive !== "" && !/^[\\\\/]/.test(rest)) return "it is relative to a drive's current folder"
+  if (rest.includes(":")) return "it has a colon after the drive"
+  if (rest.split(/[\\\\/]/).some((part) => part !== "." && part !== ".." && /[. ]$/.test(part))) return "a name in it ends in a dot or a space"
+  return undefined
+}
+
+/** Why a call is refused for how one of its paths is written, or undefined. */
+function spellingRefusal(paths) {
+  for (const path of paths) {
+    const problem = typeof path === "string" ? misspelling(path) : undefined
+    if (problem !== undefined) return path + " is not a path this run accepts: " + problem + ". Use a plain path under MEMORY_DIR=" + ROOTS.memoryDir + "."
+  }
+  return undefined
+}
+
+/** The paths a call names, search roots included. */
+function pathArguments(toolName, input) {
+  return [input?.path, toolName === "find" ? input?.pattern : undefined, toolName === "grep" ? input?.glob : undefined].flat()
+}
+
+// senpi's permission stage asks these about a read's path before any tool_call handler runs.
+function refuseRemoteLookups() {
+  for (const name of ["lstat", "stat", "readlink", "readdir", "realpath"]) {
+    const lookup = promises[name]
+    promises[name] = (path, ...rest) =>
+      remote(String(path))
+        ? Promise.reject(Object.assign(new Error("UNC and device paths are refused: " + path), { code: "EACCES" }))
+        : lookup.call(promises, path, ...rest)
+  }
 }
 
 const READING_TOOLS = ["read", "grep", "find", "ls"]
@@ -97,7 +162,7 @@ function fromItsSource(pi, name) {
 /** An entry that cannot be resolved is left out. */
 function excluded(canonicalPath) {
   try {
-    return !readable(realTarget(resolve(canonicalPath)))
+    return remote(canonicalPath) || !readable(realTarget(resolve(canonicalPath)))
   } catch {
     return true
   }
@@ -403,10 +468,12 @@ function readRefusalMessage(target) {
 }
 
 export default function confineReflectionChild(pi) {
+  refuseRemoteLookups()
   const registered =
     typeof pi.registerFilesystemPolicy === "function"
       ? pi.registerFilesystemPolicy({
           check({ operation, canonicalPath, toolName }) {
+            if (remote(canonicalPath)) return { allow: false, reason: readRefusalMessage(canonicalPath) }
             const target = realTarget(resolve(canonicalPath))
             if (operation !== "write") {
               return readable(target) ? { allow: true } : { allow: false, reason: readRefusalMessage(canonicalPath) }
@@ -440,6 +507,9 @@ export default function confineReflectionChild(pi) {
     if (!fromItsSource(pi, event.toolName)) {
       return { block: true, reason: "This " + event.toolName + " belongs to another extension; the reflection child runs only its own tools." }
     }
+    // Every path the call names, before anything below looks one up.
+    const spelling = spellingRefusal(pathArguments(event.toolName, event.input))
+    if (spelling !== undefined) return { block: true, reason: spelling }
     if (!walksFiltered && ["grep", "find", "ls"].includes(event.toolName)) {
       return { block: true, reason: "This senpi cannot keep a walk inside MEMORY_DIR, so the reflection child may only read single files." }
     }
@@ -453,6 +523,8 @@ export default function confineReflectionChild(pi) {
       }
       try {
         const cwd = ctx?.cwd ?? process.cwd()
+        const written = spellingRefusal(parsed.ops.flatMap((op) => [op.path, op.from]))
+        if (written !== undefined) return { block: true, reason: "apply_patch refused: " + written }
         for (const op of parsed.ops) {
           if (op.path.length === 0) return { block: true, reason: refusalMessage("(empty path)") }
           const target = realTarget(resolve(cwd, op.path))

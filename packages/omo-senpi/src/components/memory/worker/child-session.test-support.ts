@@ -1,3 +1,4 @@
+import { promises } from "node:fs"
 import type { ExtensionFactory } from "@code-yeongyu/senpi"
 
 /** A real senpi session with the child's guard file loaded, the way the reflection child gets it. */
@@ -9,6 +10,8 @@ export async function openChildSession(options: {
   readonly extensionFactories?: ExtensionFactory[]
 }) {
   const senpi = await import("@code-yeongyu/senpi")
+  // The guard refuses remote lookups for its whole process; a test process gets its own calls back.
+  const lookups = { ...promises }
   const { cwd, agentDir } = options
   const settingsManager = senpi.SettingsManager.inMemory({})
   const resourceLoader = new senpi.DefaultResourceLoader({
@@ -40,6 +43,7 @@ export async function openChildSession(options: {
   const close = async () => {
     session.dispose()
     await session.whenToolChildClosed()
+    Object.assign(promises, lookups)
   }
   return { answer, close }
 }
