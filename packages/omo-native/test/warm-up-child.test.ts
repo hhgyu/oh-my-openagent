@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { spawn } from "node:child_process"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -36,15 +36,19 @@ function isRunning(pid: number): boolean {
 
 // POSIX only: the orphan this guards against is looked up by pid and the launch is ended by its process group.
 describe.skipIf(process.platform === "win32")("the warm-up child of a cold start on Bun", () => {
-  test("is the process the engine's time limit kills, and hands no isolation marker on", async () => {
-    // given
-    const home = mkdtempSync(join(tmpdir(), "omo-warm-"))
+  let home = ""
+  let engine: ChildProcessWithoutNullStreams | undefined
+  let warmUp: { pid: number; ppid: number; child: string; sameOptions: string } | undefined
+
+  // One cold start, over once the engine answers: it does so only after the warm-up child is gone.
+  beforeAll(async () => {
+    home = mkdtempSync(join(tmpdir(), "omo-warm-"))
     mkdirSync(join(home, "tmp"))
     const report = join(home, "warm-up.json")
     const extension = join(home, "blocking.ts")
     writeFileSync(extension, blockingExtension(report))
     const agentDir = join(home, "agent")
-    const engine = spawn(process.execPath, [join(npmPackage(home, extension), "bin", "omo.js"), "--mode", "rpc"], {
+    engine = spawn(process.execPath, [join(npmPackage(home, extension), "bin", "omo.js"), "--mode", "rpc"], {
       cwd: home,
       env: {
         PATH: process.env.PATH ?? "",
@@ -66,32 +70,32 @@ describe.skipIf(process.platform === "win32")("the warm-up child of a cold start
       stdout += chunk.toString()
       if (stdout.includes('"boot-check"')) answered.resolve()
     })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let warmUp: { pid: number; ppid: number; child: string; sameOptions: string } | undefined
+    engine.stdin.write(`${JSON.stringify({ id: "boot-check", type: "get_state" })}\n`)
+    const timer = setTimeout(
+      () => answered.reject(new Error(`the engine never answered: ${stderr.slice(-1500)}`)),
+      START_MS,
+    )
     try {
-      // when: the engine answers only after the warm-up is over
-      engine.stdin.write(`${JSON.stringify({ id: "boot-check", type: "get_state" })}\n`)
-      await Promise.race([
-        answered.promise,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`the engine never answered: ${stderr.slice(-1500)}`)), START_MS)
-        }),
-      ])
-      warmUp = JSON.parse(readFileSync(report, "utf8"))
-
-      // then
-      expect(warmUp).toEqual({
-        pid: expect.any(Number),
-        ppid: engine.pid,
-        child: "undefined",
-        sameOptions: "undefined",
-      })
-      expect(isRunning(warmUp?.pid ?? 0)).toBe(false)
+      await answered.promise
     } finally {
       clearTimeout(timer)
-      if (warmUp && isRunning(warmUp.pid)) process.kill(warmUp.pid, "SIGKILL")
-      if (engine.pid !== undefined && engine.exitCode === null) process.kill(-engine.pid, "SIGKILL")
-      rmSync(home, { recursive: true, force: true })
     }
-  }, 300_000)
+    warmUp = JSON.parse(readFileSync(report, "utf8"))
+  }, START_MS + 60_000)
+
+  afterAll(() => {
+    if (warmUp && isRunning(warmUp.pid)) process.kill(warmUp.pid, "SIGKILL")
+    if (engine?.pid !== undefined && engine.exitCode === null) process.kill(-engine.pid, "SIGKILL")
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test("is the process the engine's time limit kills, and hands no isolation marker on", () => {
+    expect(warmUp).toEqual({
+      pid: expect.any(Number),
+      ppid: engine?.pid ?? 0,
+      child: "undefined",
+      sameOptions: "undefined",
+    })
+    expect(isRunning(warmUp?.pid ?? 0)).toBe(false)
+  })
 })
