@@ -26,7 +26,7 @@ import { migrateLegacyBunGlobalManifest } from "./legacy-bun-global-migration.js
 import { removeLegacyServiceCredentials } from "./legacy-service-credentials.js"
 import { adoptLegacyFlatState, canonicalAgentDir } from "./agent-dir.js"
 import { senpiEnvironment } from "./engine-environment.js"
-import { engineView } from "./engine-isolation.js"
+import { engineRuntimeArgs, engineView } from "./engine-isolation.js"
 import { withHerdrAgentHint } from "./herdr-agent-hint.js"
 import { packageManifest, packageRoot, readJson, releaseBanner, resolveSenpi, updateTarget } from "./package-paths.js"
 import { runSelfUpdate } from "./self-update.js"
@@ -64,7 +64,7 @@ async function bootsWithMemorySyncClaim(args, env) {
   try {
     const { claimsMemorySyncAtBoot } = await import(pathToFileURL(DEVICE_ACCOUNT_SIDECAR).href)
     // The facts of the engine entry spawnSenpi starts, which engine-boot.js checks again in-process.
-    const engine = { execArgv: ownRuntimeArgs(), versions: process.versions }
+    const engine = { execArgv: engineRuntimeArgs(), versions: process.versions }
     return launchClaimsMemorySyncAtBoot(args, engineView(env), claimsMemorySyncAtBoot, engine)
   } catch (error) {
     // Without the sidecar the memory component's registration still selects once when the first session opens.
@@ -91,7 +91,7 @@ async function spawnSenpi(args, withExtension) {
     try {
       process.execve(
         process.execPath,
-        [process.execPath, ...ownRuntimeArgs(), ...engineEntry(senpi), ...finalArgs],
+        [process.execPath, ...engineRuntimeArgs(), ...engineEntry(senpi), ...finalArgs],
         env,
       )
       return
@@ -101,7 +101,7 @@ async function spawnSenpi(args, withExtension) {
   }
   const claimsAtBoot = handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))
   const childArgs = [...engineEntry(senpi, claimsAtBoot), ...finalArgs]
-  await spawnNode(childArgs[0], childArgs.slice(1), { ...(handoff ?? { env }), runtimeArgs: ownRuntimeArgs() })
+  await spawnNode(childArgs[0], childArgs.slice(1), { ...(handoff ?? { env }), runtimeArgs: engineRuntimeArgs() })
 }
 
 // `omo remote attach`: the engine's attach TUI runs as a signal-forwarding child, never an execve replacement,
@@ -111,7 +111,7 @@ export async function runAttachTui(args) {
   const [entry, ...engineArgs] = [...engineEntry(senpi), ...args]
   await spawnNode(entry, engineArgs, {
     env: senpiEnvironment(senpi.packageRoot),
-    runtimeArgs: ownRuntimeArgs(),
+    runtimeArgs: engineRuntimeArgs(),
   })
 }
 
@@ -161,7 +161,7 @@ function setupSuggestionForLaunch() {
  */
 export function engineHostCall(engineArgs, options) {
   const senpi = preparedSenpi()
-  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), ...engineEntry(senpi), ...engineArgs], {
+  const result = spawnSync(process.execPath, [...engineRuntimeArgs(), ...engineEntry(senpi), ...engineArgs], {
     encoding: "utf8",
     env: senpiEnvironment(senpi.packageRoot, options.env),
     windowsHide: true,

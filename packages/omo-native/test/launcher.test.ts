@@ -263,6 +263,7 @@ await runLauncher(["say", "hi", "-e", "/user/plugin"])
         `--config=${own}.toml`,
         "--no-env-file",
         `--tsconfig-override=${own}.json`,
+        `--preload=${join(fixture.packageRoot, "bin", "lib", "engine-preload.js")}`,
         join(fixture.packageRoot, "bin", "lib", "engine-boot.js"),
         join(fixture.packageRoot, "node_modules", "@code-yeongyu", "senpi", "dist", "cli.js"),
         "--extension",

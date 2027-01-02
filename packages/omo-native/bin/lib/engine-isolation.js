@@ -1,8 +1,21 @@
+import { fileURLToPath } from "node:url"
+import { ownRuntimeArgs } from "./own-runtime.js"
+
 // On Bun this launcher starts the engine with its own runtime options (own-runtime.js), and senpi's CLI re-runs itself
 // in a child when it sees any. SENPI_CLI_ISOLATED_CHILD=1 tells it not to, which keeps the memory-sync claim made at
 // boot in the process that runs the agent. The marker is true of that one process only, and senpi never clears it, so it
 // is never put in an environment: a child that inherited it would pass the boot gate without being isolated.
 export const ISOLATED_CHILD_ENV = "SENPI_CLI_ISOLATED_CHILD"
+
+/**
+ * Runtime options for starting the engine. senpi hands them to the warm-up child of a cold start, which is where the
+ * preload among them runs.
+ */
+export function engineRuntimeArgs() {
+  const own = ownRuntimeArgs()
+  if (own.length === 0) return own
+  return [...own, `--preload=${fileURLToPath(new URL("./engine-preload.js", import.meta.url))}`]
+}
 
 /** Whether the engine started by this launcher stays in its process. An inherited inspector still gets senpi's re-run. */
 function keepsOneProcess(env) {
