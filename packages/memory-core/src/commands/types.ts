@@ -6,7 +6,7 @@
 // surface onto these shapes and decides how the returned text reaches the user.
 
 import type { GitExec, MemoryHookChecker, MemoryIdentityPaths } from "../index"
-import { redactSecretLikeMaterial } from "../index"
+import { plainText } from "../display-text"
 import type { TranscriptProvider } from "../search"
 
 export type NotifyLevel = "info" | "warning" | "error"
@@ -71,9 +71,14 @@ export function slashCommand(deps: Pick<MemoryCommandDeps, "commandNames">, name
   return `/${deps.commandNames?.[name] ?? name}`
 }
 
+/** A stored field as plain text on one line. */
+export function displayLine(line: string): string {
+  return plainText(line).replace(/[\t\n]/g, " ")
+}
+
 /** Notify (when a UI is present) and return the same text for headless consumers. */
 export function respond(ctx: MemoryCommandContext, text: string, level: NotifyLevel = "info"): string {
-  const safe = redactSecretLikeMaterial(text)
+  const safe = plainText(text.replaceAll("\r\n", "\n"))
   ctx.ui?.notify(safe, level)
   return safe
 }

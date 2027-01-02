@@ -79,6 +79,7 @@ export function createMemoryProjection(deps: MemoryProjectionDeps): MemoryProjec
     const limits = bound.settings.projection
     const key = [
       bound.identity,
+      repo.dir,
       pin.revision ?? "",
       pin.pinnedAtMs,
       limits.max_entries_per_directory,

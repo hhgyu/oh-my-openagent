@@ -278,7 +278,33 @@ describe("/people (S7d)", () => {
   })
 })
 
+describe("/people stored text", () => {
+  test("#given a name carrying terminal controls #when /people misses #then the reply is plain text on one line", async () => {
+    // given
+    const bound = await seeded()
+
+    // when
+    const result = await createPeopleCommand().run(bound, "no\u001b[32mbody\u0007\u202e")
+
+    // then
+    expect(result.text).toBe('no person matches "nobody"; known slugs: human, jane-doe')
+  })
+})
+
 describe("/palace (S7d)", () => {
+  test("#given a viewers folder whose name hides a character #when /palace runs #then the reply shows the path as plain text", async () => {
+    // given
+    const seededBound = await seeded()
+    const viewers = join(seededBound.paths.viewers, "a\u200bb")
+    const bound = { ...seededBound, paths: { ...seededBound.paths, viewers } }
+
+    // when
+    const result = await createPalaceCommand().run(bound, "")
+
+    // then
+    expect(result.text).toContain(join(seededBound.paths.viewers, "ab"))
+  })
+
   test("#given a seeded identity #when /palace runs #then the viewer is written under the identity runtime and its path reported", async () => {
     // given
     const bound = await seeded()

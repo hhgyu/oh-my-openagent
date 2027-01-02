@@ -1,10 +1,11 @@
 import {
-  agreementItemsOf,
+  parseAgreementsLedger,
+  parseMemoryFile,
   DEFAULT_AGREEMENTS_POLICY,
   knownAgreementsOf,
   readAgreementsWorktree,
   type AgreementsPolicy,
-  type FactsKnownAgreement,
+  type MemoryIdentityPaths,
 } from "@oh-my-opencode/memory-core"
 import type { OmoConfig } from "@oh-my-opencode/omo-config-core"
 
@@ -29,10 +30,10 @@ export function resolveFactsAgreements(config: OmoConfig, identity: string): Fac
   }
 }
 
-export async function readFactsAgreementsPayload(
-  repoDir: string,
-  settings: FactsAgreementsSettings,
-): Promise<{ readonly agreements?: readonly FactsKnownAgreement[] }> {
-  if (!settings.enabled) return {}
-  return { agreements: knownAgreementsOf(agreementItemsOf(await readAgreementsWorktree(repoDir))) }
+export async function readFactsAgreementsPayload(paths: MemoryIdentityPaths, settings: FactsAgreementsSettings) {
+  if (!settings.enabled) return { payload: {} }
+  const content = await readAgreementsWorktree(paths.repo)
+  const { items } = parseAgreementsLedger(content === undefined ? "" : parseMemoryFile(content).body)
+  // Dates, flags and source receipts stay in the parent, outside the model's payload.
+  return { payload: { agreements: knownAgreementsOf(items) } }
 }

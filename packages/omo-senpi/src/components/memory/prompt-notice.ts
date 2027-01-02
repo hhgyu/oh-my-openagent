@@ -38,7 +38,7 @@ export function renderMemoryNotice(inputs: MemoryNoticeInputs): string | undefin
     ...(expired.length === 0 ? [] : [renderExpiredLine(expired)]),
     ...flaggedAgreements.map(
       (item) =>
-        `- ${MEMORY_AGREEMENT_METADATA_TOKEN} (broken x${item.n}): "${item.text}" Do not break it again this session; if the task needs it, stop and ask your person.`,
+        `- ${MEMORY_AGREEMENT_METADATA_TOKEN} (recorded count ${item.n}): "${item.text}" Follow it this session; if the task needs otherwise, stop and ask your person.`,
     ),
   ]
   if (lines.length === 0) return undefined

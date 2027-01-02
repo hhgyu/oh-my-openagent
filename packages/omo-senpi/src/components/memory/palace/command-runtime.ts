@@ -8,6 +8,7 @@ import {
   type PalaceContextResolver,
   type PalacePeopleResolver,
 } from "./report"
+import { displayLine } from "@oh-my-opencode/memory-core/commands/types"
 import { generatePalaceHtml } from "@oh-my-opencode/memory-core/palace"
 
 const UNBOUND_NOTICE = "memory is not bound in this session, so /palace has nothing to render"
@@ -27,17 +28,17 @@ export async function runPalaceCommand(
   const people = resolvePeople?.()
   const { path } = await generatePalaceHtml(identityContext, people === undefined ? {} : { people })
   if (ctx.hasUI === false) {
-    ctx.output?.(path)
+    ctx.output?.(displayLine(path))
     return
   }
   if (isRemoteSession(ctx.env ?? process.env) || ctx.exec === undefined) {
-    reportPalace(ctx, path, "info")
+    reportPalace(ctx, displayLine(path), "info")
     return
   }
 
   const opener = openerFor(ctx.platform ?? process.platform)
   const result = await ctx.exec(opener.command, [...opener.args, path]).catch(() => undefined)
-  if (result === undefined || result.code !== 0) reportPalace(ctx, path, "info")
+  if (result === undefined || result.code !== 0) reportPalace(ctx, displayLine(path), "info")
 }
 
 function openerFor(platform: NodeJS.Platform): { readonly command: string; readonly args: readonly string[] } {

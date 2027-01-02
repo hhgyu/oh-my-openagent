@@ -8,7 +8,14 @@ import { parseMemoryFile, type GitMemoryRepo } from "../index"
 import { parseCommandArgs } from "./args"
 import { runMemoryUnlock } from "./memory-unlock"
 import { hasGitRepo, openRepo, shortSha } from "./repo"
-import { requireIdentity, respond, slashCommand, type MemoryCommandContext, type MemoryCommandDeps } from "./types"
+import {
+  displayLine,
+  requireIdentity,
+  respond,
+  slashCommand,
+  type MemoryCommandContext,
+  type MemoryCommandDeps,
+} from "./types"
 
 function isSystemMarkdown(path: string): boolean {
   return path.startsWith("system/") && path.endsWith(".md")
@@ -34,7 +41,7 @@ async function renderSystemSection(repo: GitMemoryRepo, head: string, paths: rea
     } catch {
       heading = `### ${path} - (invalid frontmatter)`
     }
-    lines.push("", heading, "", body.trimEnd())
+    lines.push("", displayLine(heading), "", body.trimEnd())
   }
   return lines
 }
@@ -42,7 +49,7 @@ async function renderSystemSection(repo: GitMemoryRepo, head: string, paths: rea
 function renderNameSection(title: string, paths: readonly string[]): string[] {
   if (paths.length === 0) return []
   const sorted = [...paths].sort((left, right) => left.localeCompare(right))
-  return ["", `## ${title}`, ...sorted.map((path) => `- ${path}`)]
+  return ["", `## ${title}`, ...sorted.map((path) => `- ${displayLine(path)}`)]
 }
 
 export async function runMemoryViewCommand(

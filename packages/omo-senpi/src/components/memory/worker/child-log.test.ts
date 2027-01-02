@@ -15,6 +15,19 @@ async function reflectionDir(): Promise<string> {
 }
 
 describe("locateReflectionChildLog", () => {
+  test("#given a run whose supervisor failed before a child log existed #when it is located #then the supervisor's output is named", async () => {
+    // given
+    const dir = await reflectionDir()
+    await mkdir(join(dir, "runs", "r0"), { recursive: true })
+    await writeFile(join(dir, "runs", "r0", "supervisor-stderr.log"), "TypeError: boom\n")
+
+    // when
+    const log = await locateReflectionChildLog(dir, "r0")
+
+    // then
+    expect(log).toEqual({ path: join(dir, "runs", "r0", "supervisor-stderr.log"), present: true })
+  })
+
   test("#given a run directory with a stderr log #when it is located #then the absolute path is present", async () => {
     // given
     const dir = await reflectionDir()

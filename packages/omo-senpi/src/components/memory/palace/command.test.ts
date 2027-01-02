@@ -107,6 +107,28 @@ describe("palace command", () => {
     expect(ssh.notifications[0]?.message).toMatch(/[\\/]viewers[\\/]palace-/)
   })
 
+  test("#given a viewer folder with a bidi control in its name #when /palace cannot open it #then the printed path is plain and the opener got the real one", async () => {
+    const fixture = await createPalaceFixture()
+    const viewers = `${fixture.paths.viewers}\u202e`
+    const context = { ...fixture.context, identityPaths: { ...fixture.context.identityPaths, viewers } }
+    const surface = commandContext({})
+    const failing: PalaceCommandContext = {
+      ...surface.ctx,
+      exec: async (command, args) => {
+        surface.execCalls.push({ command, args })
+        return { code: 1, stdout: "", stderr: "" }
+      },
+    }
+    const headless = commandContext({ hasUI: false })
+
+    await runPalace({ ...fixture, context }, failing)
+    await runPalace({ ...fixture, context }, headless.ctx)
+
+    expect(String(surface.execCalls[0]?.args[0])).toContain("\u202e")
+    expect(surface.notifications[0]?.message).toContain("viewers")
+    expect(`${surface.notifications[0]?.message}${headless.outputs[0]}`).not.toContain("\u202e")
+  })
+
   test("#given a headless context #when /palace runs #then the path is returned as command output text", async () => {
     const fixture = await createPalaceFixture()
     const headless = commandContext({ hasUI: false })

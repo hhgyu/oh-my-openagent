@@ -34,20 +34,10 @@ function writeBootstrapStatus(status: SupervisorChildExit): void {
   }
 }
 
-export async function runChildBootstrap(runDir: string): Promise<void> {
+export async function runChildBootstrap(runDir: string, spawnModel: typeof spawn = spawn): Promise<void> {
   if (!(await readRelease())) return
   const manifest = await readRunJson<RunLaunchManifest>(join(runDir, "launch.json"))
   const platform = getSupervisorRuntimePlatform()
-  const child = spawn(manifest.command, [...manifest.args], {
-    cwd: manifest.cwd,
-    env: manifest.env,
-    detached: false,
-    stdio: ["ignore", "inherit", "inherit"],
-    // The bootstrap itself runs without a console on win32, so a console-subsystem child would
-    // allocate a fresh visible one for the whole run unless it is created hidden.
-    windowsHide: true,
-  })
-  writeBootstrapStatus({ code: child.pid ?? null, signal: "MODEL_PID" })
   // TerminateProcess on the model alone leaves its descendants alive. Kill the model's whole tree
   // so a terminated reflection cannot keep working after its worktree is reaped.
   let treeKill: Promise<boolean> | undefined
@@ -57,8 +47,20 @@ export async function runChildBootstrap(runDir: string): Promise<void> {
   const cascadeGraceful = () => {
     if (platform === "win32" || process.platform === "win32") killModelTree()
   }
+  // Before the model starts: a TERM that came first would end this bootstrap by default and leave nobody to enforce
+  // the grace period or end the model's tree.
   process.on("SIGTERM", cascadeGraceful)
   process.on("SIGINT", cascadeGraceful)
+  const child = spawnModel(manifest.command, [...manifest.args], {
+    cwd: manifest.cwd,
+    env: manifest.env,
+    detached: false,
+    stdio: ["ignore", "inherit", "inherit"],
+    // The bootstrap itself runs without a console on win32, so a console-subsystem child would
+    // allocate a fresh visible one for the whole run unless it is created hidden.
+    windowsHide: true,
+  })
+  writeBootstrapStatus({ code: child.pid ?? null, signal: "MODEL_PID" })
   let deadlineFired = false
   const cancelTerm = scheduleSupervisorDeadline(manifest.hardDeadlineAt, () => {
     deadlineFired = true
