@@ -13,6 +13,7 @@ const MAX_MESSAGE_CHARS = 16 * 1024
 export const CHILD_COMMIT_MESSAGE_FILENAME = "commit-message.txt"
 /** A run directory holding this file keeps its worktree: the child's edits in it could not be committed. */
 export const KEPT_WORKTREE_FILENAME = "worktree-kept"
+const HARNESS_TRAILER = /^(agent-id|omo-(?!provenance-stripped\s*:|writer\s*:\s*dream$)[a-z0-9-]*)\s*:/i
 
 export type ChildEditsCommit =
   { readonly status: "untouched" | "committed" } | { readonly status: "failed"; readonly detail: string }
@@ -153,8 +154,9 @@ async function childMessage(runDir: string, kind: "reflection" | "dream"): Promi
     .slice(0, MAX_MESSAGE_CHARS)
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    // Agent-ID is the parent's to write, and the memory tool's trailer would make the commit hooks skip this commit.
-    .filter((line) => !/^(agent-id:|omo-writer:\s*memory-tool)/i.test(line.trim()))
+    // Agent-ID and the Omo-* trailers are the harness's to write: the completion gate, the run merge and the commit
+    // hooks believe them. The personas ask the child for two, which stay.
+    .filter((line) => !HARNESS_TRAILER.test(line.trim()))
   const message = lines.join("\n").trim()
   return `${message || `chore(${kind}): update memory`}\n`
 }
