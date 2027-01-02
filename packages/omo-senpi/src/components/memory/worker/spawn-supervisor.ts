@@ -3,7 +3,7 @@ import { withRunTerminalGate } from "./run-terminal-gate"
 import { recoverRetryPublication, runTerminalClaimPath } from "./run-terminal-claim"
 import { parseReservationRunLedger, type ReservationRunLedger } from "./reservation-run-ledger"
 import { spawn } from "node:child_process"
-import { existsSync, readFileSync } from "@oh-my-opencode/memory-core/fs"
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "@oh-my-opencode/memory-core/fs"
 import { mkdir } from "@oh-my-opencode/memory-core/fs"
 import { dirname, join } from "node:path"
 
@@ -18,7 +18,14 @@ import { emitMemoryReceipt, runReceipt, type ReceiptWarn, type RunReceiptLedger 
 import { requireRunMetadata } from "./spawn-metadata"
 import { describeReflectionLauncher } from "./launcher-identity"
 import { waitForRunCompletion } from "./run-sentinel"
-import { defaultSupervisorPath, definedEnvironment, isNodeSignal, readTail } from "./spawn-supervisor-support"
+import { SUPERVISOR_STDERR_FILENAME } from "./child-log"
+import {
+  defaultSupervisorPath,
+  definedEnvironment,
+  isNodeSignal,
+  readTail,
+  supervisorFailureCause,
+} from "./spawn-supervisor-support"
 import type { ReflectionChildResult, ReflectionSandbox, ReflectionSpawnArgs } from "./spawn-types"
 
 /** Prefix of the error the launcher sees when the supervisor exits without a complete outcome. */
@@ -186,14 +193,20 @@ async function runSupervisedChild(input: {
     await writeRunJsonAtomic(join(input.runDir, "launch.json"), launch)
   })
 
+  // A supervisor that fails before its child has logs explains itself only here. Appended so that a
+  // late write lands after the bounded tail; emptied so an earlier attempt's cause is not reported.
+  const supervisorStderrPath = join(input.runDir, SUPERVISOR_STDERR_FILENAME)
+  writeFileSync(supervisorStderrPath, "", { mode: 0o600 })
+  const supervisorStderr = openSync(supervisorStderrPath, "a")
   const supervisor = spawn(process.execPath, [input.supervisorPath ?? defaultSupervisorPath(), input.runDir], {
     env: { ...process.env, ...input.env, BUN_BE_BUN: "1" },
     detached: true,
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", supervisorStderr],
     // win32 gives a detached child its own console, which flashes an empty terminal window on the
     // user's desktop for every reflection run. CREATE_NO_WINDOW keeps the detachment, drops the window.
     windowsHide: true,
   })
+  closeSync(supervisorStderr)
   supervisor.unref()
   const outcomePath = join(input.runDir, "outcome.json")
   const launchPath = join(input.runDir, "launch.json")
@@ -263,9 +276,13 @@ async function runSupervisedChild(input: {
     supervisor.off("error", onError)
     supervisor.off("close", onClose)
   })
+  // Read on every settle: it also bounds the file.
+  const supervisorCause = supervisorFailureCause(supervisorStderrPath)
   if (result.kind === "error" && !hasCompleteOutcome()) throw result.error
   if (result.kind === "close" && !hasCompleteOutcome()) {
-    throw new Error(`${SUPERVISOR_EXIT_PREFIX} ${result.exit.code ?? result.exit.signal ?? "unknown status"}`)
+    const status = result.exit.code ?? result.exit.signal ?? "unknown status"
+    const cause = supervisorCause === undefined ? "" : `: ${supervisorCause}`
+    throw new Error(`${SUPERVISOR_EXIT_PREFIX} ${status}${cause}`)
   }
   if (result.kind === "outcome" && result.result === "timeout") {
     throw new Error("memory run supervisor did not publish an outcome before its deadline")

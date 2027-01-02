@@ -1,5 +1,10 @@
-import { existsSync, readFileSync } from "@oh-my-opencode/memory-core/fs"
+import { redactSecretLikeMaterial } from "@oh-my-opencode/memory-core"
+import { existsSync, readFileSync, writeFileSync } from "@oh-my-opencode/memory-core/fs"
 import { fileURLToPath } from "node:url"
+
+import { childFailureCause } from "./failure-detail"
+
+const SUPERVISOR_STDERR_MAX_BYTES = 16 * 1024
 
 export function definedEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined))
@@ -62,6 +67,25 @@ const NODE_SIGNALS = new Set<NodeJS.Signals>([
 
 export function isNodeSignal(signal: string | null): signal is NodeJS.Signals {
   return signal !== null && NODE_SIGNALS.has(signal as NodeJS.Signals)
+}
+
+/**
+ * Cuts the supervisor's kept error output to its last lines and returns the one line that names its
+ * failure, with secrets masked. The cut falls on a line boundary so no secret is left half unmasked.
+ */
+export function supervisorFailureCause(path: string): string | undefined {
+  try {
+    let content = readFileSync(path)
+    if (content.length > SUPERVISOR_STDERR_MAX_BYTES) {
+      const tail = content.subarray(content.length - SUPERVISOR_STDERR_MAX_BYTES)
+      const lineEnd = tail.indexOf("\n")
+      content = tail.subarray(lineEnd === -1 ? tail.length : lineEnd + 1)
+      writeFileSync(path, content)
+    }
+    return childFailureCause(redactSecretLikeMaterial(content.toString("utf8")))
+  } catch (error) {
+    return error instanceof Error ? `its error output could not be read: ${error.message}` : undefined
+  }
 }
 
 export function readTail(path: string, maxBytes: number): string {

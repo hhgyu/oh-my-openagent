@@ -10,4 +10,6 @@ const runDir = process.argv[2]
 if (runDir === undefined) throw new TypeError("run directory is required")
 await updateRunLedger(join(runDir, "ledger.json"), { queued: false })
 writeFileSync(join(runDir, "supervisor.pid"), `${process.pid}\n`)
+const errorOutput = process.env.SUPERVISOR_FIXTURE_STDERR
+if (errorOutput !== undefined) await new Promise((done) => process.stderr.write(errorOutput, done))
 process.exit(3)
