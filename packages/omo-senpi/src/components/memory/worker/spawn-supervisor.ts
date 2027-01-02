@@ -198,15 +198,21 @@ async function runSupervisedChild(input: {
   const supervisorStderrPath = join(input.runDir, SUPERVISOR_STDERR_FILENAME)
   writeFileSync(supervisorStderrPath, "", { mode: 0o600 })
   const supervisorStderr = openSync(supervisorStderrPath, "a")
-  const supervisor = spawn(process.execPath, [input.supervisorPath ?? defaultSupervisorPath(), input.runDir], {
-    env: { ...process.env, ...input.env, BUN_BE_BUN: "1" },
-    detached: true,
-    stdio: ["ignore", "ignore", supervisorStderr],
-    // win32 gives a detached child its own console, which flashes an empty terminal window on the
-    // user's desktop for every reflection run. CREATE_NO_WINDOW keeps the detachment, drops the window.
-    windowsHide: true,
-  })
-  closeSync(supervisorStderr)
+  const launchSupervisor = () => {
+    try {
+      return spawn(process.execPath, [input.supervisorPath ?? defaultSupervisorPath(), input.runDir], {
+        env: { ...process.env, ...input.env, BUN_BE_BUN: "1" },
+        detached: true,
+        stdio: ["ignore", "ignore", supervisorStderr],
+        // win32 gives a detached child its own console, which flashes an empty terminal window on the
+        // user's desktop for every reflection run. CREATE_NO_WINDOW keeps the detachment, drops the window.
+        windowsHide: true,
+      })
+    } finally {
+      closeSync(supervisorStderr)
+    }
+  }
+  const supervisor = launchSupervisor()
   supervisor.unref()
   const outcomePath = join(input.runDir, "outcome.json")
   const launchPath = join(input.runDir, "launch.json")

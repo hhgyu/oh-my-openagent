@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,6 +12,7 @@ import {
   receiptsLockPath,
   releaseLock,
 } from "@oh-my-opencode/memory-core"
+import * as memoryFs from "@oh-my-opencode/memory-core/fs"
 
 import { probeUntil, readPidFileWhenWritten } from "./process-liveness.test-support"
 import type { ReflectionSpawnArgs } from "./spawn-types"
@@ -114,5 +115,29 @@ describe("supervised child exit subscription", () => {
     expect(failure.startsWith(`${SUPERVISOR_EXIT_PREFIX} 3: TypeError: cannot admit with `)).toBe(true)
     expect(failure).not.toContain(token)
     expect((await stat(join(runDir, "supervisor-stderr.log"))).size).toBeLessThanOrEqual(16 * 1024)
+  })
+
+  test("#given a launch that spawn refuses outright #when it throws #then the parent closes its error output handle", async () => {
+    // given
+    const runDir = await mkdtemp(join(tmpdir(), "supervisor-spawn-throws-"))
+    roots.push(runDir)
+    const opened = spyOn(memoryFs, "openSync")
+    const closed = spyOn(memoryFs, "closeSync")
+    try {
+      // when
+      await expect(
+        runReflectionChild(spawnArgsIn(runDir, { SUPERVISOR_FIXTURE_NUL: "a\u0000b" }), {
+          supervisorPath: exitingSupervisor,
+        }),
+      ).rejects.toThrow()
+
+      // then
+      const call = opened.mock.calls.findIndex(([path]) => String(path).endsWith("supervisor-stderr.log"))
+      expect(call).toBeGreaterThanOrEqual(0)
+      expect(closed).toHaveBeenCalledWith(opened.mock.results[call]?.value)
+    } finally {
+      opened.mockRestore()
+      closed.mockRestore()
+    }
   })
 })
