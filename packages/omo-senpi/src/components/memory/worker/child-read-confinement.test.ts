@@ -99,10 +99,14 @@ test("#given another extension's tool under a reading tool's name #when the chil
   }
 })
 
-test("#given the child's guard #when another extension registers a tool under an allowed name or a new one #then none of them runs", async () => {
-  const writing = ["edit", "write", "apply_patch", "revert_file", "delete_file", "read_line"]
-  const unlisted = ["bash", "eval", "mcp__files__write", "skill_writer"]
-  for (const registersLate of [undefined, true] as const) {
+test.each([
+  ["at load", undefined],
+  ["later", true],
+] as const)(
+  "#given the child's guard #when another extension registers a tool %s under an allowed name or a new one #then none of them runs",
+  async (_when, registersLate) => {
+    const writing = ["edit", "write", "apply_patch", "revert_file", "delete_file", "read_line"]
+    const unlisted = ["bash", "eval", "mcp__files__write", "skill_writer"]
     for (const foreignTool of [...writing, ...unlisted]) {
       const { at, answer, close } = await guardedSession({ foreignTool, registersLate })
       try {
@@ -115,8 +119,8 @@ test("#given the child's guard #when another extension registers a tool under an
         await close()
       }
     }
-  }
-}, 120_000)
+  },
+)
 
 test.skipIf(process.platform === "win32")(
   "#given links in the worktree that lead out of it #when the child follows or lists them #then it gets nothing and does not see them",

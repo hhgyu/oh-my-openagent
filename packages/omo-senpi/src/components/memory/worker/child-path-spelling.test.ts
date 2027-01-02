@@ -94,7 +94,7 @@ test("#given a path on another machine #when any tool is given it #then it is re
 
   expect(results).toHaveLength(calls.length)
   expect(results.filter((result) => result.disk.length > 0 || !result.answer.startsWith("refused:"))).toEqual([])
-}, 90_000)
+})
 
 test("#given a spelling the file system reads as something else #when a tool is given it #then it is refused and nothing changes", async () => {
   const { at, guard } = await guardedRun()
@@ -121,7 +121,7 @@ test("#given a spelling the file system reads as something else #when a tool is 
 
   expect(accepted).toEqual([])
   expect(readFileSync(at("memory/notes/a.md"), "utf8")).toBe("marker\n")
-}, 90_000)
+})
 
 test("#given a name git keeps for itself at any depth #when a tool is given it #then it is refused and nothing changes", async () => {
   const { at, guard } = await guardedRun((root) => {
@@ -156,7 +156,7 @@ test("#given a name git keeps for itself at any depth #when a tool is given it #
   expect(accepted).toEqual([])
   expect(readFileSync(at("memory/notes/.git/config"), "utf8")).toBe("marker\n")
   expect(existsSync(at("memory/.gitattributes"))).toBe(false)
-}, 90_000)
+})
 
 /** Makes `root` tell `memory` from `MEMORY`; false where this file system cannot. */
 function caseSensitive(root: string): boolean {
@@ -199,5 +199,4 @@ test.skipIf(!canTellCase)(
     }
     expect(existsSync(at("MEMORY", "new.md"))).toBe(false)
   },
-  60_000,
 )
