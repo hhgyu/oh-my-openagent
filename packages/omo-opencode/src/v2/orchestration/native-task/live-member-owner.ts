@@ -23,6 +23,8 @@ export interface MemberChildInput {
   readonly leadSessionID: string
   /** Approved ManagerStartSpec `team_run_id` / `team_member_name`. */
   readonly team: { readonly runId: string; readonly memberName: string }
+  /** False for a member whose grant denies the send tool: it receives mail and every send is refused. */
+  readonly maySend: boolean
   /** Team-core config of the lead's team storage, resolved by the component from trusted roots. */
   readonly config: TeamModeConfig
   /** Original backend observation guard plus component generation fences. */
@@ -39,7 +41,7 @@ export interface TeamMemberOwner {
   readonly hostID: string
   /** One producer per original owned member child. */
   bindChild(input: MemberChildInput): MemberProducer
-  /** True only while a live producer is bound to this exact session. */
+  /** True only while a live member producer is bound to this exact session, whether or not it may send. */
   isBound(sessionID: string): boolean
 }
 export interface TeamMemberOwnerOptions {
@@ -50,6 +52,7 @@ export interface TeamMemberOwnerOptions {
 
 const FOREIGN_SESSION =
   "The team member send tool is available only to an in-process team member issued by this component"
+const SEND_DENIED = "This team member is denied task_send: it receives team mail and cannot send"
 /** Live team statuses in which a member may still report; deleting/deleted/failed/orphaned refuse. */
 const LIVE_TEAM_STATUSES: ReadonlySet<string> = new Set(["creating", "active", "shutdown_requested"])
 
@@ -120,6 +123,7 @@ function createMemberEntry(
       const { promise: ticket, resolve: settle }: PromiseWithResolvers<void> = Promise.withResolvers()
       tickets.add(ticket)
       try {
+        if (!input.maySend) throw new ToolError({ message: SEND_DENIED })
         producer.assertCurrent(custody(call))
         await assertMembership()
         return await producer.invoke(custody(call), call.id, sendInput)

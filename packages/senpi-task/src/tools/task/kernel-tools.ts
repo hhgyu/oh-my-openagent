@@ -1,4 +1,6 @@
 import { agentToolPolicy } from "../../agents/agent-tool-policy"
+import { configuredCategoryTools } from "../../category/resolver"
+import { categoryToolPolicy } from "../../category/tool-policy"
 import { readKernelToolsCapability } from "../../kernel-tools/contract"
 import { resolveKernelToolGrant, type KernelToolGrant } from "../../kernel-tools/resolve"
 import { ensureAutoExecutionMode, taskExecutionModeFor, taskTargetOf } from "./execute-spec"
@@ -34,18 +36,18 @@ export async function resolveTaskKernelTools(
   let grant: KernelToolGrant | undefined
   for (const item of items) {
     const target = taskTargetOf(item)
-    // A category target carries no persona, so its child keeps the full shared surface; a named
-    // agent's literal allow/deny rules decide the nested-host-scope rule for this grant.
-    const agent =
+    // The child's literal allow/deny rules decide the nested-host-scope rule for this grant: a named
+    // agent's, or the tools its category switches off.
+    const policy =
       item.kind === "subagent_type"
         ? { agentType: item.subagentType, ...agentToolPolicy(deps.agents[item.subagentType]) }
-        : {}
+        : categoryToolPolicy(configuredCategoryTools(item.category, deps.omoConfig))
     const resolved = await resolveKernelToolGrant({
       requestedNames: requested,
       capability,
       executionMode: taskExecutionModeFor(target, deps),
       ...(childToolNames === undefined ? {} : { existingToolNames: childToolNames }),
-      ...agent,
+      ...policy,
     })
     if (resolved.kind === "denied") {
       return {

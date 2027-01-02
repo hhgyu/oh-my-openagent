@@ -3,7 +3,7 @@ export const EXPECTED_EXPLORE_TOOL_ALLOW = [
   "find",
   "grep",
   "ls",
-  "bash",
+  "gh_curl",
   "lsp_diagnostics",
   "lsp_goto_definition",
   "lsp_find_references",
@@ -39,8 +39,8 @@ export function analyzeCuratedAgentRun(input) {
     lsp_visible: verdict(visibleTools.includes("lsp_diagnostics")),
     mutation_tools_hidden: verdict(!visibleTools.includes("edit") && !visibleTools.includes("write")),
     lsp_invoked: verdict(hasToolEvent(taskEvents, "lsp_diagnostics", false)),
-    bash_read_succeeded: verdict(hasToolEvent(taskEvents, "bash", false)),
-    bash_mutation_rejected: verdict(hasToolEvent(taskEvents, "bash", true)),
+    bash_read_succeeded: verdict(hasToolEvent(taskEvents, "gh_curl", false)),
+    bash_mutation_rejected: verdict(hasToolEvent(taskEvents, "gh_curl", true)),
     mutation_calls_rejected: verdict(hasToolEvent(taskEvents, "edit", true) && hasToolEvent(taskEvents, "write", true)),
     unknown_target_agents: verdict(
       parentOutput.includes(

@@ -99,7 +99,7 @@ function buildInProcessRunner(build: RunnerBuildContext): ManagedRunner {
   })
   const context = createParentRegistrySessionContext(
     () => build.runtime.modelRegistry(),
-    () => build.runtime.projectTrusted(),
+    (childFolder) => build.runtime.projectTrustFor(childFolder),
     () => build.excludeModels?.(),
   )
   return withoutExcludedFallbacks(
@@ -148,10 +148,14 @@ export function createInheritedExtensionsResolver(build: RunnerBuildContext): ()
     const { DefaultPackageManager, SettingsManager } = await loadSenpiBarrel()
     const cwd = build.runtime.cwd()
     const agentDir = build.agentDir ?? resolveAgentHome({ env: build.env ?? process.env })
+    // The parent's own trust decision decides whether project packages reach a child; an unknown decision is untrusted,
+    // as for in-process children (senpi#8334).
     return new DefaultPackageManager({
       cwd,
       agentDir,
-      settingsManager: SettingsManager.create(cwd, agentDir),
+      settingsManager: SettingsManager.create(cwd, agentDir, {
+        projectTrusted: build.runtime.projectTrusted() ?? false,
+      }),
     })
       .listConfiguredPackages()
       .flatMap(({ installedPath }) => (installedPath === undefined ? [] : [installedPath]))
@@ -202,7 +206,11 @@ async function admitProcessLaunch(spec: RpcRunnerSpec, build: RunnerBuildContext
       ? spec
       : { ...spec, fallbackModels: withoutExcludedSelectors(spec.fallbackModels, build.excludeModels?.(), allowed) }
   const scopedModels = childModelScope(build.runtime.modelRegistry(), allowed)
-  return scopedModels === undefined ? filtered : { ...filtered, requireAncestry: true, scopedModels }
+  const scoped = scopedModels === undefined ? filtered : { ...filtered, requireAncestry: true as const, scopedModels }
+  // As for an in-process child: a folder the parent trusts, or whose saved approval counts, is left to the engine;
+  // anything else, a decision never seen included, is refused on the launch.
+  const trust = build.runtime.projectTrustFor(spec.cwd)
+  return trust === true || trust === "saved" ? scoped : { ...scoped, refuseProjectTrust: true }
 }
 
 /**

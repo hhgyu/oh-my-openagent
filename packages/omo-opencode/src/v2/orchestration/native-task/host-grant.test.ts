@@ -12,6 +12,7 @@ import {
   type HostGrantPreparationInput,
   type HostGrantRecoveryInput,
 } from "./host-grant"
+import { createTaskChildPlanner } from "@oh-my-opencode/senpi-task/task-planner"
 import { acquireEffectPermissionApi } from "../../host/effect-permission-api"
 import { createToolKernel } from "../../host/tool-kernel"
 import { createToolRegistry } from "../../host/tool-registry"
@@ -130,6 +131,20 @@ test("curated floor uses actual builtin metadata and asks for original broker, n
   }
 })
 
+test("a curated child keeps its broker slot under the restricted tool's new and old names, and a deny takes it", () => {
+  for (const name of CURATED_READONLY_AGENT_NAMES) {
+    const slots = (plan: Partial<HostGrantPreparationInput["plan"]>) =>
+      prepareHostTaskGrant(selection({ plan: { model: "x", agentType: name, ...plan } })).bindingSlots
+    const broker = [{ requirement: "curated-readonly-broker", nativeName: "bash" }] as const
+    expect(slots({})).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read", "gh_curl"] })).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read", "bash"] })).toEqual([...broker])
+    expect(slots({ toolAllowlist: ["read"] })).toEqual([])
+    expect(slots({ toolDenylist: ["bash"] })).toEqual([])
+    expect(slots({ toolDenylist: ["gh_curl"] })).toEqual([])
+  }
+})
+
 test("live kernel/member/network are explicit unresolved dependencies, never data-granted or permanently denied", () => {
   const base = selection()
   const spec = {
@@ -146,6 +161,21 @@ test("live kernel/member/network are explicit unresolved dependencies, never dat
   expect(checkHostGrantTarget(result, "read")).toBe("requires-bindings")
   expect(JSON.stringify(result)).not.toContain("describe")
   expect(result.modelCoverage).toBe("native-selection-with-unchanged-persona-and-tool-policy")
+})
+
+test("an explicit deny removes a member tool slot as well, and an allowlist alone keeps it", () => {
+  const base = selection()
+  const spec = {
+    ...base.spec,
+    memberScopedTools: [{ name: "task_send" }] as unknown as NonNullable<typeof base.spec.memberScopedTools>,
+  }
+  const slots = (plan: Partial<HostGrantPreparationInput["plan"]>) =>
+    prepareHostTaskGrant({ ...base, spec, plan: { model: "x", ...plan } }).bindingSlots.map((slot) => slot.nativeName)
+  expect(slots({ toolAllowlist: ["read"] })).toEqual(["task_send"])
+  expect(slots({ toolDenylist: ["task_send"] })).toEqual([])
+  expect(
+    prepareHostTaskGrant({ ...base, spec, plan: { model: "x", toolDenylist: ["task_send"] } }).requirements,
+  ).not.toContain("member-live-bindings")
 })
 
 test("prototype-like custom names and namespaced stock lookalikes never misroute", () => {
@@ -830,4 +860,33 @@ test("the CodeMode ls counterpart is accepted as a custom grant and a stock name
   expect(() =>
     prepareHostTaskGrant({ ...input, customCounterparts: [{ nativeName: "find", hostID: "omo_native_ls" }] }),
   ).toThrow("overriding")
+})
+
+test("a category with its shell switched off never gets the host shell, at spawn or after recovery", () => {
+  const planner = createTaskChildPlanner(
+    {
+      categories: {
+        quick: { model: "unit/model", tools: { bash: false } },
+        deep: { model: "unit/model" },
+      },
+    },
+    {},
+    () => ({
+      getAvailable: () => [{ provider: "unit", id: "model" }],
+      find: () => ({ provider: "unit", id: "model" }),
+    }),
+  )
+  const planned = (category: string) => {
+    const result = planner({ prompt: "unit", parent_session_id: "ses_grant_unit", depth: 0, category })
+    if (result.kind !== "resolved") throw new Error(`category ${category} did not resolve`)
+    return result.plan
+  }
+  const denied = planned("quick")
+  const atSpawn = prepareHostTaskGrant(selection({ plan: denied }))
+  expect(atSpawn.selected.map((pair) => pair.hostID)).not.toContain("shell")
+  expect(atSpawn.deniedHostIDs).toEqual(["shell"])
+  expect(checkHostGrantTarget(atSpawn, "shell")).toBe("denied")
+  expect(prepareRecoveryHostGrant(recovery({ toolDenylist: denied.toolDenylist })).deniedHostIDs).toEqual(["shell"])
+  const kept = prepareHostTaskGrant(selection({ plan: planned("deep") }))
+  expect(kept.selected.map((pair) => pair.hostID)).toContain("shell")
 })

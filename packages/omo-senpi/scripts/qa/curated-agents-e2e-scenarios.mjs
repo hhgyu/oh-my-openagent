@@ -1,6 +1,9 @@
 import { EXPLORE_TASK_SENTINEL } from "./curated-agents-e2e-analysis.mjs"
 
 export const CURATED_AGENT_OMO_CONFIG = {
+  agents: {
+    explore: { model: "omo-mock-fallback/gpt-6-luna-fast" },
+  },
   categories: {
     mockcat: {
       description: "Local category used to prove unknown-target roster output.",
@@ -18,12 +21,12 @@ export const CURATED_AGENT_SCRIPT = {
     },
     {
       type: "tool_call",
-      name: "bash",
+      name: "gh_curl",
       arguments: { program: "curl", args: ["--version"] },
     },
     {
       type: "tool_call",
-      name: "bash",
+      name: "gh_curl",
       arguments: {
         program: "curl",
         args: ["--output", "forbidden-via-bash.txt", "https://example.invalid"],

@@ -13,7 +13,8 @@ import { NO_REGISTRY_MESSAGE, resolveExplicitPin, type ResolveDefaultRoute } fro
 import { agentModelFailureText, categoryModelFailureText } from "./model-error-text"
 import { resolveAgent, type ResolvedAgentResult } from "../agents/resolve-agent"
 import type { AgentDefinition } from "../agents/types"
-import { resolveCategory } from "../category/resolver"
+import { resolveCategory, configuredCategoryTools } from "../category/resolver"
+import { categoryToolPolicy } from "../category/tool-policy"
 import type { SenpiModelPort, SenpiModelRegistryPort } from "../category/types"
 import type { ChildPlanner, PlanResolution } from "../manager/types"
 import { withinAllowedProviders } from "../model-exclusion"
@@ -87,6 +88,10 @@ export function createTaskChildPlanner(
           model: pin.canonical,
           resolved_model: pin.metadata,
           ...(pin.thinkingLevel === undefined ? {} : { variant: pin.thinkingLevel }),
+          // A category named next to the model (a workpool agent) still decides what the child may use.
+          ...(spec.category === undefined
+            ? {}
+            : categoryToolPolicy(configuredCategoryTools(spec.category, liveConfig))),
         },
       }
     }
@@ -314,6 +319,8 @@ function toPlanResolution(
         },
         ...(appliedVariant !== undefined ? { variant: appliedVariant } : {}),
         category: resolution.category,
+        // The category's switched-off tools travel like an agent's denylist (record tool_deny -> the child).
+        ...categoryToolPolicy(resolution.spec.tools),
         ...(resolution.spec.prompt_append !== undefined && { promptAppend: resolution.spec.prompt_append }),
       },
     }
