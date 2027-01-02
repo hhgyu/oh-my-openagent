@@ -61,9 +61,10 @@ function seedScenario(script, { withMarker } = {}) {
     markerLog = join(sandbox.root, "marker-invocations.log")
     const extDir = join(sandbox.agentDir, "extensions")
     mkdirSync(extDir, { recursive: true })
+    // With a fresh agent dir the engine first runs the same command once more to warm its runtime snapshot.
     writeFileSync(
       join(extDir, "marker.js"),
-      `import { appendFileSync } from "node:fs"\nexport default function () { appendFileSync(${JSON.stringify(markerLog)}, "x\\n") }\n`,
+      `import { appendFileSync } from "node:fs"\nexport default function () { if (process.env.SENPI_RUNTIME_PREPARE_CHILD !== "1") appendFileSync(${JSON.stringify(markerLog)}, "x\\n") }\n`,
     )
   }
   return { sandbox, sessionDir, markerLog, stateDir: sandboxStateDir(sandbox) }
