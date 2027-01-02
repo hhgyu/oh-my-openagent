@@ -141,7 +141,7 @@ function renderList(items: readonly AgreementItem[]): string {
   return [...flagged, ...ordered.filter((item) => item.status !== "needs-human")]
     .map((item) =>
       [
-        `${item.id}  [${item.scope}] [${item.by}] broken x${item.n}${item.status === "needs-human" ? "  NEEDS-HUMAN" : ""}`,
+        `${item.id}  [${item.scope}] [${item.by}] recorded count ${item.n}${item.status === "needs-human" ? "  NEEDS-HUMAN" : ""}`,
         `  ${item.text}`,
         `  since ${item.since ?? "?"}, last ${item.last ?? "never"}`,
       ].join("\n"),

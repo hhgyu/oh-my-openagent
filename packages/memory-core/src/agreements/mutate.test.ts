@@ -40,9 +40,38 @@ describe("applyAgreementRecords: counting and the needs-human threshold", () => 
     expect(fourth.newlyFlagged).toEqual([])
   })
 
-  test("#given a correction the extractor reports as new #when its text matches an existing item #then the existing item is counted instead of duplicated", () => {
+  test("#given a threshold of one #when a new rule is repeated #then only the first reported breach flags it", () => {
     // given
-    const monitor = item("Never filter the message monitor output", { n: 1 })
+    const policy = { ...POLICY, needsHumanThreshold: 1 }
+    const text = "Ask before merging"
+    const id = agreementId(text)
+    const date = "2026-10-21"
+    const source = (messageId: string) => ({ sessionId: "s", messageId })
+
+    // when
+    const declared = applyAgreementRecords(
+      [],
+      [
+        { action: "new", applies: "global", text, date, source: source("first") },
+        { action: "new", applies: "global", text, date, source: source("repeat") },
+      ],
+      policy,
+    )
+    const complaint = { action: "reaffirm", id, date, source: source("complaint") } as const
+    const corrected = applyAgreementRecords(declared.items, [complaint, complaint], policy, declared.receipts)
+
+    // then
+    expect(declared.items).toEqual([item(text, { n: 0, since: date, last: date })])
+    expect(declared.newlyFlagged).toEqual([])
+    expect(declared.receipts).toHaveLength(2)
+    expect(corrected.items).toEqual([item(text, { n: 1, since: date, last: date, status: "needs-human" })])
+    expect(corrected.newlyFlagged).toEqual([id])
+    expect(corrected.receipts).toHaveLength(3)
+  })
+
+  test("#given an existing count #when a normalized match arrives as new #then only its receipt changes", () => {
+    // given
+    const monitor = item("Never filter the message monitor output", { n: 2 })
 
     // when
     const result = applyAgreementRecords(
@@ -52,8 +81,9 @@ describe("applyAgreementRecords: counting and the needs-human threshold", () => 
     )
 
     // then
-    expect(result.items).toHaveLength(1)
-    expect(result.items[0]?.n).toBe(2)
+    expect(result.items).toEqual([monitor])
+    expect(result.newlyFlagged).toEqual([])
+    expect(result.receipts).toHaveLength(2)
   })
 
   test("#given an agent item #when reaffirmed with stronger wording #then the text changes but the id and count history stay", () => {
@@ -87,7 +117,7 @@ describe("applyAgreementRecords: human-written items are immutable to automation
   test("#given a human item #when automation reaffirms it with new wording and the cap evicts #then its text and scope are untouched, it is counted, and it is never evicted", () => {
     // given
     const human = item("Never filter the message monitor", { by: "human", n: 2 })
-    const overlapping = item("Never filter the message monitor output stream", { n: 1, since: "2026-10-02" })
+    const overlapping = item("Never filter the message monitor output stream", { n: 0, since: "2026-10-02" })
     const policy: AgreementsPolicy = { needsHumanThreshold: 3, maxItems: 2 }
 
     // when
@@ -103,7 +133,9 @@ describe("applyAgreementRecords: human-written items are immutable to automation
     // then
     const kept = result.items.find((entry) => entry.id === human.id)
     expect(kept).toEqual({ ...human, n: 3, last: "2026-10-21", status: "needs-human" })
-    expect(result.items.filter((entry) => entry.by === "agent")).toHaveLength(1)
+    expect(result.items.filter((entry) => entry.by === "agent").map((entry) => entry.text)).toEqual([
+      "Never filter the monitor output",
+    ])
     expect(result.items).toHaveLength(2)
   })
 })
@@ -111,10 +143,10 @@ describe("applyAgreementRecords: human-written items are immutable to automation
 describe("applyAgreementRecords: the cap", () => {
   test("#given a full ledger with two similar but distinct agent rules #when a new agreement arrives #then both rules survive verbatim and only the oldest unreaffirmed item is evicted, as a recorded event", () => {
     // given
-    const main = item("Never push to main", { since: "2026-10-03", last: "2026-10-03" })
-    const dev = item("Never push to dev", { since: "2026-10-04", last: "2026-10-04" })
-    const oldest = item("Use bun, never npm", { since: "2026-10-01", last: "2026-10-01" })
-    const reaffirmed = item("Answer in Korean in the chat room", { n: 2, since: "2026-09-01", last: "2026-09-01" })
+    const main = item("Never push to main", { n: 0, since: "2026-10-03", last: "2026-10-03" })
+    const dev = item("Never push to dev", { n: 0, since: "2026-10-04", last: "2026-10-04" })
+    const oldest = item("Use bun, never npm", { n: 0, since: "2026-10-01", last: "2026-10-01" })
+    const reaffirmed = item("Answer in Korean in the chat room", { n: 1, since: "2026-09-01", last: "2026-09-01" })
 
     // when
     const result = applyAgreementRecords(
@@ -180,6 +212,47 @@ describe("applyAgreementRecords: the cap within one batch", () => {
       "Keep run roots out of tmp",
     ])
     expect(result.events).toEqual([{ kind: "refused", date: "2026-10-21", text: "Quote remote commands" }])
+  })
+})
+
+describe("applyAgreementRecords: a reported breach within one batch", () => {
+  const source = { sessionId: "session-1", messageId: "m1" }
+
+  test("#given a full ledger with one evictable rule #when a batch adds a rule before reaffirming it #then the breach is counted and the new rule is refused", () => {
+    // given
+    const learned = item("Never push to main", { n: 0 })
+
+    // when
+    const result = applyAgreementRecords(
+      [learned],
+      [
+        { action: "new", applies: "global", text: "Quote remote commands", date: "2026-10-21" },
+        { action: "reaffirm", id: learned.id, date: "2026-10-21" },
+      ],
+      { needsHumanThreshold: 3, maxItems: 1 },
+    )
+
+    // then
+    expect(result.items).toEqual([{ ...learned, n: 1, last: "2026-10-21" }])
+    expect(result.events).toEqual([{ kind: "refused", date: "2026-10-21", text: "Quote remote commands" }])
+  })
+
+  test("#given an existing rule #when an ignored new from the same message precedes its reaffirm #then the breach is counted", () => {
+    // given
+    const learned = item("Never push to main", { n: 0 })
+
+    // when
+    const result = applyAgreementRecords(
+      [learned],
+      [
+        { action: "new", applies: "global", text: learned.text, date: "2026-10-21", source },
+        { action: "reaffirm", id: learned.id, date: "2026-10-21", source },
+      ],
+      POLICY,
+    )
+
+    // then
+    expect(result.items).toEqual([{ ...learned, n: 1, last: "2026-10-21" }])
   })
 })
 

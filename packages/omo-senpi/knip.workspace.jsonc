@@ -11,6 +11,7 @@
         "src/{index,cli,main}.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "**/*.{test,spec}.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "**/*.test-d.ts",
+        "scripts/qa/facts-agreements.ts",
         "scripts/qa/fused-equivalence-e2e.mjs",
         // run by path as the bunshin-ts eval SDK's live QA driver (scripts/qa/AGENTS.md)
         "scripts/qa/bunshin-ts-eval-sdk-qa.mjs",
@@ -42,6 +43,8 @@
         "src/components/memory/worker/child-disk-spy.test-support.mjs",
         // read as text and shipped beside the bundle: the reflection child loads it, nothing imports it
         "src/components/memory/worker/write-confinement-guard.mjs",
+        // spawned by path as the bootstrap in supervisor-child-bootstrap.test.ts
+        "src/components/memory/worker/__fixtures__/bootstrap-handlers-at-spawn.ts",
         "src/components/onboarding/session-history/runtime.ts",
         "src/components/onboarding/session-history/test-support.ts",
         "src/components/onboarding/test-harness.ts",

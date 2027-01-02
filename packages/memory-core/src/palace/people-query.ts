@@ -2,6 +2,7 @@
 // then a bounded "did you mean" list so a miss stays actionable.
 
 import type { PalacePeopleNode } from "./people"
+import { displayLine } from "../commands/types"
 
 const MAX_CLOSE_SLUGS = 5
 const MAX_KNOWN_SLUGS = 10
@@ -34,7 +35,7 @@ export function describePersonMiss(
   query: string,
   close: readonly string[],
 ): string {
-  const head = `no person matches "${query}"`
+  const head = `no person matches "${displayLine(query)}"`
   if (nodes.length === 0) return `${head}; no people records exist yet`
   if (close.length > 0) return `${head}; closest slugs: ${close.join(", ")}`
   const known = nodes.slice(0, MAX_KNOWN_SLUGS).map((node) => node.slug)

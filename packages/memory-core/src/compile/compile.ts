@@ -91,7 +91,8 @@ export async function compileMemoryBlockWithReads(
     systemFiles.filter((file) => live(file) !== undefined),
     listing,
   )
-  const metadata = renderMetadata(options)
+  // A repository without a commit has no folder the agent could open a note from.
+  const metadata = renderMetadata(options, revision ? repo.dir : undefined)
   return {
     block: [projection, metadata].filter((part) => part.length > 0).join("\n\n"),
     degraded: reads.degraded,
@@ -204,6 +205,10 @@ function isExternalPath(path: string): boolean {
   return !path.startsWith("system/") && !path.startsWith("skills/")
 }
 
-function renderMetadata(options: CompileMemoryBlockOptions): string {
-  return ["<memory_metadata>", `- AGENT_ID: ${options.agentId}`, "</memory_metadata>"].join("\n")
+/** `folder` is what `$MEMORY_DIR` in the block stands for: the variable itself is not set for the agent. */
+function renderMetadata(options: CompileMemoryBlockOptions, folder: string | undefined): string {
+  // A control character, such as a line break in a POSIX folder name, would break the block apart.
+  const shown = folder === undefined || /\p{Cc}/u.test(folder) ? [] : [`- MEMORY_DIR: ${folder}`]
+  const lines = [`- AGENT_ID: ${options.agentId}`, ...shown]
+  return ["<memory_metadata>", ...lines, "</memory_metadata>"].join("\n")
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { realpathSync } from "node:fs"
-import { mkdtemp, readdir, writeFile } from "node:fs/promises"
+import { cp, mkdtemp, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitMemoryRepo, GitTimeoutError } from "../git"
@@ -169,6 +169,26 @@ describe("MemoryBlockCache persisted blocks", () => {
     expect(otherBuild.work.lsTree).toBeGreaterThan(0)
     expect(otherIdentity.work.lsTree).toBeGreaterThan(0)
     expect(sameInputs.work.lsTree).toBe(0)
+  })
+
+  it("#given the same commit in two folders #when one process and then a new one compile both #then each block states its own folder", async () => {
+    // given
+    const { dir, repo } = await createRepo()
+    const revision = await repo.head()
+    const shared = persistedCache()
+    await shared.compile(repo, TEMPLATE, OPTIONS, revision)
+    await settle(shared)
+    const copyDir = realpathSync.native(await mkdtemp(join(tmpdir(), "memory-block-copy-")))
+    tempDirs.push(copyDir)
+    await cp(dir, copyDir, { recursive: true })
+    const copy = new GitMemoryRepo({ dir: copyDir, agentId: "cache-agent" })
+
+    // when
+    const sameProcess = await shared.compile(copy, TEMPLATE, OPTIONS, revision)
+    const newProcess = await persistedCache().compile(copy, TEMPLATE, OPTIONS, revision)
+
+    // then
+    for (const block of [sameProcess, newProcess]) expect(block).toContain(`- MEMORY_DIR: ${copyDir}\n`)
   })
 
   it("#given stored blocks #when the repository is inspected #then they live in its git dir and no commit, index entry or status line carries them", async () => {

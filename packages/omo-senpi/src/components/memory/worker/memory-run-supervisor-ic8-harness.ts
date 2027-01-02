@@ -69,6 +69,7 @@ export function createMemoryRunSupervisorIc8Harness() {
     runDir: string,
     clockPath: string,
     platform: (typeof IC8_PLATFORMS)[number],
+    extraEnv: NodeJS.ProcessEnv = {},
   ): ChildProcess => {
     const child = spawn(process.execPath, [supervisorPath, runDir], {
       detached: true,
@@ -86,6 +87,7 @@ export function createMemoryRunSupervisorIc8Harness() {
               OMO_MEMORY_SUPERVISOR_POSIX_SIGNAL_COMMAND: JSON.stringify([process.execPath, taskkillFixture]),
             }
           : {}),
+        ...extraEnv,
       },
     })
     if (child.pid !== undefined) liveProcesses.add(child.pid)
