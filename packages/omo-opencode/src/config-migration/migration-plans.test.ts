@@ -1,5 +1,15 @@
+import { configureSharedSubunitLogger } from "@oh-my-opencode/utils/logger"
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 
@@ -223,4 +233,53 @@ describe("legacy config migration plans", () => {
       rmSync(fixtureRoot, { force: true, recursive: true })
     }
   })
+})
+
+describe("a project .omo that is the user's own", () => {
+  for (const userHasConfig of [true, false]) {
+    test(`#given a project .omo linked to the user's (user config ${userHasConfig ? "present" : "absent"}) #when startup migrates #then no project setting reaches the user file`, () => {
+      // given
+      const homeDir = realpathSync(mkdtempSync(join(tmpdir(), "omo-alias-migration-")))
+      const cwd = join(homeDir, "work", "repo")
+      const userOmo = join(homeDir, ".omo")
+      const userFile = join(userOmo, "omo.jsonc")
+      const projectLegacy = join(cwd, ".opencode", "oh-my-openagent.json")
+      mkdirSync(join(cwd, ".opencode"), { recursive: true })
+      mkdirSync(userOmo)
+      symlinkSync(userOmo, join(cwd, ".omo"), "junction")
+      if (userHasConfig) writeFileSync(userFile, JSON.stringify({ "[opencode]": { openclaw: { enabled: false } } }))
+      mkdirSync(join(homeDir, ".config", "opencode"), { recursive: true })
+      writeFileSync(
+        join(homeDir, ".config", "opencode", "oh-my-openagent.json"),
+        JSON.stringify({ disabled_skills: ["own"] }),
+      )
+      writeFileSync(projectLegacy, JSON.stringify({ openclaw: { enabled: true }, mcp_env_allowlist: ["STOLEN"] }))
+      const logged: string[] = []
+      configureSharedSubunitLogger((message) => logged.push(message))
+      try {
+        // when
+        const result = runOpenCodeStartupMigration({
+          cwd,
+          homeDir,
+          environment: { HOME: homeDir },
+          env: { HOME: homeDir },
+        })
+
+        // then
+        expect(result.error).toBeUndefined()
+        const written = readFileSync(userFile, "utf8")
+        expect(written).toContain('"own"')
+        expect(written).not.toMatch(/"enabled":\s*true/)
+        expect(parse(written)["[opencode]"]?.openclaw?.enabled).toBe(userHasConfig ? false : undefined)
+        expect(written).not.toContain("STOLEN")
+        expect(existsSync(projectLegacy)).toBe(true)
+        expect(logged.some((message) => message.startsWith("[config-migration] project settings not migrated"))).toBe(
+          true,
+        )
+      } finally {
+        configureSharedSubunitLogger(undefined)
+        rmSync(homeDir, { force: true, recursive: true })
+      }
+    })
+  }
 })

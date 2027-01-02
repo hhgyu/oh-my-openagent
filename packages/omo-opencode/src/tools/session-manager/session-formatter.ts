@@ -1,4 +1,4 @@
-import type { SessionInfo, SessionMessage, SearchResult } from "./types"
+import type { SessionInfo, SessionMessage, SessionMetadata, SearchResult } from "./types"
 import { forEachSessionMessagePage, getSessionInfo } from "./storage"
 import { describeSessionError, formatSkippedSessions, type SkippedSession } from "./session-error"
 
@@ -10,15 +10,19 @@ export async function formatSessionList(sessionIDs: string[], signal?: AbortSign
   const skipped: SkippedSession[] = []
   const reads = await Promise.all(
     sessionIDs.map((id) =>
-      getSessionInfo(id, signal).catch((error: unknown) => {
-        // A cancelled call is not an unreadable session: let the abort end the whole list.
-        signal?.throwIfAborted()
-        skipped.push({ id, reason: describeSessionError(error) })
-        return null
-      }),
+      getSessionInfo(id, signal).then(
+        // The ids come from the session list, so a session without details is one that holds no messages yet.
+        (info) => info ?? { id, message_count: 0, first_message: undefined, last_message: undefined, agents_used: [] },
+        (error: unknown) => {
+          // A cancelled call is not an unreadable session: let the abort end the whole list.
+          signal?.throwIfAborted()
+          skipped.push({ id, reason: describeSessionError(error) })
+          return null
+        },
+      ),
     ),
   )
-  const infos = reads.filter((info): info is SessionInfo => info !== null)
+  const infos = reads.filter((info) => info !== null)
 
   if (infos.length === 0) {
     return `No valid sessions found.${formatSkippedSessions(skipped)}`
@@ -132,30 +136,19 @@ export function formatSearchResults(results: SearchResult[]): string {
   return lines.join("\n")
 }
 
-export async function filterSessionsByDate(
-  sessionIDs: string[],
+export function filterSessionsByDate(
+  sessions: readonly SessionMetadata[],
   fromDate?: string,
   toDate?: string,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  if (!fromDate && !toDate) return sessionIDs
+): SessionMetadata[] {
+  const from = fromDate ? Date.parse(fromDate) : undefined
+  const to = toDate ? Date.parse(toDate) : undefined
 
-  const from = fromDate ? new Date(fromDate) : null
-  const to = toDate ? new Date(toDate) : null
-
-  const results: string[] = []
-  for (const id of sessionIDs) {
-    signal?.throwIfAborted()
-    const info = await getSessionInfo(id, signal)
-    if (!info || !info.last_message) continue
-
-    if (from && info.last_message < from) continue
-    if (to && info.last_message > to) continue
-
-    results.push(id)
-  }
-
-  return results
+  return sessions.filter(({ time }) => {
+    if (from !== undefined && time.updated < from) return false
+    if (to !== undefined && time.updated > to) return false
+    return true
+  })
 }
 
 // Scans newest messages first, one page at a time, and stops at maxResults or when the signal aborts.

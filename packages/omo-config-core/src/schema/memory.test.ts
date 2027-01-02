@@ -61,6 +61,7 @@ describe("OmoMemorySettingsSchema defaults", () => {
         max_concurrent_wakes: 2,
         tool_budget: 8,
         query_expansion: false,
+        session_model_fallback: false,
       },
       project_scope: { nudge: false, recall: false },
       projection: { max_entries_per_directory: 12, max_bytes: 4096 },
@@ -217,6 +218,7 @@ describe("OmoMemorySettingsSchema defaults", () => {
       max_concurrent_wakes: 2,
       tool_budget: 8,
       query_expansion: false,
+      session_model_fallback: false,
     })
   })
 
@@ -246,6 +248,7 @@ describe("OmoMemorySettingsSchema defaults", () => {
         max_concurrent_wakes: 2,
         tool_budget: 8,
         query_expansion: false,
+        session_model_fallback: false,
       },
     }
 
@@ -262,6 +265,7 @@ describe("OmoMemorySettingsSchema defaults", () => {
       max_concurrent_wakes: 2,
       tool_budget: 8,
       query_expansion: false,
+      session_model_fallback: false,
     })
   })
 
@@ -386,6 +390,24 @@ describe("memory.recall.query_expansion", () => {
     expect(OmoMemoryRecallLayerSchema.safeParse(recall).success).toBe(false)
     expect(OmoMemorySettingsLayerSchema.safeParse({ recall }).success).toBe(false)
     expect(OmoMemorySettingsLayerSchema.safeParse({ agents: { research: { recall } } }).success).toBe(false)
+  })
+})
+
+describe("memory.recall.session_model_fallback", () => {
+  test("#given no recall block #when parsed #then the session model fallback is off", () => {
+    expect(OmoMemorySettingsSchema.parse({}).recall.session_model_fallback).toBe(false)
+  })
+
+  test("#given the fallback set at the root and for one agent #when parsed #then both values are kept", () => {
+    const input = {
+      recall: { session_model_fallback: true },
+      agents: { research: { recall: { session_model_fallback: false } } },
+    }
+
+    const parsed = OmoMemorySettingsSchema.parse(input)
+
+    expect(parsed.recall.session_model_fallback).toBe(true)
+    expect(parsed.agents.research?.recall).toEqual({ session_model_fallback: false })
   })
 })
 

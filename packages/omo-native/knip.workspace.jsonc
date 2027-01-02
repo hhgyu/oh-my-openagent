@@ -23,6 +23,9 @@
         "test/rpc-engine.fixture.ts",
         "test/daemon-test-support.ts",
         "test/keychain-helper.test-support.ts",
+        // the npm install memory-sync-boot-claim.test.ts and warm-up-child.test.ts share: knip's test plugin lists it as an
+        // exports-unchecked entry without this row
+        "test/npm-package-fixture.ts",
         "test/fixtures/compiled-setup/entry.ts",
         "test/fixtures/provisioned-handoff/entry.ts",
         "test/fixtures/senpi-hooks-state-child.mjs",

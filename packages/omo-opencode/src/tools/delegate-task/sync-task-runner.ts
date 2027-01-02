@@ -162,6 +162,7 @@ export async function runSyncTaskLoop(input: SyncTaskRunnerInput): Promise<strin
         const recoveredResult = await deps.fetchSyncResult(client, activeSessionID, undefined, {
           strictAbortRecovery: true,
           deliverableTag,
+          abort: ctx.abort,
         })
         if (recoveredResult.ok) {
           return buildRecoveredSyncTaskCompletion({
@@ -177,7 +178,7 @@ export async function runSyncTaskLoop(input: SyncTaskRunnerInput): Promise<strin
       }
 
       const nextFallbackModel = shouldRetryPollErrorWithFallback(pollError, deps)
-        ? getNextSyncFallbackModel(activeSessionID, fallbackState)
+        ? getNextSyncFallbackModel(activeSessionID, fallbackState, effectiveCategoryModel?.tools)
         : null
       if (!nextFallbackModel) {
         return pollError
@@ -192,6 +193,7 @@ export async function runSyncTaskLoop(input: SyncTaskRunnerInput): Promise<strin
         defaultDirectory: directory,
         category: args.category,
         categoryModel: nextFallbackModel,
+        abort: ctx.abort,
       })
       if (!retrySessionResult.ok) {
         return retrySessionResult.error
@@ -213,7 +215,10 @@ export async function runSyncTaskLoop(input: SyncTaskRunnerInput): Promise<strin
       continue
     }
 
-    const result = await deps.fetchSyncResult(client, activeSessionID, undefined, { deliverableTag })
+    const result = await deps.fetchSyncResult(client, activeSessionID, undefined, {
+      deliverableTag,
+      abort: ctx.abort,
+    })
     if (!result.ok) {
       return result.error
     }

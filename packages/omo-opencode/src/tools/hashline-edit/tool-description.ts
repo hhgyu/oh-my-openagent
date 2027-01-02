@@ -24,10 +24,11 @@ LINE#ID FORMAT:
 
 OPERATION CHOICE:
   replace with pos only -> replace one line at pos
-  replace with pos+end -> replace range pos..end inclusive as a block (ranges MUST NOT overlap across edits)
+  replace with pos+end -> replace range pos..end inclusive as a block
   append with pos/end anchor -> insert after that anchor
   prepend with pos/end anchor -> insert before that anchor
   append/prepend without anchors -> EOF/BOF insertion (also creates missing files)
+  Edits in one call MUST NOT overlap: two replaces that cover the same line, or an insert inside a replaced range, are refused. An insert directly before or after the range is fine.
 
 CONTENT FORMAT:
   lines can be a string (single line) or string[] (multi-line, preferred).
@@ -83,7 +84,7 @@ BAD - lines extend past end (DUPLICATES line 13):
 
 <auto>
 Built-in autocorrect (you do NOT need to handle these):
-  Merged lines are auto-expanded back to original line count.
+  One line that holds all replaced statements with changed values (a = 1; b = 2;) is split back into one line each. Every other single line is written as sent.
   Indentation is auto-restored from original lines.
   BOM and CRLF line endings are preserved automatically.
   Hashline prefixes and diff markers in text are auto-stripped.

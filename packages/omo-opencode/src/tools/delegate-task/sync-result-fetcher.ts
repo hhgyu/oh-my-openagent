@@ -1,3 +1,4 @@
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import type { OpencodeClient } from "./types"
 import type { SessionMessage } from "./executor-types"
 import { normalizeSDKResponse } from "../../shared"
@@ -58,11 +59,14 @@ export async function fetchSyncResult(
   client: OpencodeClient,
   sessionID: string,
   anchorMessageCount?: number,
-  options?: { strictAbortRecovery?: boolean; deliverableTag?: string },
+  options?: { strictAbortRecovery?: boolean; deliverableTag?: string; abort?: AbortSignal },
 ): Promise<{ ok: true; textContent: string } | { ok: false; error: string }> {
-  const messagesResult = await client.session.messages({
-    path: { id: sessionID },
-  })
+  const messagesResult = await boundedRead(
+    client.session.messages({ path: { id: sessionID } }),
+    // A result that was complete when the abort arrived is still delivered.
+    options?.abort?.aborted ? undefined : options?.abort,
+    SESSION_READ_TIMEOUT_MS,
+  )
 
   if ((messagesResult as { error?: unknown }).error) {
     return {

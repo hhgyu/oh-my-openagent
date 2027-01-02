@@ -45,6 +45,7 @@ export interface SessionMessage {
     modelID?: string
     providerID?: string
     variant?: string
+    tools?: Record<string, boolean>
   }
   parts?: Array<{ type?: string; text?: string }>
 }

@@ -86,10 +86,11 @@ test("missed state probes keep the original child nonterminal and recover steeri
   const resumedSend = await manager.sendToTask({ idOrName: started.task_id, message: "continue", deliverAs: "steer" })
   expect(["steered", "queued"]).toContain(resumedSend.kind)
   await h.delivered
-  expect(h.port.sent.filter((command) => command.type === "steer").map((command) => command.message)).toEqual([
-    "queued",
-    "continue",
-  ])
+  expect(
+    h.port.sent.flatMap((command) =>
+      command.type === "prompt" && command.expandPromptTemplates === false ? [command.message] : [],
+    ),
+  ).toEqual(["queued", "continue"])
   manager.forget(started.task_id, { path: "park" })
   await h.handle.dispose()
   expect(clock.pending()).toBe(0)

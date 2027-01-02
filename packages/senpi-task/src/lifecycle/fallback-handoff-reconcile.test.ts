@@ -12,7 +12,7 @@ import type { TaskRecordStore } from "../store"
 import { fixture, poolInput } from "../workpool/__fixtures__/admission"
 import { createTaskLifecycle } from "./create"
 import { hostLifecycleDeps } from "./__fixtures__/host-session-fakes"
-import { cleanupProjects, seedRecord, tempStore } from "./__fixtures__/lifecycle-fakes"
+import { cleanupProjects, FAKE_CHILD_START, recordedChild, seedRecord, tempStore } from "./__fixtures__/lifecycle-fakes"
 
 // A runtime-fallback handoff is the span between the failed rung's close and the next rung's spawn,
 // with no child of its own. A parent that dies in it must leave a task that another session revives
@@ -113,8 +113,8 @@ function answersWhileStopped(store: TaskRecordStore, taskId: string) {
   let alive = true
   store.mutate(taskId, (record) =>
     record.fallback_handoff_epoch === undefined
-      ? { ...record, pid: OLD_CHILD }
-      : { ...record, fallback_closing_child: { pid: OLD_CHILD } },
+      ? { ...record, ...recordedChild(OLD_CHILD) }
+      : { ...record, fallback_closing_child: recordedChild(OLD_CHILD) },
   )
   return {
     isAlive: (pid: number) => pid === SWEEPER || (pid === OLD_CHILD && alive),
@@ -122,6 +122,7 @@ function answersWhileStopped(store: TaskRecordStore, taskId: string) {
       persistDeliveredTurn(store, taskId)
       alive = false
     },
+    startIdentity: () => FAKE_CHILD_START,
   }
 }
 

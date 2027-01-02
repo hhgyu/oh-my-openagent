@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { bash } from "./resume-e2e-runtime.mjs"
+
 const QUICK_PROMPT =
   "You are team member 'quick'. MOCKROLE=quick. Report to the lead when injected work arrives, then end your turn."
 const FIXTURE_PROMPT = "You are team member 'fixture'. MOCKROLE=fixture. Acknowledge, then finish."
@@ -83,8 +85,8 @@ export const CRASH_RESTART_SCRIPT = {
 export function crashReplacementScript(unreadPath, processedPath) {
   return {
     quick: [
-      toolCall("bash", { command: waitForPathCommand(unreadPath, "absent") }),
-      toolCall("bash", { command: waitForPathCommand(processedPath, "present") }),
+      bash(waitForPathCommand(unreadPath, "absent")),
+      bash(waitForPathCommand(processedPath, "present")),
       text("replacement crash message recovered"),
     ],
   }
@@ -115,5 +117,5 @@ export const CRASH_SEED_SCRIPT = {
     toolCall("task_send", { team_run_id: "__TEAM_RUN_ID__", to: "crash", message: "CRASH-ONCE inject exactly once" }),
     toolCall("task_list", { team_run_id: "__TEAM_RUN_ID__" }),
   ],
-  quick: [text("crash member ready and idle"), text("crash message observed")],
+  quick: [text("crash member seeded and initial turn ended"), { type: "hang" }],
 }

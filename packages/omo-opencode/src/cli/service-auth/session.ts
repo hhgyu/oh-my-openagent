@@ -74,7 +74,7 @@ export type BeforeKeysDiscarded = ((discarded: DiscardedCredential) => Promise<v
 }
 
 /**
- * This machine's device service, told about the sign-in from memory (design D r9 sections 4-5): `adopt` gets a fresh
+ * This machine's device service, told about the sign-in (design D r9 sections 4-5): `adopt` gets a
  * sign-in's credential after the signed-out marker is gone, `forget` runs at every local end of a sign-in (logout on
  * every path, forget, a session the service ended). Neither ever reads the credential store, and neither throws: a
  * device service that is down or refuses never fails a sign-in or a sign-out.
@@ -85,7 +85,18 @@ export type MachineDeviceState =
   | { readonly kind: "unknown"; readonly reason: string; readonly endpoint?: string }
 
 export type DeviceServiceHandoff = {
-  readonly adopt: (credentials: Credentials) => Promise<void>
+  /**
+   * `renew` answers a stored sign-in with a live token, null once signed out. It is asked only when a service runs and
+   * the sign-in names no account, which is the one case that needs the token (#16675). `whileStored` runs the send only
+   * while that sign-in is still the stored one, and holds the credential lock for it. "not_handed_over": an installed
+   * service did not take the keys. "unanswered": it was sent them and did not answer, so whether it holds them is
+   * unknown. The sign-in is unaffected by either.
+   */
+  readonly adopt: (
+    credentials: Credentials,
+    renew?: () => Promise<Credentials | null>,
+    whileStored?: <T>(send: () => Promise<T>) => Promise<T>,
+  ) => Promise<void | "not_handed_over" | "unanswered">
   readonly forget: () => Promise<void>
   /**
    * What this machine's device service holds (#6503): `absent` only when no service runs or it holds no device;
@@ -225,9 +236,11 @@ export function createSession(options: {
           error.code,
         )
       }
+      // Only a refusal that proves the refresh token was not spent may clear the marker.
       if (
         (error instanceof RequestFailure && error.notSent) ||
-        (error instanceof ApiRefusal && error.status === 429 && error.code === "rate_limited")
+        (error instanceof ApiRefusal && error.status === 429 && error.code === "rate_limited") ||
+        (error instanceof ApiRefusal && error.status === 403 && error.code === "terms_not_accepted")
       ) {
         await store.write(current)
         throw error
@@ -286,10 +299,11 @@ export function createSession(options: {
     })
     await Promise.race([fixup, stopped])
   }
-  async function snapshot(): Promise<Credentials | null> {
+  async function snapshot(expect?: (current: Credentials) => boolean): Promise<Credentials | null> {
     return renewed(async (view) => {
-      const current = await store.read()
+      const current = await (expect === undefined ? store.read() : store.readAuthoritative())
       if (current === null) return null
+      if (expect !== undefined && !expect(current)) throw new CredentialIdentityChanged()
       await view?.settle()
       return current
     })

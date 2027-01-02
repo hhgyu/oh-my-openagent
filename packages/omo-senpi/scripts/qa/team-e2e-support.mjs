@@ -106,9 +106,14 @@ export function memberSessionDir(sandbox, taskId) {
 
 export function sessionEnvelopeCount(sandbox, taskId, messageId) {
   const marker = `messageId=\"${messageId}\"`
-  return sessionStringValues(sandbox, taskId).filter(
+  // The engine also keeps copies in its own custody and notice entries, which the model never sees.
+  return sessionStringValues(sandbox, taskId, isModelInput).filter(
     (value) => value.includes("<peer_message ") && value.includes(marker),
   ).length
+}
+
+function isModelInput(entry) {
+  return entry?.type === "custom_message" || (entry?.type === "message" && entry.message?.role === "user")
 }
 
 export function sessionContainsText(sandbox, taskId, needle) {
@@ -184,7 +189,7 @@ export function readJsonIfPresent(path) {
   return text === undefined ? undefined : JSON.parse(text)
 }
 
-function sessionStringValues(sandbox, taskId) {
+function sessionStringValues(sandbox, taskId, include = () => true) {
   const sessionDir = memberSessionDir(sandbox, taskId)
   if (!existsSync(sessionDir)) return []
   const values = []
@@ -193,7 +198,8 @@ function sessionStringValues(sandbox, taskId) {
     for (const line of readFileSync(join(sessionDir, entry), "utf8").split(/\r?\n/)) {
       if (line.trim().length === 0) continue
       try {
-        collectStrings(JSON.parse(line), values)
+        const parsed = JSON.parse(line)
+        if (include(parsed)) collectStrings(parsed, values)
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error
       }

@@ -15,13 +15,32 @@ interface OpencodeConfigWithAgents {
   agent_definitions?: string | string[]
 }
 
+function getGlobalConfigPaths(): string[] {
+  return getOpenCodeConfigDirs({ binary: "opencode" }).flatMap((dir) => [
+    path.join(dir, "opencode.json"),
+    path.join(dir, "opencode.jsonc"),
+  ])
+}
+
 function getConfigPaths(directory: string): string[] {
-  const globalConfigDirs = getOpenCodeConfigDirs({ binary: "opencode" })
   return [
     path.join(directory, ".opencode", "opencode.json"),
     path.join(directory, ".opencode", "opencode.jsonc"),
-    ...globalConfigDirs.flatMap((dir) => [path.join(dir, "opencode.json"), path.join(dir, "opencode.jsonc")]),
+    ...getGlobalConfigPaths(),
   ]
+}
+
+/** The agent entries of the user's own OpenCode config, as written there. */
+export function readOpencodeGlobalAgentSettings(): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = Object.create(null)
+  for (const configPath of getGlobalConfigPaths()) {
+    if (!fs.existsSync(configPath)) continue
+    const data = parseJsoncSafe<OpencodeConfigWithAgents>(fs.readFileSync(configPath, "utf-8")).data
+    for (const [name, agent] of Object.entries(data?.agents ?? data?.agent ?? {})) {
+      if (!Object.hasOwn(result, name) && agent && typeof agent === "object") result[name] = { ...agent }
+    }
+  }
+  return result
 }
 
 function convertInlineAgent(agentData: unknown): ClaudeCodeAgentConfig | null {

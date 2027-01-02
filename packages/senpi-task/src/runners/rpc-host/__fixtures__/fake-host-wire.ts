@@ -58,7 +58,11 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
   const parsed: unknown = JSON.parse(line)
   if (typeof parsed !== "object" || parsed === null) return
   const payload: Readonly<Record<string, unknown>> = { ...parsed }
-  const type = typeof payload.type === "string" ? payload.type : "unknown"
+  const command = typeof payload.type === "string" ? payload.type : "unknown"
+  // A message steered into a session travels as a plain-text prompt (it may have to start the turn).
+  const steered =
+    command === "prompt" && payload.streamingBehavior === "steer" && payload.expandPromptTemplates === false
+  const type = steered ? "steer" : command
   const routingId = typeof payload.sessionId === "string" ? payload.sessionId : undefined
   if (!replay) ports.record({ type, sessionId: routingId, payload })
   const held = replay ? undefined : ports.held?.get(type)
@@ -74,7 +78,7 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
       return writeFrame(socket, {
         type: "response",
         id: payload.id,
-        command: type,
+        command,
         success: false,
         error: "client_message_id_conflict: different payload",
         errorCode: "client_message_id_conflict",
@@ -87,11 +91,11 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
     if (ports.withheld.has(type)) return
     const failure = ports.failed.get(type)
     if (failure !== undefined)
-      return writeFrame(socket, { type: "response", id: payload.id, command: type, success: false, error: failure })
+      return writeFrame(socket, { type: "response", id: payload.id, command, success: false, error: failure })
     return writeFrame(socket, {
       type: "response",
       id: payload.id,
-      command: type,
+      command,
       success: true,
       data: { disposition: answer.disposition, replayed: answer.replayed },
     })
@@ -110,8 +114,12 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
       return openSession(ports, socket, payload)
     case "list_sessions":
       return ok({ sessions: ports.table.rows(payload.include_workers === true) })
+    case "attach_session":
+      return ports.table.attach(socket, routingId ?? "")
+        ? ok({ sessionId: routingId })
+        : refuse(socket, payload, { code: "unknown_session" })
     case "close_session": {
-      ports.table.close(routingId ?? "")
+      if (ports.table.close(routingId ?? "") === undefined) return refuse(socket, payload, { code: "unknown_session" })
       ok({})
       return writeFrame(socket, { type: "session_closed", sessionId: routingId, reason: "client_close" })
     }
@@ -181,6 +189,13 @@ function openSession(ports: FakeHostWirePorts, socket: Socket, payload: Readonly
     })
   }
   const opened = ports.table.open(socket, sessionPath, payload)
+  if (opened.kind === "persona_mismatch") {
+    return refuse(socket, payload, {
+      code: "session_path_in_use",
+      detail: "the session runs under another persona",
+      data: { reason: "persona_mismatch", action: "open_a_new_session" },
+    })
+  }
   if (opened.kind === "held") {
     return refuse(socket, payload, {
       code: "session_path_in_use",
@@ -224,7 +239,7 @@ function refuse(socket: Socket, payload: Readonly<Record<string, unknown>>, fail
   writeFrame(socket, {
     type: "response",
     id: payload.id,
-    command: "open_session",
+    command: payload.type,
     success: false,
     error: `${failure.code}${failure.detail === undefined ? "" : `: ${failure.detail}`}`,
     errorCode: failure.code,

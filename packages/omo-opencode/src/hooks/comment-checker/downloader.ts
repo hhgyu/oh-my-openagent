@@ -2,6 +2,7 @@ import { existsSync, appendFileSync } from "fs"
 import { join } from "path"
 import { homedir, tmpdir } from "os"
 import {
+  type CommentCheckerReleaseAsset,
   commentCheckerBinaryName,
   commentCheckerCacheDir,
   isCachedCommentCheckerCurrent,
@@ -66,9 +67,9 @@ export function getCachedBinaryPath(): string | null {
  * Download the comment-checker binary from GitHub Releases.
  * Returns the path to the downloaded binary, or null on failure.
  */
-export async function downloadCommentChecker(): Promise<string | null> {
-  const asset = resolveCommentCheckerReleaseAsset(process.platform, process.arch)
-
+export async function downloadCommentChecker(
+  asset: CommentCheckerReleaseAsset | null = resolveCommentCheckerReleaseAsset(process.platform, process.arch),
+): Promise<string | null> {
   if (!asset) {
     debugLog(`Unsupported platform: ${process.platform}-${process.arch}`)
     return null
@@ -84,7 +85,7 @@ export async function downloadCommentChecker(): Promise<string | null> {
     return binaryPath
   }
 
-  const { assetName, url: downloadUrl, ext } = asset
+  const { assetName, url: downloadUrl, ext, sha256 } = asset
 
   debugLog(`Downloading from: ${downloadUrl}`)
   log(`[${PUBLISHED_PACKAGE_NAME}] Downloading comment-checker binary...`)
@@ -94,7 +95,7 @@ export async function downloadCommentChecker(): Promise<string | null> {
     ensureCacheDir(cacheDir)
 
     const archivePath = join(cacheDir, assetName)
-    await downloadArchive(downloadUrl, archivePath)
+    await downloadArchive(downloadUrl, archivePath, sha256)
 
     debugLog(`Downloaded archive to: ${archivePath}`)
 
@@ -130,7 +131,7 @@ export async function downloadCommentChecker(): Promise<string | null> {
  * First checks cache, then downloads if needed.
  * Returns the binary path or null if unavailable.
  */
-export async function ensureCommentCheckerBinary(): Promise<string | null> {
+export async function ensureCommentCheckerBinary(asset?: CommentCheckerReleaseAsset): Promise<string | null> {
   // Check cache first
   const cachedPath = getCachedBinaryPath()
   if (cachedPath) {
@@ -139,5 +140,5 @@ export async function ensureCommentCheckerBinary(): Promise<string | null> {
   }
 
   // Download if not cached
-  return downloadCommentChecker()
+  return downloadCommentChecker(asset)
 }

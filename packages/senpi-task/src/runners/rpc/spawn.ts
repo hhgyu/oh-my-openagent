@@ -1,3 +1,4 @@
+import { childRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, sep } from "node:path"
@@ -119,6 +120,14 @@ export function buildChildArgs(spec: RpcRunnerSpec): readonly string[] {
     args.push("--thinking", thinkingLevel)
   }
   if (spec.permissionPreset !== undefined) args.push("--permission-preset", spec.permissionPreset)
+  if (spec.refuseProjectTrust === true) args.push("--no-approve")
+  if (spec.toolAllowlist !== undefined) {
+    // `--tools` cannot spell an empty list; `--no-tools` is the engine's flag for it.
+    args.push(...(spec.toolAllowlist.length === 0 ? ["--no-tools"] : ["--tools", spec.toolAllowlist.join(",")]))
+  }
+  if (spec.toolDenylist !== undefined && spec.toolDenylist.length > 0) {
+    args.push("--exclude-tools", spec.toolDenylist.join(","))
+  }
   return args
 }
 
@@ -127,6 +136,7 @@ export function buildModelCatalogArgs(spec: RpcRunnerSpec): readonly string[] {
   for (const entry of resolveEffectiveExtensions(spec)) {
     if (entry.length > 0) args.push("--extension", entry)
   }
+  if (spec.refuseProjectTrust === true) args.push("--no-approve")
   args.push("--no-skills", "--no-prompt-templates", "--no-context-files", "--list-models")
   return args
 }
@@ -188,6 +198,8 @@ function buildChildProfile(
 ): { readonly env: NodeJS.ProcessEnv; readonly spec: RpcSpawnSpec } {
   const env: NodeJS.ProcessEnv = { ...resolved.parentEnv }
   for (const name of [...MEMBER_PROCESS_ENV_NAMES, ...WORKPOOL_PROCESS_ENV_NAMES]) delete env[name]
+  // Senpi marks the process it re-ran itself in and never clears it: true of the parent, never of this child.
+  delete env.SENPI_CLI_ISOLATED_CHILD
   Object.assign(env, spec.memberEnv)
   env[SESSION_DIR_ENV] = resolveChildSessionDir(spec.state_dir, spec.task_id)
   env[OMO_SENPI_TASK_RPC_CHILD] = "1"
@@ -233,7 +245,8 @@ export function buildRpcSpawn(spec: RpcSpawnSpec, runtime?: Partial<RpcSpawnRunt
   const accepts = engineAcceptsSpawnedBy(engineVersion)
   const ancestryArgs = accepts && spawnedBy !== undefined ? ["--spawned-by", JSON.stringify(spawnedBy)] : []
   // A Windows npm shim launches Node with the Senpi CLI as its first argument: name the CLI, whose version this is.
-  const target = () => (launcher !== null ? (launcher.prefixArgs[0] ?? launcher.command) : resolved.resolveRpcEntry())
+  const target = () =>
+    launcher !== null ? (launcher.prefixArgs.at(-1) ?? launcher.command) : resolved.resolveRpcEntry()
   if (spec.requireAncestry === true && ancestryArgs.length === 0) {
     throw ancestryUnrecordedRefusal(
       spawnedBy === undefined
@@ -263,7 +276,7 @@ export function buildRpcSpawn(spec: RpcSpawnSpec, runtime?: Partial<RpcSpawnRunt
   }
   return {
     command: resolved.execPath,
-    args: [resolved.resolveRpcEntry(), ...childArgs, ...ancestryArgs],
+    args: [...childRuntimeArgs(resolved.execPath), resolved.resolveRpcEntry(), ...childArgs, ...ancestryArgs],
     cwd: spec.cwd,
     env,
   }
@@ -284,5 +297,10 @@ export function buildRpcModelCatalogSpawn(spec: RpcSpawnSpec, runtime?: Partial<
     }
   }
   const cliEntry = join(dirname(resolved.resolveRpcEntry()), "cli.js")
-  return { command: resolved.execPath, args: [cliEntry, ...childArgs], cwd: spec.cwd, env }
+  return {
+    command: resolved.execPath,
+    args: [...childRuntimeArgs(resolved.execPath), cliEntry, ...childArgs],
+    cwd: spec.cwd,
+    env,
+  }
 }

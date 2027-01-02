@@ -1,13 +1,27 @@
 import type { ChildProcess } from "node:child_process"
 
 import type { TerminateOptions } from "../types"
-import { endWindowsDescendant, readProcessStartTime } from "../../platform/native-process"
+import {
+  endWindowsDescendant,
+  hasRunningGroupMember,
+  readProcessGroupMembers,
+  readProcessStartIdentity,
+  readProcessStartTime,
+} from "../../platform/native-process"
 import { captureParkTree } from "./park-descendants"
 
 const DEFAULT_SIGKILL_DELAY_MS = 5_000
 const PROCESS_EXIT_OBSERVATION_TIMEOUT_MS = 2_000
 const PROCESS_EXIT_OBSERVATION_INTERVAL_MS = 10
 const spawnedRoots = new WeakMap<ChildProcess, bigint>()
+
+/** The child's process group still runs, and none of its members could be identified, so they were not signalled. */
+export class RpcGroupUnconfirmedError extends Error {
+  override readonly name = "RpcGroupUnconfirmedError"
+  constructor(group: number) {
+    super(`RPC child teardown unconfirmed: process group ${group} still runs members that were never identified`)
+  }
+}
 
 export function rememberRpcRoot(child: ChildProcess): void {
   if (child.pid === undefined) return
@@ -32,20 +46,51 @@ export async function terminateRpcChild(child: ChildProcess, options?: Terminate
   await terminatePosixProcessGroup(child, pid, options?.sigkillDelayMs ?? DEFAULT_SIGKILL_DELAY_MS)
 }
 
+const knownRootStarts = new WeakMap<ChildProcess, string>()
+// Who was in the root's group when it exited: the only proof left afterwards that the group is still that one.
+const membersAtExit = new WeakMap<ChildProcess, Map<number, bigint>>()
+
+export function rememberRpcChildRootStart(child: ChildProcess): void {
+  const pid = child.pid
+  const start = pid === undefined ? null : readProcessStartIdentity(pid)
+  if (pid === undefined || start === null) return
+  knownRootStarts.set(child, start)
+  if (process.platform !== "win32") child.once("exit", () => membersAtExit.set(child, readProcessGroupMembers(pid)))
+}
+
 async function terminatePosixProcessGroup(child: ChildProcess, pid: number, delay: number): Promise<void> {
+  const rootGone = hasExited(child)
   if (!processGroupExists(pid)) {
-    await terminateDirectChild(child, delay)
+    if (!rootGone) await terminateDirectChild(child, delay)
     return
   }
-  const exited = childExit(child)
-  signalProcessGroup(pid, "SIGTERM")
-  await waitForExitOrDelay(exited, delay)
+  if (!rootGone) {
+    const captured = knownRootStarts.get(child)
+    const actual = readProcessStartIdentity(pid)
+    if (captured === undefined) {
+      if (actual === null) return terminateDirectChild(child, delay)
+      knownRootStarts.set(child, actual)
+    } else if (actual !== null && actual !== captured) return
+  }
+  // Until its exit is reported the root is ours, and so is its group.
+  const identified = new Map(rootGone ? membersAtExit.get(child) : readProcessGroupMembers(pid))
+  if (identified.size === 0) {
+    if (!rootGone) await terminateDirectChild(child, delay)
+    return
+  }
+  const exited = rootGone ? undefined : childExit(child)
+  signalGroupMembers(pid, identified, "SIGTERM")
+  if (exited === undefined) await waitForCondition(() => processGroupExists(pid), delay)
+  else await waitForExitOrDelay(exited, delay)
+  const deadline = performance.now() + PROCESS_EXIT_OBSERVATION_TIMEOUT_MS
   if (processGroupExists(pid)) {
-    signalProcessGroup(pid, "SIGKILL")
+    if (!signalGroupMembers(pid, identified, "SIGKILL") && hasRunningGroupMember(pid)) {
+      throw new RpcGroupUnconfirmedError(pid)
+    }
     await waitForCondition(() => processGroupExists(pid), PROCESS_EXIT_OBSERVATION_TIMEOUT_MS)
-    return
   }
-  await exited
+  // A root the kernel cannot end yet sends no exit event: one window covers the group and the event.
+  if (exited !== undefined) await waitForExitOrDelay(exited, remainingObservation(deadline))
 }
 
 async function terminateDirectChild(child: ChildProcess, delay: number): Promise<void> {
@@ -184,18 +229,33 @@ function processGroupExists(pid: number): boolean {
     process.kill(-pid, 0)
     return true
   } catch (error) {
-    return !isNoSuchProcess(error)
+    return !isGroupEnded(error)
   }
 }
 
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if (!isNoSuchProcess(error)) {
-      throw error
+// A group id is not reused while the group has members, so one identified member that is still there proves the
+// group, and with it everyone now in it. Without one nothing is signalled.
+function signalGroupMembers(group: number, identified: Map<number, bigint>, signal: NodeJS.Signals): boolean {
+  const current = readProcessGroupMembers(group)
+  if (![...identified].some(([pid, born]) => current.get(pid) === born)) return false
+  for (const [pid, born] of current) {
+    identified.set(pid, born)
+    try {
+      process.kill(pid, signal)
+    } catch (error) {
+      if (!isGroupEnded(error)) throw error
     }
   }
+  return true
+}
+
+// macOS answers EPERM, not success as Linux does, for a group in which only ended processes are left that
+// their parent has not collected yet: no member can take a signal any more.
+function isGroupEnded(error: unknown): boolean {
+  return (
+    isNoSuchProcess(error) ||
+    (process.platform === "darwin" && error instanceof Error && "code" in error && error.code === "EPERM")
+  )
 }
 
 function isNoSuchProcess(error: unknown): boolean {

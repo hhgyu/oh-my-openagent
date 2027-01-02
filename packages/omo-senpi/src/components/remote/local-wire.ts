@@ -1,5 +1,7 @@
 import { createConnection, type Socket } from "node:net"
-import { StringDecoder } from "node:string_decoder"
+
+import { createJsonlLines } from "@oh-my-opencode/senpi-task/rpc-socket-client"
+
 import type { ThreadSocketConnect } from "../thread/live-surface"
 import { engineCode, nextActionFor, remoteFailure } from "./codes"
 import type { RemoteFailure } from "./types"
@@ -48,20 +50,15 @@ export const probing =
         return Reflect.apply(write, self, args)
       },
     })
-    const decoder = new StringDecoder("utf8")
-    let buffer = ""
+    const lines = createJsonlLines()
     socket.on("data", (chunk: Buffer) => {
-      buffer += decoder.write(chunk)
-      const end = buffer.lastIndexOf("\n")
-      if (end < 0) return
-      for (const frame of framesOf(buffer.slice(0, end))) {
+      for (const frame of lines(chunk).flatMap(framesOf)) {
         const error = field(frame, "errorCode") ?? field(frame, "error")
         const text = typeof error === "string" ? error : ""
         const success = field(frame, "success") === true
         if (probe.answer === undefined && ids.has(field(frame, "id"))) probe.answer = { success, error: text }
         if (probe.refused === undefined && !success && sessionFrames.has(field(frame, "id"))) probe.refused = text
       }
-      buffer = buffer.slice(end + 1)
     })
     return socket
   }
@@ -69,23 +66,57 @@ export const probing =
 // The engine's words for a session it does not hold.
 const NO_SESSION: ReadonlySet<string> = new Set(["unknown_session", "session_not_found", "session_not_attached"])
 
+// Refusals an engine names that the shared engine mapping does not rename.
+const OWN_REFUSALS: ReadonlySet<string> = new Set(["session_identity_mismatch", "invalid_argument"])
+
+// A failure carries known codes only: an engine's or the transport's words can hold paths and other local text.
+const partsOf = (text: string): readonly string[] => {
+  const parts = text.split(/:\s*/)
+  if (parts[0] === "open_failed" && parts.length > 1) parts.shift()
+  return parts
+}
+
+/** The first code this client knows in an engine's refusal text, or "unsupported". */
+export const refusalReason = (text: string): string =>
+  partsOf(text).find(
+    (part) => NO_SESSION.has(part) || OWN_REFUSALS.has(part) || engineCode(part).details?.["engine_code"] === undefined,
+  ) ?? "unsupported"
+
+function transportReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : ""
+  if (message.startsWith("host_unavailable:")) return "not_running"
+  if (message === "thread RPC request timed out") return "timeout"
+  switch (field(error, "code")) {
+    case "ECONNREFUSED":
+    case "ENOENT":
+      return "not_running"
+    case "EPERM":
+    case "EACCES":
+      return "permission_denied"
+    case "ETIMEDOUT":
+    case "request_timeout":
+      return "timeout"
+    default:
+      return "unreachable"
+  }
+}
+
 /**
  * The engine's refusal of a frame, mapped as on the relay leg: its code comes first or after `open_failed:`
  * (`open_failed: model_unavailable: ...`), and the first part the shared engine mapping knows decides it.
  */
 function engineRefusal(text: string, self: string): RemoteFailure {
-  const parts = text.split(/:\s*/)
-  if (parts.some((part) => NO_SESSION.has(part)))
+  const reason = refusalReason(text)
+  if (partsOf(text).some((part) => NO_SESSION.has(part)))
     return remoteFailure(
       "not_found",
       `Device ${self} holds no session by that handle.`,
       "Call sessions.list or sessions.resolve for the session's current handle.",
-      { details: { kind: "session", device: self, reason: text } },
+      { details: { kind: "session", device: self, reason } },
     )
-  const known = parts.find((part) => engineCode(part).details?.["engine_code"] === undefined)
-  const mapped = engineCode(known ?? parts[0] ?? text)
-  return remoteFailure(mapped.code, `This device's engine refused it (${text}).`, nextActionFor(mapped.code), {
-    details: { ...mapped.details, device: self, reason: text },
+  const mapped = engineCode(reason)
+  return remoteFailure(mapped.code, `This device's engine refused it (${reason}).`, nextActionFor(mapped.code), {
+    details: { ...mapped.details, device: self, reason },
   })
 }
 
@@ -95,7 +126,7 @@ function engineRefusal(text: string, self: string): RemoteFailure {
  * and then lost, may have run, so it is unconfirmed and uncertain.
  */
 export function wireFailure(probe: WireProbe, error: unknown, self: string, what: string): RemoteFailure {
-  const reason = error instanceof Error ? error.message : String(error)
+  const reason = probe.sent ? "no_reply" : transportReason(error)
   if (probe.answer?.success === false) return engineRefusal(probe.answer.error, self)
   if (probe.refused !== undefined) return engineRefusal(probe.refused, self)
   if (!probe.sent)

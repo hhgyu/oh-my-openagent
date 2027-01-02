@@ -3,6 +3,9 @@
  * This module only supports the new permission format.
  */
 
+import { withWildcardPermission } from "@oh-my-opencode/omo-config-core"
+import { withPatchToolDenied } from "@oh-my-opencode/utils"
+
 export type PermissionValue = "ask" | "allow" | "deny"
 
 export interface PermissionFormat {
@@ -39,8 +42,22 @@ export function createAgentToolAllowlist(allowTools: string[]): PermissionFormat
  * For migrating user configs from older versions.
  */
 export function migrateToolsToPermission(tools: Record<string, boolean>): Record<string, PermissionValue> {
-  return Object.fromEntries(
+  const permission: Record<string, PermissionValue> = Object.fromEntries(
     Object.entries(tools).map(([key, value]) => [key, value ? ("allow" as const) : ("deny" as const)]),
+  )
+  for (const tool of withPatchToolDenied(Object.keys(tools).filter((key) => !tools[key]))) permission[tool] = "deny"
+  return permission
+}
+
+/**
+ * The `session.prompt` tools that repeat a child's denies. The host replaces the session's rules with the tools of
+ * every prompt, so each later prompt of the child has to carry them again.
+ */
+export function deniedPromptTools(tools: Record<string, PermissionValue | boolean> | undefined): Record<string, false> {
+  return Object.fromEntries(
+    Object.entries(tools ?? {})
+      .filter(([, value]) => value === false || value === "deny")
+      .map(([tool]) => [tool, false as const]),
   )
 }
 
@@ -49,7 +66,7 @@ export function migrateToolsToPermission(tools: Record<string, boolean>): Record
  * If config has `tools`, converts to `permission`.
  */
 export function migrateAgentConfig(config: Record<string, unknown>): Record<string, unknown> {
-  const result = { ...config }
+  const result: Record<string, unknown> = { ...withWildcardPermission(config) }
 
   if (result.tools && typeof result.tools === "object") {
     const existingPermission = (result.permission as Record<string, PermissionValue>) || {}
@@ -64,6 +81,11 @@ export function migrateAgentConfig(config: Record<string, unknown>): Record<stri
       perm["task"] = perm["delegate_task"]
       delete perm["delegate_task"]
       result.permission = perm
+    }
+    // The host checks edit, write and apply_patch under "edit" and ignores a "write" rule, which is also
+    // how it reads an agent's own `tools` record. A path-scoped edit rule is the user's and stays.
+    if (perm["write"] === "deny" && typeof perm["edit"] !== "object") {
+      result.permission = { ...perm, edit: "deny" }
     }
   }
 

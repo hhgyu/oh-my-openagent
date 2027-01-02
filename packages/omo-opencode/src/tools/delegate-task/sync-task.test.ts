@@ -150,6 +150,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
       descendantCount: 1,
       commit,
       rollback,
+      release: mock(() => {}),
     }))
 
     const deps = {
@@ -199,7 +200,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     //#then
     expect(result).toBe("Failed to create session")
-    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(commit).toHaveBeenCalledTimes(0)
     expect(rollback).toHaveBeenCalledTimes(1)
   })
@@ -531,6 +532,86 @@ describe("executeSyncTask - cleanup on error paths", () => {
     ])
   })
 
+  test("#given fallback chain set #when sendSyncPrompt fails #then the next model keeps the category's denied tools", async () => {
+    //#given
+    const mockClient = {
+      session: {
+        create: async () => ({ data: { id: "ses_test_12345678" } }),
+      },
+    }
+
+    const { executeSyncTask } = require("./sync-task")
+    const attemptedModels: Array<{ providerID: string; modelID: string; variant?: string } | undefined> = []
+
+    const deps = {
+      createSyncSession: async () => ({ ok: true, sessionID: "ses_test_12345678" }),
+      sendSyncPrompt: async (
+        _client: unknown,
+        input: { categoryModel?: { providerID: string; modelID: string; variant?: string } },
+      ) => {
+        attemptedModels.push(input.categoryModel)
+        return attemptedModels.length === 1 ? "Initial failure" : null
+      },
+      pollSyncSession: async () => null,
+      fetchSyncResult: async () => ({ ok: true as const, textContent: "Result" }),
+    }
+
+    const mockCtx = {
+      sessionID: "parent-session",
+      callID: "call-123",
+      metadata: () => {},
+    }
+
+    const mockExecutorCtx = {
+      client: mockClient,
+      directory: "/tmp",
+      onSyncSessionCreated: null,
+    }
+
+    const args = {
+      prompt: "test prompt",
+      description: "test task",
+      category: "test",
+      load_skills: [],
+      run_in_background: false,
+      command: null,
+    }
+
+    const initialModel = {
+      providerID: "anthropic",
+      modelID: "claude-opus-4-7",
+      variant: "max",
+      tools: { webfetch: false },
+    }
+    const fallbackChain = [
+      { providers: ["anthropic"], model: "claude-opus-4-7", variant: "max" },
+      { providers: ["opencode-go"], model: "kimi-k2.6" },
+    ]
+
+    //#when
+    const result = await executeSyncTask(
+      args,
+      mockCtx,
+      mockExecutorCtx,
+      {
+        sessionID: "parent-session",
+      },
+      "test-agent",
+      initialModel,
+      undefined,
+      undefined,
+      fallbackChain,
+      deps,
+    )
+
+    //#then
+    expect(result).toContain("Task completed")
+    expect(attemptedModels.map((model) => (model as { tools?: Record<string, boolean> }).tools)).toEqual([
+      { webfetch: false },
+      { webfetch: false },
+    ])
+  })
+
   test("#given fallback chain exhausted #when all retries fail #then returns final error", async () => {
     //#given
     const mockClient = {
@@ -665,6 +746,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     const commit = mock(() => 1)
     const rollback = mock(() => {})
+    const release = mock(() => {})
 
     const mockExecutorCtx = {
       manager: {
@@ -673,6 +755,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
           descendantCount: 1,
           commit,
           rollback,
+          release,
         })),
       },
       client: mockClient,
@@ -707,9 +790,10 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     //#then - should complete and cleanup resources
     expect(result).toContain("Task completed")
-    expect(mockExecutorCtx.manager.reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(mockExecutorCtx.manager.reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(commit).toHaveBeenCalledTimes(1)
     expect(rollback).toHaveBeenCalledTimes(0)
+    expect(release).toHaveBeenCalledTimes(1)
     expect(removeTaskCalls.length).toBe(1)
     expect(removeTaskCalls[0]).toBe("sync_ses_test")
     expect(deleteCalls.length).toBe(1)
@@ -1307,7 +1391,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
     expect(result).toContain("Subagent spawn blocked")
     expect(result).toContain("child depth 4")
     expect(result).toContain("maxDepth=3")
-    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(addCalls.length).toBe(0)
   })
 
@@ -1331,6 +1415,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
         descendantCount: 5,
         commit,
         rollback,
+        release: mock(() => {}),
       }
     })
 

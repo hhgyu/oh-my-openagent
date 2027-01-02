@@ -69,7 +69,8 @@ function spawnGitWithTreeStop(
     const stdoutPipe = child.stdout
     const stderrPipe = child.stderr
     if (stdoutPipe === null || stderrPipe === null) {
-      child.kill("SIGKILL")
+      // On Node before 24.22 / 26.10, kill() of a child that never started signals our own process group (#10571).
+      if (child.pid !== undefined) child.kill("SIGKILL")
       reject(new Error("git was spawned without stdout and stderr pipes"))
       return
     }

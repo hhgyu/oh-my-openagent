@@ -11,20 +11,27 @@ export const IDLE_CONTINUATION_RANK = { goal: 0, ulwExecute: 1, ulwLoop: 2 } as 
 /** Resolves true when it admitted a continuation for this settle. */
 export type IdleContinuation = (input: SessionIdle) => Promise<boolean>
 
+/** Runs on every settle, also when a higher rank takes it, so per-turn state never outlives its turn. */
+export type IdleTurnEnd = (input: SessionIdle) => void
+
 export interface IdleHookPort {
   hook(name: "experimental.idle", callback: (input: SessionIdle) => Promise<void>): Promise<Registration>
 }
 
 export interface IdleContinuationChain {
-  add(rank: number, continuation: IdleContinuation): Registration
+  add(rank: number, continuation: IdleContinuation, turnEnded?: IdleTurnEnd): Registration
   register(session: IdleHookPort): Promise<Registration>
 }
 
 export function createIdleContinuationChain(): IdleContinuationChain {
-  const entries: { readonly rank: number; readonly continuation: IdleContinuation }[] = []
+  const entries: {
+    readonly rank: number
+    readonly continuation: IdleContinuation
+    readonly turnEnded?: IdleTurnEnd
+  }[] = []
   return {
-    add(rank, continuation) {
-      const entry = { rank, continuation }
+    add(rank, continuation, turnEnded) {
+      const entry = { rank, continuation, turnEnded }
       entries.push(entry)
       entries.sort((left, right) => left.rank - right.rank)
       return {
@@ -36,7 +43,9 @@ export function createIdleContinuationChain(): IdleContinuationChain {
     },
     register(session) {
       return session.hook("experimental.idle", async (input) => {
-        for (const { continuation } of [...entries]) if (await continuation(input)) return
+        const settled = [...entries]
+        for (const { turnEnded } of settled) turnEnded?.(input)
+        for (const { continuation } of settled) if (await continuation(input)) return
       })
     },
   }
@@ -47,9 +56,11 @@ export function attachIdleContinuation(
   chain: IdleContinuationChain | undefined,
   rank: number,
   continuation: IdleContinuation,
+  turnEnded?: IdleTurnEnd,
 ): Promise<Registration> {
-  if (chain) return Promise.resolve(chain.add(rank, continuation))
+  if (chain) return Promise.resolve(chain.add(rank, continuation, turnEnded))
   return session.hook("experimental.idle", async (input) => {
+    turnEnded?.(input)
     await continuation(input)
   })
 }

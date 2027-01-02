@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { printableLines } from "./display-escape.js"
 import { isEngineCommand } from "./engine-commands.js"
 import { spawnNode } from "./child-process.js"
+import { ownRuntimeArgs } from "./own-runtime.js"
 import { privateFdHandoff } from "./private-fds.js"
 import { launchClaimsMemorySyncAtBoot } from "./memory-sync-boot.js"
 import { doctorCoverageLines } from "./category-coverage.js"
@@ -25,6 +27,7 @@ import { migrateLegacyBunGlobalManifest } from "./legacy-bun-global-migration.js
 import { removeLegacyServiceCredentials } from "./legacy-service-credentials.js"
 import { adoptLegacyFlatState, canonicalAgentDir } from "./agent-dir.js"
 import { senpiEnvironment } from "./engine-environment.js"
+import { engineRuntimeArgs, engineView } from "./engine-isolation.js"
 import { withHerdrAgentHint } from "./herdr-agent-hint.js"
 import { packageManifest, packageRoot, readJson, releaseBanner, resolveSenpi, updateTarget } from "./package-paths.js"
 import { runSelfUpdate } from "./self-update.js"
@@ -53,7 +56,7 @@ function preparedSenpi() {
   return senpi
 }
 
-// A memory-sync launch reaches the engine through this entry, which claims before senpi's CLI loads (#11997).
+// A Bun engine, and a memory-sync launch, reach the engine through this entry, which runs before senpi's CLI loads.
 const ENGINE_BOOT_ENTRY = join(packageRoot, "bin", "lib", "engine-boot.js")
 const DEVICE_ACCOUNT_SIDECAR = join(packageRoot, "plugin", "extensions", "omo-device-account.js")
 
@@ -61,8 +64,9 @@ const DEVICE_ACCOUNT_SIDECAR = join(packageRoot, "plugin", "extensions", "omo-de
 async function bootsWithMemorySyncClaim(args, env) {
   try {
     const { claimsMemorySyncAtBoot } = await import(pathToFileURL(DEVICE_ACCOUNT_SIDECAR).href)
-    // spawnNode starts the engine entry on this runtime without exec arguments; engine-boot.js checks again in-process.
-    return launchClaimsMemorySyncAtBoot(args, env, claimsMemorySyncAtBoot, { execArgv: [], versions: process.versions })
+    // The facts of the engine entry spawnSenpi starts, which engine-boot.js checks again in-process.
+    const engine = { execArgv: engineRuntimeArgs(), versions: process.versions }
+    return launchClaimsMemorySyncAtBoot(args, engineView(env), claimsMemorySyncAtBoot, engine)
   } catch (error) {
     // Without the sidecar the memory component's registration still selects once when the first session opens.
     process.stderr.write(
@@ -70,6 +74,12 @@ async function bootsWithMemorySyncClaim(args, env) {
     )
     return false
   }
+}
+
+/** What starts senpi's CLI, after the runtime's own options: on Bun it goes through the boot entry. */
+function engineEntry(senpi, claimsAtBoot = false) {
+  const throughBoot = claimsAtBoot || process.versions.bun !== undefined
+  return throughBoot ? [ENGINE_BOOT_ENTRY, senpi.cliPath] : [senpi.cliPath]
 }
 
 async function spawnSenpi(args, withExtension) {
@@ -80,24 +90,30 @@ async function spawnSenpi(args, withExtension) {
   const handoff = privateFdHandoff(env)
   if (handoff === undefined && process.platform !== "win32" && typeof process.execve === "function") {
     try {
-      process.execve(process.execPath, [process.execPath, senpi.cliPath, ...finalArgs], env)
+      process.execve(
+        process.execPath,
+        [process.execPath, ...engineRuntimeArgs(), ...engineEntry(senpi), ...finalArgs],
+        env,
+      )
       return
     } catch {
       // A failed replacement still uses the signal-aware child path below.
     }
   }
-  if (handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))) {
-    await spawnNode(ENGINE_BOOT_ENTRY, [senpi.cliPath, ...finalArgs], handoff)
-    return
-  }
-  await spawnNode(senpi.cliPath, finalArgs, handoff ?? { env })
+  const claimsAtBoot = handoff !== undefined && (await bootsWithMemorySyncClaim(finalArgs, handoff.env))
+  const childArgs = [...engineEntry(senpi, claimsAtBoot), ...finalArgs]
+  await spawnNode(childArgs[0], childArgs.slice(1), { ...(handoff ?? { env }), runtimeArgs: engineRuntimeArgs() })
 }
 
 // `omo remote attach`: the engine's attach TUI runs as a signal-forwarding child, never an execve replacement,
 // because this process serves the endpoint the TUI is attached to until the TUI exits.
 export async function runAttachTui(args) {
   const senpi = preparedSenpi()
-  await spawnNode(senpi.cliPath, args, { env: senpiEnvironment(senpi.packageRoot) })
+  const [entry, ...engineArgs] = [...engineEntry(senpi), ...args]
+  await spawnNode(entry, engineArgs, {
+    env: senpiEnvironment(senpi.packageRoot),
+    runtimeArgs: engineRuntimeArgs(),
+  })
 }
 
 // Routine launch notices go straight to stderr: Bun renders every console.error line red on a
@@ -146,7 +162,7 @@ function setupSuggestionForLaunch() {
  */
 export function engineHostCall(engineArgs, options) {
   const senpi = preparedSenpi()
-  const result = spawnSync(process.execPath, [senpi.cliPath, ...engineArgs], {
+  const result = spawnSync(process.execPath, [...engineRuntimeArgs(), ...engineEntry(senpi), ...engineArgs], {
     encoding: "utf8",
     env: senpiEnvironment(senpi.packageRoot, options.env),
     windowsHide: true,
@@ -156,7 +172,7 @@ export function engineHostCall(engineArgs, options) {
 
 export function rollbackMigrateCall(request) {
   const runtime = join(packageRoot, "plugin", "runtime", "rollback-migrate.js")
-  const result = spawnSync(process.execPath, [runtime], {
+  const result = spawnSync(process.execPath, [...ownRuntimeArgs(), runtime], {
     encoding: "utf8",
     input: JSON.stringify(request),
     env: senpiEnvironment(preparedSenpi().packageRoot),
@@ -233,7 +249,7 @@ export async function runLauncher(args = process.argv.slice(2)) {
         return
       }
       const result = await reflectionLockFix({ dryRun: args.includes("--dry-run") })
-      console.log(result.lines.join("\n"))
+      console.log(printableLines(result.lines))
       process.exitCode = result.failed ? 1 : 0
       return
     }

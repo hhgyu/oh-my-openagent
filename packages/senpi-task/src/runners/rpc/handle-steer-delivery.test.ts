@@ -58,6 +58,30 @@ function commandsOfType(sent: readonly SentCommand[], type: string): SentCommand
 }
 
 describe("rpc child delivery carries queueing semantics", () => {
+  test("#given a child at work #when it refuses a follow-up #then the sender hears it and the turn is not settled", async () => {
+    // given
+    const refused = "refused while it compacts"
+    const harness = createHarness((command) =>
+      command.message === "one more thing"
+        ? ({ type: "response", command: command.type, success: false, error: refused } as RpcResponse)
+        : ok(command),
+    )
+    await harness.handle.startInitialPrompt("work")
+
+    // when
+    await expect(harness.handle.followUp("one more thing")).rejects.toThrow(refused)
+
+    // then
+    let settled = false
+    void harness.handle.waitForIdle().then(() => {
+      settled = true
+    })
+    // A turn that was settled by the refusal would tell its waiters before the next turn of the event loop.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
+    await harness.handle.dispose()
+  })
+
   test("#given a mid-run initial prompt #when it is delivered #then the request declares steer semantics so a busy child cannot reject it", async () => {
     // given
     const harness = createHarness(ok)
@@ -74,8 +98,8 @@ describe("rpc child delivery carries queueing semantics", () => {
   })
 
   test("#given a host that rejects the steer command as busy #when task_send steers #then delivery falls back to followUp instead of failing hard", async () => {
-    // given a child that refuses `steer` with the busy-agent rejection
-    const harness = createHarness((command) => (command.type === "steer" ? busy(command) : ok(command)))
+    // given a child that refuses the steer-flavored prompt with the busy-agent rejection
+    const harness = createHarness((command) => (command.streamingBehavior === "steer" ? busy(command) : ok(command)))
 
     // when
     await harness.handle.steer("steer: keep going")
@@ -84,6 +108,45 @@ describe("rpc child delivery carries queueing semantics", () => {
     const followUps = commandsOfType(harness.sent, "prompt").filter((c) => c.streamingBehavior === "followUp")
     expect(followUps).toHaveLength(1)
     expect(followUps[0]?.message).toBe("steer: keep going")
+    await harness.handle.dispose()
+  })
+
+  test("#given a child that may be running no turn #when task_send steers a slash text #then one prompt carries it as plain text", async () => {
+    // given
+    const harness = createHarness(ok)
+
+    // when
+    await harness.handle.steer("/compact please")
+
+    // then
+    expect(harness.sent).toHaveLength(1)
+    expect(harness.sent[0]).toMatchObject({
+      type: "prompt",
+      message: "/compact please",
+      streamingBehavior: "steer",
+      expandPromptTemplates: false,
+    })
+    await harness.handle.dispose()
+  })
+
+  test("#given a child that is compacting #when task_send steers #then the message is queued with steer", async () => {
+    // given
+    const harness = createHarness((command) =>
+      command.type === "prompt"
+        ? ({
+            type: "response",
+            command: "prompt",
+            success: false,
+            error: "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
+          } as RpcResponse)
+        : ok(command),
+    )
+
+    // when
+    await harness.handle.steer("keep going")
+
+    // then
+    expect(commandsOfType(harness.sent, "steer").map((command) => command.message)).toEqual(["keep going"])
     await harness.handle.dispose()
   })
 

@@ -19,6 +19,9 @@ export const ULW_LOOP_CONTINUATION_PROMPT = [
 	`In a JS eval cell run: const { agentToolkit } = await import(\`\${env("OMO_AGENT_TOOLKIT_SDK_ROOT")}/sdk.js\`); print(await agentToolkit.status()). Inspect the active incomplete goals and the structured nextActions, and keep working until the run is complete or safely checkpointed.`,
 ].join("\n");
 
+export const ULW_LOOP_STALE_STOP_NOTICE =
+	"ulw-loop stopped with work left in the plan: the last turn did no work and left the plan's status as it was. Send a message to continue.";
+
 const BRAILLE_BLANK = "\u2800";
 
 export const ULW_LOOP_FOOTER_FRAME_INTERVAL_MS = 320;
@@ -108,18 +111,34 @@ function statusHasActiveIncompleteRun(value: unknown): boolean {
 export type LoopContinuationSkip = "session-id-unavailable" | "inactive" | "stale-status";
 export type LoopContinuationDecision =
 	| { readonly continue: true; readonly count: number }
-	| { readonly continue: false; readonly reason: LoopContinuationSkip };
+	// `tell` is true for the first stale stop only, until the loop goes on again or the person writes.
+	| { readonly continue: false; readonly reason: LoopContinuationSkip; readonly tell?: boolean };
+
+/** One finished tool call as the host saw it; `details` is the eval tool's result details. */
+export interface LoopToolCall {
+	readonly tool: unknown;
+	readonly failed: boolean;
+	readonly input: unknown;
+	readonly details: unknown;
+}
 
 export interface LoopContinuationState {
 	capReached(): boolean;
 	readonly count: number;
 	reset(): void;
-	decide(status: LoopStatus): LoopContinuationDecision;
+	/** Records a tool call of the running turn. */
+	recordToolCall(call: LoopToolCall): void;
+	/** Says whether the ending turn worked and clears it; a host asks at every turn end, decided or not. */
+	takeWorked(): boolean;
+	/** `worked` is the ending turn's `takeWorked()`: a turn that worked keeps an unchanged status going. */
+	decide(status: LoopStatus, worked: boolean): LoopContinuationDecision;
 }
 
 export function createLoopContinuationState(limit: number = ULW_LOOP_CONTINUATION_LIMIT): LoopContinuationState {
 	let consecutive = 0;
 	let previousRaw: string | undefined;
+	let worked = false;
+	let stopTold = false;
 	return {
 		capReached: () => consecutive >= limit,
 		get count() {
@@ -128,19 +147,48 @@ export function createLoopContinuationState(limit: number = ULW_LOOP_CONTINUATIO
 		reset() {
 			consecutive = 0;
 			previousRaw = undefined;
+			worked = false;
+			stopTold = false;
 		},
-		decide(status) {
+		recordToolCall(call) {
+			if (didWork(call)) worked = true;
+		},
+		takeWorked() {
+			const turnWorked = worked;
+			worked = false;
+			return turnWorked;
+		},
+		decide(status, turnWorked) {
 			if (status.sessionScoped === false) return { continue: false, reason: "session-id-unavailable" };
 			if (!status.active) {
 				previousRaw = undefined;
 				return { continue: false, reason: "inactive" };
 			}
-			if (previousRaw === status.raw) return { continue: false, reason: "stale-status" };
+			if (previousRaw === status.raw && !turnWorked) {
+				const tell = !stopTold;
+				stopTold = true;
+				return { continue: false, reason: "stale-status", tell };
+			}
+			stopTold = false;
 			previousRaw = status.raw;
 			consecutive += 1;
 			return { continue: true, count: consecutive };
 		},
 	};
+}
+
+// The continuation prompt asks for the plan's status, so an eval cell that only talks to the plan is no work of the
+// turn. A plan call that changes something shows in the status itself.
+function didWork({ tool, failed, input, details }: LoopToolCall): boolean {
+	if (failed) return false;
+	if (tool !== "eval") return true;
+	const code = isRecord(input) ? input["code"] : undefined;
+	if (typeof code !== "string" || !code.includes("agentToolkit")) return true;
+	if (!isRecord(details)) return false;
+	// A host that cut oversized details cannot say which calls ran; the continuation limit bounds guessing "work".
+	if (details["truncated"] === true) return true;
+	const calls = details["toolCalls"];
+	return Array.isArray(calls) && calls.some((call) => isRecord(call) && call["ok"] !== false);
 }
 
 function toolkitErrorCode(stdout: string): string | undefined {

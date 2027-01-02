@@ -113,17 +113,21 @@ function formatLiveBackgroundRow(
   const still = suspended || record.status === "paused"
   // A parked child shows no running time: the record has no park timestamp (`updated_at` moves with
   // every revival attempt), and a climbing timer is what made the row look alive.
-  const elapsed = still ? undefined : formatTaskElapsed(record.created_at, now)
+  const elapsed = still ? undefined : formatTaskElapsed(record.started_at ?? record.created_at, now)
   const frame = still
     ? SUSPENDED_MARK
     : (SPINNER_FRAMES[Math.floor(now / LIVE_STATUS_REFRESH_MS) % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0])
   const fullIdentity = liveTaskIdentity(record)
   const fullTarget = recordStatusTarget(record)
+  // A child waiting for a slot has not started: it reads "queued", the side panel's word for it, and
+  // its time is the wait so far.
   const fullActivity = still
     ? normalizeRendererText(recoveryPresentation(record)?.text ?? statusLabel(record))
-    : activity === undefined
-      ? defaultLiveActivity(stats)
-      : normalizeRendererText(activity)
+    : record.status === "pending"
+      ? "queued"
+      : activity === undefined
+        ? defaultLiveActivity(stats)
+        : normalizeRendererText(activity)
   const minimumPartsWidth = rendererVisibleWidth(
     `${frame} ${excerptRendererText(fullIdentity, LIVE_IDENTITY_MIN)} · ${excerptRendererText(fullTarget, LIVE_TARGET_MIN)} · ${excerptRendererText(fullActivity, LIVE_ACTIVITY_MIN)}${elapsed === undefined ? "" : ` · ${elapsed}`}`,
   )

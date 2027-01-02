@@ -1,3 +1,4 @@
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import type { DelegateTaskArgs, ToolContextWithMetadata } from "./types"
 import type { ExecutorContext, ParentContext, SessionMessage } from "./executor-types"
 import { getDeliverableTag, isPlanFamily } from "./constants"
@@ -10,7 +11,8 @@ import { promptWithModelSuggestionRetry } from "../../shared/model-suggestion-re
 import { resolveMessageContext } from "../../features/hook-message-injector"
 import { formatDuration } from "./time-formatter"
 import { syncContinuationDeps, type SyncContinuationDeps } from "./sync-continuation-deps"
-import { setSessionTools } from "../../shared/session-tools-store"
+import { getSessionTools, setSessionTools } from "../../shared/session-tools-store"
+import { deniedPromptTools } from "../../shared/permission-compat"
 import { buildTaskPrompt } from "./prompt-builder"
 import { buildTaskMetadataBlock } from "../../features/tool-metadata-store/task-metadata-contract"
 import { getTaskID } from "./task-id"
@@ -27,6 +29,8 @@ type ResumeContext = {
   resumeVariant?: string
   anchorMessageCount?: number
   anchorMessageID?: string
+  /** The tools of the child's latest prompt that set them, as the host recorded them. */
+  priorTools?: Record<string, boolean>
 }
 
 function shouldAttemptPollErrorRecovery(pollError: string): boolean {
@@ -55,10 +59,19 @@ function shouldAttemptPollErrorRecovery(pollError: string): boolean {
   return false
 }
 
-async function resolveResumeContext(client: ExecutorContext["client"], continuationID: string): Promise<ResumeContext> {
+async function resolveResumeContext(
+  client: ExecutorContext["client"],
+  continuationID: string,
+  abort: AbortSignal | undefined,
+): Promise<ResumeContext> {
   try {
-    const messagesResp = await client.session.messages({ path: { id: continuationID } })
+    const messagesResp = await boundedRead(
+      client.session.messages({ path: { id: continuationID } }),
+      abort,
+      SESSION_READ_TIMEOUT_MS,
+    )
     const messages = normalizeSDKResponse(messagesResp, [] as SessionMessage[])
+    const priorTools = messages.findLast((message) => message.info?.tools !== undefined)?.info?.tools
 
     for (let index = messages.length - 1; index >= 0; index--) {
       const info = messages[index].info
@@ -71,15 +84,20 @@ async function resolveResumeContext(client: ExecutorContext["client"], continuat
           resumeVariant: info.variant,
           anchorMessageCount: messages.length,
           anchorMessageID: messages.at(-1)?.info?.id,
+          priorTools,
         }
       }
     }
 
-    return { anchorMessageCount: messages.length, anchorMessageID: messages.at(-1)?.info?.id }
+    return { anchorMessageCount: messages.length, anchorMessageID: messages.at(-1)?.info?.id, priorTools }
   } catch (error) {
     if (!(error instanceof Error)) throw error
     const resumeMessageDir = getMessageDir(continuationID)
-    const { prevMessage } = await resolveMessageContext(continuationID, client, resumeMessageDir)
+    const { prevMessage } = await boundedRead(
+      resolveMessageContext(continuationID, client, resumeMessageDir),
+      abort,
+      SESSION_READ_TIMEOUT_MS,
+    )
     const resumeMessageModel = prevMessage?.model
 
     return {
@@ -107,7 +125,7 @@ export async function executeSyncContinuation(
   if (!continuationID) {
     throw new Error("task_id is required to continue a sync task")
   }
-  if (await isSyncSessionDeleted(client, continuationID)) {
+  if (await isSyncSessionDeleted(client, continuationID, ctx.abort)) {
     log("[task] Refusing to continue deleted sync session", { sessionID: continuationID })
     return formatDeletedSyncSessionError(continuationID)
   }
@@ -133,7 +151,7 @@ export async function executeSyncContinuation(
   let handedBackToParent = false
 
   try {
-    const resumeContext = await resolveResumeContext(client, continuationID)
+    const resumeContext = await resolveResumeContext(client, continuationID, ctx.abort)
     resumeAgent = resumeContext.resumeAgent
     resumeModel = resumeContext.resumeModel
     resumeVariant = resumeContext.resumeVariant
@@ -172,6 +190,7 @@ export async function executeSyncContinuation(
       call_omo_agent: true,
       question: false,
       ...(resumeAgent ? getAgentToolRestrictions(resumeAgent) : {}),
+      ...deniedPromptTools(resumeContext.priorTools ?? getSessionTools(continuationID)),
     }
     setSessionTools(continuationID, tools)
 
@@ -224,6 +243,7 @@ export async function executeSyncContinuation(
       const recoveredResult = await deps.fetchSyncResult(client, continuationID, anchorMessageCount, {
         strictAbortRecovery: true,
         deliverableTag: getDeliverableTag(resumeAgent),
+        abort: ctx.abort,
       })
       if (!recoveredResult.ok) {
         return pollError
@@ -250,6 +270,7 @@ ${buildTaskMetadataBlock({
 
     const result = await deps.fetchSyncResult(client, continuationID, anchorMessageCount, {
       deliverableTag: getDeliverableTag(resumeAgent),
+      abort: ctx.abort,
     })
     if (!result.ok) {
       return result.error

@@ -125,6 +125,7 @@ async function fixture(options: { readonly guarded?: boolean } = {}) {
     Effect.runPromiseExit(defined(tools.get(TEAM_MEMBER_SEND_TOOL_NAME)).execute(input, ctx))
   const bindChild = (sessionID = MEMBER, appendEvent?: MemberChildInput["appendEvent"]) =>
     owner.bindChild({
+      maySend: true,
       child: {},
       sessionID,
       agent: AGENT,

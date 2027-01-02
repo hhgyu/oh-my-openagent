@@ -42,6 +42,18 @@ function spawnFailure(cwd: string): IsolationUnavailableError {
   return new IsolationUnavailableError(existsSync(cwd) ? "git not on PATH" : `missing folder: ${cwd}`)
 }
 
+/** A patch `git apply` reads back: no repository or user setting may change its prefixes, context or format. */
+export const PATCH_DIFF_OPTIONS = [
+  "--binary",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--unified=3",
+  "--submodule=short",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+] as const
+
 export interface GitOptions {
   cwd: string
   env?: Record<string, string | undefined>

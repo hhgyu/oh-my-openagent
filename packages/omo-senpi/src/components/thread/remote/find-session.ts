@@ -39,6 +39,13 @@ const isFound = (outcome: RemoteCommandOutcome): boolean => {
   return recordOf(data["found"]) !== undefined || data["ambiguous"] === true
 }
 
+/** An engine that knows neither the session nor a file of it. */
+const saysUnknown = (outcome: RemoteCommandOutcome): boolean =>
+  outcome.kind === "ok" && !isFound(outcome) && replyData(outcome.response)["unknown"] === true
+
+const diskOnly = (outcome: RemoteCommandOutcome): boolean =>
+  outcome.kind === "ok" && recordOf(replyData(outcome.response)["found"])?.["open"] === false
+
 /** The whole fallback (every listed engine) shares this budget, so a non-live send never waits minutes (omo#14271 review L1). */
 const FALLBACK_TOTAL_MS = 15_000
 
@@ -56,40 +63,53 @@ const isNonAnswer = (outcome: RemoteCommandOutcome): boolean =>
  * The primary is skipped by the key the device names as its own, never by position (a host may list it last). An engine
  * that does not answer (a timeout, `route_unlisted`, an error) is passed over for the next, and so is a `none` from an
  * engine of another agent dir; only a found/ambiguous answer ends the search. The primary's own refusal stands when no
- * engine serves it, or when the device cannot list its engines.
+ * engine serves it, or when the device cannot list its engines. A primary that knows no such session is one engine's
+ * answer too: the session is absent only when every listed engine was asked and none knows it.
  */
 type FindSessionAnswer = {
   readonly outcome: RemoteCommandOutcome
   /** Whether the device's engine list was read, so an engine beside the primary could be asked. */
   readonly listed: boolean
-  /** Whether a listed engine gave a non-answer (a timeout, an error) rather than a refusal: a retry could succeed. */
+  /** Whether an engine was not asked or gave a non-answer (a timeout, an error), not a refusal: a retry could succeed. */
   readonly uncertain: boolean
 }
 
 async function findSession(remote: RemoteThreadSurface, device: string, thread: string): Promise<FindSessionAnswer> {
   const rpc = { type: "find_session", durableSessionId: thread }
   const primary = await remote.sessions.endpointCommand(device, rpc)
-  if (!lacksFindSession(primary) || remote.sessions.endpointKeys === undefined)
-    return { outcome: primary, listed: false, uncertain: false }
+  // A success that says neither is no answer: the others are asked, and unless one has the session nobody can say.
+  const isSilent = primary.kind === "ok" && !isFound(primary) && !saysUnknown(primary)
+  const absent = saysUnknown(primary) || isSilent
+  if ((!absent && !lacksFindSession(primary)) || remote.sessions.endpointKeys === undefined)
+    return { outcome: primary, listed: false, uncertain: isSilent }
   let listed: { readonly keys: readonly string[]; readonly primary?: string }
   try {
     listed = await remote.sessions.endpointKeys(device)
   } catch {
-    // Listing its engines failed: the device answers only through its primary, whose refusal is the answer.
-    return { outcome: primary, listed: false, uncertain: false }
+    // Listing its engines failed: the device answers only through its primary. Its refusal is the answer, an absence is not.
+    return { outcome: primary, listed: false, uncertain: absent }
   }
   const deadline = Date.now() + FALLBACK_TOTAL_MS
-  let uncertain = false
+  let uncertain = isSilent
+  let disk: RemoteCommandOutcome | undefined
   for (const endpoint of listed.keys) {
-    // The primary was already asked; skip it by the key the device names, never by position.
-    if (endpoint === listed.primary) continue
+    // The primary was already asked; skip it by the key the device names, never by position. An absence needs every
+    // engine's own answer, and the primary may be another one by now.
+    if (!absent && endpoint === listed.primary) continue
     const remaining = deadline - Date.now()
-    if (remaining <= 0) break
+    if (remaining <= 0) {
+      uncertain = true
+      break
+    }
     const outcome = await remote.sessions.endpointCommand(device, rpc, { endpoint, waitMs: remaining })
-    if (isFound(outcome)) return { outcome, listed: true, uncertain: false }
-    if (isNonAnswer(outcome)) uncertain = true
+    if (isFound(outcome)) {
+      // Engines sharing an agent dir see the same file. Only its owner sees it open.
+      if (absent && diskOnly(outcome)) disk ??= outcome
+      else return { outcome, listed: true, uncertain: false }
+    }
+    if (absent ? !isFound(outcome) && !saysUnknown(outcome) : isNonAnswer(outcome)) uncertain = true
   }
-  return { outcome: primary, listed: true, uncertain }
+  return { outcome: disk ?? primary, listed: true, uncertain }
 }
 
 const refusal = (
@@ -115,12 +135,11 @@ export async function holderView(remote: RemoteThreadSurface, row: RemoteSession
   // find_session looks a session up by its durable id; a row without one cannot be looked up.
   const thread = row.durable_id ?? ""
   if (thread === "") return "unknown"
-  const { outcome } = await findSession(remote, row.device, thread)
+  const { outcome, uncertain } = await findSession(remote, row.device, thread)
   if (outcome.kind !== "ok") return "unknown"
-  const data = replyData(outcome.response)
-  const found = recordOf(data["found"])
+  const found = recordOf(replyData(outcome.response)["found"])
   if (found !== undefined) return found["open"] === true ? "running" : "on_disk"
-  return data["unknown"] === true ? "absent" : "unknown"
+  return saysUnknown(outcome) && !uncertain ? "absent" : "unknown"
 }
 
 /**
@@ -148,7 +167,7 @@ export async function sessionFileOf(
     return refusal(
       "unsupported",
       uncertain
-        ? `Device ${row.device} could not be asked completely: an engine it lists did not answer the find_session lookup (a timeout or an error), so the session file of closed thread ${thread} could not be found. Retry.`
+        ? `Device ${row.device} could not be asked completely: an engine it lists did not answer the find_session lookup (a timeout or an error) or was not asked in time, so the session file of closed thread ${thread} could not be found. Retry.`
         : listed
           ? `No engine on device ${row.device} that it lists can find the session file of closed thread ${thread} by its id (find_session): its primary engine is older than that lookup (for example an older desktop app runtime running its default host), so the thread cannot be opened from here.`
           : `Device ${row.device} could not list its engines to try another, so only its primary engine could be asked, and that engine does not serve the find_session lookup; the session file of closed thread ${thread} cannot be found from here.`,
@@ -171,6 +190,13 @@ export async function sessionFileOf(
       `Device ${row.device} holds more than one session file for thread ${thread}; none was opened.`,
       "Open the thread on that device, where its files can be told apart.",
       details,
+    )
+  if (uncertain || !saysUnknown(outcome))
+    return refusal(
+      "host_unavailable",
+      `Not every engine of device ${row.device} said whether it holds thread ${thread}, so nobody can say that it does not.`,
+      "Retry; if it repeats, open the thread on that device.",
+      { ...details, reason: "lookup_incomplete" },
     )
   return refusal(
     "not_found",

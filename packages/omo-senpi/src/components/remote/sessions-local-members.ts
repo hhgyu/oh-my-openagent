@@ -5,6 +5,7 @@ import { ok, type Outcome } from "./client"
 import { nextActionFor, remoteFailure } from "./codes"
 import { probing, wireFailure, type WireProbe } from "./local-wire"
 import { sessionDetail } from "./session-detail"
+import { mayHoldUnlisted } from "./sessions-local-list"
 import type {
   DeviceRow,
   InterruptResult,
@@ -42,6 +43,14 @@ const notHeld = (device: string, session: string): RemoteFailure =>
     { details: { kind: "session", device } },
   )
 
+const listingIncomplete = (device: string): RemoteFailure =>
+  remoteFailure(
+    "host_unavailable",
+    "An omo engine on this device did not answer the listing, so it may hold the session.",
+    nextActionFor("host_unavailable"),
+    { details: { reason: "listing_incomplete", device } },
+  )
+
 /**
  * The session members for a session on this device (#13787): the service's relay cannot route to the device that asks,
  * so each runs on this device's own operator endpoint, the same host a local open uses, and a failure is judged by the
@@ -57,9 +66,13 @@ export function localSessionMembers(hostOn: HostOn) {
     try {
       const host = await hostOn(probing(probe, CHANGING))
       const durable = target.row?.durable_id ?? target.session
-      const sessions = host.listView !== undefined ? (await host.listView()).sessions : await host.listSessions()
+      const view = await host.listView?.()
+      const sessions = view?.sessions ?? (await host.listSessions())
       const found = sessions.find((session) => (session.durableSessionId ?? session.sessionId) === durable)
-      if (found === undefined) return notHeld(target.device, target.session)
+      if (found === undefined)
+        return view?.hosts.some(mayHoldUnlisted)
+          ? listingIncomplete(target.device)
+          : notHeld(target.device, target.session)
       const port = found.socket !== undefined && host.endpoint !== undefined ? host.endpoint(found.socket) : host
       return await body({ port, routing: found.sessionId, durable })
     } catch (error) {

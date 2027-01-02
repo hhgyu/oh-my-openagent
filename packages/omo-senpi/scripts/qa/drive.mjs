@@ -66,7 +66,10 @@ export function createSandbox() {
   }
 }
 
-export function seedSandbox({ cwd, agentDir, xdgConfigHome, xdgDataHome, xdgCacheHome, homeDir, canonicalCwd }) {
+export function seedSandbox(
+  { cwd, agentDir, xdgConfigHome, xdgDataHome, xdgCacheHome, homeDir, canonicalCwd },
+  extraSettings = {},
+) {
   mkdirp(cwd)
   mkdirp(agentDir)
   if (homeDir !== undefined) mkdirp(homeDir)
@@ -78,6 +81,7 @@ export function seedSandbox({ cwd, agentDir, xdgConfigHome, xdgDataHome, xdgCach
   const settings = {
     defaultProjectTrust: "ask",
     packages: [pluginRoot],
+    ...extraSettings,
   }
   writeFileSync(join(agentDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`)
   writeFileSync(join(agentDir, "trust.json"), `${JSON.stringify({ [canonicalCwd]: true }, null, 2)}\n`)

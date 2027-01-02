@@ -122,7 +122,10 @@ export async function prepareNativeTaskRuntime(options: NativeTaskPreparationOpt
         issue.kind === "read" ||
         issue.kind === "parse" ||
         issue.kind === "validation" ||
-        (issue.kind === "invalid-value" && issue.issuePaths?.some((path) => path.split(".").includes("task"))),
+        // With a reason it is a project's value the user's own settings outrank, not an unfinished save.
+        (issue.kind === "invalid-value" &&
+          issue.reason === undefined &&
+          issue.issuePaths?.some((path) => path.split(".").includes("task"))),
     )
     if (incomplete) {
       if (next !== undefined) allowedProviders = allowedProviders?.filter((name) => next.includes(name)) ?? next

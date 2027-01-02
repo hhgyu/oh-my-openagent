@@ -1,5 +1,6 @@
 import type { PluginInput } from "@opencode-ai/plugin"
 import { log } from "../../shared"
+import { boundedRead } from "../../shared/bounded-read"
 import { normalizeSDKResponse } from "../../shared"
 
 export async function waitForCompletion(
@@ -24,6 +25,10 @@ export async function waitForCompletion(
   const STABILITY_REQUIRED = 3
   let sawActiveStatus = false
 
+  const readDeadline = performance.now() + MAX_POLL_TIME_MS
+  const read = <T>(pending: Promise<T>): Promise<T> =>
+    boundedRead(pending, toolContext.abort, Math.max(readDeadline - performance.now(), 1))
+
   while (Date.now() - pollStart < MAX_POLL_TIME_MS) {
     if (toolContext.abort?.aborted) {
       log(`[call_omo_agent] Aborted by user`)
@@ -32,7 +37,7 @@ export async function waitForCompletion(
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
 
-    const statusResult = await ctx.client.session.status()
+    const statusResult = await read(ctx.client.session.status())
     const allStatuses = normalizeSDKResponse(statusResult, {} as Record<string, { type: string }>)
     const sessionStatus = allStatuses[sessionID]
 
@@ -43,7 +48,7 @@ export async function waitForCompletion(
       continue
     }
 
-    const messagesCheck = await ctx.client.session.messages({ path: { id: sessionID } })
+    const messagesCheck = await read(ctx.client.session.messages({ path: { id: sessionID } }))
     const msgs = normalizeSDKResponse(messagesCheck, [] as Array<unknown>, {
       preferResponseOnMissingData: true,
     })

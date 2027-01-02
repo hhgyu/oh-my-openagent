@@ -518,3 +518,40 @@ describe("#given a lead team whose host reloaded with an un-ACKed member report"
     })
   })
 })
+
+describe("#given a lead team whose category denies task_send", () => {
+  test("#when the lead messages a member #then the mail is delivered and the member still cannot send", async () => {
+    await withReloadableTeam(async ({ base, owner, memberSend }) => {
+      // given
+      const { f } = base
+      const stock = await f.options.config()
+      const config = async () => ({
+        ...stock,
+        categories: { ...stock.categories, qa: { ...stock.categories?.["qa"], tools: { task_send: false } } },
+      })
+      f.options.config = config
+      base.options.config = config
+      const lead = await assemble(base, owner, 20)
+      const created = details(await lead.call("team_create", TWO_MEMBERS))
+      const runId = String(created.team_run_id)
+      const state = await loadRuntimeState(runId, leadTeamConfig(f.dir, stock))
+      const alpha = defined(defined(state.members.find((member) => member.name === "alpha")).sessionId)
+      // when
+      const sent = details(await lead.call("task_send", { to: "alpha", message: "mail for a member that cannot send" }))
+      // then
+      expect(owner.isBound(alpha)).toBe(true)
+      const messageId = sentMessageId(sent)
+      await waitFor(
+        () => processed(f.dir, stock, runId, "alpha", messageId),
+        "lead mail delivered to the denied member",
+      )
+      const input = teamDeliveryInputId(runId, "alpha", messageId)
+      expect(f.synthetics.filter((entry) => entry.input.id === input).map((entry) => entry.input.sessionID)).toEqual([
+        alpha,
+      ])
+      const refused = await memberSend(alpha, { to: "lead", message: "must not be sent" })
+      expect(Exit.isSuccess(refused)).toBe(false)
+      expect(knownMessageIds(f.dir, stock, runId, "lead")).toEqual([])
+    })
+  })
+})

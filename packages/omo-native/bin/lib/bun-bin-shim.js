@@ -15,11 +15,17 @@ import { bunRoot, findBunBinary, isUnderBunGlobalTree } from "./bun-runtime.js"
 const NODE_SHEBANG = "#!/usr/bin/env node\n"
 // sh executes the second line; JS sees a string expression followed by a comment. No install
 // paths are interpolated into code, so spaces, quotes and newlines in BUN_INSTALL stay data.
-const BUN_PRELUDE = [
-  "#!/bin/sh",
-  `':' //; if [ "$OMO_RUNTIME" != node ]; then for b in "\${BUN_INSTALL:-$HOME/.bun}/bin/bun" "$HOME/.bun/bin/bun"; do if [ -x "$b" ]; then exec "$b" "$0" "$@"; fi; done; if command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; fi; fi; exec node "$0" "$@"`,
-  "",
-].join("\n")
+// Bun starts in the user's folder and must read no runtime configuration there: the null device
+// stands for own-runtime.toml and own-runtime.json, whose paths are not written into this code.
+const bunPrelude = (options) =>
+  [
+    "#!/bin/sh",
+    `':' //; if [ "$OMO_RUNTIME" != node ]; then for b in "\${BUN_INSTALL:-$HOME/.bun}/bin/bun" "$HOME/.bun/bin/bun"; do if [ -x "$b" ]; then exec "$b" ${options}"$0" "$@"; fi; done; if command -v bun >/dev/null 2>&1; then exec bun ${options}"$0" "$@"; fi; fi; exec node "$0" "$@"`,
+    "",
+  ].join("\n")
+const BUN_PRELUDE = bunPrelude("--config=/dev/null --no-env-file --tsconfig-override=/dev/null ")
+/** What an entry may start with before it is prepared: as shipped, or as an earlier release prepared it. */
+const UNPREPARED_HEADS = [NODE_SHEBANG, bunPrelude("")]
 
 const BIN_ENTRIES = [
   { label: "bin", segments: ["bin", "omo"] },
@@ -30,10 +36,11 @@ const BIN_ENTRIES = [
 function prepareEntrypoint(io) {
   const source = io.readFile(io.scriptPath, "utf8")
   if (source.startsWith(BUN_PRELUDE)) return
-  if (!source.startsWith(NODE_SHEBANG)) throw new Error("unrecognized omo entrypoint")
+  const head = UNPREPARED_HEADS.find((candidate) => source.startsWith(candidate))
+  if (head === undefined) throw new Error("unrecognized omo entrypoint")
   const temporary = `${io.scriptPath}.${io.pid}.tmp`
   try {
-    io.write(temporary, BUN_PRELUDE + source.slice(NODE_SHEBANG.length), { mode: 0o755 })
+    io.write(temporary, BUN_PRELUDE + source.slice(head.length), { mode: 0o755 })
     io.chmod(temporary, 0o755)
     io.rename(temporary, io.scriptPath)
   } finally {

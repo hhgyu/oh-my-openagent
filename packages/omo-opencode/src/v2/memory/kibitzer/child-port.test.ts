@@ -6,7 +6,8 @@ import { openChildJournal } from "../../host/child-journal"
 import type { SessionBackendApi } from "../../host/session-backend"
 import { withJoinedSessionCancellation } from "../../host/session-cancellation"
 import { createSessionScopes, type SessionLease } from "../../host/session-state"
-import { KIBITZER_AGENT_ID, KIBITZER_PERMISSIONS } from "./agent"
+import { KIBITZER_AGENT_ID } from "./agent"
+import { KIBITZER_PERMISSIONS } from "./file-access"
 import { createKibitzerChildPort, turnReport } from "./child-port"
 import type { KibitzerModelResolution } from "./model"
 
@@ -127,11 +128,17 @@ function fixture() {
 }
 
 describe("kibitzer child port over the owned session backend", () => {
-  test("#given a seed #then the child is staged as the hidden kibitzer agent with deny-all-but-five permissions and its first input is admitted once", async () => {
+  test("#given a seed #then the child is staged as the hidden kibitzer agent with the given session rules and its first input is admitted once", async () => {
     // given
     const f = fixture()
     // when
-    const child = await f.port.start({ sessionId: "root", generation: 1, prompt: "<kibitzer-seed/>", model: QUICK })
+    const child = await f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "<kibitzer-seed/>",
+      model: QUICK,
+      permissions: KIBITZER_PERMISSIONS,
+    })
     // then
     expect(f.events).toEqual(["create", "prompt"])
     expect(f.creates[0]).toMatchObject({
@@ -139,14 +146,7 @@ describe("kibitzer child port over the owned session backend", () => {
       parentID: "root",
       model: { providerID: "anthropic", id: "haiku", variant: "low" },
     })
-    expect(f.creates[0]?.permissions).toEqual([
-      { action: "*", resource: "*", effect: "deny" },
-      ...["read", "grep", "session_entries", "memory", "nudge"].map((action) => ({
-        action,
-        resource: "*",
-        effect: "allow",
-      })),
-    ])
+    expect(f.creates[0]?.permissions).toEqual(KIBITZER_PERMISSIONS.map((rule) => ({ ...rule })))
     expect(f.prompts).toEqual([{ id: "msg_kibitzer_id2", delivery: undefined, resume: true, text: "<kibitzer-seed/>" }])
     expect(f.issued).toEqual([child.sessionID])
     await f.port.close()
@@ -155,7 +155,13 @@ describe("kibitzer child port over the owned session backend", () => {
   test("#given a running child #then steer and follow-up go through gated admissions with steer and queue delivery, and settlement reads the transcript", async () => {
     // given
     const f = fixture()
-    const child = await f.port.start({ sessionId: "root", generation: 1, prompt: "seed", model: QUICK })
+    const child = await f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "seed",
+      model: QUICK,
+      permissions: KIBITZER_PERMISSIONS,
+    })
     // when
     await child.steer("wake-2")
     await child.followUp("wake-3")
@@ -192,7 +198,13 @@ describe("kibitzer child port over the owned session backend", () => {
   test("#given an issued child #when it is disposed and the port closes #then the host child is interrupted, joined and removed and the durable row is CLOSED", async () => {
     // given
     const f = fixture()
-    const child = await f.port.start({ sessionId: "root", generation: 1, prompt: "seed", model: QUICK })
+    const child = await f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "seed",
+      model: QUICK,
+      permissions: KIBITZER_PERMISSIONS,
+    })
     // when
     await child.dispose()
     await child.dispose()
@@ -211,7 +223,12 @@ describe("kibitzer child port over the owned session backend", () => {
     // given
     const f = fixture()
     // when
-    const started = f.port.start({ sessionId: "root", generation: 1, prompt: "seed" })
+    const started = f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "seed",
+      permissions: KIBITZER_PERMISSIONS,
+    })
     // then
     await expect(started).rejects.toThrow("no recall category model")
     expect(f.events).toEqual([])
@@ -223,7 +240,13 @@ describe("kibitzer child port over the owned session backend", () => {
     const f = fixture()
     const failure = { name: "APIError", data: { statusCode: 503, message: "model unavailable" } }
     const first = await f.port.resolveModel?.()
-    const child = await f.port.start({ sessionId: "root", generation: 1, prompt: "seed", model: QUICK })
+    const child = await f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "seed",
+      model: QUICK,
+      permissions: KIBITZER_PERMISSIONS,
+    })
     f.setTranscript([{ type: "assistant", time: { created: Date.now() + 1 }, error: failure }])
     // when
     await child.waitForIdle()
@@ -233,6 +256,7 @@ describe("kibitzer child port over the owned session backend", () => {
       generation: 2,
       prompt: "seed",
       model: { model: "openai/luna" },
+      permissions: KIBITZER_PERMISSIONS,
     })
     await fallback.waitForIdle()
     const third = await f.port.resolveModel?.()
@@ -249,7 +273,13 @@ describe("kibitzer child port over the owned session backend", () => {
   test("#given a child left running #when only the port closes #then close still cleans the child", async () => {
     // given
     const f = fixture()
-    const child = await f.port.start({ sessionId: "root", generation: 1, prompt: "seed", model: QUICK })
+    const child = await f.port.start({
+      sessionId: "root",
+      generation: 1,
+      prompt: "seed",
+      model: QUICK,
+      permissions: KIBITZER_PERMISSIONS,
+    })
     // when
     await f.port.close()
     // then

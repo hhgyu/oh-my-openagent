@@ -750,3 +750,57 @@ describe("isolated child spawn", () => {
     expect(existsSync(join(store.stateDir, "isolation", started.task_id, "baseline.json"))).toBe(true)
   })
 })
+
+describe("isolated copy that does not match its baseline", () => {
+  // The user's editor writes between the baseline and the copy, on every system through the plain copy backend.
+  function editingWhileCopied(fixture: ReturnType<typeof tempGitRepo>, edits: number) {
+    const real = createIsolationRuntime({ homeDir: fixture.homeDir })
+    const copies: string[] = []
+    const runtime = {
+      ...real,
+      async ensure(input: Parameters<typeof real.ensure>[0]) {
+        if (copies.length < edits) writeFileSync(join(fixture.repoRoot, "seed.txt"), `user ${copies.length}\n`)
+        const handle = await real.ensure({ ...input, preferred: "rcopy" })
+        copies.push(handle.baseDir)
+        return handle
+      },
+    }
+    return { runtime, copies }
+  }
+
+  test("#given one edit while the copy is made #when the child settles #then the copy is taken again and the edit survives", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const { runtime, copies } = editingWhileCopied(fixture, 1)
+    const runner = new WritingRunner([{ path: "child.txt", content: "child\n" }])
+    const { manager } = makeIsolationManager({ fixture, runner, isolation: runtime })
+
+    // when
+    const child = await startAndSettle(manager)
+    const done = manager.waitFor(child.task_id)
+    runner.settle(child.task_id, { status: "completed", finalResponse: "done" })
+    await done
+
+    // then
+    expect(copies).toHaveLength(2)
+    expect(readFileSync(join(fixture.repoRoot, "seed.txt"), "utf8")).toBe("user 0\n")
+    expect(readFileSync(join(fixture.repoRoot, "child.txt"), "utf8")).toBe("child\n")
+  })
+
+  test("#given files that keep changing #when an isolated child is started #then it is refused, naming them, and no copy stays", async () => {
+    // given
+    const fixture = tempGitRepo()
+    const { runtime, copies } = editingWhileCopied(fixture, Number.POSITIVE_INFINITY)
+    const runner = new WritingRunner()
+    const { manager } = makeIsolationManager({ fixture, runner, isolation: runtime })
+
+    // when
+    const refused = await manager.start(isolatedSpec())
+
+    // then
+    expect(JSON.stringify(refused)).toContain("seed.txt")
+    expect(refused.kind).not.toBe("started")
+    expect(runner.startedSpecs).toEqual([])
+    expect(copies.filter((base) => existsSync(base))).toEqual([])
+  })
+})

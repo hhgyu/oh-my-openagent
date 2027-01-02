@@ -8,7 +8,7 @@ import type { KibitzerChildTurnReport } from "./contract"
 
 const GATE_REASON_MAX_CHARS = 160
 
-export type KibitzerWakeAbort = "tool_budget" | "deadline" | "shutdown"
+export type KibitzerWakeAbort = "tool_budget" | "deadline" | "shutdown" | "replaced"
 export type KibitzerWakeFailureCause = "child_failed" | "child_failed_upstream" | "start_failed"
 
 export type KibitzerWakeEnd =
@@ -16,14 +16,14 @@ export type KibitzerWakeEnd =
   | { readonly status: "tool_budget_exceeded" }
   | { readonly status: "deadline" }
   | { readonly status: "failed"; readonly cause: KibitzerWakeFailureCause; readonly reason?: string }
-  | { readonly status: "cancelled"; readonly cause: "shutdown" }
+  | { readonly status: "cancelled"; readonly cause: "shutdown" | "replaced" }
 
 export interface KibitzerWakeOutcome {
   readonly sessionId: string
   readonly wake: number
   readonly generation: number
   readonly status: KibitzerWakeEnd["status"]
-  readonly cause?: KibitzerWakeFailureCause | "shutdown"
+  readonly cause?: KibitzerWakeFailureCause | "shutdown" | "replaced"
   readonly reason?: string
   readonly model?: string
   readonly nudges: readonly RecallNudge[]
@@ -53,6 +53,8 @@ export function classifyWakeEnd(
       return { status: "deadline" }
     case "shutdown":
       return { status: "cancelled", cause: "shutdown" }
+    case "replaced":
+      return { status: "cancelled", cause: "replaced" }
     case undefined:
       break
     default:

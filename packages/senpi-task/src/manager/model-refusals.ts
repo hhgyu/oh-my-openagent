@@ -1,4 +1,5 @@
 import type { ModelRefusal, ModelRefusalReason, TaskRecord, TaskRunStats } from "../state"
+import { splitModelDecorators } from "../senpi/explicit-pin"
 import type { TaskRecordStore } from "../store"
 import type { ManagedChildEvent } from "./child-handle"
 import {
@@ -89,7 +90,7 @@ function buildModelRefusal(input: {
   const detail = input.message === undefined ? undefined : firstLine(input.message)
   const resets = input.message === undefined ? undefined : resetsOf(input.message)
   return {
-    model: baseSelector(input.model),
+    model: splitModelDecorators(input.model).base,
     reason: input.reason,
     at: input.at,
     ...(detail === undefined ? {} : { detail }),
@@ -239,10 +240,4 @@ function withoutUnbalancedParen(value: string | undefined): string | undefined {
   const opened = value.split("(").length - 1
   const closed = value.split(")").length - 1
   return closed > opened && value.endsWith(")") ? value.slice(0, -1).trim() : value
-}
-
-function baseSelector(selector: string): string {
-  const slash = selector.indexOf("/")
-  const colon = selector.lastIndexOf(":")
-  return colon > slash ? selector.slice(0, colon) : selector
 }

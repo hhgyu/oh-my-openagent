@@ -52,6 +52,8 @@ export interface KibitzerSidecarChildInput {
   readonly maxItems: number
   /** Called when the factory drops an unprompted child and builds its replacement itself. */
   readonly replacingChild?: () => void
+  /** Registers how to tell, before each later wake, that the child may still take it. */
+  readonly currentWhile?: (holds: () => boolean) => void
 }
 
 /** The sidecar-owned half of the tool input: live nudge sets and the current wake's budget. */
@@ -63,6 +65,8 @@ export interface KibitzerSidecarOptions {
   readonly startChild: (input: KibitzerSidecarChildInput) => Promise<ChildHandle>
   /** Builds the five closures over the host-owned workspace/session/memory plus this binding. */
   readonly createTools: (binding: KibitzerSidecarToolBinding) => KibitzerSidecarTools
+  /** Whether the parent session may read files; the envelope then names the file tools. */
+  readonly fileAccess?: () => boolean
   /**
    * Hands re-validated nudges to the unchanged delivery path (ledger mark, hold, steer at the next
    * tool_result / passive coordinator / prompt drain).

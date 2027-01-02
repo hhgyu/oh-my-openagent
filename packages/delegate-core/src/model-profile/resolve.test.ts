@@ -62,7 +62,7 @@ describe("prepared Native main-profile selector", () => {
       profile: { id: "daily-normal", displayName: "House", source: "user", family: "daily", tier: "normal" },
     })
     expect(profiles).toEqual({ "daily-normal": { display_name: "House" } })
-    expect(mergeModelProfiles({ custom: { models: ["openai/custom:low"] } }).custom.models).toEqual([
+    expect(mergeModelProfiles({ custom: { models: ["openai/custom:low"] } }, new Set()).custom.models).toEqual([
       { providers: ["openai"], model: "custom", reasoning: "low" },
     ])
   })
@@ -148,7 +148,7 @@ describe("prepared Native main-profile selector", () => {
       provider: "openai",
       modelId: "exact",
     })
-    expect(Object.getPrototypeOf(mergeModelProfiles(profiles))).toBe(Object.prototype)
+    expect(Object.getPrototypeOf(mergeModelProfiles(profiles, new Set()))).toBe(Object.prototype)
     expect({}).not.toHaveProperty("models")
   })
 })
