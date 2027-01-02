@@ -6,7 +6,7 @@
 // surface onto these shapes and decides how the returned text reaches the user.
 
 import type { GitExec, MemoryHookChecker, MemoryIdentityPaths } from "../index"
-import { redactSecretLikeMaterial, stripDisplayControls } from "../index"
+import { plainText } from "../display-text"
 import type { TranscriptProvider } from "../search"
 
 export type NotifyLevel = "info" | "warning" | "error"
@@ -69,30 +69,6 @@ export interface MemoryCommandDeps {
 /** `/<name>` as this host registered it. */
 export function slashCommand(deps: Pick<MemoryCommandDeps, "commandNames">, name: string): string {
   return `/${deps.commandNames?.[name] ?? name}`
-}
-
-// Both are format characters, which the secret scanner reads as a boundary and as nothing at all.
-const DROPPED = "\u200b"
-const BLANK = "\u2060"
-
-/**
- * Mask secrets while every character the display drops, and the odd blanks \v, \f and \r, still stand as a format
- * character: it can be the only boundary the scanner sees, or split a secret in two. Tabs and line breaks stay white
- * space, so the scanner never joins the words around them. Only a complete colour code goes as a whole. Any other
- * escape sequence keeps its text, so none can hide the condition of a rule.
- */
-function plainText(text: string): string {
-  const marked = text
-    .split(/([\t\n\v\f\r])/)
-    .map((part) => {
-      if (part === "\t" || part === "\n") return part
-      if (part === "\v" || part === "\f" || part === "\r") return BLANK
-      const [start = "", ...rest] = part.split("\u001b")
-      const pieces = [start, ...rest.map((piece) => piece.replace(/^\[[0-9;]+m/, ""))]
-      return stripDisplayControls(pieces.join(DROPPED), DROPPED)
-    })
-    .join("")
-  return redactSecretLikeMaterial(marked).replaceAll(DROPPED, "").replaceAll(BLANK, " ")
 }
 
 /** A stored field as plain text on one line. */

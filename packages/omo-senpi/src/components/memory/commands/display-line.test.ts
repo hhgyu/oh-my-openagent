@@ -15,6 +15,10 @@ test.each([
   ["split by a carriage return", "ghp_AAAABBBB\rCCCCDDDD1111"],
   ["split by a Hangul filler", "ghp_AAAABBBB\u3164CCCCDDDD1111"],
   ["split by an unfinished sequence", "ghp_AAAABBBB\u001bCCCCDDDD1111"],
+  ["split by a bare colour reset", "ghp_AAAABBBB\u001b[mCCCCDDDD1111"],
+  ["split by a colon-form colour code", "ghp_AAAABBBB\u001b[38:5:196mCCCCDDDD1111"],
+  ["split by a line erase", "ghp_AAAABBBB\u001b[KCCCCDDDD1111"],
+  ["split by a lone jamo filler", "ghp_AAAABBBB\u115fCCCCDDDD1111"],
 ])("a secret %s stays masked in a reply, also when the caller has already cleaned the field", (_name, stored) => {
   // given
   const ctx = fakeCommandContext()
@@ -50,4 +54,14 @@ test.each(["\t", "\n"])("words around ordinary white space are never masked as o
   // then
   expect(reply).toBe(stored)
   expect(displayLine(stored)).toBe("token=example Never deploy automatically")
+})
+
+test("jamo text keeps its choseong and jungseong fillers", () => {
+  // given
+  const ctx = fakeCommandContext()
+  const stored = "\u115f\u1161 \u1100\u1160\u11a8"
+  // when
+  const reply = respond(ctx, stored)
+  // then
+  expect(reply).toBe(stored)
 })
