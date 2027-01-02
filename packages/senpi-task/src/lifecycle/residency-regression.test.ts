@@ -13,6 +13,7 @@ import {
   seedRecord,
   settings,
   tempStore,
+  FAKE_CHILD_START,
 } from "./__fixtures__/lifecycle-fakes"
 import { NO_HOST_ENDPOINT } from "./host-session"
 
@@ -64,6 +65,7 @@ function lifecycleFor(
       signals.push({ pid, signal })
       alive.delete(pid)
     },
+    startIdentity: () => FAKE_CHILD_START,
   }
   const lifecycle = createTaskLifecycle({
     hostEndpoint: NO_HOST_ENDPOINT,
@@ -94,6 +96,7 @@ function terminalResident(
     residency_state: "resident",
     execution_mode: "process",
     pid: 9000,
+    identified: true,
     updated_at: iso(1000),
   })
   const completed = {
@@ -115,6 +118,7 @@ describe("terminal resident reconciliation", () => {
     const alive = new Set([9000])
     const handle = fakeHandle(original.task_id, "rpc", [], { pid: 7000 })
     const signaller: ProcessSignaller = {
+      startIdentity: () => FAKE_CHILD_START,
       isAlive: (pid) => alive.has(pid),
       signal: (pid, signal) => {
         signals.push({ pid, signal })
@@ -162,6 +166,7 @@ describe("terminal resident reconciliation", () => {
       residency_state: "resident",
       execution_mode: "process",
       pid: 9000,
+      identified: true,
     })
     store.replace({ ...original, final_response: "durable result" })
     const launches: string[] = []

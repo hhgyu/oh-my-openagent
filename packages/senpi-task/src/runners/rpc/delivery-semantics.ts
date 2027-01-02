@@ -10,6 +10,11 @@
  */
 export type RpcStreamingBehavior = "steer" | "followUp"
 
+/** A prompt refused while the session compacts; its queue still takes the message. */
+export function isCompactingRejection(error: unknown): boolean {
+  return rejectionDetail(error)?.includes("while compaction is in progress") === true
+}
+
 /**
  * Recognizes a rejection that means "this message needs queueing semantics" or
  * "this queue is one-at-a-time", i.e. the child is alive and simply busy. Only

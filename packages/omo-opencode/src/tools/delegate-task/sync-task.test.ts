@@ -150,6 +150,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
       descendantCount: 1,
       commit,
       rollback,
+      release: mock(() => {}),
     }))
 
     const deps = {
@@ -199,7 +200,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     //#then
     expect(result).toBe("Failed to create session")
-    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(commit).toHaveBeenCalledTimes(0)
     expect(rollback).toHaveBeenCalledTimes(1)
   })
@@ -745,6 +746,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     const commit = mock(() => 1)
     const rollback = mock(() => {})
+    const release = mock(() => {})
 
     const mockExecutorCtx = {
       manager: {
@@ -753,6 +755,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
           descendantCount: 1,
           commit,
           rollback,
+          release,
         })),
       },
       client: mockClient,
@@ -787,9 +790,10 @@ describe("executeSyncTask - cleanup on error paths", () => {
 
     //#then - should complete and cleanup resources
     expect(result).toContain("Task completed")
-    expect(mockExecutorCtx.manager.reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(mockExecutorCtx.manager.reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(commit).toHaveBeenCalledTimes(1)
     expect(rollback).toHaveBeenCalledTimes(0)
+    expect(release).toHaveBeenCalledTimes(1)
     expect(removeTaskCalls.length).toBe(1)
     expect(removeTaskCalls[0]).toBe("sync_ses_test")
     expect(deleteCalls.length).toBe(1)
@@ -1387,7 +1391,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
     expect(result).toContain("Subagent spawn blocked")
     expect(result).toContain("child depth 4")
     expect(result).toContain("maxDepth=3")
-    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session")
+    expect(reserveSubagentSpawn).toHaveBeenCalledWith("parent-session", undefined, undefined)
     expect(addCalls.length).toBe(0)
   })
 
@@ -1411,6 +1415,7 @@ describe("executeSyncTask - cleanup on error paths", () => {
         descendantCount: 5,
         commit,
         rollback,
+        release: mock(() => {}),
       }
     })
 

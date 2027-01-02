@@ -141,6 +141,45 @@ test.each(["cancel", "owner", "epoch", "claim", "handle"] as const)(
   },
 )
 
+test("a prepared turn proven not dispatched is taken back only once the message behind it is refused too", async () => {
+  const h = makeHarness({ slots: 1 }),
+    r = h.seedRecord()
+  toCompleted(h, r)
+  const dispatched = Promise.withResolvers<{ kind: "not-dispatched"; reason: string }>()
+  const behind = Promise.withResolvers<undefined>()
+  const fake = makeFakeHandle(r.task_id, "in-process", { followUpGate: behind.promise })
+  let releases = 0
+  fake.handle.prepareFollowUp = async () => ({
+    stamp: (next) => next,
+    dispatch: () => dispatched.promise,
+    restoreOwnedReference: () => undefined,
+    retainFailure: () => {},
+    release: async () => {
+      releases++
+    },
+  })
+  h.setLive(r.task_id, fake.handle)
+  const first = h.engine.sendToTask({ idOrName: r.task_id, message: "one" })
+  await bounded(
+    (async () => {
+      while (h.store.load(r.task_id)?.status !== "running") await Promise.resolve()
+    })(),
+  )
+  const second = h.engine.sendToTask({ idOrName: r.task_id, message: "two" })
+  const waiter = h.waitForSlot()
+
+  dispatched.resolve({ kind: "not-dispatched", reason: "private no-call witness" })
+  expect((await first).kind).toBe("not_continuable")
+  expect(waiter.taken).toBe(false)
+  expect(releases).toBe(0)
+  behind.reject(new Error("No API key configured"))
+  await expect(second).rejects.toThrow("No API key configured")
+
+  expect(waiter.taken).toBe(true)
+  expect(releases).toBe(1)
+  expect(h.store.load(r.task_id)).toMatchObject({ status: "completed", notification: { run_epoch: 0 } })
+})
+
 test.each(["restore-custody", "restore-write", "generic-dispatch"] as const)(
   "prepared %s failure retains the issued run instead of borrowing prior completion",
   async (failure) => {

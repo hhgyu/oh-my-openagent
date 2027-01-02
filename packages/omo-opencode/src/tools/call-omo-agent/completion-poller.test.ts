@@ -92,3 +92,31 @@ describe("waitForCompletion", () => {
     }
   })
 })
+
+describe("waitForCompletion with a read that never answers", () => {
+  test("#given a hung status read #when the parent aborts #then the wait rejects", async () => {
+    // given
+    const controller = new AbortController()
+    const requested = Promise.withResolvers<undefined>()
+    const status = mock(() => {
+      requested.resolve(undefined)
+      return new Promise(() => {})
+    })
+
+    // when
+    const wait = waitForCompletion(
+      "ses-hung",
+      { ...createToolContext(), abort: controller.signal },
+      createContext({ status, messages: mock() }),
+    )
+    await requested.promise
+    controller.abort()
+
+    // then
+    const gaveUp = Promise.withResolvers<"no answer">()
+    const timer = setTimeout(() => gaveUp.resolve("no answer"), 1_000)
+    const settled = await Promise.race([wait.then(() => "done", String), gaveUp.promise])
+    clearTimeout(timer)
+    expect(settled).toContain("Task aborted.")
+  })
+})

@@ -9,10 +9,6 @@ import { event, fakeSessionPort, handleOverPort } from "./handle.test-support"
 const BUSY_CHILD_REJECTION =
   "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
 
-function busyOn(type: HostSessionCommand["type"]): (command: HostSessionCommand) => Promise<void> {
-  return (command) => (command.type === type ? Promise.reject(new Error(BUSY_CHILD_REJECTION)) : Promise.resolve())
-}
-
 function prompts(sent: readonly HostSessionCommand[]): readonly HostSessionCommand[] {
   return sent.filter((command) => command.type === "prompt")
 }
@@ -44,16 +40,24 @@ describe("host session delivery semantics", () => {
 
   test("#given a host that refuses steer as busy #when task_send steers #then the delivery degrades to followUp", async () => {
     // given
-    const port = fakeSessionPort(busyOn("steer"))
+    const port = fakeSessionPort((command) =>
+      command.type === "prompt" && command.streamingBehavior === "steer"
+        ? Promise.reject(new Error(BUSY_CHILD_REJECTION))
+        : Promise.resolve(),
+    )
     const handle = handleOverPort(port)
 
     // when
     await handle.steer("keep going")
 
     // then
-    expect(prompts(port.sent)).toEqual([
-      { type: "prompt", message: "keep going", streamingBehavior: "followUp", clientMessageId: "st_29_delivery:0:2" },
-    ])
+    expect(prompts(port.sent).at(-1)).toEqual({
+      type: "prompt",
+      message: "keep going",
+      streamingBehavior: "followUp",
+      expandPromptTemplates: false,
+      clientMessageId: "st_29_delivery:0:2",
+    })
     await handle.dispose()
   })
 
@@ -87,6 +91,73 @@ describe("host session delivery semantics", () => {
     const outcome = await handle.waitForOutcome()
     expect(outcome.status).toBe("error")
     expect(outcome.status === "error" ? outcome.failure.kind : undefined).toBe("child-prompt-failed")
+    await handle.dispose()
+  })
+})
+
+describe("a follow-up that the session refuses", () => {
+  const refusing = () => {
+    let refuse = false
+    const port = fakeSessionPort((command) =>
+      refuse && command.type === "prompt" ? Promise.reject(new Error("refused while it compacts")) : Promise.resolve(),
+    )
+    return { port, handle: handleOverPort(port), refuse: () => void (refuse = true) }
+  }
+  const finish = (port: ReturnType<typeof fakeSessionPort>, text: string) => {
+    const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" }
+    port.emitEvent(event({ type: "message_end", message }))
+    port.emitEvent(event({ type: "agent_end", willRetry: false, messages: [message] }))
+    port.emitEvent(event({ type: "agent_idle" }))
+  }
+
+  test("#given a child at work #when it refuses a follow-up #then the sender hears it and the turn ends with the child's own answer", async () => {
+    // given
+    const { port, handle, refuse } = refusing()
+    await handle.startInitialPrompt("work")
+    refuse()
+
+    // when
+    await expect(handle.followUp("one more thing")).rejects.toThrow("refused while it compacts")
+    finish(port, "the work is done")
+
+    // then
+    expect(await handle.waitForOutcome()).toMatchObject({ status: "completed", finalResponse: "the work is done" })
+    await handle.dispose()
+  })
+
+  test("#given a child that omo found at work after a restart #when it refuses a follow-up #then the turn ends with the child's own answer", async () => {
+    // given
+    const { port, handle, refuse } = refusing()
+    const found = handle.reconcileTurn({})
+    await port.answerState({ sessionId: "child", isStreaming: true })
+    expect(await found).toBe("streaming")
+    refuse()
+
+    // when
+    await expect(handle.followUp("one more thing")).rejects.toThrow("refused while it compacts")
+    finish(port, "the work is done")
+
+    // then
+    expect(await handle.waitForOutcome()).toMatchObject({ status: "completed", finalResponse: "the work is done" })
+    await handle.dispose()
+  })
+
+  test("#given a child whose turn ended #when it refuses the message that was to wake it #then the new run fails", async () => {
+    // given
+    const { port, handle, refuse } = refusing()
+    await handle.startInitialPrompt("work")
+    finish(port, "first answer")
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+    refuse()
+
+    // when
+    await expect(handle.followUp("one more thing")).rejects.toThrow("refused while it compacts")
+
+    // then
+    expect(await handle.waitForOutcome()).toMatchObject({
+      status: "error",
+      failure: { kind: "child-prompt-failed" },
+    })
     await handle.dispose()
   })
 })
@@ -177,6 +248,53 @@ describe("host session turn outcomes", () => {
   })
 })
 
+describe("host session messages to a child running no turn", () => {
+  test("#given a settled turn #when task_send steers #then the result stays until the new run starts and is announced", async () => {
+    // given
+    const port = fakeSessionPort()
+    const handle = handleOverPort(port)
+    let resumed = 0
+    handle.onSelfResumed?.(() => {
+      resumed += 1
+    })
+    await handle.startInitialPrompt("work")
+    const say = (text: string): void =>
+      port.emitEvent(
+        event({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" },
+        }),
+      )
+    const end = (): void => {
+      port.emitEvent(event({ type: "agent_end", willRetry: false, messages: [] }))
+      port.emitEvent(event({ type: "agent_idle" }))
+    }
+    say("first")
+    end()
+
+    // when
+    await handle.steer("/one more")
+
+    // then
+    expect(prompts(port.sent).at(-1)).toMatchObject({
+      message: "/one more",
+      streamingBehavior: "steer",
+      expandPromptTemplates: false,
+    })
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "first" })
+
+    // when the session starts the run for it
+    port.emitEvent(event({ type: "agent_start" }))
+    say("second")
+    end()
+
+    // then
+    expect(resumed).toBe(1)
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "second" })
+    await handle.dispose()
+  })
+})
+
 describe("host session heartbeat", () => {
   test("#given a live session #when the heartbeat interval elapses #then it reads get_state and records lastSeen", async () => {
     // given
@@ -199,4 +317,66 @@ describe("host session heartbeat", () => {
     expect(port.sent).toEqual([])
     await handle.dispose()
   })
+})
+
+describe("a message refused by a child that started a run of its own", () => {
+  test.each(["before the message is sent", "while the message is on its way"] as const)(
+    "#given an idle reattach whose child starts a run %s #when the follow-up is refused #then the working task stays unsettled",
+    async (when) => {
+      // given
+      const port = fakeSessionPort(() => {
+        if (when === "while the message is on its way") port.emitEvent(event({ type: "agent_start" }))
+        return Promise.reject(new Error("No API key configured"))
+      })
+      const handle = handleOverPort(port)
+      void port
+        .stateAsked()
+        .then(() =>
+          port.answerState({ sessionId: "s", isStreaming: false, steering: [], followUp: [], pendingMessageCount: 0 }),
+        )
+      await handle.adoptFinishedTurn("all green")
+      if (when === "before the message is sent") port.emitEvent(event({ type: "agent_start" }))
+
+      // when
+      const rejection = await handle.followUp("one more").catch((error: unknown) => error)
+
+      // then
+      expect(rejection).toBeInstanceOf(Error)
+      const answer = { role: "assistant", content: [{ type: "text", text: "its own answer" }], stopReason: "stop" }
+      port.emitEvent(event({ type: "message_end", message: answer }))
+      port.emitEvent(event({ type: "agent_end", messages: [answer], willRetry: false }))
+      port.emitEvent(event({ type: "agent_idle" }))
+      expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "its own answer" })
+      await handle.dispose()
+    },
+  )
+})
+
+describe("a message sent while the child works and its turn is being aborted", () => {
+  test.each(["steer", "followUp"] as const)(
+    "#given a child told to abort #when a refused %s arrives before the turn ends #then the turn ends cancelled",
+    async (send) => {
+      // given
+      let refuse = false
+      const port = fakeSessionPort((command) =>
+        refuse && command.type === "prompt" ? Promise.reject(new Error("No API key configured")) : Promise.resolve(),
+      )
+      const handle = handleOverPort(port)
+      await handle.startInitialPrompt("work")
+      await handle.abort()
+      refuse = true
+
+      // when
+      const rejection = await handle[send]("one more").catch((error: unknown) => error)
+
+      // then
+      expect(rejection).toBeInstanceOf(Error)
+      const stopped = { role: "assistant", content: [], stopReason: "aborted" }
+      port.emitEvent(event({ type: "message_end", message: stopped }))
+      port.emitEvent(event({ type: "agent_end", messages: [stopped], willRetry: false }))
+      port.emitEvent(event({ type: "agent_idle" }))
+      expect(await handle.waitForOutcome()).toMatchObject({ status: "cancelled" })
+      await handle.dispose()
+    },
+  )
 })

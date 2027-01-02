@@ -146,10 +146,12 @@ export function evaluateCrashRecovery(evidence) {
       evidence.before.reservedExists === true &&
       evidence.before.processedExists === false &&
       evidence.before.eventCount === 0,
+    // A member the restart brought back commits the envelope already in its transcript instead.
     crashReservationRestoredUnread:
       evidence.reservationAged === true &&
       evidence.afterReclaim.reservedExists === false &&
-      evidence.afterReclaim.unreadExists === true,
+      (evidence.afterReclaim.unreadExists === true ||
+        (evidence.afterReclaim.processedExists === true && evidence.afterReclaim.envelopeCount === 1)),
     crashReservationNoResidue: evidence.afterReplacement.reservedExists === false,
     crashReservedMessageDeliveredExactlyOnce:
       evidence.afterReplacement.unreadExists === false &&

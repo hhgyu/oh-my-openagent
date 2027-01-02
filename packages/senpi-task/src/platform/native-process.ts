@@ -202,6 +202,15 @@ export function readProcessStartIdentity(pid: number): string | null {
   return start === null || prefix === undefined ? null : `${prefix}:${start}`
 }
 
+export function readProcessBootId(): string | null {
+  if (process.platform !== "linux") return null
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || null
+  } catch {
+    return null
+  }
+}
+
 const PROC_PIDTASKINFO = 4
 /** sizeof(struct proc_taskinfo) on 64-bit darwin. */
 const PROC_TASKINFO_SIZE = 96
@@ -272,6 +281,43 @@ const TH32CS_SNAPPROCESS = 0x2
 const PROCESSENTRY32W_SIZE = 568
 const ENTRY_PID_OFFSET = 8
 const ENTRY_PARENT_PID_OFFSET = 32
+
+/** Byte offset of `pbi_pgid` inside struct proc_bsdinfo. */
+const PGID_OFFSET = 100
+
+/** The members of a POSIX process group with their start times; empty when none can be read. */
+export function readProcessGroupMembers(group: number): Map<number, bigint> {
+  const members = new Map<number, bigint>()
+  const add = (pid: number) => {
+    const born = readProcessStartTime(pid)
+    if (born !== null) members.set(pid, born)
+  }
+  if (process.platform === "linux") {
+    let entries: string[]
+    try {
+      entries = readdirSync("/proc")
+    } catch {
+      return members
+    }
+    for (const entry of entries) {
+      if (/^\d+$/.test(entry) && Number(linuxStatFields(Number(entry))?.[2]) === group) add(Number(entry))
+    }
+  } else if (process.platform === "darwin") {
+    const pids = new Int32Array(8192)
+    const count = Math.min(loadLibSystem()?.listAllPids(pids) ?? 0, pids.length)
+    for (const pid of pids.subarray(0, Math.max(0, count))) {
+      const info = pid > 0 ? darwinPidInfo(pid, PROC_PIDTBSDINFO, PROC_BSDINFO_SIZE) : null
+      if (info?.getUint32(PGID_OFFSET, true) === group) add(pid)
+    }
+  }
+  return members
+}
+
+/** Linux also lists the ended members nobody collected yet; they are not running. */
+export function hasRunningGroupMember(group: number): boolean {
+  const members = [...readProcessGroupMembers(group).keys()]
+  return members.some((pid) => process.platform !== "linux" || linuxStatFields(pid)?.[0] !== "Z")
+}
 
 /** Every live process's parent pid, or null when the process table cannot be read. */
 export function readParentPids(): Map<number, number> | null {

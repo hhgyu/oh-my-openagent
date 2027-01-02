@@ -1,10 +1,11 @@
 /// <reference types="bun-types" />
 
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
-import { access, mkdir, rm } from "node:fs/promises"
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 import { sendMessage } from "../team-mailbox/send"
+import { identifyDirectory } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import { getRuntimeStateDir, resolveBaseDir } from "../team-registry/paths"
 import * as runtimeStateStore from "../team-state-store/store"
 import { loadRuntimeState, transitionRuntimeState } from "../team-state-store/store"
@@ -209,6 +210,68 @@ describe("team-runtime shutdown", () => {
     )
   })
 
+  test("#given a member worktreePath the team did not create #when deleteTeam runs #then that directory and its files survive (#11072)", async () => {
+    // given
+    const fixture = await createFixture()
+    temporaryDirectories.push(fixture.baseDir)
+    const existing = path.join(fixture.baseDir, "user-checkout")
+    await mkdir(existing, { recursive: true })
+    await writeFile(path.join(existing, "work.txt"), "unpushed work")
+    await transitionRuntimeState(
+      fixture.teamRunId,
+      (runtimeState) => ({
+        ...runtimeState,
+        members: runtimeState.members.map((member) =>
+          member.name === "member-a" ? { ...member, worktreePath: existing } : member,
+        ),
+      }),
+      fixture.config,
+    )
+    await updateMemberStatuses(fixture.teamRunId, fixture.config, {
+      "member-a": "shutdown_approved",
+      "member-b": "shutdown_approved",
+    })
+
+    // when
+    const result = await deleteTeam(fixture.teamRunId, fixture.config)
+
+    // then
+    expect(result.removedWorktrees).not.toContain(existing)
+    expect(await readFile(path.join(existing, "work.txt"), "utf8")).toBe("unpushed work")
+  })
+
+  test("#given a member left files in a directory made with its parent #when deleteTeam runs #then the result names it", async () => {
+    // given
+    const fixture = await createFixture()
+    temporaryDirectories.push(fixture.baseDir)
+    const nested = path.join(fixture.baseDir, "wt", "a")
+    const worktreeCreated = await mkdir(nested, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(nested)
+    await writeFile(path.join(nested, "result.txt"), "result")
+    await transitionRuntimeState(
+      fixture.teamRunId,
+      (runtimeState) => ({
+        ...runtimeState,
+        members: runtimeState.members.map((member) =>
+          member.name === "member-a" ? { ...member, worktreePath: nested, worktreeCreated, worktreeIdentity } : member,
+        ),
+      }),
+      fixture.config,
+    )
+    await updateMemberStatuses(fixture.teamRunId, fixture.config, {
+      "member-a": "shutdown_approved",
+      "member-b": "shutdown_approved",
+    })
+
+    // when
+    const result = await deleteTeam(fixture.teamRunId, fixture.config)
+
+    // then
+    expect(result.keptWorktrees).toEqual([nested])
+    expect(result.removedWorktrees).not.toContain(nested)
+    expect(await readFile(path.join(nested, "result.txt"), "utf8")).toBe("result")
+  })
+
   test("#given a team run is tracked for session cleanup #when deleteTeam succeeds #then it unregisters the run", async () => {
     // given
     const fixture = await createFixture()
@@ -330,17 +393,20 @@ describe("team-runtime shutdown", () => {
     const fixture = await createFixture()
     temporaryDirectories.push(fixture.baseDir)
     const leadWorktreePath = path.join(fixture.baseDir, "fixture-worktrees", "lead")
+    await mkdir(leadWorktreePath, { recursive: true })
+    const worktreeIdentity = await identifyDirectory(leadWorktreePath)
     await transitionRuntimeState(
       fixture.teamRunId,
       (runtimeState) => ({
         ...runtimeState,
         members: runtimeState.members.map((member) =>
-          member.name === "lead" ? { ...member, worktreePath: leadWorktreePath } : member,
+          member.name === "lead"
+            ? { ...member, worktreePath: leadWorktreePath, worktreeCreated: leadWorktreePath, worktreeIdentity }
+            : member,
         ),
       }),
       fixture.config,
     )
-    await mkdir(leadWorktreePath, { recursive: true })
     await Promise.all(
       fixture.worktreePaths.map(async (worktreePath) => {
         await mkdir(worktreePath, { recursive: true })

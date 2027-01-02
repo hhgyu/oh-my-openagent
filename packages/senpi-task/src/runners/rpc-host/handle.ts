@@ -111,6 +111,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
 
   const onSessionEvent = (event: Parameters<ChildEventListener>[0]): void => {
     heartbeat.activity()
+    if (event.type === "agent_start") delivery.foundAtWork()
     // A run the child starts on its own after its turn settled (a monitor or background job woke it)
     // is a new turn: the next outcome is that run's, never the settled one again (omo#9069).
     if (
@@ -336,6 +337,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
   const delivery = createInputDelivery({
     effects: inputEffects,
     beginTurn,
+    turnSettled: () => turnOutcome !== undefined,
     promptFailed: (error) => settleTurn(promptFailureOutcome(error)),
   })
 
@@ -390,7 +392,7 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
     },
     followUp: (text, identity) => {
       if (heartbeat.status().state !== "running") return Promise.reject(new HostSessionUnresponsiveError())
-      return delivery.runPrompt(text, "followUp", identity?.clientMessageId)
+      return delivery.followUp(text, identity?.clientMessageId)
     },
     liveness: heartbeat.status,
     onLiveness: heartbeat.subscribe,
@@ -407,8 +409,12 @@ export function createHostSessionHandle(options: HostSessionHandleOptions): Host
     pendingHostEnd: stop.pendingHostEnd,
     stopWhenReachable: stop.stopWhenReachable,
     ...listeners.registrations,
-    reconcileTurn: (record) =>
-      reconciliation.reconcile(identity.current().sessionPath, record, false, openDisposition === "reopened"),
+    reconcileTurn: async (record) => {
+      const reopened = openDisposition === "reopened"
+      const found = await reconciliation.reconcile(identity.current().sessionPath, record, false, reopened)
+      if (found === "streaming") delivery.foundAtWork()
+      return found
+    },
     onReconciled: reconciliation.subscribe,
     adoptFinishedTurn: async (finalResponse) => {
       if (turnOutcome !== undefined || settlement.pending() !== undefined) return

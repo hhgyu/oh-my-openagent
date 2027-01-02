@@ -58,7 +58,11 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
   const parsed: unknown = JSON.parse(line)
   if (typeof parsed !== "object" || parsed === null) return
   const payload: Readonly<Record<string, unknown>> = { ...parsed }
-  const type = typeof payload.type === "string" ? payload.type : "unknown"
+  const command = typeof payload.type === "string" ? payload.type : "unknown"
+  // A message steered into a session travels as a plain-text prompt (it may have to start the turn).
+  const steered =
+    command === "prompt" && payload.streamingBehavior === "steer" && payload.expandPromptTemplates === false
+  const type = steered ? "steer" : command
   const routingId = typeof payload.sessionId === "string" ? payload.sessionId : undefined
   if (!replay) ports.record({ type, sessionId: routingId, payload })
   const held = replay ? undefined : ports.held?.get(type)
@@ -74,7 +78,7 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
       return writeFrame(socket, {
         type: "response",
         id: payload.id,
-        command: type,
+        command,
         success: false,
         error: "client_message_id_conflict: different payload",
         errorCode: "client_message_id_conflict",
@@ -87,11 +91,11 @@ export function handleWireLine(ports: FakeHostWirePorts, socket: Socket, line: s
     if (ports.withheld.has(type)) return
     const failure = ports.failed.get(type)
     if (failure !== undefined)
-      return writeFrame(socket, { type: "response", id: payload.id, command: type, success: false, error: failure })
+      return writeFrame(socket, { type: "response", id: payload.id, command, success: false, error: failure })
     return writeFrame(socket, {
       type: "response",
       id: payload.id,
-      command: type,
+      command,
       success: true,
       data: { disposition: answer.disposition, replayed: answer.replayed },
     })

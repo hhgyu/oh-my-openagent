@@ -1,6 +1,7 @@
 import { access, mkdir } from "node:fs/promises"
 import path from "node:path"
 
+import { claimWorktree, type MemberWorktree } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
 import { QUESTION_DENIED_SESSION_PERMISSION } from "../../../shared/question-denied-session-permission"
 import type { ExecutorContext } from "../../../tools/delegate-task/executor-types"
@@ -17,7 +18,7 @@ import {
 import { registerTeamSession } from "../team-session-registry"
 import type { RuntimeState, TeamSpec } from "../types"
 import { activateTeamLayout } from "./activate-team-layout"
-import { cleanupTeamRunResources } from "./cleanup-team-run-resources"
+import { cleanupTeamRunResources, type SpawnedMemberResource } from "./cleanup-team-run-resources"
 import { buildTeammateCommunicationAddendum } from "../member-guidance"
 import { resolveMember } from "./resolve-member"
 import { shouldReuseCallerLeadSession } from "../resolve-caller-team-lead"
@@ -26,11 +27,6 @@ import { registerTeamRunForSessionCleanup } from "./session-team-run-registry"
 import { assertNoUnresolvedTeamMembers, hasUnresolvedTeamMembers } from "./unresolved-team-members"
 
 const SESSION_ID_POLL_MS = 25
-
-type SpawnedMemberResource = {
-  taskId?: string
-  worktreePath?: string
-}
 
 type CreateTeamRunOptions = {
   callerAgentTypeId?: string
@@ -44,6 +40,7 @@ export class TeamRunCreateError extends Error {
       cancelledTaskIds: string[]
       removedLayout: boolean
       removedWorktrees: string[]
+      keptWorktrees: string[]
       errors: string[]
     },
     cause: Error,
@@ -85,14 +82,6 @@ async function findExistingRuntime(
     if (runtimeState?.leadSessionId === leadSessionId && !hasUnresolvedTeamMembers(runtimeState.members))
       return runtimeState
   }
-}
-
-async function createMemberWorktree(memberWorktreePath: string, projectRoot: string): Promise<string> {
-  const absolutePath = path.isAbsolute(memberWorktreePath)
-    ? memberWorktreePath
-    : path.resolve(projectRoot, memberWorktreePath)
-  await mkdir(absolutePath, { recursive: true })
-  return absolutePath
 }
 
 async function waitForTaskSessionId(
@@ -211,17 +200,21 @@ export async function createTeamRun(
           if (!resource) return
 
           try {
-            if (member.worktreePath)
-              resource.worktreePath = await createMemberWorktree(member.worktreePath, ctx.directory)
+            let worktree: MemberWorktree | undefined
+            if (member.worktreePath) {
+              const requested = member.worktreePath
+              // An absolute path goes to the system as written: removing ".." as text can name another directory.
+              worktree = await claimWorktree(
+                path.isAbsolute(requested) ? requested : path.resolve(ctx.directory, requested),
+              )
+              Object.assign(resource, worktree)
+            }
             if (reusesCallerLeadSession && member.name === spec.leadAgentId) {
               if (resource.worktreePath) {
                 await updateMemberInRuntimeState(
                   runtimeState.teamRunId,
                   member.name,
-                  (currentMember) => ({
-                    ...currentMember,
-                    worktreePath: resource.worktreePath,
-                  }),
+                  (currentMember) => ({ ...currentMember, ...worktree }),
                   config,
                 )
               }
@@ -292,7 +285,7 @@ export async function createTeamRun(
                 ...currentMember,
                 sessionId,
                 status: "running",
-                worktreePath: resource.worktreePath,
+                ...worktree,
                 subagent_type: resolvedMember.agentToUse,
                 ...(member.kind === "category" ? { category: member.category } : {}),
                 ...(persistedModel ? { model: persistedModel } : {}),

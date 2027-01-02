@@ -3,7 +3,7 @@
 // allow: SIZE_OK - team runtime creation tests share filesystem and tmux mock state; this release adds small lock/spawn coverage and future edits should split by runtime phase.
 
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { access, mkdtemp, readdir, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -373,6 +373,40 @@ describe("createTeamRun", () => {
     expect(await pathExists(path.resolve(baseDir, "./worktrees/member-2"))).toBe(false)
   })
 
+  test("keeps a worktreePath that already existed when spawn fails after worktree setup (#11072)", async () => {
+    // given
+    const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-existing-worktree-"))
+    temporaryDirectories.push(baseDir)
+    const existing = path.resolve(baseDir, "./worktrees/member-1")
+    await mkdir(existing, { recursive: true })
+    await writeFile(path.join(existing, "work.txt"), "unpushed work")
+    let launchCount = 0
+    const { manager } = createManager(baseDir, async () => {
+      launchCount += 1
+      if (launchCount === 2) throw new Error("launch-2 failed")
+      return { id: `task-${launchCount}`, sessionId: `session-${launchCount}`, status: "running" } as BackgroundTask
+    })
+
+    // when
+    await createTeamRun(
+      createSpec(2, true),
+      "lead-session",
+      createContext(baseDir, manager),
+      createConfig(baseDir),
+      manager,
+    )
+      .then(() => {
+        throw new Error("expected createTeamRun to reject")
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof TeamRunCreateError)) throw error
+      })
+
+    // then
+    expect(await readFile(path.join(existing, "work.txt"), "utf8")).toBe("unpushed work")
+    expect(await pathExists(path.resolve(baseDir, "./worktrees/member-2"))).toBe(false)
+  })
+
   test("passes the resolved worktree path as cwd to launch", async () => {
     // given
     const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-worktree-cwd-"))
@@ -397,6 +431,27 @@ describe("createTeamRun", () => {
       expect(launchInput?.cwd).toBe(expectedWorktree)
       expect(launchInput?.prompt).toContain(`Worktree: ${expectedWorktree}`)
     }
+  })
+
+  test("#given an absolute worktreePath that goes up out of a directory #when the team is created #then the member gets that path", async () => {
+    // given
+    const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-worktree-asked-"))
+    temporaryDirectories.push(baseDir)
+    await mkdir(path.join(baseDir, "inside"))
+    await mkdir(path.join(baseDir, "existing"))
+    const asked = [baseDir, "inside", "..", "existing"].join(path.sep)
+    const { manager, launchMock } = createManager(
+      baseDir,
+      async () => ({ id: "task-1", sessionId: "session-1", status: "running" }) as BackgroundTask,
+    )
+    const { members, ...team } = createSpec(1)
+    const spec = { ...team, members: members.map((member) => ({ ...member, worktreePath: asked })) }
+
+    // when
+    await createTeamRun(spec, "lead-session", createContext(baseDir, manager), createConfig(baseDir), manager)
+
+    // then
+    expect(launchMock.mock.calls[0]?.[0]).toMatchObject({ cwd: asked })
   })
 
   test("omits cwd when the member has no worktree", async () => {
