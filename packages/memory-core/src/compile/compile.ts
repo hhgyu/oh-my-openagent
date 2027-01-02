@@ -207,6 +207,8 @@ function isExternalPath(path: string): boolean {
 
 /** `folder` is what `$MEMORY_DIR` in the block stands for: the variable itself is not set for the agent. */
 function renderMetadata(options: CompileMemoryBlockOptions, folder: string | undefined): string {
-  const lines = [`- AGENT_ID: ${options.agentId}`, ...(folder === undefined ? [] : [`- MEMORY_DIR: ${folder}`])]
+  // A control character, such as a line break in a POSIX folder name, would break the block apart.
+  const shown = folder === undefined || /\p{Cc}/u.test(folder) ? [] : [`- MEMORY_DIR: ${folder}`]
+  const lines = [`- AGENT_ID: ${options.agentId}`, ...shown]
   return ["<memory_metadata>", ...lines, "</memory_metadata>"].join("\n")
 }
