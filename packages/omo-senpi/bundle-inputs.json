@@ -1836,6 +1836,7 @@
     "packages/omo-senpi/src/components/thread/wake/memory-headroom.ts",
     "packages/omo-senpi/src/components/thread/wake/pending-sweep.ts",
     "packages/omo-senpi/src/components/thread/wake/runtime.ts",
+    "packages/omo-senpi/src/components/thread/wake/session-holder.ts",
     "packages/omo-senpi/src/components/thread/wake/session-target.ts",
     "packages/omo-senpi/src/components/thread/wake/wake-runtime.ts",
     "packages/omo-senpi/src/components/thread/worktree/discard-worktree.ts",

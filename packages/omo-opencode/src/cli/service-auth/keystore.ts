@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { basename } from "node:path"
 import type { z } from "zod"
 import { signInRoute } from "./accounts-gate"
+import { sameStableOwner } from "./credential-owner"
 import { credentialSchema, type Credentials, serviceOrigin, SignInError } from "./protocol"
 import type { HelperLease } from "./keychain-helper/client"
 import {
@@ -110,12 +111,26 @@ const isLocked = (error: unknown): boolean =>
   error instanceof Error &&
   (LOCKED.test(error.message) || LOCKED.test(String((error as { code?: unknown }).code ?? "")))
 
-/** One device and key pair (and account, when both name one): the same sign-in, whatever its tokens. */
-const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean =>
-  current.device.id === value.device.id &&
-  current.signingPrivateKey === value.signingPrivateKey &&
-  current.sealingPrivateKey === value.sealingPrivateKey &&
-  (value.accountId === undefined || current.accountId === undefined || current.accountId === value.accountId)
+/**
+ * One sign-in, whatever its tokens: the same device and keys, and no account or service owner that contradicts. A field
+ * only one side names is compatible. The account is the sign-in's own stamp, or else its service owner's.
+ */
+export const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean => {
+  const account = current.accountId ?? current.owner?.accountId
+  const other = value.accountId ?? value.owner?.accountId
+  return (
+    current.device.id === value.device.id &&
+    current.signingPrivateKey === value.signingPrivateKey &&
+    current.sealingPrivateKey === value.sealingPrivateKey &&
+    (account === undefined || other === undefined || account === other) &&
+    (current.owner === undefined || value.owner === undefined || sameStableOwner(current.owner, value.owner))
+  )
+}
+
+/** Still the sign-in a caller captured, not one that replaced it: same identity and, when it had one, same generation. */
+export const isSameSignIn = (current: Credentials, captured: Credentials): boolean =>
+  sameCredentialIdentity(current, captured) &&
+  (captured.credentialGeneration === undefined || current.credentialGeneration === captured.credentialGeneration)
 
 /**
  * How the keyring's sign-in relates to the one in Linux's state file (#13640 review M1): the file may move over it only
@@ -132,15 +147,8 @@ const relateCredentials = (keyring: Credentials, file: Credentials): KeyringRela
   const a = keyring.owner
   const b = file.owner
   if (a || b) {
-    if (
-      !a ||
-      !b ||
-      a.accountId !== b.accountId ||
-      a.deviceId !== b.deviceId ||
-      a.familyId !== b.familyId ||
-      a.ownerHandle !== b.ownerHandle
-    )
-      return "other"
+    // The identity above has compared the stable owner fields.
+    if (!a || !b) return "other"
     if (a.generation !== b.generation) return a.generation < b.generation ? "older" : "newer"
   }
   if (keyring.refreshToken !== file.refreshToken) return "other"

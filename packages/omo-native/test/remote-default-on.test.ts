@@ -7,6 +7,8 @@ import { cliDeviceServiceHandoff } from "../device-service-handoff"
 import {
   REMOTE_KEPT_OFF_AFTER_SIGN_IN,
   REMOTE_ON_AFTER_SIGN_IN,
+  REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN,
+  REMOTE_ON_UNLINKED_AFTER_SIGN_IN,
   REMOTE_TURNING_ON_AFTER_SIGN_IN,
   runEnableVerb,
   runLoginSetup,
@@ -276,6 +278,23 @@ describe("omo login switches remote sessions on and says so", () => {
     }
     expect(await runLoginSetup(noService, setup, remote, background)).toBe("kept_off")
     expect([installs, backgroundStarts, out]).toEqual([[], ["bootstrap"], [REMOTE_KEPT_OFF_AFTER_SIGN_IN]])
+  })
+
+  test("a sign-in that did not reach the service: login never says other devices can reach this one", async () => {
+    const { out, io, remote, background } = await signedInDeviceWithSwitchOff(false)
+    const unlinked = { ...remote, linkDevice: async () => "not_linked" as const }
+    expect(await runLoginSetup(io, testBootstrap(), unlinked, background)).toBe("on")
+    expect(out).toContain(REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
+    expect(out).not.toContain(REMOTE_ON_AFTER_SIGN_IN)
+  })
+
+  test("a service that never answers the link: login says once that reachability is unknown", async () => {
+    const { out, io, remote, background } = await signedInDeviceWithSwitchOff(false)
+    const unanswered = { ...remote, linkDevice: async () => "link_unknown" as const }
+    expect(await runLoginSetup(io, testBootstrap(), unanswered, background)).toBe("on")
+    expect(out).toContain(REMOTE_ON_LINK_UNKNOWN_AFTER_SIGN_IN)
+    expect(out).not.toContain(REMOTE_ON_UNLINKED_AFTER_SIGN_IN)
+    expect(out).not.toContain(REMOTE_ON_AFTER_SIGN_IN)
   })
 
   test("switches the service on, links the device, installs the unit and prints the one line", async () => {
