@@ -36,7 +36,8 @@ export function createSteeringControls(
   }
 
   // Until its abort returns, even past the teardown budget: a late one would also stop a turn started meanwhile.
-  const interrupting = new Set<string>()
+  // Per handle, so a child reopened after this one was parked or forgotten is not held by the old abort.
+  const interrupting = new WeakSet<ManagedChildHandle>()
 
   async function interruptTask(idOrName: string): Promise<InterruptOutcome> {
     const record = resolve(idOrName)
@@ -71,10 +72,14 @@ export function createSteeringControls(
     }
     const handle = port.liveHandle(record.task_id)
     if (handle !== undefined) {
-      interrupting.add(record.task_id)
-      await boundedAbort(handle, record.task_id, () =>
-        handle.abort().finally(() => interrupting.delete(record.task_id)),
-      )
+      interrupting.add(handle)
+      await boundedAbort(handle, record.task_id, async () => {
+        try {
+          await handle.abort()
+        } finally {
+          interrupting.delete(handle)
+        }
+      })
     }
     const partial = handle?.lastAssistantText()
     if (partial !== undefined && partial.length > 0) {
@@ -241,5 +246,10 @@ export function createSteeringControls(
       })
   }
 
-  return { interruptTask, cancelTask, isInterrupting: (taskId: string): boolean => interrupting.has(taskId) }
+  function isInterrupting(taskId: string): boolean {
+    const handle = port.liveHandle(taskId)
+    return handle !== undefined && interrupting.has(handle)
+  }
+
+  return { interruptTask, cancelTask, isInterrupting }
 }

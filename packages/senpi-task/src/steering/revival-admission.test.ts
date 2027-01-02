@@ -227,4 +227,42 @@ describe("a message sent while an interrupt is still stopping the child", () => 
     await stopped
     expect(await harness.engine.sendToTask({ idOrName: task_id, message: "next" })).toMatchObject({ kind: "revived" })
   })
+
+  test("#given a stalled abort's child was replaced by a reopened one #when a message is sent #then the new child takes it", async () => {
+    // given
+    const harness = makeHarness({ abortDeadline: () => Promise.resolve() })
+    const { task_id } = harness.seedRecord()
+    harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
+    const stalled = Promise.withResolvers<undefined>()
+    harness.setLive(task_id, makeFakeHandle(task_id, "in-process", { abortGate: stalled.promise }).handle)
+    await harness.engine.interruptTask(task_id)
+    const reopened = makeFakeHandle(task_id, "in-process")
+    harness.setLive(task_id, reopened.handle)
+
+    // when
+    const sent = await harness.engine.sendToTask({ idOrName: task_id, message: "next" })
+
+    // then
+    expect(sent).toMatchObject({ kind: "revived" })
+    expect(reopened.followUpCalls).toEqual(["next"])
+  })
+
+  test("#given abort throws before returning a promise #when a message is sent afterwards #then it is not refused", async () => {
+    // given
+    const harness = makeHarness()
+    const { task_id } = harness.seedRecord()
+    harness.store.transition(task_id, { type: "start", timestamp: new Date().toISOString() })
+    const child = makeFakeHandle(task_id, "in-process")
+    child.handle.abort = () => {
+      throw new Error("transport closed")
+    }
+    harness.setLive(task_id, child.handle)
+    await expect(harness.engine.interruptTask(task_id)).rejects.toThrow("transport closed")
+
+    // when
+    const sent = await harness.engine.sendToTask({ idOrName: task_id, message: "next" })
+
+    // then
+    expect(sent).toMatchObject({ kind: "revived" })
+  })
 })
