@@ -94,7 +94,7 @@ describe("reflection reconciliation orphan sweep", () => {
 
     expect(existsSync(item.worktree.dir)).toBe(true)
     expect(await branchExists(item.identity.paths.repo, item.worktree.branch)).toBe(true)
-  }, 30_000)
+  })
 
   test("#given scheduler contention #when the pass defers #then no leftover is swept", async () => {
     // given
