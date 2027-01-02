@@ -12,7 +12,7 @@ import { listTasks } from "./list"
 const CLAIM_STALE_AFTER_MS = 300_000
 
 function getBlockingTaskIds(task: Task, allTasks: Task[]): string[] {
-  return task.blockedBy.filter((blockerId) => {
+  return [...new Set(task.blockedBy)].filter((blockerId) => {
     const blockerTask = allTasks.find((candidateTask) => candidateTask.id === blockerId)
     return blockerTask !== undefined && blockerTask.status !== "completed"
   })

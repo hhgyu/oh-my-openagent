@@ -761,8 +761,8 @@
     "packages/omo-senpi/src/components/task/engine.ts": ["admitAdapter"],
     // pre-existing at origin dev 4686e425b5: unused export(s) toolCallStart
     "packages/omo-senpi/src/components/task/host-prewarm.test-support.ts": ["toolCallStart"],
-    // pre-existing at origin dev 4686e425b5: unused export(s) livenessDeliveryKeys, livenessDeliveryKeysFromSessionText, livenessContent
-    "packages/omo-senpi/src/components/task/member-liveness.ts": ["livenessDeliveryKeys", "livenessDeliveryKeysFromSessionText", "livenessContent"],
+    // pre-existing at origin dev 4686e425b5: unused export(s) livenessDeliveryKeys, livenessContent
+    "packages/omo-senpi/src/components/task/member-liveness.ts": ["livenessDeliveryKeys", "livenessContent"],
     // pre-existing at origin dev 4686e425b5: unused export(s) INHERITED_SHARD_OWNER, sessionShardIdentity
     "packages/omo-senpi/src/components/task/shard-routing.ts": ["INHERITED_SHARD_OWNER", "sessionShardIdentity"],
     // pre-existing at origin dev 4686e425b5: unused export(s) buildWidgetRows

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 
@@ -14,7 +15,8 @@ import {
 /** Archive I/O the host supplies (fetch, tar/zip extraction, chmod); Core only sequences it. */
 export interface CommentCheckerArchiveOps {
   ensureCacheDir(cacheDir: string): void
-  downloadArchive(url: string, archivePath: string): Promise<void>
+  /** Writes the archive only when its SHA-256 is the given one. */
+  downloadArchive(url: string, archivePath: string, sha256: string): Promise<void>
   extractTarGz(archivePath: string, destDir: string): Promise<void>
   extractZipArchive(archivePath: string, destDir: string): Promise<void>
   ensureExecutable(binaryPath: string): void
@@ -29,8 +31,8 @@ export interface DownloadCommentCheckerBinaryOptions {
   readonly platform?: NodeJS.Platform
   readonly arch?: string
   readonly cacheDir?: string
-  /** Tests point the pinned asset at a local server; production downloads from the release URL. */
-  readonly resolveAssetUrl?: (asset: CommentCheckerReleaseAsset) => string
+  /** Tests replace the pinned archive by one of a local server; production downloads the release. */
+  readonly resolveSource?: (asset: CommentCheckerReleaseAsset) => Pick<CommentCheckerReleaseAsset, "url" | "sha256">
 }
 
 export async function downloadCommentCheckerBinary(
@@ -49,12 +51,13 @@ export async function downloadCommentCheckerBinary(
   const binaryPath = join(cacheDir, commentCheckerBinaryName(platform))
   if (existsSync(binaryPath) && isCachedCommentCheckerCurrent(cacheDir)) return binaryPath
 
-  const url = options.resolveAssetUrl?.(asset) ?? asset.url
-  const archivePath = join(cacheDir, asset.assetName)
+  const { url, sha256 } = options.resolveSource?.(asset) ?? asset
+  // A name of its own: another install that runs at the same time removes only its own archive.
+  const archivePath = join(cacheDir, `${randomUUID()}-${asset.assetName}`)
   options.logger.info(`${logLabel}: downloading release v${COMMENT_CHECKER_RELEASE_VERSION}`, { url, cacheDir })
   try {
     archive.ensureCacheDir(cacheDir)
-    await archive.downloadArchive(url, archivePath)
+    await archive.downloadArchive(url, archivePath, sha256)
     if (asset.ext === "tar.gz") {
       await archive.extractTarGz(archivePath, cacheDir)
     } else {

@@ -762,23 +762,36 @@ a stored memory would change the next step (a constraint being ignored, a past f
 approach, an answer about to be re-derived). Silence is the default. Most turns produce nothing,
 and a sidecar that finds nothing leaves no trace.
 
+On OpenCode the judge runs only on hosts `>=2.2.6 <2.3.0`. OpenCode 2.3 reports every child turn to
+the parent session and wakes it, so on 2.3 and later the judge stays off and recall says nothing.
+
 The sidecar only spends a model turn (a "wake") when a prompt or tool call surfaces a memory
 candidate it has not judged yet in its lifetime; unchanged candidates never wake it. Wakes are
 admitted through a lease held as lock files under the memory identity's runtime directory, shared
 by every omo process on the machine that uses that memory, so at most `max_concurrent_wakes` run
 at once - a session that finds every slot busy keeps buffering events and tries again at its next
-hook. Inside a wake the sidecar has exactly five read-only tools:
-`read` and `grep` over the workspace, `session_entries` over the parent transcript, `memory` with
-`search` and `read` only, and `nudge`. It has no tool that writes memory or files, no shell, and
-each wake is limited to `tool_budget` tool calls and 90 seconds. When its own context passes 60%
-of `sidecar_max_tokens` it is replaced by a fresh sidecar seeded with what it already delivered
-or rejected, so a long session never runs the judge out of context. A sidecar whose model fails
+hook. Inside a wake the sidecar has only read-only tools: `session_entries` over the parent
+transcript, `memory` with `search` and `read` only, `nudge`, and, only when your session itself may
+read files, `read` and `grep` over the workspace. It has no tool that writes memory or files, no
+shell, and each wake is limited to `tool_budget` tool calls and 90 seconds. `sidecar_max_tokens` does
+not cap a request: once the sidecar's own context passes 60% of it, the next wake starts a fresh
+sidecar seeded with what the old one already delivered or rejected, so a long session does not run
+the judge out of context. A sidecar whose model fails
 is disposed and recreated after an exponential backoff (1 s doubling to 5 min); nothing it had
 buffered is lost. When no provider serving the `recall.category` chain is connected at all, that
 is a configuration state, not a failure: the session gets one warning notice naming the category
 and its unconnected providers - run `/login <provider>` to connect one, or pin
 `categories.<name>.model` (or `recall.category`) in `omo.json` to a connected model - and judging
 resumes by itself once a chain provider connects.
+
+The default category `quick` has one more step, which is off unless you set
+`recall.session_model_fallback` to `true`. With it on, if no provider serves `quick` and you set no model
+for it, as with only OpenRouter or a custom endpoint connected, the sidecar runs on the model of your
+session, asking for low effort (on OpenCode only when that model has such a variant; otherwise the
+model's default effort applies). This costs extra requests on your session's model, so the session says it once and
+names the model. To use a cheaper one, set `categories.quick.model` instead. Because it spends your quota, only
+your own files under `~/.omo` decide this key, per-agent entries included; nothing in a project's
+`omo.json` can set or erase it.
 
 When it does fire, you see a recollection in the transcript identified as Kibitzer advice: a
 single fixed `Kibitzer` title, then `recalled memory: <hint>`,
@@ -791,12 +804,13 @@ relying on it, and expanding the entry shows that caveat.
 | ------------------- | ------- | --------------------------------------------------------------- |
 | `recall.enabled`    | `true`  | Run the Kibitzer sidecar and surface recollections; `false` is the only off switch |
 | `recall.max_items`  | `2`     | Most memories one wake may surface (1-5)                        |
-| `recall.category` | `quick` | Model category the sidecar runs on (it never leaves that category's chain) |
+| `recall.category` | `quick` | Model category the sidecar runs on. It never leaves that category's chain, except as `recall.session_model_fallback` allows |
 | `recall.event_caps` | `tool_args: 400`, `result_head: 600`, `assistant: 1500`, `prompt: 4000` | Per-event character caps, applied after secret redaction |
 | `recall.sidecar_max_tokens` | `48000` | Sidecar context budget; the sidecar reseeds itself at 60% of it |
 | `recall.max_concurrent_wakes` | `2` | Machine-wide cap on wakes running at once |
 | `recall.tool_budget` | `8` | Read-only tool calls one wake may make before it is cut off |
 | `recall.query_expansion` | `false` | Let the sidecar add synonyms, keywords in your other languages and related terms to its own memory searches; each counts for less than a query word |
+| `recall.session_model_fallback` | `false` | Let your session's own model judge recall when `quick` has no connected model and you set none for it. Costs extra requests on that model |
 
 Like the other memory blocks, every recall option can be overridden per agent under
 `memory.agents.<name>.recall`; `event_caps` merges field by field.
@@ -1134,6 +1148,8 @@ unified config migration strips it when importing a legacy file.
 To configure custom language servers, create `.opencode/lsp.json`, `.omo/lsp.json`, or `.omo/lsp-client.json` at the project root. The MCP server launches with `LSP_TOOLS_MCP_PROJECT_CONFIG` set to a platform-delimiter-separated search list of those three paths and reads the first applicable server maps. The schema lives in the
 `packages/lsp-tools-mcp` vendored package (upstream:
 [code-yeongyu/lsp-tools-mcp](https://github.com/code-yeongyu/lsp-tools-mcp)).
+
+An `initialization` block for a built-in server is merged into the built-in options group by group: an option you set wins, lists and single values replace, and the options you leave out keep their built-in values.
 
 To disable the LSP MCP entirely:
 
@@ -1476,6 +1492,7 @@ Notes:
 
 - Startup refresh runs through the auto-update checker hook.
 - Manual refresh is available via `bunx oh-my-openagent refresh-model-capabilities`.
+- OmO looks a model up in the refreshed list first and in the bundled list second. It ignores a refreshed list that is missing, damaged or older than the bundled one.
 - Provider runtime metadata still takes priority when OmO resolves capabilities for compatibility checks.
 
 ### Hashline Edit

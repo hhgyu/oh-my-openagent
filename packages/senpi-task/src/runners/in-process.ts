@@ -29,7 +29,7 @@ import {
 import { assertPinnedModelHonoured } from "./in-process/pin-check"
 import { assertUsableSessionFile } from "./in-process/session-file-guard"
 import { RunnerError } from "./in-process/runner-error"
-import type { ChildRetryOverride } from "./in-process/runtime-fallback-settings"
+import type { ChildProjectTrust, ChildRetryOverride } from "./in-process/runtime-fallback-settings"
 import { buildSubagentPrompt } from "./in-process/subagent-prompt"
 
 export type {
@@ -42,7 +42,7 @@ export type {
   RunnerFailure,
   RunnerOutcome,
 } from "./in-process/child-handle"
-export type { ChildRetryOverride } from "./in-process/runtime-fallback-settings"
+export type { ChildProjectTrust, ChildRetryOverride } from "./in-process/runtime-fallback-settings"
 export {
   childVisibleToolNames,
   filterSharedParentTools,
@@ -80,9 +80,8 @@ export type ChildSpec = {
    */
   readonly ephemeralSession?: boolean
   readonly agentDir?: string
-  // The parent session's project-trust decision. The child's settings include the project layer
-  // only when the parent trusted it; unknown means untrusted.
-  readonly projectTrusted?: boolean
+  // The parent session's project-trust decision for the child's folder; unknown means untrusted.
+  readonly projectTrusted?: ChildProjectTrust
   readonly authStorage?: CreateAgentSessionOptions["authStorage"]
   readonly modelRegistry?: CreateAgentSessionOptions["modelRegistry"]
   readonly modelRuntime?: CreateAgentSessionOptions["modelRuntime"]
@@ -325,8 +324,8 @@ export class InProcessRunner {
   // Rebuild a persisted child from its session transcript WITHOUT replaying its prompt. The tool
   // surface is reconstructed through the SAME option builder as start: member-scoped tool names
   // are re-resolved against the live shared parent tools (any executable memberScopedTools on the
-  // spec are discarded - persisted/executable tools are untrusted), the curated read-only bash
-  // override is reinstalled, and the denylist is re-applied via excludeTools, so a resumed child
+  // spec are discarded - persisted/executable tools are untrusted), the curated agents' restricted
+  // tool is reinstalled, and the denylist is re-applied via excludeTools, so a resumed child
   // never comes back with a WIDER tool surface than it had. The restored handle is IDLE; any
   // continuation nudge is manager-owned (todo 12), never sent here.
   async resume(spec: ChildSpec, sessionPath: string): Promise<ChildHandle> {

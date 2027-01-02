@@ -189,7 +189,7 @@ function wrapNodeProcess(proc: ReturnType<typeof nodeSpawn>): SpawnedProcess {
     stdin: proc.stdin ?? emptyWritableStream(),
     pid: proc.pid,
     kill(signal?: NodeJS.Signals) {
-      if (proc.killed || exitCode !== null) return
+      if (proc.pid === undefined || proc.killed || exitCode !== null) return
       proc.kill(signal)
     },
     ref() {

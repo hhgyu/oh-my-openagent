@@ -27,6 +27,7 @@ import {
   type OmoConfigSource,
 } from "./types"
 import { dropUserOnlyKeys } from "./user-only-keys"
+import { userOnlyRecallPaths } from "./user-only-recall"
 
 type JsoncParseResult<T> = {
   readonly data: T | null
@@ -191,7 +192,8 @@ export function loadOmoConfig(options: LoadOmoConfigOptions = {}): LoadOmoConfig
         candidate.scope === "project"
           ? dropUserOnlyKeys(harnessCanonicalized.document)
           : { document: harnessCanonicalized.document, dropped: [] }
-      if (dropped.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, dropped))
+      const ignored = candidate.scope === "project" ? [...dropped, ...userOnlyRecallPaths(document)] : []
+      if (ignored.length > 0) diagnostics.push(userOnlyDiagnostic(candidate.path, ignored))
       layers.push({ config: document, source: loaded.source })
     }
   }

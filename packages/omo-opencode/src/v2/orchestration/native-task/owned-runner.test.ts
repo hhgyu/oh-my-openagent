@@ -1,3 +1,4 @@
+import { TeamModeConfigSchema } from "@oh-my-opencode/team-core/config"
 import { expect, test } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { OmoTaskSettingsSchema } from "@oh-my-opencode/omo-config-core"
@@ -5,6 +6,7 @@ import type { ToolDomain, ToolEditor } from "@opencode/plugin/effect/tool"
 import type { PermissionDomain } from "@opencode/plugin/effect/permission"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { acquireOwnedChildToolGuard, type OwnedChildToolGuard } from "../../host/owned-child-tool-guard"
+import { createNativeChildGuardBinding } from "./child-guard-binding"
 import { prepareHostTaskGrant, prepareRecoveryHostGrant } from "./host-grant"
 import type { ManagedStartSpec } from "@oh-my-opencode/senpi-task/manager-kernel"
 import { createMemberTaskSendTool, filterSharedParentTools } from "@oh-my-opencode/senpi-task/task-operations"
@@ -512,6 +514,90 @@ test("G3 member-scoped tools start when the binding covers member live bindings 
         },
       },
       ["opaque-read", "opaque-edit", "execute", "omo_team_send"],
+    )
+  })
+})
+
+test("G3 a member denied task_send by its category starts without the send tool and is still registered for team mail", async () => {
+  await guardFixture(async (g) => {
+    const registered: string[] = []
+    const binder = createNativeChildGuardBinding({
+      assertGeneration() {},
+      network: { guard: g.owner },
+      member: {
+        teamConfigFor: () => TeamModeConfigSchema.parse({ enabled: true }),
+        owner: {
+          hostID: "omo_team_send",
+          isBound: () => false,
+          bindChild: () => ({ assertCurrent() {}, revoke() {}, async join() {} }),
+        },
+        onBound(member) {
+          registered.push(`${member.teamRunId}:${member.memberName}`)
+          return () => {}
+        },
+      },
+    })
+    await withOwnedRuntimeUnit(
+      async (runtime, state) => {
+        // when
+        const started = await runtime.start(memberStart())
+        // then
+        if (started.kind !== "started") throw Error(JSON.stringify(started))
+        try {
+          await runtime.wait(started.task_id)
+          expect(registered).toEqual([`${MEMBER_TEAM.runId}:${MEMBER_TEAM.memberName}`])
+          expect(Object.keys((state.contexts[0] as { tools: Record<string, unknown> }).tools).sort()).toEqual([
+            "execute",
+            "opaque-read",
+          ])
+        } finally {
+          await runtime.end(started.task_id)
+        }
+      },
+      {
+        childToolGuard: g.owner,
+        config: () => ({
+          categories: { qa: { model: "qa/model", tools: { task_send: false } } },
+          task: OmoTaskSettingsSchema.parse({ max_depth: 2 }),
+        }),
+        authorizePlannedStart: async (spec, plan) => approved(spec, plan),
+        childGuardBinding: binder,
+      },
+      ["opaque-read", "opaque-edit", "execute", "omo_team_send"],
+    )
+  })
+})
+
+test("G3 an in-process member with an allowlist starts with exactly that list and its send tool", async () => {
+  await guardFixture(async (g) => {
+    const binder = createNativeChildGuardBinding({
+      assertGeneration() {},
+      network: { guard: g.owner },
+      member: {
+        teamConfigFor: () => TeamModeConfigSchema.parse({ enabled: true }),
+        owner: {
+          hostID: "omo_team_send",
+          isBound: () => true,
+          bindChild: () => ({ assertCurrent() {}, revoke() {}, async join() {} }),
+        },
+      },
+    })
+    await withOwnedRuntimeUnit(
+      async (runtime) => {
+        // when
+        const { category: _category, ...member } = memberStart()
+        const started = await runtime.start({ ...member, subagent_type: "reader" })
+        // then
+        if (started.kind !== "started") throw Error(JSON.stringify(started))
+        await runtime.wait(started.task_id)
+      },
+      {
+        childToolGuard: g.owner,
+        authorizePlannedStart: async (spec, plan) => approved(spec, plan),
+        childGuardBinding: binder,
+        agents: { reader: { name: "reader", model: "qa/model", tools: [{ pattern: "read", allow: true }] } },
+      },
+      ["read", "omo_team_send", "task_send"],
     )
   })
 })

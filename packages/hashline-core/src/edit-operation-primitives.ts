@@ -12,12 +12,6 @@ interface EditApplyOptions {
   skipValidation?: boolean
 }
 
-/** An applied replacement: how far it moved the append, and the line the append's echo is checked against. */
-export interface ReplacedAnchor {
-  lineDelta: number
-  anchorLine: string | undefined
-}
-
 function shouldValidate(options?: EditApplyOptions): boolean {
   return options?.skipValidation !== true
 }
@@ -46,7 +40,7 @@ export function applyReplaceLines(
   startAnchor: string,
   endAnchor: string,
   newText: string | string[],
-  options?: EditApplyOptions,
+  options?: EditApplyOptions & { neighbours?: readonly (string | undefined)[] },
 ): string[] {
   if (shouldValidate(options)) {
     validateLineRef(lines, startAnchor)
@@ -62,12 +56,13 @@ export function applyReplaceLines(
 
   const result = [...lines]
   const originalRange = lines.slice(startLine - 1, endLine)
-  const stripped = stripRangeBoundaryEcho(lines, startLine, endLine, toNewLines(newText))
+  const stripped = stripRangeBoundaryEcho(options?.neighbours ?? lines, startLine, endLine, toNewLines(newText))
   const corrected = autocorrectReplacementLines(originalRange, stripped)
-  const restored = corrected.map((entry, idx) => {
-    if (idx !== 0) return entry
-    return restoreLeadingIndent(lines[startLine - 1] ?? "", entry)
-  })
+  // One sent line keeps its own indent: it comes back either untouched or split with each old indent on it.
+  const restored =
+    stripped.length === 1
+      ? corrected
+      : corrected.map((entry, idx) => (idx === 0 ? restoreLeadingIndent(lines[startLine - 1] ?? "", entry) : entry))
   result.splice(startLine - 1, endLine - startLine + 1, ...restored)
   return result
 }
@@ -76,20 +71,18 @@ export function applyInsertAfter(
   lines: string[],
   anchor: string,
   text: string | string[],
-  options?: EditApplyOptions & { replaced?: ReplacedAnchor },
+  options?: EditApplyOptions & { anchorReplaced?: boolean; lineDelta?: number },
 ): string[] {
   if (shouldValidate(options)) validateLineRef(lines, anchor)
   const { line } = parseLineRef(anchor)
   const result = [...lines]
-  const anchorLine = options?.replaced ? options.replaced.anchorLine : lines[line - 1]
   const added = toNewLines(text)
-  const stripped = anchorLine === undefined ? added : stripInsertAnchorEcho(anchorLine, added)
-  // After a shortened replacement the checked line lies beyond it, so it must not consume the whole append.
-  const newLines = stripped.length === 0 && (options?.replaced?.lineDelta ?? 0) < 0 ? added : stripped
+  // A replaced anchor is gone, so no line in the file can be what the sent text echoes.
+  const newLines = options?.anchorReplaced ? added : stripInsertAnchorEcho(lines[line - 1], added)
   if (newLines.length === 0) {
     throw new Error(`append (anchored) requires non-empty text for ${anchor}`)
   }
-  result.splice(line + (options?.replaced?.lineDelta ?? 0), 0, ...newLines)
+  result.splice(line + (options?.lineDelta ?? 0), 0, ...newLines)
   return result
 }
 
@@ -97,12 +90,13 @@ export function applyInsertBefore(
   lines: string[],
   anchor: string,
   text: string | string[],
-  options?: EditApplyOptions,
+  options?: EditApplyOptions & { anchorReplaced?: boolean },
 ): string[] {
   if (shouldValidate(options)) validateLineRef(lines, anchor)
   const { line } = parseLineRef(anchor)
   const result = [...lines]
-  const newLines = stripInsertBeforeEcho(lines[line - 1], toNewLines(text))
+  const added = toNewLines(text)
+  const newLines = options?.anchorReplaced ? added : stripInsertBeforeEcho(lines[line - 1], added)
   if (newLines.length === 0) {
     throw new Error(`prepend (anchored) requires non-empty text for ${anchor}`)
   }

@@ -74,6 +74,24 @@ function modelSelection(input: ModelSelectionInput): CategoryModelSelection {
   }
 }
 
+function configuredCategoryName(requestedCategoryName: string, omoConfig: OmoConfig): string {
+  return omoConfig.categories !== undefined && Object.hasOwn(omoConfig.categories, requestedCategoryName)
+    ? requestedCategoryName
+    : canonicalCategoryName(requestedCategoryName)
+}
+
+/** The `tools` record a category's child runs under, read without resolving a model. */
+export function configuredCategoryTools(
+  requestedCategoryName: string,
+  omoConfig: OmoConfig,
+): Readonly<Record<string, boolean>> | undefined {
+  const categoryName = configuredCategoryName(requestedCategoryName, omoConfig)
+  return {
+    ...getOwnRecordValue(DEFAULT_CATEGORIES, categoryName),
+    ...getOwnRecordValue(omoConfig.categories ?? {}, categoryName),
+  }.tools
+}
+
 export function resolveCategory<TModel extends SenpiModelPort>(
   requestedCategoryName: string,
   omoConfig: OmoConfig,
@@ -84,10 +102,7 @@ export function resolveCategory<TModel extends SenpiModelPort>(
   // A retired builtin name resolves to its replacement so third-party skills and AGENTS.md text
   // spawning the old category keep working; a user category of that name still wins over the alias.
   const userCategories = omoConfig.categories
-  const categoryName =
-    userCategories !== undefined && Object.hasOwn(userCategories, requestedCategoryName)
-      ? requestedCategoryName
-      : canonicalCategoryName(requestedCategoryName)
+  const categoryName = configuredCategoryName(requestedCategoryName, omoConfig)
   const availableCategories = availableCategoryNames(omoConfig)
   const userConfig = userCategories ? getOwnRecordValue(userCategories, categoryName) : undefined
   if (userConfig?.disable === true) {

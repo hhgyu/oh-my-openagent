@@ -7,6 +7,7 @@ import {
 } from "../v2/computer/command-output-event"
 import { GOAL_COMMAND_OUTPUT_EVENT_TYPE } from "../v2/goal/command-output-event"
 import { MEMORY_COMMAND_OUTPUT_EVENT_TYPE, readMemoryCommandOutputEvent } from "../v2/memory/command-output-event"
+import { ULW_LOOP_NOTICE_EVENT_TYPE, ulwLoopNoticeSchema } from "../v2/rpc/ulw-loop"
 import { OPENCODE_V2_NOTICE_DURATION_MS, OPENCODE_V2_NOTICE_MESSAGE, OPENCODE_V2_NOTICE_TITLE } from "./startup-notice"
 
 type NoticeToast = {
@@ -36,7 +37,8 @@ type CommandOutputEventType =
   | typeof GOAL_COMMAND_OUTPUT_EVENT_TYPE
   | typeof COMPUTER_COMMAND_OUTPUT_EVENT_TYPE
 
-type OutputEventType = CommandOutputEventType | typeof COMPUTER_PERMISSION_EVENT_TYPE
+type OutputEventType =
+  CommandOutputEventType | typeof COMPUTER_PERMISSION_EVENT_TYPE | typeof ULW_LOOP_NOTICE_EVENT_TYPE
 
 /** The TUI slice the memory command output needs; `data` is absent in contexts without a live client. */
 export interface MemoryOutputTui {
@@ -99,6 +101,21 @@ export function showComputerEvents(context: MemoryOutputTui): () => void {
   }
 }
 
+/** A loop that stopped with work left tells the person; like command output it never enters model context. */
+export function showUlwLoopNotices(context: MemoryOutputTui): () => void {
+  if (context.data === undefined) return () => undefined
+  return context.data.on(ULW_LOOP_NOTICE_EVENT_TYPE, (event) => {
+    const notice = ulwLoopNoticeSchema.safeParse(event.data)
+    if (!notice.success) return
+    context.ui.toast.show({
+      title: "ulw-loop",
+      message: notice.data.text,
+      variant: "warning",
+      sessionID: notice.data.sessionID,
+    })
+  })
+}
+
 function showCommandOutput(context: MemoryOutputTui, type: CommandOutputEventType): () => void {
   if (context.data === undefined) return () => undefined
   return context.data.on(type, (event) => {
@@ -132,8 +149,10 @@ export const opencodeV2Tui = Plugin.define({
     if ("dialog" in context.ui) {
       const closeMemoryOnly = showMemoryCommandOutput(context)
       const closeComputer = showComputerEvents(context)
+      const closeUlwLoop = showUlwLoopNotices(context)
       const closeMemory = () => {
         try {
+          closeUlwLoop()
           closeComputer()
         } finally {
           closeMemoryOnly()

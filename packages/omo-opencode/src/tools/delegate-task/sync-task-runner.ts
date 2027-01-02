@@ -177,7 +177,7 @@ export async function runSyncTaskLoop(input: SyncTaskRunnerInput): Promise<strin
       }
 
       const nextFallbackModel = shouldRetryPollErrorWithFallback(pollError, deps)
-        ? getNextSyncFallbackModel(activeSessionID, fallbackState)
+        ? getNextSyncFallbackModel(activeSessionID, fallbackState, effectiveCategoryModel?.tools)
         : null
       if (!nextFallbackModel) {
         return pollError

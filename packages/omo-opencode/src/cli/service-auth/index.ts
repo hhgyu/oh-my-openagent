@@ -6,6 +6,7 @@ export {
   createCredentialStore,
   KeychainApprovalPendingError,
   quietNotice,
+  tidyWindowsSignIn,
 } from "./keystore"
 export { type Credentials, SignInError, serviceOrigin } from "./protocol"
 export { type BeforeKeysDiscarded, createSession, type DiscardedCredential, type Session } from "./session"

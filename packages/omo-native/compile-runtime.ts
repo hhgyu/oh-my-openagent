@@ -74,12 +74,6 @@ export function materializeProvisionedExecutable(
   destinationPath: string,
   platform = process.platform,
 ): void {
-  if (platform === "win32") {
-    if (existsSync(destinationPath)) return
-    copyFileSync(sourcePath, destinationPath)
-    chmodSync(destinationPath, 0o755)
-    return
-  }
   if (provisionedExecutableMatches(sourcePath, destinationPath)) return
   if (existsSync(destinationPath)) {
     try {
@@ -93,7 +87,16 @@ export function materializeProvisionedExecutable(
   try {
     copyFileSync(sourcePath, temporaryPath, constants.COPYFILE_EXCL)
     chmodSync(temporaryPath, 0o755)
-    renameSync(temporaryPath, destinationPath)
+    try {
+      renameSync(temporaryPath, destinationPath)
+    } catch (error) {
+      if (platform !== "win32" || !existsSync(destinationPath)) throw error
+      // Another start placed this executable and may already run it.
+      if (provisionedExecutableMatches(sourcePath, destinationPath)) return
+      // Windows lets a running program be renamed, not replaced.
+      renameSync(destinationPath, `${destinationPath}.old-${randomUUID()}.exe`)
+      renameSync(temporaryPath, destinationPath)
+    }
   } finally {
     rmSync(temporaryPath, { force: true })
   }

@@ -28,6 +28,7 @@ import {
   type SessionControlActionsPort,
 } from "./gateway/registration"
 import { createExtensionResolver } from "./gateway/extension-resolver"
+import { isTuiControlSocket } from "./endpoint-registry"
 import { createGatewayStore, type GatewayStore } from "@oh-my-opencode/thread-core/gateway/store"
 import { registerThreadTools, UNKNOWN_CALLER, type ThreadToolSurfaceOptions } from "./tools"
 import { createLazyLiveThreadSurface } from "./lazy-live-surface"
@@ -261,6 +262,11 @@ function registerControlEndpoint(
   agentDir: () => string,
   onCommandWake: (durableId: string) => Promise<void>,
   admitIntake: NonNullable<ControlEndpointRegistrantOptions["admitIntake"]>,
+  registrationRace: {
+    readonly begin: (durableId: string) => void
+    /** `standalone`: the endpoint registered as this terminal's own TUI control endpoint, not a host's. */
+    readonly end: (durableId: string, standalone: boolean) => void
+  },
 ) {
   const control = options.sessionControl === undefined ? sessionControlOf(pi) : (options.sessionControl ?? undefined)
   if (control === undefined) return undefined
@@ -278,13 +284,23 @@ function registerControlEndpoint(
   pi.on("session_start", (_event, eventCtx) => {
     const session = controlSessionOf(eventCtx)
     if (session === undefined) return
-    void registrant
-      .start(session)
-      .catch((error: unknown) =>
+    registrationRace.begin(session.durableId)
+    const terminal = hostInstanceOf(pi) === undefined && hostSocketOf(pi) === undefined
+    void registrant.start(session).then(
+      (outcome) =>
+        registrationRace.end(
+          session.durableId,
+          terminal &&
+            (outcome.status === "registered" || outcome.status === "already_registered") &&
+            (outcome.status !== "registered" || isTuiControlSocket(outcome.socket)),
+        ),
+      (error: unknown) => {
         ctx.logger.warn(
           `thread gateway: control endpoint registration failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      )
+        )
+        registrationRace.end(session.durableId, false)
+      },
+    )
   })
   // A session thread_create opened runs on a host, so its initial skills ride with the control endpoint.
   registerCreateReceivers(pi, ctx)
@@ -392,7 +408,25 @@ export function createThreadComponent(options: ThreadComponentOptions = {}): Omo
       // borrows this component's: this session's shutdown disposes that one, and every later wake would fail on it.
       // Its worker still retires when idle, since the carrier arms its sweep only while the wake table holds a row
       // (design A3.1.4).
-      const wakeOptions: ThreadWakeOptions = { ...options.wake }
+      // The standalone foreground sessions this process is registering or holds a control endpoint for. Their own
+      // drain receives their queued deliveries, so the process's carrier leaves their wake to that drain instead of
+      // taking an opening lease for a session this process already holds (#17475).
+      const foregroundRegistering = new Set<string>()
+      const foregroundRegistered = new Set<string>()
+      const registrationRace = {
+        begin: (durableId: string) => {
+          foregroundRegistering.add(durableId)
+        },
+        end: (durableId: string, standalone: boolean) => {
+          foregroundRegistering.delete(durableId)
+          if (standalone) foregroundRegistered.add(durableId)
+          else foregroundRegistered.delete(durableId)
+        },
+      }
+      const wakeOptions: ThreadWakeOptions = {
+        ...options.wake,
+        foregroundHolder: (durableId) => foregroundRegistering.has(durableId) || foregroundRegistered.has(durableId),
+      }
       const warn = (line: string) => ctx.logger.warn(line)
       // The wake's runtime (the carrier and its host connection, the delivery consumer and its device-service client)
       // lives in its own sidecar (#omo-wake-runtime -> extensions/omo-wake.js): the main bundle carries only the lazy
@@ -468,7 +502,16 @@ export function createThreadComponent(options: ThreadComponentOptions = {}): Omo
           )
         }
       }
-      const registrant = registerControlEndpoint(pi, ctx, options, store, agentDir, pickUpArms, wakeAdmission)
+      const registrant = registerControlEndpoint(
+        pi,
+        ctx,
+        options,
+        store,
+        agentDir,
+        pickUpArms,
+        wakeAdmission,
+        registrationRace,
+      )
       // A question this session relayed to a chat thread and then closed itself (answered here, timed out,
       // cancelled) is closed in the store too, so the connector stops holding that thread's later rows behind
       // it. Only a session that relayed a question touches the store for it; an answer that came through
@@ -606,6 +649,11 @@ export function createThreadComponent(options: ThreadComponentOptions = {}): Omo
         )
       })
       pi.on("session_shutdown", async (event, eventCtx) => {
+        const durableId = durableIdOf(eventCtx)
+        if (durableId !== undefined) {
+          foregroundRegistering.delete(durableId)
+          foregroundRegistered.delete(durableId)
+        }
         completions.dispose()
         tools.dispose()
         await registrant
@@ -615,7 +663,6 @@ export function createThreadComponent(options: ThreadComponentOptions = {}): Omo
               `thread gateway: control endpoint teardown failed: ${error instanceof Error ? error.message : String(error)}`,
             ),
           )
-        const durableId = durableIdOf(eventCtx)
         if (closedOnRequest(event) && durableId !== undefined)
           await returnedAtClose(eventCtx)
             .then((returned) => settleGracefulClose(store, durableId, returned))

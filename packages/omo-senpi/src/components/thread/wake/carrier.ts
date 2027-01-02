@@ -9,6 +9,7 @@ import { settleClosedIntake } from "./closed-intake"
 import { readEngineState, type EngineView } from "./engine-state"
 import { WAKE_MEMORY_FLOOR_BYTES } from "./memory-headroom"
 import { waitBlocksDelivery } from "@oh-my-opencode/thread-core/gateway/session-wait-types"
+import { heldByThisStandaloneProcess } from "./session-holder"
 import { resolveWakeTarget, type WakeSessionKind } from "./session-target"
 
 /** A person's wait that arose after admission is closed after this long with only the carrier attached (A3.2.6). */
@@ -83,6 +84,12 @@ export type CarrierOptions = {
   readonly memoryHeadroom?: () => number | undefined
   /** The headroom a wake needs (`readWakeMemoryFloor` in production); `WAKE_MEMORY_FLOOR_BYTES` when absent. */
   readonly memoryFloor?: () => number
+  /**
+   * True while this process is a standalone terminal whose control endpoint for `durableId` is registering or
+   * registered. The carrier then still verifies the session's holder records name this process before it leaves the
+   * wake to this process's own drain.
+   */
+  readonly foregroundHolder?: (durableId: string) => boolean
   readonly schedule: (run: () => void, ms: number) => () => void
   readonly onEvent?: (event: CarrierEvent) => void
 }
@@ -317,6 +324,7 @@ export function createCarrier(options: CarrierOptions): Carrier {
   const open = async (
     path: string,
     cwd: string,
+    heldHere: () => boolean,
   ): Promise<
     | {
         readonly kind: "opened"
@@ -327,24 +335,33 @@ export function createCarrier(options: CarrierOptions): Carrier {
       }
     | { readonly kind: "refused"; readonly code: string }
     | { readonly kind: "unreachable" }
+    | { readonly kind: "held_here" }
   > => {
+    // Starting and reaching the host takes time, and the terminal may take the session during any of it.
+    const failed = <T>(otherwise: T) => (heldHere() ? ({ kind: "held_here" } as const) : otherwise)
+    const unreachable = { kind: "unreachable" } as const
+    if (heldHere()) return { kind: "held_here" }
     let connection: CarrierHostConnection
     try {
       await options.ensureHost()
       connection = await options.connect()
     } catch {
-      return { kind: "unreachable" }
+      return failed(unreachable)
+    }
+    if (heldHere()) {
+      connection.close()
+      return { kind: "held_here" }
     }
     const reply = await connection
       .request({ type: "open_session", sessionPath: path, cwd, retain_on_disconnect: true })
       .catch(() => undefined)
     if (reply === undefined) {
       connection.close()
-      return { kind: "unreachable" }
+      return failed(unreachable)
     }
     if (reply.success !== true) {
       connection.close()
-      return { kind: "refused", code: codeOf(reply) }
+      return failed({ kind: "refused", code: codeOf(reply) } as const)
     }
     const data = dataOf(reply)
     return {
@@ -354,6 +371,25 @@ export function createCarrier(options: CarrierOptions): Carrier {
       attached: data.attached === true,
       view: readEngineState(data.state),
     }
+  }
+
+  /**
+   * This process holds the session itself as a standalone terminal and its control endpoint is registering or
+   * registered for the durable id. Its own drain receives the queued rows, so a carrier wake must not take an
+   * opening lease for it: that lease would only start a host for a session the engine refuses as held (#17475)
+   * and gate that same drain (A3.1.5), splitting one recovery across turns.
+   */
+  const selfHeldForeground = (
+    durableId: string,
+    target: { readonly session_path: string; readonly cwd: string },
+  ): boolean =>
+    options.foregroundHolder?.(durableId) === true &&
+    heldByThisStandaloneProcess({ durableId, sessionPath: target.session_path, cwd: target.cwd })
+
+  // The request is stored with no opening lease: it gates no drain, and the sweep retries it if the holder goes away.
+  const leaveToForeground = async (durableId: string, sessionFile: string): Promise<CarrierWakeOutcome> => {
+    await store.woken.request({ durable_id: durableId, session_file: sessionFile })
+    return { kind: "busy", code: "foreground_holder" }
   }
 
   const wakeNow = async (durableId: string): Promise<CarrierWakeOutcome> => {
@@ -381,6 +417,9 @@ export function createCarrier(options: CarrierOptions): Carrier {
       await store.woken.request({ durable_id: durableId, session_file: target.session_path })
       return { kind: "switched_off" }
     }
+    // Leave this process's own foreground session to its control-endpoint drain: the durable request stays
+    // requested, and the wake after the drain admits the rows finds nothing queued and ends it (#17475).
+    if (selfHeldForeground(durableId, target)) return await leaveToForeground(durableId, target.session_path)
     const limit = options.wakeLimit?.() ?? 0
     if (limit > 0 && (await store.woken.wakeCount({ durable_id: durableId })) >= limit)
       return { kind: "wake_limit_reached" }
@@ -397,7 +436,11 @@ export function createCarrier(options: CarrierOptions): Carrier {
     if (started.kind !== "started") return { kind: "busy", code: "wake_in_progress" }
     const fence = { durable_id: durableId, generation: started.row.generation }
 
-    const opened = await open(target.session_path, target.cwd)
+    const opened = await open(target.session_path, target.cwd, () => selfHeldForeground(durableId, target))
+    if (opened.kind === "held_here") {
+      await store.woken.handBack(fence)
+      return { kind: "busy", code: "foreground_holder" }
+    }
     if (opened.kind !== "opened") {
       if (opened.kind === "refused" && (HELD_ELSEWHERE.has(opened.code) || DEFINITIVE.has(opened.code))) {
         await store.woken.end(fence)
@@ -457,7 +500,13 @@ export function createCarrier(options: CarrierOptions): Carrier {
       await store.woken.end({ durable_id: durableId, generation: taken.row.generation })
       return
     }
-    const opened = await open(target.session_path, target.cwd)
+    // A dead carrier's expired lease on this process's own foreground session: give it up, so the row gates no drain,
+    // and open nothing (#17475).
+    const opened = await open(target.session_path, target.cwd, () => selfHeldForeground(durableId, target))
+    if (opened.kind === "held_here") {
+      await store.woken.handBack({ durable_id: durableId, generation: taken.row.generation })
+      return
+    }
     if (opened.kind !== "opened") return
     carry(durableId, opened.connection, opened.sessionId, taken.row.generation)
     // Already inside this session's serial chain: evaluate directly, never through `evaluate`, which would wait on itself.

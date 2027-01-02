@@ -98,6 +98,10 @@
     "./hardware-id": {
       "import": "./src/sync/item/machine-id.ts"
     },
+    "./git-layout": {
+      "import": "./src/identity/git-layout.ts",
+      "types": "./src/identity/git-layout.ts"
+    },
     "./process-identity": {
       "import": "./src/locks/process-identity.ts"
     },

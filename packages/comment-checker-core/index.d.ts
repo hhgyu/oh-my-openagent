@@ -144,6 +144,7 @@ export interface CommentCheckerReleaseAsset {
   readonly ext: CommentCheckerArchiveExtension
   readonly assetName: string
   readonly url: string
+  readonly sha256: string
 }
 export interface CommentCheckerCacheDirInput {
   readonly platform: string
@@ -151,11 +152,7 @@ export interface CommentCheckerCacheDirInput {
   readonly homedir: string
   readonly cacheDirName: string
 }
-export function resolveCommentCheckerReleaseAsset(
-  platform: string,
-  arch: string,
-  version?: string,
-): CommentCheckerReleaseAsset | null
+export function resolveCommentCheckerReleaseAsset(platform: string, arch: string): CommentCheckerReleaseAsset | null
 export function commentCheckerBinaryName(platform: string): string
 export function commentCheckerCacheDir(input: CommentCheckerCacheDirInput): string
 export const COMMENT_CHECKER_VERSION_MARKER: string
@@ -204,7 +201,7 @@ export function defaultCommentCheckerCacheDir(
 ): string
 export interface CommentCheckerArchiveOps {
   ensureCacheDir(cacheDir: string): void
-  downloadArchive(url: string, archivePath: string): Promise<void>
+  downloadArchive(url: string, archivePath: string, sha256: string): Promise<void>
   extractTarGz(archivePath: string, destDir: string): Promise<void>
   extractZipArchive(archivePath: string, destDir: string): Promise<void>
   ensureExecutable(binaryPath: string): void
@@ -217,7 +214,7 @@ export interface DownloadCommentCheckerBinaryOptions {
   readonly platform?: NodeJS.Platform
   readonly arch?: string
   readonly cacheDir?: string
-  readonly resolveAssetUrl?: (asset: CommentCheckerReleaseAsset) => string
+  readonly resolveSource?: (asset: CommentCheckerReleaseAsset) => Pick<CommentCheckerReleaseAsset, "url" | "sha256">
 }
 export function downloadCommentCheckerBinary(options: DownloadCommentCheckerBinaryOptions): Promise<string | null>
 export function runCommentCheckerWithNodeSpawn(input: RunCommentCheckerInput): Promise<CheckResult>

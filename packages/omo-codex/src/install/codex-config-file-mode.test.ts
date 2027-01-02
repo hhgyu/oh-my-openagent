@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
-import * as fsPromises from "node:fs/promises"
+import * as fs from "node:fs"
 import { chmod, link, lstat, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { cleanupCodexConfig } from "./codex-cleanup-config"
 import { updateCodexConfig } from "./codex-config-toml"
@@ -27,6 +27,43 @@ function update(configPath: string, pluginNames: readonly string[] = ["omo"]): P
 
 async function modeOf(path: string): Promise<number> {
   return (await stat(path)).mode & 0o777
+}
+
+/**
+ * The superuser in a folder of the superuser's own, such as /srv/codex, where the owner of each file has to be kept.
+ * `owners` has the owner that was given to the new config and to other files.
+ */
+function superuserBeside(root: string, file?: { readonly nlink: number; readonly mode: number }) {
+  const owners = new Map<string, unknown>()
+  const real = { statSync: fs.statSync, fstatSync: fs.fstatSync }
+  const asOwnFile = <T extends fs.Stats>(stats: T): T =>
+    file === undefined || stats.isDirectory()
+      ? stats
+      : Object.assign(stats, { uid: 0, gid: 0, nlink: file.nlink, mode: (stats.mode & ~0o777) | file.mode })
+  const users = [spyOn(process, "getuid"), spyOn(process, "geteuid")]
+  for (const user of users) user.mockReturnValue(0)
+  const spies = [
+    ...users,
+    spyOn(fs, "statSync").mockImplementation(((path: string) => {
+      const stats = real.statSync(path)
+      return path === dirname(root) ? Object.assign(stats, { uid: 0 }) : asOwnFile(stats)
+    }) as typeof fs.statSync),
+    spyOn(fs, "fstatSync").mockImplementation(((open: number) =>
+      asOwnFile(real.fstatSync(open))) as typeof fs.fstatSync),
+    spyOn(fs, "lchownSync").mockImplementation((path, ...owner) => {
+      owners.set(String(path).startsWith(join(root, ".tmp-config.toml")) ? "config" : String(path), owner)
+    }),
+    spyOn(fs, "fchownSync").mockImplementation((open, ...owner) => {
+      const name = fs.readdirSync(root).find((each) => fs.lstatSync(join(root, each)).ino === real.fstatSync(open).ino)
+      owners.set(join(root, name ?? "no longer there"), owner)
+    }),
+  ]
+  return {
+    owners,
+    [Symbol.dispose]: () => {
+      for (const spy of spies) spy.mockRestore()
+    },
+  }
 }
 
 afterEach(async () => {
@@ -77,10 +114,10 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
     const configPath = join(root, "config.toml")
     await writeFile(configPath, 'model = "gpt-5"\n', { mode: 0o600 })
     const created: number[] = []
-    const original = fsPromises.writeFile
-    const spy = spyOn(fsPromises, "writeFile").mockImplementation(async (path, data, options) => {
-      await original(path, data, options)
-      if (String(path).includes(".tmp-config.toml")) created.push(await modeOf(String(path)))
+    const original = fs.writeFileSync
+    const spy = spyOn(fs, "writeFileSync").mockImplementation((path, data, options) => {
+      original(path, data, options)
+      if (String(path).includes(".tmp-config.toml")) created.push(fs.statSync(String(path)).mode & 0o777)
     })
 
     try {
@@ -138,21 +175,11 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
     const configPath = join(root, "config.toml")
     if (exists) await writeFile(configPath, 'model = "gpt-5"\n')
     const { uid, gid } = await stat(exists ? configPath : root)
-    const owned: unknown[] = []
-    const getuid = spyOn(process, "getuid")
-    getuid.mockReturnValue(0)
-    const chown = spyOn(fsPromises, "lchown").mockImplementation(async (path, ...owner) => {
-      owned.push([String(path).startsWith(join(root, ".tmp-config.toml")), ...owner])
-    })
+    using superuser = superuserBeside(root)
 
-    try {
-      await update(configPath)
-    } finally {
-      getuid.mockRestore()
-      chown.mockRestore()
-    }
+    await update(configPath)
 
-    expect(owned).toEqual([[true, uid, gid]])
+    expect([...superuser.owners]).toEqual([["config", [uid, gid]]])
   })
 
   test.each([
@@ -168,30 +195,46 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
       await writeFile(configPath, 'model = "gpt-5"\n')
       await writeFile(backup, 'model = "gpt-5"\n')
       const { uid, gid } = await stat(root)
-      const owners = new Map<string, unknown>()
-      const real = { stat: fsPromises.stat, lstat: fsPromises.lstat }
-      const asSuperuser = (method: "stat" | "lstat") =>
-        spyOn(fsPromises, method).mockImplementation(async (path) => {
-          const stats = await real[method](path)
-          return path === root
-            ? stats
-            : Object.assign(stats, { uid: 0, gid: 0, nlink, mode: (stats.mode & ~0o777) | mode })
-        })
-      const spies = [asSuperuser("stat"), asSuperuser("lstat"), spyOn(process, "getuid"), spyOn(fsPromises, "lchown")]
-      spies[2]?.mockReturnValue(0)
-      spies[3]?.mockImplementation(async (path, ...owner) => {
-        owners.set(String(path).includes(".tmp-") ? "config" : String(path), owner)
-      })
+      using superuser = superuserBeside(root, { nlink, mode })
 
-      try {
-        await update(configPath)
-      } finally {
-        for (const spy of spies) spy.mockRestore()
-      }
+      await update(configPath)
 
       const owner = handedOver ? [uid, gid] : [0, 0]
-      expect(owners.get("config")).toEqual(owner)
-      expect(owners.get(backup)).toEqual(outcome === "not touched" ? undefined : owner)
+      expect(superuser.owners.get("config")).toEqual(owner)
+      expect(superuser.owners.get(backup)).toEqual(outcome === "not touched" ? undefined : owner)
+    },
+  )
+
+  test.each(["openSync", "lstatSync"] as const)(
+    "#given a backup that another program replaces meanwhile (%s) #when the config is updated #then no other file's mode changes",
+    async (step) => {
+      const root = await codexHome()
+      const backup = join(root, "config.toml.backup-2026-12-01T10-11-12-345Z")
+      const outside = join(await codexHome(), "elsewhere.toml")
+      for (const path of [backup, outside]) {
+        await writeFile(path, 'model = "gpt-5"\n')
+        await chmod(path, 0o644)
+      }
+      const real: (...args: never[]) => unknown = fs[step]
+      let swapped = false
+      const spy = spyOn(fs, step).mockImplementation(((...args: never[]) => {
+        const result = real(...args)
+        if (String(args[0]) === backup && !swapped) {
+          swapped = true
+          fs.rmSync(backup)
+          fs.symlinkSync(outside, backup)
+        }
+        return result
+      }) as never)
+
+      try {
+        await update(join(root, "config.toml"))
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(swapped).toBe(true)
+      expect(await modeOf(outside)).toBe(0o644)
     },
   )
 
@@ -199,7 +242,7 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
     const configPath = join(await codexHome(), "config.toml")
     await update(configPath)
     await chmod(configPath, 0o644)
-    const refused = spyOn(fsPromises, "chmod").mockImplementation(async () => {
+    const refused = spyOn(fs, "fchmodSync").mockImplementation(() => {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" })
     })
 
@@ -247,7 +290,7 @@ describe.skipIf(process.platform === "win32")("config.toml file mode", () => {
 describe("config.toml replacement", () => {
   test("#given a Codex home that cannot be listed #when the config is written #then the update succeeds", async () => {
     const configPath = join(await codexHome(), "config.toml")
-    const listing = spyOn(fsPromises, "readdir").mockImplementation(async () => {
+    const listing = spyOn(fs, "readdirSync").mockImplementation(() => {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" })
     })
 
@@ -267,14 +310,14 @@ describe("config.toml replacement", () => {
       await update(configPath)
       const backup = `${configPath}.backup-2026-12-01T10-11-12-345Z`
       await writeFile(backup, "", { mode: 0o644 })
-      const original = fsPromises.chmod
-      const refused: unknown[] = []
-      const gone = spyOn(fsPromises, "chmod").mockImplementation(async (path, mode) => {
+      const original = fs.openSync
+      let refused = 0
+      const gone = spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
         if (path === backup) {
-          refused.push(mode)
+          refused += 1
           throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
         }
-        await original(path, mode)
+        return original(path, flags, mode)
       })
 
       try {
@@ -283,7 +326,7 @@ describe("config.toml replacement", () => {
         gone.mockRestore()
       }
 
-      expect(refused).toEqual([0o600])
+      expect(refused).toBe(1)
       expect(await readFile(configPath, "utf8")).toContain("other@debug")
     },
   )
@@ -295,7 +338,7 @@ describe("config.toml replacement", () => {
     await writeFile(configPath, `${await readFile(configPath, "utf8")}\n[plugins."omo@sisyphuslabs"]\nenabled = true\n`)
     await chmod(configPath, 0o644)
     let attempts = 0
-    const busy = spyOn(fsPromises, "rename").mockImplementation(async () => {
+    const busy = spyOn(fs, "renameSync").mockImplementation(() => {
       attempts += 1
       throw Object.assign(new Error("EBUSY"), { code: "EBUSY" })
     })
@@ -358,12 +401,12 @@ describe("config.toml replacement", () => {
     const configPath = join(root, "config.toml")
     await writeFile(configPath, 'model = "gpt-5"\n')
     await writeFile(`${configPath}.backup-2026-12-01T10-11-12-345Z`, "")
-    const original = fsPromises.readdir
-    const listing = spyOn(fsPromises, "readdir").mockImplementation((async (path: string) => {
-      const names = await original(path)
-      for (const name of names) if (name.includes(".backup-")) await rm(join(path, name))
+    const original = fs.readdirSync
+    const listing = spyOn(fs, "readdirSync").mockImplementation(((path: string) => {
+      const names = original(path)
+      for (const name of names) if (name.includes(".backup-")) fs.rmSync(join(path, name))
       return names
-    }) as typeof fsPromises.readdir)
+    }) as typeof fs.readdirSync)
 
     try {
       await update(configPath)

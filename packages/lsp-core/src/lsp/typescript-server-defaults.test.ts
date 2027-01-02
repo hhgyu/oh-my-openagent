@@ -68,6 +68,39 @@ describe("TypeScript language server defaults", () => {
     })
   })
 
+  it.each(["project", "user"] as const)(
+    "#given a %s entry that sets another tsserver option #then the builtin tsserver options survive",
+    (source) => {
+      const server = mergedTypescript({
+        [source]: { lsp: { typescript: { initialization: { tsserver: { logVerbosity: "off" } } } } },
+      })
+      expect(server?.source).toBe(source)
+      expect(server?.initialization).toEqual({
+        tsserver: { useSyntaxServer: "never", logVerbosity: "off" },
+        disableAutomaticTypingAcquisition: true,
+      })
+      expect(BUILTIN_SERVERS["typescript"]?.initialization).toEqual(LEAN_TYPESCRIPT_INITIALIZATION)
+    },
+  )
+
+  it.each([
+    { kind: "a list", tsserver: ["never"] },
+    { kind: "null", tsserver: null },
+    { kind: "a single value", tsserver: "off" },
+  ])("#given an entry that sets an option group to $kind #then that replaces the group", ({ tsserver }) => {
+    const server = mergedTypescript({ user: { lsp: { typescript: { initialization: { tsserver } } } } })
+    expect(server?.initialization).toEqual({ tsserver, disableAutomaticTypingAcquisition: true })
+  })
+
+  it("#given an entry with a __proto__ key in an option group #then it stays plain data", () => {
+    const initialization: unknown = JSON.parse('{ "tsserver": { "__proto__": { "polluted": true } } }')
+    const server = mergedTypescript({ user: { lsp: { typescript: { initialization } } } })
+    const tsserver = server?.initialization?.["tsserver"]
+    expect(JSON.stringify(tsserver)).toBe('{"useSyntaxServer":"never","__proto__":{"polluted":true}}')
+    expect(tsserver).not.toHaveProperty("polluted")
+    expect({}).not.toHaveProperty("polluted")
+  })
+
   it("#given a user entry with only a custom command #then no builtin defaults are injected", () => {
     const server = mergedTypescript({ user: { lsp: { typescript: { command: ["vtsls", "--stdio"] } } } })
     expect(server?.command).toEqual(["vtsls", "--stdio"])

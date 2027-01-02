@@ -19,6 +19,7 @@ import {
   type KibitzerSidecarState,
   type KibitzerSidecarTimers,
 } from "./contract"
+import { type KibitzerChildAccess, NO_FILE_ACCESS } from "./file-access"
 import {
   createKibitzerEventStream,
   type KibitzerEvent,
@@ -48,6 +49,8 @@ export interface Child {
   readonly searched: Set<string>
   usageTokens: number | undefined
   charsSent: number
+  /** The session's own model this child runs on, when the recall category had none. */
+  readonly sessionModel: string | undefined
 }
 
 /** Per-wake tool budget; every call id is charged once whichever path sees it first. */
@@ -97,6 +100,9 @@ export interface SidecarCore {
   backoffTimer: unknown
   /** A skipped wake already warned that no model resolves; cleared once one does. */
   modelUnavailableWarned: boolean
+  sessionModelWarned: boolean
+  /** What the current child was staged with; a later turn and each of its file calls must still match it. */
+  access: KibitzerChildAccess
   closing: boolean
   admission: AbortController | undefined
   pendingReseed: Omit<KibitzerReseedInput, "maxItems" | "toolBudget"> | undefined
@@ -152,6 +158,8 @@ export function createSidecarCore(options: KibitzerSidecarOptions): SidecarCore 
     consecutiveFailures: 0,
     backoffTimer: undefined,
     modelUnavailableWarned: false,
+    sessionModelWarned: false,
+    access: NO_FILE_ACCESS,
     closing: false,
     admission: undefined,
     pendingReseed: undefined,

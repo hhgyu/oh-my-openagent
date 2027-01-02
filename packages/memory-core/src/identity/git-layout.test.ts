@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { join, resolve } from "node:path"
-import { type GitLayoutProbe, resolveLinkedWorktreeSource } from "./git-layout"
+import { type GitLayoutProbe, resolveLinkedWorktreeSource, resolveMainCheckoutFolder } from "./git-layout"
 
 interface FakeTree {
   readonly directories?: readonly string[]
@@ -177,6 +177,34 @@ describe("resolveLinkedWorktreeSource", () => {
     const source = resolveLinkedWorktreeSource(worktree, probe)
     // then
     expect(source).toBeUndefined()
+  })
+
+  it("#given a folder that ships its own admin dir naming another checkout's .git as commondir #when resolved #then neither lookup reaches that checkout", () => {
+    // given: the back-pointer is consistent, but the admin dir is not one of that repository's worktrees
+    const foreign = resolve("/elsewhere/foreign")
+    const admin = join(foreign, "admin")
+    const probe = fakeProbe({
+      directories: [COMMON],
+      files: {
+        [join(foreign, ".git")]: `gitdir: ${admin}\n`,
+        [join(admin, "commondir")]: `${COMMON}\n`,
+        [join(admin, "gitdir")]: `${join(foreign, ".git")}\n`,
+      },
+    })
+    // when / then
+    expect(resolveLinkedWorktreeSource(foreign, probe)).toBeUndefined()
+    expect(resolveMainCheckoutFolder(foreign, probe)).toBeUndefined()
+  })
+
+  it("#given a worktrees directory that is itself a link #when resolved #then a real worktree under its target still counts", () => {
+    // given
+    const stored = resolve("/store/worktrees")
+    const probe = fakeProbe({
+      ...linkedWorktree(),
+      realPaths: { [ADMIN]: join(stored, "project-feature"), [join(COMMON, "worktrees")]: stored },
+    })
+    // when / then
+    expect(resolveMainCheckoutFolder(WORKTREE, probe)).toBe(MAIN)
   })
 
   it("#given a gitdir pointer without a commondir file #when resolved #then it is treated as its own repository", () => {

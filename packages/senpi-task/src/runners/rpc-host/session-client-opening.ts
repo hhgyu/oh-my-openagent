@@ -15,7 +15,7 @@ import {
   type HostRpcClientFactory,
   type HostSessionOpenInput,
 } from "./session-transport"
-import { toOpenFailure } from "./session-wire"
+import { HostSessionOpenError, isPersonaMismatch, toOpenFailure } from "./session-wire"
 
 interface SessionOpeningPorts {
   readonly socketPath: string
@@ -58,6 +58,16 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
       detail: `task.allowedProviders is set and this host's engine (${identity.engineVersion ?? "unknown"}) predates senpi ${PROVIDER_REFUSAL_MIN_ENGINE_VERSION}, so the child could not refuse a provider request outside the list`,
     })
   }
+  // A host without both ignores the persona, or drops it on a reopen, and the child gets the host's defaults.
+  const personaGaps = ["session_persona", "session_persona_durable"].filter(
+    (capability) => !identity.capabilities.includes(capability),
+  )
+  if (input.persona !== undefined && personaGaps.length > 0) {
+    throw new HostUnavailableError("capability", {
+      fallbackAllowed: true,
+      detail: `missing ${personaGaps.join(", ")}; the child's tool policy cannot be held to on this host`,
+    })
+  }
   const client = await ports.createClient({
     socketPath: ports.socketPath,
     onDisconnect: ports.onDisconnect,
@@ -79,7 +89,13 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     })
   }
   const wire = toWireOpen(spawnedByHonored ? input : withoutSpawnedBy(input))
-  const opened = await client.openSession(wire).catch(async (error: unknown) => {
+  const open = () =>
+    client.openSession(wire).catch(async (error: unknown) => {
+      if (!isPersonaMismatch(error)) throw error
+      await closeSessionUnderAnotherPersona(client, input.sessionPath)
+      return client.openSession(wire)
+    })
+  const opened = await open().catch(async (error: unknown) => {
     ports.bindClient(undefined)
     await client.stop()
     const { isTransportGoneError } = await loadSenpiBarrel()
@@ -92,6 +108,25 @@ export async function openHostSessionConnection(input: HostSessionOpenInput, por
     throw toOpenFailure(error, input.sessionPath)
   })
   return { opened, identity }
+}
+
+/**
+ * The host still holds this child's session under another tool policy (one opened before the child had it), and a
+ * session's persona never changes. It is closed so the open can reload its transcript under this one. Taking a hold by
+ * id runs nothing, so the child is never opened without its policy.
+ */
+async function closeSessionUnderAnotherPersona(client: HostRpcClient, sessionPath: string): Promise<void> {
+  const rows = await client.listSessions?.({ include_workers: true })
+  const held = rows?.find((row) => row.sessionPath === sessionPath)
+  const refuse = (why: string) =>
+    new HostSessionOpenError(
+      "persona_mismatch",
+      sessionPath,
+      `the child's session runs under another tool policy and ${why}, so it was not reused; start the task again`,
+    )
+  if (held?.durableSessionId === undefined || client.attachSession === undefined) throw refuse("cannot be closed")
+  if (held.attachments !== 0) throw refuse("another connection is attached to it")
+  await client.closeSession(await client.attachSession(held.sessionId, held.durableSessionId))
 }
 
 /**

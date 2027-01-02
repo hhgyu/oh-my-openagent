@@ -23,7 +23,7 @@ type Info = ReturnType<ToolEditor["list"]>[number]
 type Context = Parameters<Info["execute"]>[1]
 type Request = typeof AssertInput.Encoded
 
-const NATIVE_REFUSAL = "The curated bash tool accepts read-only GitHub and HTTPS retrieval operations only."
+const NATIVE_REFUSAL = "The gh_curl tool accepts read-only GitHub and HTTPS retrieval operations only."
 const CHILD = "ses_curated_child",
   PARENT = "ses_parent",
   AGENT = "build",

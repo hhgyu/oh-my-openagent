@@ -1,4 +1,5 @@
 import type { AgentDefinition } from "../types"
+import { CURATED_READONLY_TOOL_NAME } from "./curated-readonly-tool-name"
 
 // Ported and senpi-adapted from packages/omo-opencode/src/agents/explore.ts.
 // Adaptation: opencode file tools remapped to senpi builtins (glob -> find); lsp_* names kept verbatim.
@@ -82,7 +83,7 @@ Use the right tool for the job:
 - **Structural patterns** (function shapes, class structures): combine LSP symbols/references with focused grep and read calls
 - **Text patterns** (strings, comments, logs): grep
 - **File patterns** (find by name/extension): find
-- **Remote evidence**: use the structured read-only bash broker only for supported gh or HTTPS retrieval requests; it is not a general shell
+- **Remote evidence**: use the structured read-only ${CURATED_READONLY_TOOL_NAME} broker only for supported gh or HTTPS retrieval requests; it is not a general shell
 
 Flood with parallel calls. Cross-validate findings across multiple tools.`,
   tools: [
@@ -90,7 +91,7 @@ Flood with parallel calls. Cross-validate findings across multiple tools.`,
     { pattern: "find", allow: true },
     { pattern: "grep", allow: true },
     { pattern: "ls", allow: true },
-    { pattern: "bash", allow: true },
+    { pattern: CURATED_READONLY_TOOL_NAME, allow: true },
     { pattern: "x_search", allow: false },
     { pattern: "lsp_diagnostics", allow: true },
     { pattern: "lsp_goto_definition", allow: true },

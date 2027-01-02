@@ -357,8 +357,8 @@ function requireContext(): ops.StoreContext {
 
 // The record of woken sessions (#13037 A3.1). Every write is one `BEGIN IMMEDIATE` transaction: a row leaves `requested`
 // in one transaction, with no count on how many rows may be past it (the carrier defers a start only on measured host
-// memory, `wake/memory-headroom.ts`), and every later write is a compare-and-set on the generation a takeover raises, so
-// a carrier that lost its lease writes nothing.
+// memory, `wake/memory-headroom.ts`), and every later write is a compare-and-set on the generation a start or takeover
+// raises, so a carrier that lost its lease writes nothing.
 const WOKEN_COLUMNS = [
   "durable_id",
   "session_file",
@@ -442,6 +442,15 @@ function fenced(
   )
 }
 
+/** No two leases share a generation: the store-wide count outlives a deleted row, so a recreated row fails old fences. */
+function nextGeneration(ctx: ops.StoreContext, rowGeneration: number): number {
+  const key = "woken_generation"
+  const stored = ctx.sql.one(["value"], "SELECT value FROM gateway_meta WHERE key = ?", [key])
+  const next = Math.max(Number(stored?.value ?? 0), rowGeneration) + 1
+  ops.write(ctx, "INSERT OR REPLACE INTO gateway_meta (key, value) VALUES (?, ?)", [key, String(next)])
+  return next
+}
+
 async function requestWake(
   ctx: ops.StoreContext,
   request: Timed<WokenSessionKey & { readonly session_file: string }>,
@@ -467,8 +476,8 @@ async function startWake(ctx: ops.StoreContext, request: Timed<WokenSessionKey>)
       return { kind: "not_yet", next_attempt_at: row.next_attempt_at }
     ops.write(
       ctx,
-      "UPDATE woken_sessions SET state = 'opening', lease_owner = ?, lease_expires_at = ?, generation = generation + 1, next_attempt_at = NULL WHERE durable_id = ?",
-      [JSON.stringify(ctx.self), request.now + WAKE_LEASE_MS, request.durable_id],
+      "UPDATE woken_sessions SET state = 'opening', lease_owner = ?, lease_expires_at = ?, generation = ?, next_attempt_at = NULL WHERE durable_id = ?",
+      [JSON.stringify(ctx.self), request.now + WAKE_LEASE_MS, nextGeneration(ctx, row.generation), request.durable_id],
     )
     return { kind: "started", row: requireWokenRow(ctx, request.durable_id) }
   })
@@ -487,7 +496,7 @@ async function renewLease(
 
 /**
  * Takes over a row whose lease ran out. The previous owner is probed BEFORE the lock (the probe can be slow), with the
- * probe `reconcile` uses for a claimant; the write then requires the generation that was judged.
+ * probe `reconcile` uses for a claimant; the write then requires a row still leased at the generation that was judged.
  */
 async function takeOverWake(ctx: ops.StoreContext, request: Timed<WokenSessionKey>): Promise<WakeTakeOverOutcome> {
   const seen = selectWokenRow(ctx, request.durable_id)
@@ -498,12 +507,13 @@ async function takeOverWake(ctx: ops.StoreContext, request: Timed<WokenSessionKe
   return await ops.transaction(ctx, "woken_take_over", (): WakeTakeOverOutcome => {
     const current = selectWokenRow(ctx, request.durable_id)
     if (current === undefined) return { kind: "not_found" }
+    if (current.lease_owner === null || current.lease_expires_at === null) return { kind: "not_leased", row: current }
     if (current.generation !== seen.generation) return LOST_LEASE
-    if (current.lease_expires_at !== null && current.lease_expires_at > request.now)
-      return { kind: "lease_live", row: current }
-    fenced(ctx, current, "lease_owner = ?, lease_expires_at = ?, generation = generation + 1", [
+    if (current.lease_expires_at > request.now) return { kind: "lease_live", row: current }
+    fenced(ctx, current, "lease_owner = ?, lease_expires_at = ?, generation = ?", [
       JSON.stringify(ctx.self),
       request.now + WAKE_LEASE_MS,
+      nextGeneration(ctx, current.generation),
     ])
     return {
       kind: "taken_over",
@@ -561,6 +571,19 @@ async function retryWakeLater(ctx: ops.StoreContext, request: Timed<WokenSession
       [attempts, request.now + WAKE_RETRY_DELAY_MS],
     )
     return { kind: "deferred", row: requireWokenRow(ctx, request.durable_id) }
+  })
+}
+
+/** A lease given up without an attempt: the row goes back to `requested`, where it gates no drain, under a new generation. */
+async function handBackWake(
+  ctx: ops.StoreContext,
+  request: Timed<WokenSessionFence>,
+): Promise<{ readonly kind: "handed_back" } | LostLease> {
+  return await ops.transaction(ctx, "woken_hand_back", () => {
+    const released = "state = 'requested', lease_owner = NULL, lease_expires_at = NULL, generation = ?"
+    if (!fenced(ctx, request, released, [nextGeneration(ctx, request.generation)])) return LOST_LEASE
+    touchWakeMarker(ctx, request.durable_id, request.now)
+    return { kind: "handed_back" as const }
   })
 }
 
@@ -865,6 +888,8 @@ async function dispatchWoken(ctx: ops.StoreContext, op: string, args: unknown): 
       return await recordWaiting(ctx, args as WokenRequest<"recordWaiting">)
     case "woken_retry_later":
       return await retryWakeLater(ctx, args as WokenRequest<"retryLater">)
+    case "woken_hand_back":
+      return await handBackWake(ctx, args as WokenRequest<"handBack">)
     case "woken_end":
       return await endWake(ctx, args as WokenRequest<"end">)
     case "woken_clear_waiting":

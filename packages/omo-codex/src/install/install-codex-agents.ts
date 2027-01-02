@@ -32,6 +32,7 @@ export async function linkInstalledPluginAgents(input: {
       preservedReasoning,
       preservedServiceTier,
       defaultRoleEnabled: omoConfig.defaultRoleEnabled,
+      log,
       agentOverrides: omoConfig.agentOverrides,
     })
     for (const link of agentLinks) {

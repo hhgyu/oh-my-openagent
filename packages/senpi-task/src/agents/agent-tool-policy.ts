@@ -1,3 +1,5 @@
+import { withPatchToolDenied } from "@oh-my-opencode/utils"
+
 import type { AgentDefinition } from "./types"
 
 export type AgentToolPolicy = {
@@ -20,7 +22,7 @@ export function agentToolPolicy(definition: AgentDefinition | undefined): AgentT
   )
   const toolAllowlist = literalToolRules?.filter((rule) => rule.allow).map((rule) => rule.pattern)
   const toolRuleDenylist = literalToolRules?.filter((rule) => !rule.allow).map((rule) => rule.pattern)
-  const toolDenylist = [...(definition.disallowedTools ?? []), ...(toolRuleDenylist ?? [])]
+  const toolDenylist = withPatchToolDenied([...(definition.disallowedTools ?? []), ...(toolRuleDenylist ?? [])])
   return {
     ...(toolAllowlist !== undefined ? { toolAllowlist } : {}),
     ...(toolDenylist.length > 0 ? { toolDenylist } : {}),

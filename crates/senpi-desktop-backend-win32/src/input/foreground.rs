@@ -17,13 +17,36 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_RESTO
 
 use super::barrier;
 use super::dispatch::Win32Input;
-use super::focus_policy::restore_target;
+use super::focus_policy::{front, give_front_back, Front, Stack, Takeover};
 use super::native::{self, Window};
 use super::system;
 
 /// How long Win32 gets to hand over the foreground.
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(1);
 const ACTIVATION_POLL: Duration = Duration::from_millis(5);
+
+/// The live window order.
+struct LiveStack;
+
+impl Stack for LiveStack {
+    type Window = Window;
+
+    fn windows(&mut self) -> Vec<Window> {
+        native::z_order()
+    }
+
+    fn put_behind(&mut self, window: Window, above: Window) {
+        native::put_behind(window, above);
+    }
+
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+
+    fn pause(&mut self) {
+        thread::sleep(ACTIVATION_POLL);
+    }
+}
 
 impl Win32Input {
     /// Gives window `id` the foreground, runs `body`, waits until its input
@@ -37,47 +60,62 @@ impl Win32Input {
         body: impl FnOnce(&mut Self, Window) -> CoreResult<T>,
     ) -> CoreResult<T> {
         let target = Window::target(id, self.integrity)?;
-        self.last_takeover_target = Some(target);
         let previous = native::foreground();
-        activate(id, target)?;
+        let takeover = Takeover {
+            target,
+            before: native::z_order(),
+        };
+        self.last_takeover = Some(takeover.clone());
+        if let Err(error) = activate(id, target) {
+            // A late activation can have raised the target already.
+            if native::foreground() == previous {
+                takeover.put_back(&mut LiveStack);
+            }
+            return Err(error);
+        }
         let result = body(self, target);
         let delivered = barrier::delivered(target);
         let current = native::foreground();
         let owner = current.map(Window::root_owner);
-        let restore = previous
-            .filter(|&previous| previous != target)
-            .and_then(|previous| {
-                restore_target(
+        let restore = previous.filter(|&previous| {
+            previous != target
+                && front(
                     previous.address(),
                     target.address(),
                     current.map_or(0, Window::address),
                     owner.map_or(0, Window::address),
-                )
-                .map(Window)
-            });
+                ) == Front::Target
+        });
         if let Some(previous) = restore {
             // Refused restores are reported by the session's transaction.
-            let _restored = native::set_foreground(previous);
+            if native::set_foreground(previous) {
+                takeover.put_back(&mut LiveStack);
+            }
         }
         result.and_then(|value| delivered.map(|()| value))
     }
+}
 
-    pub(crate) fn should_restore_front(&mut self, previous_id: &str) -> CoreResult<bool> {
-        let Some(target) = self.last_takeover_target.take() else {
-            return Ok(true);
-        };
-        let previous = Window::parse(previous_id)?;
-        let Some(current) = native::foreground() else {
-            return Ok(true);
-        };
-        Ok(restore_target(
-            previous.address(),
-            target.address(),
+/// The session's fallback for a front the delivery did not give back: raises
+/// `previous_id` unless the user has moved on, then puts the window the last
+/// delivery raised where it stood.
+///
+/// # Errors
+/// As [`raise_window`].
+pub(crate) fn restore_front(input: Option<&mut Win32Input>, previous_id: &str) -> CoreResult<()> {
+    let takeover = input.and_then(|input| input.last_takeover.take());
+    let front = match (&takeover, native::foreground()) {
+        (Some(takeover), Some(current)) => front(
+            Window::parse(previous_id)?.address(),
+            takeover.target.address(),
             current.address(),
             current.root_owner().address(),
-        )
-        .is_some())
-    }
+        ),
+        _ => Front::Target,
+    };
+    give_front_back(takeover.as_ref(), front, &mut LiveStack, || {
+        raise_window(previous_id)
+    })
 }
 
 /// Restores a minimized window and gives it the foreground.

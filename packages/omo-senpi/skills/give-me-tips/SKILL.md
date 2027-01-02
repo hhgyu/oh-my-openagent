@@ -144,8 +144,8 @@ memory and hands one hint back. Keep the two apart in the explanation.
    fresh child seeded with the delivered paths, the rejected paths, a one-line task summary and the
    last cursor. A failed child is disposed and recreated after a jittered exponential backoff
    (1 s doubling to 5 min) with every buffered event kept.
-4. **Exactly five read-only tools** (`kibitzer/tools/`, persona at
-   `packages/memory-core/src/recall/assets/kibitzer-persona.md`): `read` and `grep` inside the
+4. **Only read-only tools** (`kibitzer/tools/`, persona at
+   `packages/memory-core/src/recall/assets/kibitzer-persona.md`): `read` and `grep` (only when the parent session may read files) inside the
    workspace, `session_entries(since)` over the parent transcript minus memory-owned hidden entries,
    `memory` with only `search` and `read` over the committed memory corpus, and `nudge(path,
    hint)`. No `bash`, `edit`, `write`, and no tool that writes memory: the sidecar can look before
@@ -177,7 +177,7 @@ memory and hands one hint back. Keep the two apart in the explanation.
    is fail-closed, so a malformed record draws nothing rather than a half-formed notice.
 
 What's worth bragging about: the user sees one calm line, and behind it a resident read-only
-judge that remembers what it already judged, five tools that can only look, a machine-wide cap on
+judge that remembers what it already judged, tools that can only look, a machine-wide cap on
 how many judges think at once, a per-wake tool budget and deadline, a 200-character hint budget, a
 ledger that guarantees a memory surfaces at most once per session, and a sidecar that reseeds
 itself before its own context runs out. A judge that finds nothing says nothing, and that silence

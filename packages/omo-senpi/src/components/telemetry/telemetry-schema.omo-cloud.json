@@ -776,6 +776,34 @@
         "posthog_name": "$session_id"
       }
     },
+    "omo.client_dropped": {
+      "log.record.uid": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "required": true,
+        "posthog_name": "event_id"
+      },
+      "omo.dropped.cause": {
+        "type": "string",
+        "values": [
+          "evicted",
+          "expired",
+          "rejected",
+          "corrupt",
+          "write_failed"
+        ],
+        "required": true,
+        "posthog_name": "dropped_cause"
+      },
+      "omo.dropped.count": {
+        "type": "number",
+        "integer": true,
+        "min": 0,
+        "max": 1000000000,
+        "required": true,
+        "posthog_name": "dropped_count"
+      }
+    },
     "omo.computer_use_activation": {
       "log.record.uid": {
         "type": "string",
@@ -3989,5 +4017,5 @@
       }
     }
   },
-  "sha256": "070f809ac1548ccc629df245ae25ccd8da86201c9f1cde22ec522da888889ca9"
+  "sha256": "3637457e17891b87bfc327a6225b8adb33ded950051415de40b91fb555b06b17"
 }

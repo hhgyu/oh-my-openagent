@@ -128,8 +128,7 @@ export function buildManagedSpec(input: {
     ...(plan.variant !== undefined ? { reasoning: plan.variant, variant: plan.variant } : {}),
     ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
     ...(instructions !== undefined ? { instructions } : {}),
-    ...(plan.toolAllowlist !== undefined ? { toolAllowlist: plan.toolAllowlist } : {}),
-    ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+    ...childToolPolicy(record),
     includeTaskTools: record.owner?.kind !== "dag",
     ...(spec.memberScopedTools !== undefined ? { memberScopedTools: spec.memberScopedTools } : {}),
     ...(spec.memberScopedTools !== undefined
@@ -139,6 +138,23 @@ export function buildManagedSpec(input: {
     ...(spec.extensions !== undefined ? { extensions: spec.extensions } : {}),
     ...(memberEnv !== undefined ? { memberEnv } : {}),
     ...(input.traceparent !== undefined ? { traceparent: input.traceparent } : {}),
+  }
+}
+
+// The tool policy resolved when the child was created. Every later launch of the same child reads it here.
+export function childToolPolicy(record: TaskRecord): {
+  readonly toolAllowlist?: readonly string[]
+  readonly toolDenylist?: readonly string[]
+} {
+  // A process member reports through task_send, so its allowlist keeps it; a deny of task_send still removes it.
+  // An in-process host binds the send tool itself and refuses a grant that differs from the stored allowlist.
+  const allow =
+    record.tool_allow !== undefined && record.team_role === "member" && record.execution_mode === "process"
+      ? [...new Set([...record.tool_allow, "task_send"])]
+      : record.tool_allow
+  return {
+    ...(allow === undefined ? {} : { toolAllowlist: allow }),
+    ...(record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }),
   }
 }
 
@@ -189,8 +205,7 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       ...resolvedReasoningFields(record.resolved_model),
       ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
       ...(spawnSpec.instructions !== undefined ? { instructions: spawnSpec.instructions } : {}),
-      ...(record.tool_allow !== undefined ? { toolAllowlist: record.tool_allow } : {}),
-      ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+      ...childToolPolicy(record),
       includeTaskTools: record.owner?.kind !== "dag",
       ...(spawnSpec.member_scoped_tool_names !== undefined
         ? { memberScopedToolNames: spawnSpec.member_scoped_tool_names }

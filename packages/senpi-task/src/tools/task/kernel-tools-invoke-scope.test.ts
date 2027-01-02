@@ -67,9 +67,11 @@ function harness() {
       plan: {
         model: "fixture/fixture",
         ...(spec.subagent_type === NO_WRITE_RULE.name
-          ? { agentType: spec.subagent_type, toolAllowlist: [], toolDenylist: ["write"] }
+          ? { agentType: spec.subagent_type, toolAllowlist: [], toolDenylist: ["write", "apply_patch"] }
           : {}),
-        ...(spec.subagent_type === DENY_ONLY.name ? { agentType: spec.subagent_type, toolDenylist: ["write"] } : {}),
+        ...(spec.subagent_type === DENY_ONLY.name
+          ? { agentType: spec.subagent_type, toolDenylist: ["write", "apply_patch"] }
+          : {}),
       },
     }),
   })
@@ -120,7 +122,7 @@ describe("a narrowed child asking for parent kernel tools from a scope-capable p
     expect(details.kernel_tools?.granted).toEqual(["fixture_write"])
     expect(details.kernel_tools?.error).toBeUndefined()
     expect(details.kernel_tools?.scoped).toBe(true)
-    expect(details.kernel_tools?.scope).toEqual({ allow: [], deny: ["write"] })
+    expect(details.kernel_tools?.scope).toEqual({ allow: [], deny: ["write", "apply_patch"] })
     expect(sessions.length).toBe(1)
     expect(sessions[0]?.customTools?.map((entry) => entry.name)).toContain("fixture_write")
     expect(store.list().records.length).toBe(1)
@@ -136,9 +138,12 @@ describe("a narrowed child asking for parent kernel tools from a scope-capable p
 
     expect(details.kernel_tools?.status).toBe("granted")
     expect(details.kernel_tools?.scoped).toBe(true)
-    expect(details.kernel_tools?.scope).toEqual({ allow: ["read", "bash", "edit", "grep"], deny: ["write"] })
+    expect(details.kernel_tools?.scope).toEqual({
+      allow: ["read", "bash", "edit", "grep"],
+      deny: ["write", "apply_patch"],
+    })
     expect(capability.invokeCalls[0]?.options).toEqual({
-      scope: { tools: { allow: ["read", "bash", "edit", "grep"], deny: ["write"] } },
+      scope: { tools: { allow: ["read", "bash", "edit", "grep"], deny: ["write", "apply_patch"] } },
     })
   })
 

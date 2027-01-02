@@ -61,7 +61,7 @@ describe("resolveAgent", () => {
     const result = expectResolved(resolveAgent("explore", agents, models))
 
     // then
-    expect(result.toolDenylist).toEqual(["bash", "write"])
+    expect(result.toolDenylist).toEqual(["bash", "write", "apply_patch"])
   })
 
   test("#given an agent without disallowedTools #when resolved #then no denylist is forced onto the persona", () => {

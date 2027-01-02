@@ -7,6 +7,7 @@ import { resolveOmoConfigView, type ResolveOmoConfigViewResult } from "./resolut
 import type { OmoConfigDiagnostic, OmoConfigRawLayer } from "./types"
 import { cappedPaths } from "./user-caps"
 import { keepUserLimits, type KeepUserLimitsOptions, LIMIT_FIELDS } from "./user-limits"
+import { withUserRecallChoice } from "./user-only-recall"
 
 export type ResolveLimitedOmoConfigViewOptions = KeepUserLimitsOptions & {
   readonly layers: readonly OmoConfigRawLayer[]
@@ -86,7 +87,7 @@ export function resolveLimitedOmoConfigView(options: ResolveLimitedOmoConfigView
     })
   const resolved = view(layers)
   const own = view(layers.filter((layer) => layer.source.scope === "user")).config
-  const config = keepUserLimits(own, resolved.config, limits)
+  const config = withUserRecallChoice(keepUserLimits(own, resolved.config, limits), own)
   const capped = [...cappedPaths(resolved.config), ...cappedPaths(own)].filter(
     (path) => !isDeepStrictEqual(valueAt(resolved.config, path), valueAt(config, path)),
   )
