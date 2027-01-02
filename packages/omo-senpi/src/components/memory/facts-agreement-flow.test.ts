@@ -206,7 +206,8 @@ describe("facts lane: a repeat correction counts against its agreement", () => {
     expect(seen.payloadIds).toEqual([MONITOR_ID])
     expect(seen.unknown).toBe(true)
     expect(seen.persona).toBe(loadFactsPersona())
-    expect(seen.tool).toMatchObject({
+    // A copy, as the model receives it: bun writes the matchers into the object it compares, and the schema is shared.
+    expect(JSON.parse(JSON.stringify(seen.tool))).toMatchObject({
       description: expect.any(String),
       parameters: {
         properties: {
