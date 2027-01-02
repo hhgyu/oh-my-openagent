@@ -136,6 +136,7 @@ function readCrashTarget(sandbox, markerPath) {
       runId !== undefined &&
       taskId !== undefined &&
       pid !== undefined &&
+      record.status === "running" &&
       leadSessionId !== undefined,
     markerPath,
     messageId,
