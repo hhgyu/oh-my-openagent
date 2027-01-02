@@ -959,13 +959,13 @@ Records about individuals, stored as cards with an observation ledger.
 
 #### Agreements
 
-Standing agreements with your person, kept in `system/agreements.md` with how many times each was broken. The facts extractor counts a repeated correction against the agreement it repeats; past the threshold the agreement is flagged and you see a notice. Manage the list with `/agreements` (`list`, `add [--project] <text>`, `ack <id>`, `drop <id>`). Agreements you add can only be changed by you.
+Standing agreements with your person, kept in `system/agreements.md` with a recorded count for each. A new rule starts at 0. The facts extractor adds to the count only when you say a rule was broken, not for a reminder or a repeat of the rule; past the threshold the agreement is flagged and you see a notice. Manage the list with `/agreements` (`list`, `add [--project] <text>`, `ack <id>`, `drop <id>`). Agreements you add can only be changed by you.
 
 | Option                             | Default | Description                                                    |
 | ---------------------------------- | ------- | -------------------------------------------------------------- |
-| `agreements.enabled`               | `true`  | Count repeated corrections and announce flagged agreements      |
-| `agreements.needs_human_threshold` | `3`     | Breaks at which an agreement is flagged as needing you (min 1)  |
-| `agreements.max_items`             | `64`    | Ledger size; at the cap the oldest never-reaffirmed agent item is evicted (8-256) |
+| `agreements.enabled`               | `true`  | Record agreements, count reported breaches and announce flagged ones      |
+| `agreements.needs_human_threshold` | `3`     | Recorded count at which an agreement is flagged as needing you (min 1)  |
+| `agreements.max_items`             | `64`    | Ledger size; at the cap only the oldest learned rule with a count of 0 makes room; when none exists the new rule is refused and you are told once (8-256) |
 
 #### Soul
 

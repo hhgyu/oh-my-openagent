@@ -2,7 +2,7 @@ import { parseAgreementsLedger, sortAgreements } from "./format"
 import { AGREEMENTS_PATH, type AgreementItem } from "./types"
 
 const PREAMBLE =
-  "Standing agreements with your person: [scope] [author] [broken xN] text. NEEDS-HUMAN means it was broken past the threshold: do not break it again; if the task requires it, stop and ask."
+  "Standing agreements with your person: [scope] [author] [recorded count N] text. The count is how many reports of a breach were recorded, not proof of one. NEEDS-HUMAN means the count reached the threshold: follow the rule; if the task requires otherwise, stop and ask."
 
 export function renderAgreementsSection(body: string): string {
   const { items } = parseAgreementsLedger(body)
@@ -18,7 +18,7 @@ export function renderAgreementsSection(body: string): string {
 
 function renderLine(item: AgreementItem): string {
   const flag = item.status === "needs-human" ? " NEEDS-HUMAN:" : ""
-  return `- [${item.scope}] [${item.by}] [broken x${item.n}]${flag} ${item.text}`
+  return `- [${item.scope}] [${item.by}] [recorded count ${item.n}]${flag} ${item.text}`
 }
 
 export interface AgreementRefusal {

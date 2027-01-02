@@ -63,7 +63,7 @@ describe("agreements and the cached prompt prefix (prompt-cache contract)", () =
     const refreshed = await turn(4)
 
     // then
-    expect(first?.systemPrompt).toContain("[broken x2]")
+    expect(first?.systemPrompt).toContain("[recorded count 2]")
     expect(second?.systemPrompt).toBe(first?.systemPrompt)
     expect(third?.systemPrompt).toBe(first?.systemPrompt)
     expect(second?.message?.content).toContain(`updated ${AGREEMENTS_PATH}`)
@@ -72,6 +72,6 @@ describe("agreements and the cached prompt prefix (prompt-cache contract)", () =
     expect(entries).toEqual([
       { customType: AGREEMENT_FLAGGED_ENTRY_TYPE, data: { id: ID, text: TEXT, n: 3, by: "agent" } },
     ])
-    expect(refreshed?.systemPrompt).toContain(`[broken x3] NEEDS-HUMAN: ${TEXT}`)
+    expect(refreshed?.systemPrompt).toContain(`[recorded count 3] NEEDS-HUMAN: ${TEXT}`)
   }, 30_000)
 })
