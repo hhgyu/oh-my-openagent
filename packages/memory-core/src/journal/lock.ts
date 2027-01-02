@@ -1,16 +1,5 @@
-import {
-  closeSync,
-  fstatSync,
-  fsyncSync,
-  linkSync,
-  openSync,
-  readFileSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from "../fs/resilient"
+import { closeSync, fstatSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "../fs/resilient"
 import type { Stats } from "../fs/resilient"
-import { randomUUID } from "node:crypto"
 import { dirname } from "node:path"
 
 import { getPidLiveness, getProcessStartIdentity } from "../locks"
@@ -56,6 +45,7 @@ function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
 
 /** How long a contender waits for another process's lock, measured with Date.now() from its own turn. */
 export const ACQUISITION_WAIT_MS = 5_000
+const CLAIM_LIFETIME_MS = 60_000
 const RETRY_DELAY_MS = 10
 
 type OwnerPayload = { readonly pid: number; readonly startIdentity: string }
@@ -176,41 +166,35 @@ async function isAbandoned(path: string): Promise<boolean> {
   return abandoned && readRawIfPresent(path) === snapshot
 }
 
-/** A claim is abandoned only when the process it names is proven gone; its age says nothing. */
+/** A reclaim takes milliseconds: a claim this old is left over, whoever it names. A younger one goes with its owner. */
 async function isClaimAbandoned(claimPath: string): Promise<boolean> {
-  const owner = parseOwner(readRawIfPresent(claimPath) ?? "")
+  const current = pathStat(claimPath)
+  if (current === null) return false
+  if (Date.now() - current.mtimeMs > CLAIM_LIFETIME_MS) return true
+  const raw = readRawIfPresent(claimPath) ?? ""
+  const owner = raw.endsWith("\n") ? parseOwner(raw) : null
   return owner !== null && (await isOwnerDead(owner))
 }
 
 /**
- * Makes this contender the only one that may remove the stale lock, on every system. The claim is written aside and
- * hard-linked to its name, so it is never seen empty or partial. A claim whose owner died is never removed, so that no
- * two contenders can take its place; the next one is numbered one higher. Returns the claim to remove afterwards, or
- * null while another contender holds one.
+ * Takes the claim that lets one contender remove the stale lock, on every system. An abandoned claim is only removed
+ * here and taken on a later try, so that another contender that judged it too finds it gone rather than replaced.
  */
-async function claimReclaim(lockPath: string): Promise<string | null> {
-  const draft = `${lockPath}.claim-${randomUUID()}`
-  const fd = openSync(draft, "wx", 0o600)
-  await writeOwner(draft, fd)
+async function claimReclaim(claimPath: string): Promise<boolean> {
+  let fd: number
   try {
-    fsyncSync(fd)
-    for (let attempt = 0; ; attempt += 1) {
-      const claimPath = `${lockPath}.reclaim.${attempt}`
-      try {
-        linkSync(draft, claimPath)
-        return claimPath
-      } catch (error) {
-        const code = errorCode(error)
-        // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
-        if (code === "EPERM" || code === "EACCES") return null
-        if (code !== "EEXIST") throw error
-        if (!(await isClaimAbandoned(claimPath))) return null
-      }
-    }
-  } finally {
-    closeQuietly(fd)
-    unlinkIfPresent(draft)
+    fd = openSync(claimPath, "wx", 0o600)
+  } catch (error) {
+    const code = errorCode(error)
+    // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
+    if (code === "EPERM" || code === "EACCES") return false
+    if (code !== "EEXIST") throw error
+    if (await isClaimAbandoned(claimPath)) unlinkIfPresent(claimPath)
+    return false
   }
+  await writeOwner(claimPath, fd)
+  closeQuietly(fd)
+  return true
 }
 
 /**
@@ -220,8 +204,8 @@ async function claimReclaim(lockPath: string): Promise<string | null> {
  */
 async function tryReclaimStaleLock(lockPath: string): Promise<void> {
   if (!(await isAbandoned(lockPath))) return
-  const claimPath = await claimReclaim(lockPath)
-  if (claimPath === null) return
+  const claimPath = `${lockPath}.reclaim`
+  if (!(await claimReclaim(claimPath))) return
   try {
     if (await isAbandoned(lockPath)) unlinkIfPresent(lockPath)
   } finally {
