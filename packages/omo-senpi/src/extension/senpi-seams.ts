@@ -27,6 +27,7 @@ export const SENPI_SEAMS = {
   "lifecycle.obligations": "property",
   on: "function",
   provideEvalHandleHost: "function",
+  registerFilesystemPolicy: "function",
   registerMcpServer: "function",
   registerMemoryReporter: "function",
   registerMessageRenderer: "function",

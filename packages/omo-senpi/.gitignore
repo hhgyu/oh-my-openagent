@@ -34,6 +34,7 @@
 !/plugin/extensions/omo-claim-receipt.js
 !/plugin/extensions/omo.js
 !/plugin/extensions/reflection-persona.md
+!/plugin/extensions/write-confinement-guard.mjs
 /plugin/skills/
 /plugin/skills-conditional/
 /plugin/runtime/ast-grep-mcp/

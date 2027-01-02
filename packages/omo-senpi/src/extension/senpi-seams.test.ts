@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
-import { basename, join, relative } from "node:path"
+import { basename, extname, join, relative } from "node:path"
 
 import { senpiPackageVersion } from "../senpi-test-runtime"
 import { absentSenpiSeams, SENPI_SEAMS } from "./senpi-seams"
@@ -30,7 +30,7 @@ function guardedSeams(source: string): Set<string> {
 }
 
 function isTestOnly(file: string): boolean {
-  return /(^|[.-])(test|fixture|test-support|test-harness)([.-]|$)/.test(basename(file, ".ts"))
+  return /(^|[.-])(test|fixture|test-support|test-harness)([.-]|$)/.test(basename(file, extname(file)))
 }
 
 function productionSources(dir: string): string[] {
@@ -38,7 +38,7 @@ function productionSources(dir: string): string[] {
     const path = join(dir, entry.name)
     if (entry.isDirectory())
       return entry.name === "node_modules" || entry.name === "__fixtures__" ? [] : productionSources(path)
-    return entry.name.endsWith(".ts") &&
+    return /\.m?[jt]s$/.test(entry.name) &&
       !entry.name.endsWith(".d.ts") &&
       !isTestOnly(entry.name) &&
       path !== SEAM_LIST_FILE

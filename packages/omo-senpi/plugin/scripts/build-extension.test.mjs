@@ -15,7 +15,7 @@ import {
   resolveBunExecutable,
   toPortableBuildPath,
 } from "./build-extension.mjs"
-import { COMPUTER_RUN_WASM_NAME } from "./build-extension-core.mjs"
+import { COMPUTER_RUN_WASM_NAME, CONFINEMENT_GUARD_NAME } from "./build-extension-core.mjs"
 import { npmPackStage, runBoundedStage, systemTar } from "./bounded-stage.test-support.mjs"
 import { createBuildFixture, outputPathsIn } from "./build-extension.test-support.mjs"
 import {
@@ -146,6 +146,17 @@ describe("checkExtensionCurrent", () => {
     }
   })
 
+  test("#given an empty output directory #when extensions are built #then the reflection write guard matches its source", async () => {
+    // given / when
+    const outputs = await sharedOutputs()
+    // then
+    expect(await readFile(join(dirname(outputs.outputPath), CONFINEMENT_GUARD_NAME), "utf8")).toBe(
+      await readFile(
+        join(repoRoot, "packages", "omo-senpi", "src", "components", "memory", "worker", CONFINEMENT_GUARD_NAME),
+        "utf8",
+      ),
+    )
+  })
   test("#given the runtime persona manifest #when staging sources are listed #then the staged names match it", () => {
     // given / when
     const staged = runtimePersonaSources(repoRoot).map(([name]) => name)

@@ -242,6 +242,9 @@ const claimReceiptOutputPath = join(
 // same contract as the staged personas, so omo.js carries none of the ~29 KB of prelude text (#9113).
 export const COMPUTER_PRELUDE_ASSET_NAME = "assets.generated.json"
 const computerPreludeAssetSource = join(repoRoot, "packages", "senpi-desktop-prelude", "src", "assets.generated.json")
+// The reflection child's `--extension` guard: data to the parent, which reads it beside the bundle at each launch.
+export const CONFINEMENT_GUARD_NAME = "write-confinement-guard.mjs"
+const confinementGuardSource = join(packageRoot, "src", "components", "memory", "worker", CONFINEMENT_GUARD_NAME)
 const rollbackRuntimeEntryPath = join(packageRoot, "src", "extension", "rollback-migrate-runtime.ts")
 const rollbackRuntimeOutputPath = join(
   process.env.OMO_SENPI_PLUGIN_OUTPUT ?? pluginRoot,
@@ -524,6 +527,7 @@ export async function buildExtension(options = {}) {
   // so the persona and the computer-use prelude are staged into the directory the loader runs from.
   await Promise.all([
     stageRuntimePersonas(repoRoot, dirname(output)),
+    replaceFileContents(join(dirname(output), CONFINEMENT_GUARD_NAME), await readFile(confinementGuardSource, "utf8")),
     replaceFileContents(
       join(dirname(output), COMPUTER_PRELUDE_ASSET_NAME),
       await readFile(computerPreludeAssetSource, "utf8"),

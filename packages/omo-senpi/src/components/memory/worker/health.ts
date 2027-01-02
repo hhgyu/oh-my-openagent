@@ -197,8 +197,9 @@ export async function readCompletionRecords(
     const path = join(completionsDir, name)
     let entry: ReturnType<ParsedRecords["get"]>
     try {
-      const { ino, size, mtimeMs, ctimeMs } = await stat(path)
-      const version = `${ino}:${size}:${mtimeMs}:${ctimeMs}`
+      // A Windows file ID does not fit a JS number: rounded, a file and its replacement can look the same.
+      const { ino, size, mtimeNs, ctimeNs } = await stat(path, { bigint: true })
+      const version = `${ino}:${size}:${mtimeNs}:${ctimeNs}`
       entry = parsed.get(name)
       if (entry?.version !== version) {
         entry = { version, record: read(path).then(parseCompletionRecord) }

@@ -51,9 +51,6 @@ export interface SenpiSubprocessRunnerOptions {
   readonly logger?: ComponentLogger
   readonly resolveModelRegistry: () => SenpiModelRegistryPort<SenpiModelPort> | undefined
   readonly resolveSessionModel?: () => ReflectionSessionModel | undefined
-  readonly resolveParentContextTokens?: () => number | undefined
-  readonly resolveParentSessionFile?: () => string | undefined
-  readonly resolveParentCacheReusable?: () => boolean
   readonly loadConfig?: (options?: { readonly cwd?: string }) => SenpiOmoConfigResult
   readonly cwd?: string
   readonly env?: NodeJS.ProcessEnv
@@ -68,6 +65,7 @@ export interface SenpiSubprocessRunnerOptions {
   readonly senpiPrefixArgs?: readonly string[]
   readonly resolveAndPreflightLaunch?: ResolveAndPreflightMemoryLaunch
   readonly supervisorPath?: string
+  readonly confinementGuardPath?: string
   readonly withWriterLock?: <T>(operation: () => Promise<T>) => Promise<T>
 }
 

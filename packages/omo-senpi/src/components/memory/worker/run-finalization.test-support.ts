@@ -18,6 +18,7 @@ import {
 
 import { writeRunJsonAtomic } from "./run-artifacts"
 import type { ReservationRunLedger } from "./reservation-run-ledger"
+import { CHILD_WRITE_CONFINEMENT_FILENAME } from "./child-write-confinement"
 
 const roots: string[] = []
 
@@ -95,6 +96,7 @@ export async function recordedRun(
   }
   const runDir = join(identity.paths.reflection, "runs", reserved.run.runId)
   await mkdir(runDir, { recursive: true })
+  await writeFile(join(runDir, CHILD_WRITE_CONFINEMENT_FILENAME), "")
   const ledger: ReservationRunLedger = {
     version: 1,
     runId: reserved.run.runId,

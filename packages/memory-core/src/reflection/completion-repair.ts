@@ -43,7 +43,7 @@ export function describeDroppedEntries(dropped: readonly DroppedEntry[]): string
 }
 
 /** JSON keeps any path (a ' | ', a newline) intact on read-back; the values are redacted before they are written. */
-const trailerLine = (entry: DroppedEntry): string =>
+export const droppedTrailerLine = (entry: DroppedEntry): string =>
   `${DROPPED_TRAILER}: ${JSON.stringify({ path: redactSecretLikeMaterial(entry.path), reason: redactSecretLikeMaterial(entry.reason) })}`
 
 function parseTrailerValue(value: string): DroppedEntry | undefined {
@@ -191,9 +191,11 @@ export async function squashWithoutPaths(
   }
   const [name = "reflection", email = "reflection@omo.local", subject = "reflection"] = identity
   // The agent's subject is copied forward, so it gets the same redaction as every other recorded text.
-  const message = [`${redactSecretLikeMaterial(subject)} (kept valid entries)`, "", ...record.map(trailerLine)].join(
-    "\n",
-  )
+  const message = [
+    `${redactSecretLikeMaterial(subject)} (kept valid entries)`,
+    "",
+    ...record.map(droppedTrailerLine),
+  ].join("\n")
   const identityArgs = ["-c", `user.name=${name}`, "-c", `user.email=${email}`]
   const baseTree = (await must(run, ["rev-parse", "--verify", `${baseSha}^{tree}`])).trim()
   const squashed =

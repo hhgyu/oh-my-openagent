@@ -313,6 +313,7 @@ var REQUIRED_PLUGIN_ARTIFACTS = [
   join4("extensions", "assets.generated.json"),
   join4("extensions", "omo-member.js"),
   join4("extensions", "memory-run-supervisor.mjs"),
+  join4("extensions", "write-confinement-guard.mjs"),
   join4("extensions", "gateway-store-worker.mjs"),
   join4("extensions", "omo-computer-run-worker.mjs"),
   join4("extensions", "quickjs.wasm"),

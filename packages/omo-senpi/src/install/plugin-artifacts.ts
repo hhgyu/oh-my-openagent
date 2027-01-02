@@ -38,6 +38,8 @@ export const REQUIRED_PLUGIN_ARTIFACTS: readonly string[] = [
   join("extensions", "assets.generated.json"),
   join("extensions", "omo-member.js"),
   join("extensions", "memory-run-supervisor.mjs"),
+  // The reflection child's write guard: no reflection or dream launches without it.
+  join("extensions", "write-confinement-guard.mjs"),
   // The thread gateway store worker: the inbox drain cannot open its store without it.
   join("extensions", "gateway-store-worker.mjs"),
   // The computer.run QuickJS cell worker and the wasm it loads, beside omo-computer-use.js.

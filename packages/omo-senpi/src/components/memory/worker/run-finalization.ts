@@ -2,6 +2,7 @@ import { existsSync } from "@oh-my-opencode/memory-core/fs"
 import { join } from "node:path"
 
 import { emitMemoryReceipt, runReceipt } from "../receipts-port"
+import { commitReflectionChildEdits, KEPT_WORKTREE_FILENAME } from "./child-edits-commit"
 import {
   CHILD_EXIT_FILENAME,
   readRunJson,
@@ -61,6 +62,12 @@ export async function recoverUnpublishedWorktreeTip(
   if (exit === undefined) return false
   const worktree = worktreeFromLedger(context.identity, ledger)
   if (!existsSync(worktree.dir)) return false
+  const committed = await commitReflectionChildEdits(worktree, {
+    runDir,
+    agentId: context.identity.id,
+    kind: ledger.kind === "dream" ? "dream" : "reflection",
+  })
+  if (committed.status === "failed") return false
   const validation = await validateRunTip(context, runDir, ledger)
   if (
     validation.status !== "valid" &&
@@ -156,7 +163,8 @@ const RECOVERED_DETAIL = "recovered from the worktree tip after the supervisor d
  */
 async function describeUnpublishedFailure(runDir: string, detail: string | undefined): Promise<string | undefined> {
   const stderrTail = (await readRunTextTail(join(runDir, "child-stderr.log"), CHILD_STDERR_TAIL_BYTES)).trim()
-  const parts = [stderrTail, detail?.trim() ?? ""].filter((part) => part.length > 0)
+  const kept = (await readRunTextTail(join(runDir, KEPT_WORKTREE_FILENAME), CHILD_STDERR_TAIL_BYTES)).trim()
+  const parts = [stderrTail, detail?.trim() ?? "", kept].filter((part) => part.length > 0)
   return parts.length === 0 ? undefined : parts.join("\n")
 }
 

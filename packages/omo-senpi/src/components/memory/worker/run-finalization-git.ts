@@ -18,6 +18,7 @@ import {
   type ValidatedReflectionTip,
 } from "@oh-my-opencode/memory-core"
 
+import { commitReflectionChildEdits, KEPT_WORKTREE_FILENAME } from "./child-edits-commit"
 import { readRunTextTail, updateRunLedger, type RunOutcome } from "./run-artifacts"
 import type { DurableFinalizationDecision, RunFinalizationContext } from "./run-finalization-types"
 import { readFinalizationLedger, worktreeFromLedger, type ReservationRunLedger } from "./reservation-run-ledger"
@@ -118,6 +119,19 @@ export async function resolveFinalizationDecision(
   if (disabled && validated !== undefined) return (await finishIfPublished()) ?? discard()
   // A dream is checked again after a checkpoint: a version without the lost-text rule may have written it.
   if (!disabled && (validated === undefined || ledger.kind === "dream") && existsSync(worktree.dir)) {
+    if (validated === undefined) {
+      const committed = await commitReflectionChildEdits(worktree, {
+        runDir,
+        agentId: context.identity.id,
+        kind: ledger.kind === "dream" ? "dream" : "reflection",
+      })
+      if (committed.status === "failed") {
+        const decision = { outcome: "failed" as const, reason: "completion_validation", detail: committed.detail }
+        await checkpointDecision(ledgerPath, decision)
+        await cleanupAndRecord(context, ledger, runDir)
+        return decision
+      }
+    }
     const validation = await validateRunTip(context, runDir, ledger)
     const dropped = "dropped" in validation ? (validation.dropped ?? []) : []
     // A failing validation carries no dropped list, but its drops were already recorded in the ledger.
@@ -336,13 +350,14 @@ async function checkpointIntegrated(path: string, decision: DurableFinalizationD
  * Cleanup is bookkeeping that runs after the decision is durable. A leftover worktree or branch
  * used to throw here, which left an already-merged run unsettled until a later reconciliation and
  * re-reflected the same content. The run now settles on its real outcome, the ledger records the
- * leftover, and the reflection orphan sweep reclaims it.
+ * leftover, and the reflection orphan sweep reclaims it. A worktree holding edits that could not be committed stays.
  */
 export async function cleanupAndRecord(
-  context: RunFinalizationContext,
+  context: Pick<RunFinalizationContext, "identity">,
   ledger: ReservationRunLedger,
   runDir: string,
 ): Promise<void> {
+  if (existsSync(join(runDir, KEPT_WORKTREE_FILENAME))) return
   const cleanup = await cleanupReflectionWorktree(worktreeFromLedger(context.identity, ledger))
   if (cleanup.worktreeRemoved && cleanup.branchRemoved) return
   await updateRunLedger(join(runDir, "ledger.json"), { cleanupIncomplete: true })

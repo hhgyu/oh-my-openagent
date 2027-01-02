@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { mkdir } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createNodeGitExec, reflectionSchedulerLockPath } from "@oh-my-opencode/memory-core"
 
+import { KEPT_WORKTREE_FILENAME } from "./child-edits-commit"
+import { cleanupAndRecord } from "./run-finalization-git"
 import { reconcileReflectionRuns } from "./run-reconciliation"
 import { writeRunJsonAtomic } from "./run-artifacts"
 import {
@@ -79,6 +81,20 @@ describe("reflection reconciliation orphan sweep", () => {
     expect(warnings).toHaveLength(1)
     expect(warnings[0]?.details).toMatchObject({ kind: "worktree", target: orphan.dir })
   }, 30_000)
+
+  test("#given a finished run that kept its worktree #when it is cleaned up and swept #then the worktree stays", async () => {
+    const item = await fixture()
+    await writeRunJsonAtomic(join(item.runDir, "final.json"), {})
+    await writeFile(join(item.runDir, KEPT_WORKTREE_FILENAME), "kept\n")
+
+    await cleanupAndRecord({ identity: item.identity }, item.ledger, item.runDir)
+    await withinPhase("sweep-kept", () =>
+      reconcileReflectionRuns({ identity: item.identity, reservation: item.store, now: () => Date.now() + HOUR_MS }),
+    )
+
+    expect(existsSync(item.worktree.dir)).toBe(true)
+    expect(await branchExists(item.identity.paths.repo, item.worktree.branch)).toBe(true)
+  })
 
   test("#given scheduler contention #when the pass defers #then no leftover is swept", async () => {
     // given
