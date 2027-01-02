@@ -55,7 +55,9 @@ export function applyAgreementRecords(
     if (status === "needs-human" && found.status !== "needs-human") flagged.add(found.id)
     items[at] = { ...found, text: reworded, n, last: date, status }
   }
-  for (const record of records) {
+  // Reported breaches go first: a new rule in the same batch must neither evict the rule it breaks
+  // nor, when it only repeats that rule, claim the receipt of the message that reported it.
+  for (const record of records.toSorted((a, b) => Number(a.action === "new") - Number(b.action === "new"))) {
     if (record.action === "reaffirm") {
       const at = items.findIndex((item) => item.id === record.id)
       if (at < 0) events.push({ kind: "stale-reaffirm", date: record.date, id: record.id })

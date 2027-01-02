@@ -215,6 +215,47 @@ describe("applyAgreementRecords: the cap within one batch", () => {
   })
 })
 
+describe("applyAgreementRecords: a reported breach within one batch", () => {
+  const source = { sessionId: "session-1", messageId: "m1" }
+
+  test("#given a full ledger with one evictable rule #when a batch adds a rule before reaffirming it #then the breach is counted and the new rule is refused", () => {
+    // given
+    const learned = item("Never push to main", { n: 0 })
+
+    // when
+    const result = applyAgreementRecords(
+      [learned],
+      [
+        { action: "new", applies: "global", text: "Quote remote commands", date: "2026-10-21" },
+        { action: "reaffirm", id: learned.id, date: "2026-10-21" },
+      ],
+      { needsHumanThreshold: 3, maxItems: 1 },
+    )
+
+    // then
+    expect(result.items).toEqual([{ ...learned, n: 1, last: "2026-10-21" }])
+    expect(result.events).toEqual([{ kind: "refused", date: "2026-10-21", text: "Quote remote commands" }])
+  })
+
+  test("#given an existing rule #when an ignored new from the same message precedes its reaffirm #then the breach is counted", () => {
+    // given
+    const learned = item("Never push to main", { n: 0 })
+
+    // when
+    const result = applyAgreementRecords(
+      [learned],
+      [
+        { action: "new", applies: "global", text: learned.text, date: "2026-10-21", source },
+        { action: "reaffirm", id: learned.id, date: "2026-10-21", source },
+      ],
+      POLICY,
+    )
+
+    // then
+    expect(result.items).toEqual([{ ...learned, n: 1, last: "2026-10-21" }])
+  })
+})
+
 describe("applyAgreementRecords: a reaffirm whose agreement was dropped meanwhile", () => {
   test("#given a reaffirm naming an id no longer in the ledger #when applied #then nothing changes and the stale reaffirm is reported as an event", () => {
     // given
