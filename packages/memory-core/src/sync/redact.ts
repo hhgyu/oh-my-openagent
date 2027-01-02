@@ -112,7 +112,11 @@ export const SECRET_PATTERN_SOURCES: ReadonlyArray<readonly [SecretPatternClass,
  */
 const SPLIT_CREDENTIAL_ASSIGNMENT_SOURCE = `(?:a\\s*u\\s*t\\s*h\\s*o\\s*r\\s*i\\s*z\\s*a\\s*t\\s*i\\s*o\\s*n|p\\s*a\\s*s\\s*s\\s*w\\s*(?:o\\s*r\\s*)?d|s\\s*e\\s*c\\s*r\\s*e\\s*t|t\\s*o\\s*k\\s*e\\s*n|a\\s*p\\s*i\\s*[_-]?\\s*k\\s*e\\s*y)${KEY_CLOSING_QUOTE}\\s*[:=]\\s*${assignedValue(6)}`
 
-const FORMAT_CHARACTER = /\p{Cf}/u
+/**
+ * Every character a scan shadow treats differently: NBSP, the C0 controls other than TAB and LF, and Unicode format
+ * characters. One set for the whole-text check and the per-character walk, so the fast way out cannot miss one.
+ */
+const NORMALIZED_CHARACTER = /[\u00a0\u0000-\u0008\u000b-\u001f\p{Cf}]/u
 
 type FormatCharacterHandling = "drop" | "separate"
 
@@ -122,28 +126,29 @@ type FormatCharacterHandling = "drop" | "separate"
  * dropped, which rejoins a secret split inside a word, or turned into a space, which keeps
  * the word boundary the patterns anchor on when one glues a word character to a secret. `map[i]` is
  * the original string index of shadow unit `i`, so a span found in the shadow maps back to the exact
- * original bytes to mask.
+ * original bytes to mask. A text with none of these characters, which is nearly every text, is its own
+ * shadow: no walk and no map.
  */
 function normalizeForSecretScan(text: string, formatCharacters: FormatCharacterHandling): Shadow {
+  if (!NORMALIZED_CHARACTER.test(text)) return { shadow: text, map: null, seams: new Set() }
   let shadow = ""
   const map: number[] = []
   const seams = new Set<number>()
   let dropped = false
   for (let index = 0; index < text.length;) {
     // Walk by code point: a format character above U+FFFF (the tag block) is two UTF-16 units, and
-    // neither lone surrogate matches \p{Cf}, so a per-unit walk would keep it in the shadow.
+    // neither lone surrogate matches the set, so a per-unit walk would keep it in the shadow.
     const code = text.codePointAt(index) ?? 0
     const width = code > 0xffff ? 2 : 1
     const char = text.slice(index, index + width)
-    const control = code < 0x20 && code !== 0x0a && code !== 0x09
-    if (code === 0x00a0 || (formatCharacters === "separate" && (control || FORMAT_CHARACTER.test(char)))) {
-      shadow += " "
-      map.push(index)
-    } else if (!control && !FORMAT_CHARACTER.test(char)) {
+    if (!NORMALIZED_CHARACTER.test(char)) {
       if (dropped) seams.add(shadow.length)
       dropped = false
       shadow += char
       for (let unit = 0; unit < width; unit += 1) map.push(index + unit)
+    } else if (code === 0x00a0 || formatCharacters === "separate") {
+      shadow += " "
+      map.push(index)
     } else {
       dropped = true
     }
@@ -153,11 +158,16 @@ function normalizeForSecretScan(text: string, formatCharacters: FormatCharacterH
 }
 
 /** `seams` are the shadow indices where a dropped character used to sit, i.e. where a word boundary may be hidden. */
-type Shadow = { readonly shadow: string; readonly map: readonly number[]; readonly seams: ReadonlySet<number> }
+type Shadow = {
+  readonly shadow: string
+  /** `null`: the shadow is the original text, so every index maps to itself. */
+  readonly map: readonly number[] | null
+  readonly seams: ReadonlySet<number>
+}
 
 function originalSpan({ map }: Shadow, start: number, end: number): { start: number; end: number } | undefined {
-  const originalStart = map[start]
-  const originalLast = map[end - 1]
+  const originalStart = map === null ? start : map[start]
+  const originalLast = map === null ? end - 1 : map[end - 1]
   if (originalStart === undefined || originalLast === undefined) return undefined
   return { start: originalStart, end: originalLast + 1 }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { formatLoadedCommand } from "./command-output-formatter"
@@ -51,6 +51,29 @@ describe("command output formatter", () => {
         expect(output).toContain("REAL_FILE_CONTENT")
         expect(output).toContain("(@path)")
         expect(output).not.toContain("[file not found:")
+      } finally {
+        rmSync(fixtureDir, { recursive: true, force: true })
+      }
+    })
+
+    it("#then command text in the file stays text", async () => {
+      // given
+      const fixtureDir = mkdtempSync(join(tmpdir(), "command-output-formatter-"))
+      writeFileSync(join(fixtureDir, "notes.md"), "from the file: !`echo ran`", "utf8")
+      try {
+        const command: CommandInfo = {
+          name: "daplug:includes",
+          path: join(fixtureDir, "includes.md"),
+          metadata: { name: "daplug:includes", description: "Includes a file" },
+          content: "own: !`echo own-output` @notes.md",
+          scope: "plugin",
+        }
+
+        // when
+        const output = await formatLoadedCommand(command)
+
+        // then
+        expect(output).toContain("own: own-output from the file: !`echo ran`")
       } finally {
         rmSync(fixtureDir, { recursive: true, force: true })
       }

@@ -74,7 +74,8 @@ function isExecutablePath(value) {
 }
 
 function seedProject(sandbox) {
-  seedSandbox(sandbox)
+  // The mock lead repeats one task_list call to hold a tool boundary open; the engine's loop guard aborts that turn.
+  seedSandbox(sandbox, { disabledBuiltinExtensions: ["loop-guard"] })
   const omoDir = join(sandbox.cwd, ".omo")
   mkdirSync(omoDir, { recursive: true })
   writeFileSync(join(omoDir, "omo.json"), `${JSON.stringify(TEAM_E2E_OMO_CONFIG, null, 2)}\n`)
@@ -283,6 +284,7 @@ async function main() {
     }
     writeFileSync(join(outDir, "verdict.json"), `${JSON.stringify(payload, null, 2)}\n`)
     console.log(JSON.stringify(payload))
+    if (payload.result !== "PASS") process.exitCode = 1
   } finally {
     if (cleanup) rmSync(outDir, { recursive: true, force: true })
   }

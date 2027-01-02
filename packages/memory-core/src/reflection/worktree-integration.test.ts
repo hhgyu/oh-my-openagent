@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { existsSync, realpathSync } from "node:fs"
 import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -76,6 +76,67 @@ describe("reflection worktree integration", () => {
         expect(argv[flag]).toBe(NO_AUTO_MAINTENANCE[flag])
       }
     }
+  })
+
+  it("#given a run stopped while the parent status is read #when auto integration reaches the merge #then nothing merges", async () => {
+    // given
+    const { parentDir, worktree } = await fixture()
+    await commit(worktree, "learned.md", "learned\n")
+    const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+    if (validation.status !== "valid") throw new Error("expected valid reflection")
+    let off = false
+    const settledStatus = worktree.parent.settledStatus.bind(worktree.parent)
+    const status = spyOn(worktree.parent, "settledStatus").mockImplementation(() => {
+      off = true
+      return settledStatus()
+    })
+
+    // when
+    const result = await integrateValidatedReflection(worktree, {
+      mode: "auto",
+      runId: "run-123",
+      summary: "learned facts",
+      validated: validation,
+      withWriterLock: unlocked,
+      stopped: () => (off ? "switched off" : false),
+    })
+
+    // then
+    status.mockRestore()
+    expect(result).toBe("switched off")
+    expect((await git(parentDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(worktree.baseSha)
+  })
+
+  it("#given a run stopped while git waits to start the merge #when auto integration runs #then nothing merges", async () => {
+    // given
+    const { parentDir, worktree } = await fixture()
+    await commit(worktree, "learned.md", "learned\n")
+    const validation = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+    if (validation.status !== "valid") throw new Error("expected valid reflection")
+    let off = false
+    const waiting = {
+      run: async (argv: readonly string[], options: Parameters<typeof exec.run>[1]) => {
+        if (argv.includes("--no-ff")) off = true
+        return exec.run(argv, options)
+      },
+    }
+
+    // when
+    const result = await integrateValidatedReflection(
+      { ...worktree, exec: waiting },
+      {
+        mode: "auto",
+        runId: "run-123",
+        summary: "learned facts",
+        validated: validation,
+        withWriterLock: unlocked,
+        stopped: () => (off ? "switched off" : false),
+      },
+    )
+
+    // then
+    expect(result).toBe("switched off")
+    expect((await git(parentDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(worktree.baseSha)
   })
 
   it("#given a validated tip #when auto integration lands #then it creates a no-ff receipt without cleaning resources", async () => {

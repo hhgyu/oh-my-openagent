@@ -167,6 +167,13 @@ const RuntimeStateMemberSchema = z
     status: z.enum(["pending", "running", "idle", "errored", "completed", "shutdown_approved"]),
     color: z.string().optional(),
     worktreePath: z.string().optional(),
+    /** The topmost directory team creation made for this member's worktreePath. Teardown removes it with its
+     * contents only when it is worktreePath itself; otherwise only the empty directories up to this one (#18263). Absent
+     * means the worktreePath already existed, so nothing is removed (#11072). */
+    worktreeCreated: z.string().optional(),
+    /** What made worktreePath that directory when the team created it. Without it teardown leaves the path alone. */
+    worktreeIdentity: z.object({ realPath: z.string(), dev: z.string(), ino: z.string() }).optional(),
+    worktreeParentIdentities: z.array(z.object({ realPath: z.string(), dev: z.string(), ino: z.string() })).optional(),
     lastInjectedTurnMarker: z.string().optional(),
     pendingInjectedMessageIds: z.array(z.string()).default([]),
   })

@@ -1,6 +1,7 @@
 import type { LocalApiError } from "./local-api/errors.ts"
 
-// The local API codes that answer a session.command before anything leaves this device: the owner's error responses
+// The local API codes that state a request was refused, a session.command before anything left this device (a
+// device.adopt before the keys were taken): the owner's error responses
 // (dispatch outcomes arrive as session.command_state, never as an error response) and the client's own size check.
 // Everything else - `closed` and `protocol_violation` can fail a command already written to the connection, and
 // `internal` proves nothing about dispatch - may have run on the other device, so it is never reported as refused.

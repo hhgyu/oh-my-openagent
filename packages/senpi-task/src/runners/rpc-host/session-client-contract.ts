@@ -22,6 +22,7 @@ export type HostSessionCommand =
       readonly type: "prompt"
       readonly message: string
       readonly streamingBehavior?: "steer" | "followUp"
+      readonly expandPromptTemplates?: false
       readonly clientMessageId?: string
     }
   | { readonly type: "steer"; readonly message: string; readonly clientMessageId?: string }

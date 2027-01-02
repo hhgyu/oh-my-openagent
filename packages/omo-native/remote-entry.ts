@@ -1,8 +1,7 @@
 import { deviceServiceStateDir } from "../device-service-core/src/device-service.ts"
-import { createCredentialStore, SESSION_READ_WAIT } from "../omo-opencode/src/cli/service-auth/keystore"
 import { accountServiceApi } from "./account-show"
 import { canonicalAgentDir } from "./bin/lib/agent-dir.js"
-import { cliDeviceServiceHandoff } from "./device-service-handoff"
+import { cliDeviceServiceHandoff, linkStoredSignIn } from "./device-service-handoff"
 import { deviceServiceBootstrapSetup, omoBinaryPath, runLoginSetup } from "./remote-bootstrap"
 import { backgroundRemote } from "./remote-background-enable"
 import { prepareRemoteAttach, type RemoteVerbDependencies, runRemoteVerb } from "./remote-cli"
@@ -24,14 +23,10 @@ function remoteDependencies(packageRoot?: string): RemoteVerbDependencies {
     // Reads the stored credential only when enable or the bootstrap finds a service that holds no device (omo#13602).
     linkDevice: async () => {
       const api = accountServiceApi()
-      const credentials = await createCredentialStore(api, { wait: SESSION_READ_WAIT }).read()
-      if (credentials === null) return "signed_out"
-      await cliDeviceServiceHandoff({
+      return linkStoredSignIn(
         api,
-        stateDir,
-        log: (line) => process.stderr.write(`${line}\n`),
-      }).adopt(credentials)
-      return "linked"
+        cliDeviceServiceHandoff({ api, stateDir, log: (line) => process.stderr.write(`${line}\n`) }),
+      )
     },
   }
 }

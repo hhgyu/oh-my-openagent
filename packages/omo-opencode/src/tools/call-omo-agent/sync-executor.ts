@@ -15,6 +15,7 @@ import {
 } from "../../shared/delegated-child-session-bootstrap"
 import type { FallbackEntry } from "../../shared/model-requirements"
 import type { DelegatedModelConfig } from "../../shared/model-resolution-types"
+import { boundedRead, SESSION_READ_TIMEOUT_MS } from "../../shared/bounded-read"
 import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import { deleteSessionTools, setSessionTools } from "../../shared/session-tools-store"
 import { waitForCompletion } from "./completion-poller"
@@ -43,6 +44,7 @@ type ExecuteSyncDeps = {
 type SpawnReservation = {
   commit: () => number
   rollback: () => void
+  release: () => void
 }
 
 const defaultDeps: ExecuteSyncDeps = {
@@ -188,13 +190,18 @@ export async function executeSync(
 
     await deps.waitForCompletion(sessionID, toolContext, ctx)
 
-    const responseText = await deps.processMessages(sessionID, ctx)
+    const responseText = await boundedRead(
+      deps.processMessages(sessionID, ctx),
+      toolContext.abort,
+      SESSION_READ_TIMEOUT_MS,
+    )
 
     return responseText + "\n\n" + ["<task_metadata>", `session_id: ${sessionID}`, "</task_metadata>"].join("\n")
   } catch (error) {
     spawnReservation?.rollback()
     throw error
   } finally {
+    spawnReservation?.release()
     if (sessionID && appliedFallbackChain) {
       deps.clearSessionFallbackChain(sessionID)
     }

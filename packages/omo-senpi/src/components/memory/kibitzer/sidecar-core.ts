@@ -53,6 +53,8 @@ export interface Child {
   usageTokens: number | undefined
   /** Every character the sidecar sent, for the char/4 fallback. */
   charsSent: number
+  /** False once the child's model is no longer one it may run on; absent means it always may. */
+  readonly holds: (() => boolean) | undefined
 }
 
 export interface Turn {

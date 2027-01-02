@@ -23,20 +23,28 @@ function withResolvedLinks(from: string, text: string, resolve: ResolveLink): st
     })
 }
 
+/** One line of a note: as its bytes stand, and as it counts. */
+export interface NoteLine {
+  readonly raw: string
+  readonly counted: string
+}
+
 /**
- * The lines of a note body as a dream has to keep them: every line that is not blank, as written, without its outer
- * whitespace and, outside code, with a run of whitespace as one space. Bullet signs, numbers, case, link labels,
- * rules and code all count. A link into the repository counts by the note it leads to, which `resolve` names, so
+ * The lines of a note body as a dream has to keep them: every line that is not blank, as written. Outside fenced code
+ * a line counts without its outer whitespace and with a run of whitespace as one space; a fenced line counts with all
+ * of it, apart from the line ending. Bullet signs, numbers, case, link labels, rules and code all count. A link into the repository counts by the note it leads to, which `resolve` names, so
  * that following a note the run moved is no change. `from` is the path the note's relative links were written from.
+ * A fence marker is indented by at most three spaces; further in, its backticks are text.
  */
-export function noteLines(from: string, body: string, resolve: ResolveLink): string[] {
-  const lines: string[] = []
+export function noteLines(from: string, body: string, resolve: ResolveLink): NoteLine[] {
+  const lines: NoteLine[] = []
   let fence: string | undefined
   for (const raw of body.split(/\r?\n/)) {
     let line = raw.trim()
-    const [, marker, info = ""] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? []
+    const [, marker, info = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw.trimEnd()) ?? []
     if (fence !== undefined) {
       if (marker?.startsWith(fence) && !info.trim()) fence = undefined
+      else if (line) line = raw
       // A backtick fence has no backtick after its marker: such a line is inline code.
     } else if (marker !== undefined && !(marker.startsWith("`") && info.includes("`"))) fence = marker
     else {
@@ -48,7 +56,21 @@ export function noteLines(from: string, body: string, resolve: ResolveLink): str
       }
       line = prose + withResolvedLinks(from, line.slice(last).replace(/\s+/g, " "), resolve)
     }
-    if (line) lines.push(line)
+    if (line) lines.push({ raw, counted: line })
   }
   return lines
+}
+
+/**
+ * How the lines of a rewritten note count: a line that stands byte for byte in the old note counts as it did there,
+ * whatever now stands around it (a fence that got closed); only the other lines are read anew.
+ */
+export function countedAsBefore(lines: readonly NoteLine[], old: readonly NoteLine[]): string[] {
+  const before = new Map<string, string[]>()
+  for (const { raw, counted } of old) {
+    const same = before.get(raw)
+    if (same === undefined) before.set(raw, [counted])
+    else same.push(counted)
+  }
+  return lines.map(({ raw, counted }) => before.get(raw)?.shift() ?? counted)
 }

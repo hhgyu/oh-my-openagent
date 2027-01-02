@@ -75,7 +75,9 @@ export { MEMORY_COMMAND_NAMES, MEMORY_COMMAND_OUTPUT_KEY } from "./commands"
 export { MEMORY_COMMAND_OUTPUT_ID_PREFIX } from "./command-output"
 
 export type MemoryHost = Pick<Plugin.Context, "session" | "tool" | "options" | "location" | "event"> &
-  Partial<Pick<Plugin.Context, "app" | "agent" | "command" | "rpc" | "model" | "provider" | "integration">>
+  Partial<
+    Pick<Plugin.Context, "app" | "agent" | "permission" | "command" | "rpc" | "model" | "provider" | "integration">
+  >
 
 export interface MemoryComponentOptions {
   /** Environment for `OMO_MEMORY_HOME` and identity resolution; defaults to `process.env`. */
@@ -202,6 +204,8 @@ export async function registerMemoryComponent(
           corpusCache,
           logger,
           now,
+          env,
+          ...(options.home === undefined ? {} : { home: options.home }),
           resolveModel: kibitzerModel,
           ...seams,
         })
@@ -433,6 +437,8 @@ export async function registerMemoryComponent(
         collector.observePrompt(input.sessionID, input.prompt.text)
       }),
     )
+    if (kibitzer !== undefined && context.permission !== undefined)
+      registrations.push(await context.permission.hook("evaluate", (evaluation) => kibitzer.onPermission(evaluation)))
     registrations.push(
       await context.tool.hook("execute.before", async (event) => {
         if (closed) return

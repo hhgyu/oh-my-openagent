@@ -233,9 +233,10 @@ describe("omo launcher update routing", () => {
     const fixture = launcherFixture()
     const result = launch(fixture, ["update", "--extensions"])
     expect(result.status).toBe(0)
-    expect(JSON.parse(readFileSync(fixture.captureFile, "utf8"))).toEqual({
-      target: "engine",
-      argv: ["update", "--extensions"],
-    })
+    const capture = JSON.parse(readFileSync(fixture.captureFile, "utf8"))
+    expect(capture.target).toBe("engine")
+    // Where the launcher replaces its process, the engine records its own arguments. Elsewhere the fake spawn records
+    // the boot entry's, which start with the engine's CLI.
+    expect(capture.argv.slice(-2)).toEqual(["update", "--extensions"])
   })
 })

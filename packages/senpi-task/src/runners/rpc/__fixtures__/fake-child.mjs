@@ -56,6 +56,8 @@ function completeTurn(text) {
 
 function handlePrompt(cmd) {
   const message = typeof cmd.message === "string" ? cmd.message : ""
+  // A message steered into the child travels as a plain-text prompt.
+  if (cmd.streamingBehavior === "steer" && cmd.expandPromptTemplates === false) return handleSteer(cmd)
   if (cmd.streamingBehavior === "followUp") {
     respond("prompt", cmd.id)
     emit({ type: "queue_update", steering: [], followUp: [message] })
@@ -129,7 +131,7 @@ function handlePrompt(cmd) {
 }
 
 function handleSteer(cmd) {
-  respond("steer", cmd.id)
+  respond(cmd.type, cmd.id)
   emit({ type: "queue_update", steering: [cmd.message], followUp: [] })
   if (cmd.message === "complete") {
     completeTurn("steered-complete")

@@ -41,6 +41,11 @@ export type RpcRunnerSpec = {
   readonly reasoning?: string
   // The resolved variant the child must apply as its thinking level (`--thinking`).
   readonly variant?: string
+  // The only tools the child may have; an empty list means none. Absent, the engine's defaults.
+  readonly toolAllowlist?: readonly string[]
+  // Tools this child must not have: `--exclude-tools` on a per-child process, `open_session.persona` on a
+  // daemon-hosted child.
+  readonly toolDenylist?: readonly string[]
   // The child's own fallback chain after `model`, as `provider/model[:thinking]` selectors in try order.
   // A daemon-hosted child sends it as `open_session.retryFallback` (#9512) and a per-child process as
   // `set_retry_fallback` (#9582); a child whose engine cannot hold it is never started (#12006).
@@ -64,6 +69,9 @@ export type RpcRunnerSpec = {
   // The delegating turn's W3C traceparent, read back the same two ways (per-child env or daemon session
   // context) so the child's turn spans continue the parent's trace.
   readonly traceparent?: string
+  // The parent session does not trust the project. A separate process reads the saved approvals itself and cannot know
+  // that, so its launch refuses the project (`--no-approve`); a daemon-hosted child has no field for it.
+  readonly refuseProjectTrust?: true
   // The parent's approval mode a separate-process child launches with (`--permission-preset`, #6189 F2c).
   readonly permissionPreset?: string
 }

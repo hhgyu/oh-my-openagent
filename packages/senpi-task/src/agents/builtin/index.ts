@@ -19,7 +19,7 @@ export const CURATED_READONLY_AGENT_DEFAULTS: readonly AgentDefinition[] = [
 ] as const
 
 // The ulw-loop reviewer trio writes report artifacts, so it stays out of the curated read-only
-// set (which pins the restricted read-only bash broker) while still shipping as builtins.
+// set (which pins the restricted read-only gh/curl tool) while still shipping as builtins.
 export const ULW_REVIEWER_AGENT_DEFAULTS: readonly AgentDefinition[] = [
   CODE_REVIEWER_AGENT,
   QA_EXECUTOR_AGENT,
@@ -36,6 +36,7 @@ export const BUILTIN_AGENTS: Readonly<Record<string, AgentDefinition>> = Object.
 )
 
 export { CURATED_READONLY_AGENT_NAMES } from "./names"
+export { CURATED_READONLY_TOOL_NAME, namesCuratedTool } from "./curated-readonly-tool-name"
 
 export const ULW_REVIEWER_AGENT_NAMES: ReadonlySet<string> = new Set(
   ULW_REVIEWER_AGENT_DEFAULTS.map((definition) => definition.name),

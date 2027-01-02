@@ -191,4 +191,29 @@ describe("InProcessRunner prompt envelope", () => {
     expect(prompt).toContain("You are running as an omo senpi-task child")
     expect(prompt).toContain("Task:\ndo the work")
   })
+
+  test("#given two children with the same instructions #when they start #then their prompts share everything up to the per-task facts", async () => {
+    // given
+    const instructions = "Read every file before editing it."
+    const promptOf = async (taskId: string, parentSessionId: string): Promise<string> => {
+      const fake = createFakeSession()
+      const runner = new InProcessRunner({ createSession: async () => fake.session })
+      const handle = await runner.start(
+        baseSpec({ taskId, parentSessionId, rootSessionId: parentSessionId, instructions, prompt: "do the work" }),
+      )
+      fake.resolvePrompt()
+      await handle.waitForIdle()
+      return fake.promptTexts[0] ?? ""
+    }
+
+    // when
+    const first = await promptOf("task-a", "parent-a")
+    const second = await promptOf("task-b", "parent-b")
+
+    // then
+    const shared = first.slice(0, first.indexOf("task-a"))
+    expect(shared).toContain(instructions)
+    expect(second.startsWith(shared)).toBe(true)
+    expect(first.endsWith("do the work")).toBe(true)
+  })
 })

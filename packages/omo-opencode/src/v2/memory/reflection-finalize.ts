@@ -72,16 +72,17 @@ export async function decideReflection(input: {
   // Asked inside the lock: the setting can change while the run waits for it.
   const integrated = await input.withWriterLock(async () =>
     input.stopped()
-      ? undefined
+      ? true
       : integrateValidatedReflection(worktree, {
           mode: "auto",
           runId: run.runId,
           summary: `${run.request.trigger} ${run.runId}`,
           validated: { tipSha: validation.tipSha, changedPaths: validation.changedPaths },
           withWriterLock: (operation) => operation(),
+          stopped: input.stopped,
         }),
   )
-  if (integrated === undefined) return discarded
+  if (integrated === true) return discarded
   const detail = [integrated.detail, droppedNote].filter(Boolean).join("; ")
   return {
     outcome: integrated.outcome,

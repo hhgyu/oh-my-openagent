@@ -2,6 +2,7 @@ import type { ManagedChildHandle } from "../manager/child-handle"
 import { isTransportLostMessage, messageability } from "../state"
 import { isColdRevivalCandidate } from "../lifecycle/revive-policy"
 import type { TaskRecord } from "../state"
+import { createRunDeliveries, recordAcceptedSend } from "./accepted-send"
 import { runMoved, staleSend } from "./stale-run"
 import {
   DEFAULT_SEND_DELIVERY,
@@ -38,7 +39,16 @@ const NOT_FOUND_SUGGESTION = "Use /tasks to see available tasks, or task_output 
 export function createSteeringEngine(port: SteeringPort): SteeringEngine {
   const pendingSends = new Map<string, number>()
   const coldRevivals = new Set<string>()
-  const { enqueuePending, clearPersistedQueue, notifyStarted, isDraining } = createPendingSteering(port, tryLoad)
+  const deliveries = createRunDeliveries()
+  const { enqueuePending, clearPersistedQueue, notifyStarted, isDraining } = createPendingSteering(
+    port,
+    tryLoad,
+    deliveries,
+  )
+
+  const { isInterrupting, ...controls } = createSteeringControls(port, resolve, (taskId) => {
+    clearPersistedQueue(taskId, undefined, "cancelled")
+  })
 
   // Prelaunch steering is DURABLE: messages sent to a still-pending (queued) child append to the
   // record's pending_steering via store.mutate, so the queue survives a process restart (and a
@@ -73,6 +83,14 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     // A fenced send acts on exactly this record's run: every revive below re-checks that run_epoch
     // inside its own record mutation, so a run that moves after this check is never revived twice.
     if (runMoved(record, input.expectedRunEpoch)) return staleSend(record)
+    if (isInterrupting(record.task_id)) {
+      return {
+        kind: "unresponsive",
+        task_id: record.task_id,
+        retryable: true,
+        reason: `Task ${record.task_id} is still being interrupted; nothing was sent. Retry once the child has stopped.`,
+      }
+    }
     // One-shot policy runs after ownership is established but BEFORE the pending enqueue and
     // messageability: a one-shot agent refuses task_send in every state (running, pending,
     // terminal, cross-session alike), and an unauthorized caller learns only the scope denial.
@@ -160,7 +178,16 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     if (cold) {
       coldRevivals.add(record.task_id)
       try {
-        return await reviveDetachedTerminalOnSend(port, record, input.message, nowIso, beginSend, endSend, reservation)
+        return await reviveDetachedTerminalOnSend(
+          port,
+          record,
+          input.message,
+          nowIso,
+          beginSend,
+          endSend,
+          deliveries,
+          reservation,
+        )
       } finally {
         coldRevivals.delete(record.task_id)
       }
@@ -168,7 +195,16 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     const handle = port.liveHandle(record.task_id)
     if (handle === undefined) {
       if (record.residency_state === "rpc_detached" && record.execution_mode === "process") {
-        return reviveDetachedTerminalOnSend(port, record, input.message, nowIso, beginSend, endSend, reservation)
+        return reviveDetachedTerminalOnSend(
+          port,
+          record,
+          input.message,
+          nowIso,
+          beginSend,
+          endSend,
+          deliveries,
+          reservation,
+        )
       }
       return {
         kind: "not_continuable",
@@ -210,7 +246,7 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
       return queue()
     }
     if (mode === "steer") return steerRunning(record, handle, input, deliverAs)
-    return reviveTerminal(port, record, handle, input.message, nowIso, beginSend, endSend, reservation)
+    return reviveTerminal(port, record, handle, input.message, nowIso, beginSend, endSend, deliveries, reservation)
   }
 
   async function steerRunning(
@@ -220,13 +256,34 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
     deliverAs: SendDelivery,
   ): Promise<SendOutcome> {
     if (!beginSend(record.task_id)) return evictionRefusal(record.task_id)
+    const delivered = deliveries.begin(record.task_id, record.notification.run_epoch)
+    try {
+      return await sendRunning(record, handle, input, deliverAs)
+    } finally {
+      try {
+        await delivered()
+      } finally {
+        endSend(record.task_id)
+      }
+    }
+  }
+
+  async function sendRunning(
+    record: TaskRecord,
+    handle: ManagedChildHandle,
+    input: SendInput,
+    deliverAs: SendDelivery,
+  ): Promise<SendOutcome> {
     try {
       if (deliverAs === "steer") await handle.steer(input.message)
       else await handle.followUp(input.message)
     } catch (error) {
       if (error instanceof HostSessionUnresponsiveError) return enqueuePending(record, input, deliverAs)
-      if (error instanceof InputUncertainError)
+      if (error instanceof InputUncertainError) {
+        // It may still be delivered, so the run it went into is not taken back.
+        recordAcceptedSend(port, record.task_id, record.notification.run_epoch)
         return { kind: "uncertain", task_id: record.task_id, effect_id: error.effectId, reason: error.message }
+      }
       if (error instanceof InputConflictError)
         return {
           kind: "failed",
@@ -253,9 +310,8 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
         await port.destruction.destroyResidentTask(record.task_id, "recovery_detach")
       }
       return queued
-    } finally {
-      endSend(record.task_id)
     }
+    recordAcceptedSend(port, record.task_id, record.notification.run_epoch)
     // The run epoch scopes this send to the run it steered: a later revive starts a fresh epoch,
     // and counting sends per epoch is what keeps a new run's messages off the prior run's tally.
     port.store.appendEvent(record.task_id, {
@@ -293,9 +349,7 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
 
   return {
     sendToTask,
-    ...createSteeringControls(port, resolve, (taskId) => {
-      clearPersistedQueue(taskId, undefined, "cancelled")
-    }),
+    ...controls,
     notifyStarted,
     hasPendingSends,
     hasInFlightSends,

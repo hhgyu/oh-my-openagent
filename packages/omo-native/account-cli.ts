@@ -3,10 +3,12 @@ import { loadTrustAnchor } from "../memory-core/src/sync/crypto/trust-pin.ts"
 import { syncPinDir } from "../memory-core/src/sync/pin-dir"
 import {
   createCredentialStore,
+  CredentialIdentityChanged,
   type CredentialStore,
   INTERACTIVE_READ_WAIT,
   InvalidCredentialState,
   KeychainLockedError,
+  sameCredentialIdentity,
   SecretServiceUnavailableError,
 } from "../omo-opencode/src/cli/service-auth/keystore"
 import {
@@ -22,6 +24,7 @@ import {
   type DeviceServiceHandoff,
   type Session,
 } from "../omo-opencode/src/cli/service-auth/session"
+import { handOverSignIn } from "../omo-opencode/src/cli/service-auth/hand-over-sign-in"
 import { retireSyncPinOnDiscard } from "../omo-opencode/src/cli/service-auth/sync-pin-retire"
 import { retireSyncDevice } from "../memory-core/src/sync/device-retire"
 import { runDevicesVerb } from "./account-devices"
@@ -76,10 +79,35 @@ const parseInput = (text: string): Credentials | null => {
     // Local recovery markers are not fresh-adoption input. Keep service owner/proof fields
     // for the protocol-2 adoption adapter; they do not activate protocol 2 on their own.
     const { refreshState: _state, refreshAttempt: _attempt, ...credentials } = parsed.data
-    return credentials
+    const { accountId, owner } = credentials
+    // A snapshot naming two accounts is nobody's sign-in.
+    return accountId !== undefined && owner !== undefined && accountId !== owner.accountId ? null : credentials
   } catch {
     return null
   }
+}
+
+/** Recovery state fences one refresh token: adopting that token again keeps it, and only another token supersedes it. */
+const fenceOf = (current: Credentials | null, incoming: Credentials) => {
+  if (current === null || current.refreshToken !== incoming.refreshToken) return {}
+  const { refreshState, refreshAttempt } = current
+  return {
+    ...(refreshState === undefined ? {} : { refreshState }),
+    ...(refreshAttempt === undefined ? {} : { refreshAttempt }),
+  }
+}
+
+/**
+ * Orders two snapshots of one sign-in by service generation, or by access expiry for one that names no owner. A fence
+ * is lifted only by another token that is provably newer.
+ */
+const supersedes = (incoming: Credentials, current: Credentials): boolean => {
+  const newerBy =
+    current.owner !== undefined && incoming.owner !== undefined
+      ? incoming.owner.generation - current.owner.generation
+      : Date.parse(incoming.accessTokenExpiresAt) - Date.parse(current.accessTokenExpiresAt)
+  const fenced = current.refreshState !== undefined || current.refreshAttempt !== undefined
+  return fenced && current.refreshToken !== incoming.refreshToken ? newerBy > 0 : newerBy >= 0
 }
 
 async function adopt(dependencies: AccountCommandDependencies, replace: boolean): Promise<number> {
@@ -90,31 +118,52 @@ async function adopt(dependencies: AccountCommandDependencies, replace: boolean)
   }
   const session = sessionOf(dependencies)
   let adopted: Credentials | undefined
-  const code = await session.update(
+  let stored = true
+  let storage: ReturnType<NonNullable<CredentialStore["storage"]>> | undefined
+  const refused = await session.update(
     async (current) => {
-      if (current !== null && current.device.id !== incoming.device.id && !replace) {
+      const sameSignIn = current !== null && sameCredentialIdentity(current, incoming)
+      if (current !== null && !sameSignIn && !replace) {
         return reply(dependencies, { conflict: { device: deviceOf(current) } }, ACCOUNT_EXIT.conflict)
       }
-      const keepCurrent =
-        current !== null &&
-        current.device.id === incoming.device.id &&
-        current.refreshState !== "uncertain" &&
-        Date.parse(current.accessTokenExpiresAt) > Date.parse(incoming.accessTokenExpiresAt)
+      const keepCurrent = sameSignIn && !supersedes(incoming, current)
+      stored = !keepCurrent || current.refreshToken === incoming.refreshToken
       if (current !== null && current.device.id !== incoming.device.id) await session.discard(current, "replaced")
-      if (!keepCurrent) await dependencies.store.write(incoming)
+      if (!keepCurrent) await dependencies.store.write({ ...incoming, ...fenceOf(current, incoming) })
       await session.clearSignedOutMarker()
-      adopted = keepCurrent ? current : incoming
-      return reply(dependencies, {
-        adopted: true,
-        device: deviceOf(incoming),
-        ...(dependencies.store.storage === undefined ? {} : { storage: dependencies.store.storage() }),
-      })
+      // The committed value names its generation, so the hand-over can tell this sign-in from a later one.
+      const handsOver = !keepCurrent && dependencies.deviceService !== undefined
+      adopted = keepCurrent ? current : ((handsOver ? await dependencies.store.readAuthoritative() : null) ?? incoming)
+      storage = dependencies.store.storage?.()
+      return undefined
     },
     { replaceInvalid: replace },
   )
-  // A fresh sign-in handed over by the desktop: the marker is gone, so the keys go to the device service from memory.
-  if (adopted !== undefined) await dependencies.deviceService?.adopt(adopted)
-  return code
+  if (refused !== undefined || adopted === undefined) return refused ?? ACCOUNT_EXIT.failed
+  // The marker is gone, so the keys go to the device service. The reply waits for it: a renewal can end the sign-in.
+  let handedOver: boolean | "unknown" = true
+  if (dependencies.deviceService !== undefined)
+    try {
+      const outcome = await handOverSignIn(dependencies.deviceService, session, adopted)
+      if (outcome === "signed_out") return signedOut(dependencies, session)
+      handedOver = outcome === "unanswered" ? "unknown" : outcome === "signed_in"
+    } catch (error) {
+      if (!(error instanceof CredentialIdentityChanged))
+        return sessionFailure(dependencies, session, error, "omo account adopt: the hand-over failed")
+      const held = await dependencies.store.read()
+      if (held === null) return signedOut(dependencies, session)
+      return reply(dependencies, { conflict: { device: deviceOf(held) } }, ACCOUNT_EXIT.conflict)
+    }
+  return reply(
+    dependencies,
+    {
+      adopted: stored,
+      ...(handedOver === true ? {} : { handedOver }),
+      device: deviceOf(incoming),
+      ...(storage === undefined ? {} : { storage }),
+    },
+    handedOver === true ? ACCOUNT_EXIT.ok : ACCOUNT_EXIT.handOverFailed,
+  )
 }
 
 async function token(dependencies: AccountCommandDependencies): Promise<number> {

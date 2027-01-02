@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     if: github.repository == 'code-yeongyu/oh-my-openagent'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
 
@@ -30,7 +30,7 @@ jobs:
         run: bun run test:model-capabilities
 
       - name: Create refresh pull request
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           commit-message: "chore: refresh model capabilities snapshot"
           title: "chore: refresh model capabilities snapshot"

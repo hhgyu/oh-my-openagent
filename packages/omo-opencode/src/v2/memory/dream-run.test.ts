@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -6,6 +6,7 @@ import { GitMemoryRepo, initMemoryWithSeeds, type ReflectionRequest } from "@oh-
 import { notesUnchangedSincePutBack } from "@oh-my-opencode/memory-core/dream-selection"
 import { OmoConfigSchema, OmoMemorySettingsSchema } from "@oh-my-opencode/omo-config-core"
 import type { BoundMemorySession } from "./binding"
+import { createMemoryCommands } from "./commands"
 import { deliverDreamBudgetNotice, underSystemTokenPressure } from "./dream-budget"
 import { createScriptedFactsPorts } from "./facts.test-support"
 import { createManualTimers } from "./kibitzer/test-support"
@@ -128,6 +129,28 @@ describe("automatic dreams turned off after they began", () => {
       expect(final()["reason"]).toBe("stale_dream")
     },
   )
+
+  test("#given a finished idle dream #when the setting becomes off while git status is read for the merge #then none of its work is published", async () => {
+    // given
+    const dreams = dreamSwitch()
+    const { bound, ports, run, create, final } = setup(30_000, dreams.readConfig)
+    const running = run({ origin: "idle" })
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/new.md")
+    const settledStatus = GitMemoryRepo.prototype.settledStatus
+    const status = spyOn(GitMemoryRepo.prototype, "settledStatus").mockImplementation(function (this: GitMemoryRepo) {
+      dreams.set("off")
+      return settledStatus.call(this)
+    })
+    cleanups.push(() => status.mockRestore())
+    // when
+    child.finish()
+    const report = await running
+    // then
+    expect(outcomeOf(report)).toMatchObject({ outcome: "no_changes", reason: "stale_dream" })
+    expect(existsSync(join(bound.paths.repo, "reference", "new.md"))).toBe(false)
+    expect(final()["reason"]).toBe("stale_dream")
+  })
 
   test("#given a manual dream #when dreams are off #then it still merges", async () => {
     // given
@@ -346,6 +369,7 @@ describe("dream runs", () => {
     const posted: string[] = []
     const post = async (text: string) => {
       posted.push(text)
+      return true
     }
     // when
     const again = await run({ origin: "pressure" })
@@ -358,6 +382,39 @@ describe("dream runs", () => {
     expect(ports.requests).toHaveLength(1)
   })
 
+  test("#given a missed target whose notice cannot be posted #when it is delivered again #then it is posted once, also by two deliveries at the same time", async () => {
+    // given
+    const { bound, ports, run, create } = setup(10)
+    const running = run({ origin: "pressure" })
+    const child = await ports.started(1)
+    await create(child.sessionID, "reference/build.md")
+    child.finish()
+    await running
+    const posted: string[] = []
+    let refusing = true
+    const commands = createMemoryCommands({
+      binder: { resolve: async () => bound, forget: () => undefined, clear: () => undefined },
+      session: {
+        synthetic: async (input: { text: string }) => {
+          if (refusing) throw new Error("session gone")
+          posted.push(input.text)
+          return { id: "syn" }
+        },
+      } as never,
+      logger: { warn: () => undefined },
+      isClosed: () => false,
+      bustPromptCache: () => undefined,
+    })
+    const deliver = () => deliverDreamBudgetNotice(bound, (text) => commands.notify(bound.sessionID, "dream", text))
+    // when
+    await deliver()
+    refusing = false
+    await Promise.all([deliver(), deliver()])
+    await deliver()
+    // then
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain("system/")
+  })
   test("#given a pressure dream that changes nothing over the target #when it ends #then the miss is recorded for that tree", async () => {
     // given
     const { bound, ports, run, final } = setup(10)

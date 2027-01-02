@@ -12,6 +12,7 @@ import {
   seedRecord,
   settings,
   tempStore,
+  FAKE_CHILD_START,
 } from "./__fixtures__/lifecycle-fakes"
 import { NO_HOST_ENDPOINT } from "./host-session"
 
@@ -502,6 +503,7 @@ describe("cleanupExpiredRecords (TTL) suspended-era artifacts", () => {
       residency_state: "rpc_detached",
       execution_mode: "process",
       pid: 9001,
+      identified: true,
       updated_at: iso(TTL + 1000),
     })
     const artifacts = seedChildArtifacts(store, "st_00000026")
@@ -509,10 +511,12 @@ describe("cleanupExpiredRecords (TTL) suspended-era artifacts", () => {
     const childDirExistedAtSignal: boolean[] = []
     const alive = new Set([9001])
     const signaller: ProcessSignaller = {
+      startIdentity: () => FAKE_CHILD_START,
       isAlive: (pid) => alive.has(pid),
       signal: (pid, signal) => {
         signals.push([pid, signal])
         childDirExistedAtSignal.push(existsSync(artifacts.childDir))
+        if (signal === "SIGKILL") alive.delete(pid)
       },
     }
     const lifecycle = createTaskLifecycle({

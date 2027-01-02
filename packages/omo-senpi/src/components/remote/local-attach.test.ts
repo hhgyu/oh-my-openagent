@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { Socket } from "node:net"
+import { createConnection, Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withContractHost } from "../../../../senpi-task/src/runners/rpc-host/testing/contract-host"
@@ -150,6 +150,115 @@ describe("a session on this device (local watch)", () => {
           next_action: nextActionFor("invalid_arguments"),
         })
       await opened.value.detach()
+    })
+  })
+
+  test.each([
+    ["ENOSPC: no space left writing /private/notes", "unsupported"],
+    ["private_notes", "unsupported"],
+    ["unknown_session: /private/notes", "not_found"],
+  ])(
+    "#given an engine refusing attach_session with %s #when attach opens #then %s, carrying none of the engine's own words",
+    async (error, code) => {
+      const owner = await startOwner(selfWorld())
+      await withContractHost({ silent: ["attach_session"] }, async (host) => {
+        const connect = (address: string): Socket => {
+          const socket = createConnection(address)
+          socket.write = new Proxy(socket.write, {
+            apply: (write, self, args: unknown[]) => {
+              const written = Reflect.apply(write, self, args)
+              const [chunk] = args
+              if (typeof chunk === "string" && chunk.includes('"type":"attach_session"')) {
+                const reply = { id: JSON.parse(chunk).id, type: "response", success: false, error }
+                socket.emit("data", Buffer.from(`${JSON.stringify(reply)}\n`))
+              }
+              return written
+            },
+          })
+          return socket
+        }
+        const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+          localAttach: createLocalAttach({ socket: host.socket, keyRoot: host.root, connect }),
+        })
+        const failure = failureOf(await client.attach(THREAD))
+        expect(failure).toMatchObject({ code })
+        expect(JSON.stringify(failure)).not.toMatch(/private[_/]notes/)
+      })
+    },
+  )
+
+  test.each([
+    ["free text in error", { error: "ENOSPC: no space left writing /private/notes" }, "unsupported"],
+    [
+      "free text in data and message",
+      { error: "private_notes: x", message: "/private/notes", data: "/private/notes" },
+      "unsupported",
+    ],
+    [
+      "a code the shared mapping knows",
+      { error: "open_failed: model_unavailable: /private/notes" },
+      "model_unavailable",
+    ],
+    ["the engine's no-session word", { errorCode: "unknown_session", error: "/private/notes" }, "unknown_session"],
+  ])(
+    "#given an engine refusing a command with %s #when command and answer run #then both carry only the code",
+    async (_how, refusal, reason) => {
+      const owner = await startOwner(selfWorld())
+      await withContractHost({ silent: ["set_model", "extension_ui_response"] }, async (host) => {
+        const connect = (address: string): Socket => {
+          const socket = createConnection(address)
+          socket.write = new Proxy(socket.write, {
+            apply: (write, self, args: unknown[]) => {
+              const written = Reflect.apply(write, self, args)
+              const [chunk] = args
+              if (typeof chunk === "string" && /"type":"(set_model|extension_ui_response)"/.test(chunk)) {
+                const reply = { ...refusal, id: JSON.parse(chunk).id, type: "response", success: false }
+                socket.emit("data", Buffer.from(`${JSON.stringify(reply)}\n`))
+              }
+              return written
+            },
+          })
+          return socket
+        }
+        const client = clientOn(owner.stateDir, fakeClock(), undefined, {
+          localAttach: createLocalAttach({ socket: host.socket, keyRoot: host.root, connect }),
+        })
+        const opened = await client.attach(THREAD)
+        if (opened.kind !== "ok") throw new Error(`expected an attach, got ${JSON.stringify(opened)}`)
+        const sent = await opened.value.command({ type: "set_model" })
+        expect(sent).toMatchObject({ kind: "ok", value: { response: { success: false, error: reason } } })
+        expect(JSON.stringify(sent)).not.toMatch(/private[_/]notes/)
+        const answered = failureOf(await opened.value.answer("q1", { confirmed: true }))
+        expect(JSON.stringify(answered)).toContain(reason)
+        expect(JSON.stringify(answered)).not.toMatch(/private[_/]notes/)
+        await opened.value.detach()
+      })
+    },
+  )
+
+  test("#given a frame listener that throws #when one chunk carries several frames #then the frames after it are delivered with the next chunk", async () => {
+    await withContractHost({}, async (host) => {
+      let socket: Socket | undefined
+      const attach = createLocalAttach({
+        socket: host.socket,
+        keyRoot: host.root,
+        connect: (address) => {
+          socket = createConnection(address)
+          return socket
+        },
+      })
+      const opened = await attach({ device: SELF, session: KEY, durableId: "dur-selected" })
+      const seen: unknown[] = []
+      opened.onFrame?.((frame) => {
+        seen.push(frame["id"])
+        if (frame["id"] === "q1") throw new Error("listener failed")
+      })
+      const frame = (id: string): string =>
+        `${JSON.stringify({ type: "extension_ui_request", sessionId: "rpc-1", id, method: "confirm" })}\n`
+      expect(() => socket?.emit("data", Buffer.from(frame("q1") + frame("q2")))).toThrow("listener failed")
+      socket?.emit("data", Buffer.from(frame("q3")))
+      expect(seen).toEqual(["q1", "q2", "q3"])
+      await opened.detach()
     })
   })
 

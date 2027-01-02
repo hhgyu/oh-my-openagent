@@ -7,6 +7,11 @@ type Git = (
 ) => Promise<{ readonly stdout: string; readonly stdoutBytes?: Buffer }>
 
 const FACTS_DIR = "notes/facts/"
+/** Only the facts writer and dreams change a facts note; no other run does, not even to repair a link. */
+export function mayChangeNote(path: string, kind: "reflection" | "dream"): boolean {
+  return kind === "dream" || !path.startsWith(FACTS_DIR)
+}
+
 /** Regular files and symlinks. Anything else, or an absent side, has no text. */
 const BLOB_MODE = /^1[02]0/
 
@@ -25,7 +30,7 @@ export async function findProtectedNotes(
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const [entry = "", path = ""] = fields.slice(index, index + 2)
     const [oldMode = "", newMode = "", oldId = "", newId = ""] = entry.slice(1).split(" ")
-    if (kind !== "dream" && path.startsWith(FACTS_DIR)) changes.push({ path })
+    if (!mayChangeNote(path, kind)) changes.push({ path })
     else if (BLOB_MODE.test(oldMode) && path.endsWith(".md")) {
       changes.push({ path, oldId, ...(BLOB_MODE.test(newMode) ? { newId } : {}) })
     }

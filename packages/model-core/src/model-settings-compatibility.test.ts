@@ -22,6 +22,37 @@ describe("resolveCompatibleModelSettings", () => {
     })
   })
 
+  test.each(["gpt-5.5", "gpt-5.6-sol", "gpt-6-sol", "openai/gpt-6.2-sol", "o3-mini"])(
+    "drops temperature for %s although the catalog says it is accepted",
+    (modelID) => {
+      const result = resolveCompatibleModelSettings({
+        providerID: "openai",
+        modelID,
+        desired: { temperature: 0.1 },
+        capabilities: { supportsTemperature: true },
+      })
+
+      expect(result.temperature).toBeUndefined()
+      expect(result.changes).toEqual([
+        { field: "temperature", from: "0.1", to: undefined, reason: "unsupported-by-model-family" },
+      ])
+    },
+  )
+
+  test.each(["gpt-5-chat-latest", "gpt-5.3-chat-latest", "gpt-4.1", "claude-sonnet-4-6"])(
+    "keeps temperature for %s",
+    (modelID) => {
+      const result = resolveCompatibleModelSettings({
+        providerID: "openai",
+        modelID,
+        desired: { temperature: 0.1 },
+        capabilities: { supportsTemperature: true },
+      })
+
+      expect(result.temperature).toBe(0.1)
+    },
+  )
+
   test("maps GPT-6 Astra minimal reasoning effort to low", () => {
     expect(
       resolveCompatibleModelSettings({
@@ -709,13 +740,10 @@ describe("resolveCompatibleModelSettings", () => {
     ])
   })
 
-  test.each([
-    ["anthropic", "claude-opus-4-8"],
-    ["openai", "o3"],
-  ])("keeps temperature for %s/%s when capability metadata explicitly enables it", (providerID, modelID) => {
+  test("keeps temperature for Claude Opus 4.8 when capability metadata explicitly enables it", () => {
     const result = resolveCompatibleModelSettings({
-      providerID,
-      modelID,
+      providerID: "anthropic",
+      modelID: "claude-opus-4-8",
       desired: { temperature: 0.7 },
       capabilities: { supportsTemperature: true },
     })

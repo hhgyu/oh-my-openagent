@@ -11,6 +11,8 @@
         "src/{index,cli,main}.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "**/*.{test,spec}.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "**/*.test-d.ts",
+        // run by path by src/runners/rpc/spawn-runtime-args.test.ts, with the runtime options whose way it prints
+        "src/runners/rpc/__fixtures__/print-child-args.ts",
       ],
       "ignoreFiles": [
         // pre-existing at origin dev 4686e425b5: a file nothing imports or runs

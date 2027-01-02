@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 import type { Socket } from "node:net"
+import { isDeepStrictEqual } from "node:util"
 import { dirname } from "node:path"
 
 /**
@@ -18,6 +19,7 @@ export interface FakeHostSession {
   readonly context: unknown
   readonly retainOnDisconnect: unknown
   readonly autoTitle: unknown
+  readonly persona?: unknown
   readonly attachments: number
   readonly parked: boolean
   /** The session's own long-running process, while the session lives (`sessionProcesses`). */
@@ -35,6 +37,7 @@ export interface FakeSessionHold {
 export type FakeOpenOutcome =
   | { readonly kind: "opened"; readonly routingId: string; readonly attached: boolean }
   | { readonly kind: "held"; readonly hold: FakeSessionHold }
+  | { readonly kind: "persona_mismatch" }
 
 /** A session that just left the live table, with the connections it still has to be told about. */
 export interface FakeDrainedSession {
@@ -45,6 +48,8 @@ export interface FakeDrainedSession {
 
 export interface FakeHostSessionRow {
   readonly sessionId: string
+  readonly durableSessionId: string
+  readonly attachments: number
   readonly sessionPath: string
   readonly kind: unknown
   readonly context: unknown
@@ -58,6 +63,7 @@ interface LiveSession {
   readonly contextOverlay: Record<string, unknown>
   readonly retainOnDisconnect: unknown
   readonly autoTitle: unknown
+  readonly persona?: unknown
   readonly attachments: Set<Socket>
   parked: boolean
   streaming: boolean
@@ -69,6 +75,8 @@ export class FakeSessionTable {
   readonly #sessions = new Map<string, LiveSession>()
   readonly #holds = new Map<string, FakeSessionHold>()
   readonly #peaks = new Map<string, number>()
+  // What each transcript records: a session's persona outlives the session, as the engine's does.
+  readonly #personas = new Map<string, unknown>()
   readonly #transcripts: boolean
   readonly #sessionProcesses: boolean
   #nextRoutingId = 0
@@ -83,7 +91,13 @@ export class FakeSessionTable {
     const hold = this.#holds.get(sessionPath)
     if (hold !== undefined) return { kind: "held", hold }
     const existing = this.#sessions.get(sessionPath)
-    const session = existing ?? this.#create(sessionPath, payload)
+    const heldPersona = existing === undefined ? this.#personas.get(sessionPath) : existing.persona
+    const recorded = existing !== undefined || this.#personas.has(sessionPath)
+    if (recorded && payload.persona !== undefined && !isDeepStrictEqual(payload.persona, heldPersona)) {
+      return { kind: "persona_mismatch" }
+    }
+    if (payload.persona !== undefined) this.#personas.set(sessionPath, payload.persona)
+    const session = existing ?? this.#create(sessionPath, { ...payload, persona: payload.persona ?? heldPersona })
     // A session nobody holds is re-opened under a FRESH routing handle; one another connection
     // still holds keeps its handle and counts one more attachment, exactly like the real host.
     if (existing !== undefined && existing.attachments.size === 0) session.routingId = this.#mintRouting()
@@ -101,6 +115,13 @@ export class FakeSessionTable {
     session.parked = false
     this.#sessions.set(sessionPath, session)
     return { kind: "opened", routingId: session.routingId, attached: existing !== undefined }
+  }
+
+  /** `attach_session`: a hold on a live session by its ids, without opening it. */
+  attach(socket: Socket, routingId: string): boolean {
+    const session = this.#byRouting(routingId)
+    session?.attachments.add(socket)
+    return session !== undefined
   }
 
   /** `set_session_context`: only a connection attached to the session may patch it; `null` deletes a key. */
@@ -140,7 +161,8 @@ export class FakeSessionTable {
 
   close(routingId: string): FakeDrainedSession | undefined {
     const session = this.#byRouting(routingId)
-    if (session === undefined) return undefined
+    // The real host answers `unknown_session` for a session no connection holds.
+    if (session === undefined || session.attachments.size === 0) return undefined
     this.#sessions.delete(session.sessionPath)
     endSessionProcess(session)
     return drained(session)
@@ -199,6 +221,8 @@ export class FakeSessionTable {
         : [
             {
               sessionId: session.routingId,
+              durableSessionId: `durable-${session.routingId}`,
+              attachments: session.attachments.size,
               sessionPath: session.sessionPath,
               kind: session.kind,
               context: publishedContext(session),
@@ -215,6 +239,7 @@ export class FakeSessionTable {
       context: publishedContext(session),
       retainOnDisconnect: session.retainOnDisconnect,
       autoTitle: session.autoTitle,
+      persona: session.persona,
       attachments: session.attachments.size,
       parked: session.parked,
       ...(session.process?.pid === undefined ? {} : { processPid: session.process.pid }),
@@ -240,6 +265,7 @@ export class FakeSessionTable {
       contextOverlay: {},
       retainOnDisconnect: payload.retain_on_disconnect,
       autoTitle: payload.auto_title,
+      persona: payload.persona,
       attachments: new Set<Socket>(),
       parked: false,
       streaming: false,

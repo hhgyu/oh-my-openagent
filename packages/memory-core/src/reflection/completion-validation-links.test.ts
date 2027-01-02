@@ -52,6 +52,49 @@ describe("reflection completion repoints links to the notes a run removed (#1264
     expect(await git(worktree.dir, "status", "--porcelain")).toBe("")
   })
 
+  it.each([
+    ["a link", "See [[reference/old]].\n"],
+    // The audit takes a fence indented this far for prose, so the link in it must not be left dangling.
+    ["a link inside a fence indented too far to be one", "    ```\n    [[reference/old]]\n    ```\n"],
+  ])(
+    "#given a facts note with %s #when a reflection moves the note it leads to #then the move is undone and nothing dangles",
+    async (_, body) => {
+      // given
+      const fact = note("Facts", body)
+      const worktree = await fixture({ "notes/facts/2026-10.md": fact, "reference/old.md": note("Old", "content\n") })
+      await git(worktree.dir, "mv", "reference/old.md", "reference/new.md")
+      await commitAll(worktree.dir, "chore(reflection): move a note")
+
+      // when
+      const result = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+
+      // then
+      expect(result.status).toBe("no_changes")
+      expect(await read(worktree.dir, "notes/facts/2026-10.md")).toBe(fact)
+      expect(await read(worktree.dir, "reference/old.md")).toBe(note("Old", "content\n"))
+      expect((await git(worktree.dir, "ls-files", "reference")).trim()).toBe("reference/old.md")
+      expect((await auditMemoryRepo(worktree.dir)).counts.link_dangling).toBe(0)
+    },
+  )
+
+  it("#given a link that only a rejected edit of a facts note has #when a reflection removes the note it names #then the note is removed", async () => {
+    // given
+    const fact = note("Facts", "- [2026-10-01] The build uses Bun.\n")
+    const worktree = await fixture({ "notes/facts/2026-10.md": fact, "reference/old.md": note("Old", "content\n") })
+    await put(worktree.dir, "notes/facts/2026-10.md", note("Facts", "See [[reference/old]].\n"))
+    await git(worktree.dir, "rm", "-q", "reference/old.md")
+    await commitAll(worktree.dir, "chore(reflection): delete a note")
+
+    // when
+    const result = await validateCompletion(worktree, worktree.baseSha, worktree.exec)
+
+    // then
+    expect(result.status).toBe("valid")
+    if (result.status !== "valid") return
+    expect(result.changedPaths).toEqual(["reference/old.md"])
+    expect(await read(worktree.dir, "notes/facts/2026-10.md")).toBe(fact)
+  })
+
   it("#given a dream that moves a note #when validated #then wiki and markdown links follow it, keeping their anchors and aliases", async () => {
     // given
     const worktree = await fixture({

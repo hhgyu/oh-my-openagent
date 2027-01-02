@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { canonicalAgentDir, ensureAgentDir } from "./agent-dir.js"
 import { OMO_BRAND_LOGO } from "./brand-logo.generated.js"
+import { ISOLATED_CHILD_ENV } from "./engine-isolation.js"
 import { HERDR_AGENT_MARKER } from "./herdr-agent-hint.js"
 import {
   nearestNodeBin,
@@ -122,5 +123,7 @@ export function senpiEnvironment(senpiRoot, overrides = {}) {
   // or from a caller's overrides: the plugin would treat it as the launcher's and could remove a
   // HERDR_AGENT the user set (#10448).
   delete merged[HERDR_AGENT_MARKER]
+  // A copy left by whatever started this launcher says nothing about the engine started now (engine-isolation.js).
+  delete merged[ISOLATED_CHILD_ENV]
   return merged
 }

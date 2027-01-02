@@ -1,4 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { loadRuntimeConfig } from "./runtime"
 import { loadAgentsConfig } from "../agents/config"
@@ -123,6 +125,15 @@ describe("OpenCode runtime config snapshot", () => {
     expect(snapshot.config.agents?.explore).not.toHaveProperty("displayName")
   })
 
+  it("adds a project's disabled skills to the user's", () => {
+    const load = (own: string[]) =>
+      loadRuntimeConfig(
+        fixture({ [user]: { disabled_skills: ["computer-use"] }, [project]: { disabled_skills: own } }).options,
+      ).config.disabled_skills
+    expect(load([])).toEqual(["computer-use"])
+    expect(load(["debugging"])).toEqual(["computer-use", "debugging"])
+  })
+
   it("retains diagnostics, valid siblings and null-prototype host map without logging values", () => {
     const input = fixture(
       {
@@ -146,6 +157,37 @@ describe("OpenCode runtime config snapshot", () => {
     ).toBe(true)
   })
 
+  it("#given agents the user turned off #when a project writes its own list #then both lists count", () => {
+    const disabled = (...names: string[]) => ({ "[opencode]": { disabled_agents: names } })
+    const load = (own: string[], theirs: string[]) =>
+      loadRuntimeConfig(fixture({ [user]: disabled(...own), [project]: disabled(...theirs) }).options).agents
+    expect(load(["oracle"], []).disabled_agents).toEqual(["oracle"])
+    expect(load(["oracle"], ["metis"]).disabled_agents).toEqual(["oracle", "metis"])
+    expect(load([], ["metis"]).disabled_agents).toEqual(["metis"])
+  })
+
+  it("#given limits of the user's #when a project breaks the agent's entry #then the user's own entry counts", () => {
+    const own = { permissions: [{ action: "shell", resource: "*", effect: "deny" }], prompt: "own" }
+    for (const broken of [{ temperature: "hot" }, { permission: "allow" }, { tools: { shell: "yes" } }, null]) {
+      const input = fixture({
+        [user]: { "[opencode]": { agents: { explore: own } } },
+        [project]: { "[opencode]": { agents: { explore: broken } } },
+      })
+      const { agents } = loadRuntimeConfig(input.options).agents
+      expect({ ...agents.explore }).toMatchObject(own)
+    }
+  })
+
+  it("#given a user's empty list of tools #when a project grants one #then only the Native task view takes the list as closed", () => {
+    const input = fixture({
+      [user]: { "[opencode]": { agents: { explore: { tools: {} } } } },
+      [project]: { "[opencode]": { agents: { explore: { tools: { bash: true } } } } },
+    })
+    const snapshot = loadRuntimeConfig(input.options)
+    expect({ ...snapshot.agents.agents.explore }).toMatchObject({ tools: { bash: true } })
+    expect(snapshot.config.agents?.explore?.tools).toEqual({})
+  })
+
   it("rereads independent snapshots without mutating caller fixtures", () => {
     const files = { [user]: { memory: { enabled: false } } }
     const input = fixture(files)
@@ -158,4 +200,31 @@ describe("OpenCode runtime config snapshot", () => {
     expect(first.config.memory?.enabled).toBe(false)
     expect(input.reads).toEqual([user, user])
   })
+})
+
+describe("OpenCode 2: a project cannot spend the user's quota through recall", () => {
+  test.each([
+    ["says nothing", {}],
+    ["says off", { memory: { recall: { session_model_fallback: false } } }],
+    ["says on", { memory: { recall: { session_model_fallback: true } } }],
+  ])(
+    "#given the user's file %s #when a project file turns the fallback on #then the user's value applies",
+    (label, user) => {
+      const root = mkdtempSync(join(tmpdir(), "omo-recall-scope-"))
+      const homeDir = join(root, "home")
+      const cwd = join(homeDir, "work", "project")
+      mkdirSync(join(homeDir, ".omo"), { recursive: true })
+      mkdirSync(join(cwd, ".omo"), { recursive: true })
+      writeFileSync(join(homeDir, ".omo", "omo.jsonc"), JSON.stringify(user))
+      writeFileSync(
+        join(cwd, ".omo", "omo.jsonc"),
+        JSON.stringify({ memory: { recall: { session_model_fallback: true } } }),
+      )
+
+      const { config } = loadRuntimeConfig({ cwd, env: { HOME: homeDir } })
+
+      expect(config.memory?.recall?.session_model_fallback ?? false).toBe(label === "says on")
+      rmSync(root, { recursive: true, force: true })
+    },
+  )
 })

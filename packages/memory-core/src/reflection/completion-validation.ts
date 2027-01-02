@@ -96,12 +96,13 @@ export async function validateCompletion(
     // repair is recomputed on the screened tip; the screen never sees, drops or squashes the repair.
     // The link repair is a lazy sidecar in bundles that map `#memory-completion-links` (omo-senpi's omo.js).
     const { applyLinkRepair, recognizeLinkRepair } = await import("#memory-completion-links")
-    const prior = await recognizeLinkRepair(exec, worktree.dir, recordedBase, tipSha)
+    const kind = options.kind ?? "reflection"
+    const prior = await recognizeLinkRepair(exec, worktree.dir, recordedBase, tipSha, kind)
     if (prior !== undefined) await git(exec, worktree.dir, ["reset", "-q", "--hard", prior.runTip])
     const screened = await screenEntries(exec, worktree, recordedBase, prior?.runTip ?? tipSha, options)
     if (screened.status !== "valid") return screened
     const dropped = (screened.dropped ?? []).map((entry) => entry.path)
-    const repair = await applyLinkRepair(exec, worktree.dir, recordedBase, screened.tipSha, dropped, prior)
+    const repair = await applyLinkRepair(exec, worktree.dir, recordedBase, screened.tipSha, dropped, prior, kind)
     if (repair === undefined) return screened
     const changedPaths = await listReflectionChangedPaths(exec, worktree.dir, recordedBase, repair.tipSha)
     return {
@@ -205,7 +206,7 @@ async function screenEntries(
     // note they lead to stays as well, in this same round.
     const taken = [...dropped.keys(), ...invalid.keys(), ...secrets.map((failure) => failure.path)]
     const stays = new Set([AGREEMENTS_PATH, ...taken])
-    for (const [path, reason] of await findLinkedRemovals(exec, dir, recordedBase, tipSha, stays)) {
+    for (const [path, reason] of await findLinkedRemovals(exec, dir, recordedBase, tipSha, stays, kind)) {
       if (!invalid.has(path)) invalid.set(path, reason)
     }
     if (secrets.length === 0 && invalid.size === 0 && changedPaths.length === 0) {

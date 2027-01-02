@@ -249,6 +249,66 @@ describe("kibitzer sidecar lifecycle", () => {
     await h.sidecar.shutdown()
   })
 
+  const onSession = (model: string) => ({ kind: "resolved" as const, sessionModelFor: "quick", model: { model } })
+  const moved: ReadonlyArray<readonly [string, ScriptedPort["pick"], number]> = [
+    ["the parent moved to another model", onSession("acme/second"), 2],
+    ["quick became available", { kind: "resolved", model: { model: "acme/quick" } }, 2],
+    ["the fallback was turned off", { kind: "unavailable", category: "quick", detail: "off" }, 1],
+  ]
+  for (const [change, pick, children] of moved) {
+    test(`#given a resident child on the session's model #when ${change} #then the next wake does not run on the old one`, async () => {
+      const h = harness()
+      h.port.pick = onSession("acme/first")
+      await offer(h, ["reference/a.md"])
+      const settled = h.nextOutcome()
+      h.port.children[0]?.finish()
+      await settled
+
+      h.port.pick = pick
+      await offer(h, ["reference/b.md"])
+
+      expect(h.port.children).toHaveLength(children)
+      expect(h.port.children[0]?.disposed).toBe(true)
+      expect(h.port.children[0]?.followUps).toEqual([])
+      if (children === 2 && pick.kind === "resolved") expect(h.port.children[1]?.model).toEqual(pick.model)
+      await h.sidecar.shutdown()
+    })
+  }
+
+  test("#given a running child on the session's model #when the parent moved to another model #then a fresh child takes over everything sent", async () => {
+    const h = harness()
+    h.port.pick = onSession("acme/first")
+    await offer(h, ["reference/a.md"])
+
+    h.port.pick = onSession("acme/second")
+    await offer(h, ["reference/b.md"])
+
+    const [first, second] = h.port.children
+    expect(first?.steers).toEqual([])
+    expect(first?.aborts).toBe(1)
+    expect(first?.disposed).toBe(true)
+    expect(second?.model).toEqual({ model: "acme/second" })
+    expect(second?.prompts[0]).toContain("reference/a.md")
+    expect(second?.prompts[0]).toContain("reference/b.md")
+    expect(h.slot.live).toBe(1)
+    await h.sidecar.shutdown()
+  })
+
+  test("#given a seed on the session's model waiting for its machine slot #when the parent moved meanwhile #then the child starts on the new one", async () => {
+    const h = harness()
+    h.port.pick = onSession("acme/first")
+    const acquire = h.slot.acquire
+    h.slot.acquire = async (signal) => {
+      h.port.pick = onSession("acme/second")
+      return acquire(signal)
+    }
+
+    await offer(h, ["reference/a.md"])
+
+    expect(h.port.children[0]?.model).toEqual({ model: "acme/second" })
+    await h.sidecar.shutdown()
+  })
+
   test("#given a busy machine slot #then the offer buffers as slot_busy without a child and a later offer seeds", async () => {
     // given
     const h = harness()

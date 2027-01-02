@@ -43,15 +43,28 @@ export function createTurnSettlement(input: TurnSettlementInput): TurnSettlement
   const endOutcome = (event: AgentEndEvent): RunnerOutcome =>
     agentEndOutcome(event, input.baseline(), input.finalText(), input.abortedByUser())
 
+  let running = false
+
   return {
     observe: (event) => {
       switch (event.type) {
         case "agent_start":
+          running = true
           core.begin()
           return
         case "agent_end":
-          if (event.willRetry !== false) return
-          core.end(endOutcome(event))
+          running = false
+          // A run the engine will retry takes back whatever error was held before it.
+          if (event.willRetry !== false) core.begin()
+          else core.end(endOutcome(event))
+          return
+        case "message_end":
+          // A request that fails before any run starts leaves only its error message: no `agent_end` follows.
+          if (running || event.message.role !== "assistant" || event.message.stopReason !== "error") return
+          core.end(endOutcome({ type: "agent_end", messages: [event.message], willRetry: false }))
+          return
+        case "auto_retry_start":
+          core.begin()
           return
         case "agent_idle":
           core.idle()

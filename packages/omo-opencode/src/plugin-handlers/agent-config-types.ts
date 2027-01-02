@@ -23,6 +23,8 @@ export type AgentSources = {
   pluginAgents: AgentSourceMap
   agentDefinitionAgents: AgentSourceMap
   opencodeConfigAgents: AgentSourceMap
+  /** The agent entries of the user's own OpenCode config: their later word on the limits of their agent files. */
+  ownAgentSettings: Record<string, Record<string, unknown>>
   configAgent: AgentConfigRecord | undefined
   customAgentSummaries: Array<{ name: string; description: string }>
 }

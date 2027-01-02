@@ -78,10 +78,15 @@ export async function probeReflectionIntegration(
   return { status: "not_integrated" }
 }
 
-export async function integrateValidatedReflection(
+/**
+ * Merges the validated tip into the parent. `stopped` is asked directly before `git merge` is spawned: a run can be
+ * switched off while the reads before it, or git's own wait to start, are awaited. Anything but `false` from it is
+ * returned and nothing merges.
+ */
+export async function integrateValidatedReflection<Stop = never>(
   worktree: ReflectionWorktree,
-  input: IntegrateValidatedReflectionInput,
-): Promise<ReflectionIntegrationResult> {
+  input: IntegrateValidatedReflectionInput & { readonly stopped?: () => Stop | false },
+): Promise<ReflectionIntegrationResult | Stop> {
   return input.withWriterLock(async () => {
     const existing = await probeReflectionIntegration(worktree, {
       mode: input.mode,
@@ -109,7 +114,8 @@ export async function integrateValidatedReflection(
       return { outcome: "parent_dirty" }
     }
 
-    const merge = await run(worktree.exec, worktree.parent.dir, [
+    const switched: { off?: { readonly value: Stop } } = {}
+    const mergeArgv = [
       ...NO_AUTO_MAINTENANCE,
       "merge",
       "--no-ff",
@@ -118,7 +124,21 @@ export async function integrateValidatedReflection(
       `merge(reflection): ${input.summary}`,
       "-m",
       `Omo-Run: ${input.runId}`,
-    ])
+    ]
+    const attempt = await run(worktree.exec, worktree.parent.dir, mergeArgv, () => {
+      const value = input.stopped === undefined ? false : input.stopped()
+      if (value === false) return
+      switched.off = { value }
+      throw new Error("reflection merge switched off")
+    }).then(
+      (result) => ({ result }),
+      (error: unknown) => {
+        if (switched.off === undefined) throw error
+        return switched.off
+      },
+    )
+    if ("value" in attempt) return attempt.value
+    const merge = attempt.result
     if (merge.code === 0) {
       const head = await git(worktree.exec, worktree.parent.dir, ["rev-parse", "--verify", "HEAD"])
       return { outcome: "merged", integrationSha: head.stdout.trim() }
@@ -201,9 +221,10 @@ async function git(exec: GitExec, cwd: string, argv: readonly string[]): Promise
   return result
 }
 
-function run(exec: GitExec, cwd: string, argv: readonly string[]): Promise<GitExecResult> {
+function run(exec: GitExec, cwd: string, argv: readonly string[], beforeSpawn?: () => void): Promise<GitExecResult> {
   return exec.run(argv, {
     cwd,
+    beforeSpawn,
     timeoutMs: GIT_TIMEOUT_MS,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   })

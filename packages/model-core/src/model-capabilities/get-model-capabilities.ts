@@ -144,6 +144,8 @@ export function getModelCapabilities(input: GetModelCapabilitiesInput): ModelCap
   const runtimeSnapshotEntry = findSnapshotEntry(runtimeSnapshot, input.providerID, snapshotModelIDs)
   const bundledSnapshotEntry = findSnapshotEntry(bundledSnapshot, input.providerID, snapshotModelIDs)
   const snapshotEntry = runtimeSnapshotEntry ?? bundledSnapshotEntry
+  const snapshotMaxOutputTokens =
+    snapshotEntry?.lowerOutputLimits?.[input.providerID.trim()] ?? snapshotEntry?.limit?.output
   const heuristicFamily = detectHeuristicModelFamily(canonicalization.canonicalModelID)
 
   const runtimeVariants = readRuntimeModelVariants(runtimeModel)
@@ -205,11 +207,7 @@ export function getModelCapabilities(input: GetModelCapabilitiesInput): ModelCap
   const supportsTopPSource: ModelCapabilitiesDiagnostics["supportsTopP"]["source"] =
     runtimeTopP !== undefined ? "runtime" : override?.supportsTopP !== undefined ? "override" : "none"
   const maxOutputTokensSource: ModelCapabilitiesDiagnostics["maxOutputTokens"]["source"] =
-    runtimeMaxOutputTokens !== undefined
-      ? "runtime"
-      : snapshotEntry?.limit?.output !== undefined
-        ? snapshotSource
-        : "none"
+    runtimeMaxOutputTokens !== undefined ? "runtime" : snapshotMaxOutputTokens !== undefined ? snapshotSource : "none"
   const toolCallSource: ModelCapabilitiesDiagnostics["toolCall"]["source"] =
     runtimeToolCall !== undefined ? "runtime" : snapshotEntry?.toolCall !== undefined ? snapshotSource : "none"
   const modalitiesSource: ModelCapabilitiesDiagnostics["modalities"]["source"] =
@@ -235,7 +233,7 @@ export function getModelCapabilities(input: GetModelCapabilitiesInput): ModelCap
       override?.supportsThinking ?? runtimeThinking ?? snapshotEntry?.reasoning ?? heuristicFamily?.supportsThinking,
     supportsTemperature: runtimeTemperature ?? override?.supportsTemperature ?? snapshotEntry?.temperature,
     supportsTopP: runtimeTopP ?? override?.supportsTopP,
-    maxOutputTokens: runtimeMaxOutputTokens ?? snapshotEntry?.limit?.output,
+    maxOutputTokens: runtimeMaxOutputTokens ?? snapshotMaxOutputTokens,
     toolCall: runtimeToolCall ?? snapshotEntry?.toolCall,
     modalities: runtimeModalities ?? snapshotEntry?.modalities,
     diagnostics: {

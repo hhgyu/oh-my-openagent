@@ -78,6 +78,7 @@ export const OmoMemoryRecallSchema = z
     max_concurrent_wakes: z.number().int().positive().default(2),
     tool_budget: z.number().int().positive().default(8),
     query_expansion: z.boolean().default(false),
+    session_model_fallback: z.boolean().default(false),
   })
   .strict()
 
@@ -225,6 +226,7 @@ export const OmoMemoryRecallLayerSchema = z
     max_concurrent_wakes: z.number().int().positive().optional(),
     tool_budget: z.number().int().positive().optional(),
     query_expansion: z.boolean().optional(),
+    session_model_fallback: z.boolean().optional(),
   })
   .strict()
 
@@ -400,6 +402,7 @@ export const OmoMemorySettingsSchema = z
       max_concurrent_wakes: 2,
       tool_budget: 8,
       query_expansion: false,
+      session_model_fallback: false,
     }),
     project_scope: OmoMemoryProjectScopeSchema.default({ nudge: true, recall: true }),
     projection: OmoMemoryProjectionSchema.default({ max_entries_per_directory: 0, max_bytes: 40960 }),

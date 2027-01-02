@@ -18,7 +18,13 @@ import { observeLifecycleStore } from "./observed-lifecycle-store"
 
 export { bounded, signal } from "./live-parent-clock"
 
-export function liveParentFixture(mode: "in-process" | "child-process" | "host-session" = "in-process") {
+/** A live pid the real process reader can identify; signals go to the fixture signaller, never the OS. */
+export const CHILD_PID = process.ppid > 0 ? process.ppid : process.pid
+
+export function liveParentFixture(
+  mode: "in-process" | "child-process" | "host-session" = "in-process",
+  overrides: Record<string, unknown> = {},
+) {
   let backing = tempStore()
   const messages: ParentNotifierMessage[] = []
   const terminals: TaskRecord[] = []
@@ -64,7 +70,7 @@ export function liveParentFixture(mode: "in-process" | "child-process" | "host-s
   const runner = new FakeRunner()
   const alivePids = new Set<number>()
   const signals: number[] = []
-  if (mode === "child-process") runner.childPid = 42424
+  if (mode === "child-process") runner.childPid = CHILD_PID
   const config = settings({
     default_concurrency: 1,
     global_concurrency: 0,
@@ -259,7 +265,7 @@ export function liveParentFixture(mode: "in-process" | "child-process" | "host-s
         mkdirSync(sessions, { recursive: true })
         writeFileSync(join(sessions, "child.jsonl"), '{"type":"session","id":"fixture-session"}\n')
       }
-      if (mode === "child-process") alivePids.add(42424)
+      if (mode === "child-process") alivePids.add(CHILD_PID)
       if (mode === "host-session") {
         const identity = hostSession(result.task_id)
         store.mutate(result.task_id, (record) => ({

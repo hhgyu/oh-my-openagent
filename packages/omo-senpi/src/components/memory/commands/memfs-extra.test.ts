@@ -220,7 +220,9 @@ describe("/memfs tokens", () => {
     // given
     const { repoDir, pi, ctx } = await harness()
     const persona = await readFile(join(repoDir, "system", "persona.md"), "utf8")
-    const expected = Math.ceil(Buffer.byteLength(persona, "utf8") / 4)
+    // the estimate covers what the prompt receives: the persona body, without its header
+    const body = persona.slice(persona.lastIndexOf("---\n") + 4).trimEnd()
+    const expected = Math.ceil(Buffer.byteLength(body, "utf8") / 4)
 
     // when
     const text = await invoke(pi, "memfs", "tokens", ctx)

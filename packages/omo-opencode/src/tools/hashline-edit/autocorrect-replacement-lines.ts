@@ -1,6 +1,4 @@
 export {
-  stripTrailingContinuationTokens,
-  stripMergeOperatorChars,
   restoreOldWrappedLines,
   maybeExpandSingleLineMerge,
   restoreIndentForPairedReplacement,

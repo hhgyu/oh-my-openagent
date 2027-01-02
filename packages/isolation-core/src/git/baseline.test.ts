@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { repo, git } from "../backends/git-fixture"
 import {
@@ -10,6 +10,7 @@ import {
   type BaselineReadRetryDetails,
 } from "./baseline"
 import { captureDeltaPatch } from "./delta"
+import { seedDirtyState } from "../backends/rcopy"
 import { parseDiffGitLinePaths } from "./synthetic-tree"
 import { GitCommandError, GitCommandTimeoutError, runGit } from "./command"
 
@@ -195,3 +196,35 @@ test("Git failures retain command, exit code and stderr", async () => {
     expect((error as GitCommandError).stderr).toContain("fatal")
   }
 })
+
+for (const [key, value] of [
+  ["diff.noprefix", "true"],
+  ["diff.context", "0"],
+  ["color.diff", "always"],
+] as const) {
+  test(`#given ${key}=${value} #when a dirty checkout is compared and seeded #then every path keeps its directory`, async () => {
+    // given
+    const { repoRoot, root } = await setup()
+    await git(repoRoot, "config", key, value)
+    await mkdir(join(repoRoot, "sub"))
+    await writeFile(join(repoRoot, "sub", "tracked"), "1\n2\n3\n4\n5\n")
+    await git(repoRoot, "add", ".")
+    await git(repoRoot, "commit", "-m", "sub")
+    await writeFile(join(repoRoot, "sub", "tracked"), "1\n2\nwip\n4\n5\n")
+    await writeFile(join(repoRoot, "sub", "untracked"), "new\n")
+    const baseline = await captureBaseline(repoRoot)
+    const seeded = join(root, "seeded")
+    await git(root, "clone", "-q", repoRoot, seeded)
+    const isolated = await child(repoRoot, root)
+
+    // when
+    await seedDirtyState(repoRoot, seeded)
+    await mkdir(join(isolated, "other"))
+    await rename(join(isolated, "sub", "untracked"), join(isolated, "other", "untracked"))
+    const delta = await captureDeltaPatch(isolated, baseline)
+
+    // then
+    expect(await readFile(join(seeded, "sub", "tracked"), "utf8")).toContain("wip")
+    expect(paths(delta.rootPatch)).toEqual(["other/untracked", "sub/untracked"])
+  })
+}

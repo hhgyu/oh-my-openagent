@@ -8,9 +8,9 @@ import { isMemoryContentPath } from "../memfs/paths"
 import { parseCatFileBatch } from "../git/repo-tree"
 import { scanSecretLikeMaterial } from "../sync/redact"
 import { restampContent } from "../tools/claim-frontmatter"
-import { noteLines } from "./completion-note-text"
-import { isReadOnlyNote } from "./completion-protected"
+import { isReadOnlyNote, mayChangeNote } from "./completion-protected"
 import { literalPathspecRunner, readDroppedTrailers, type Run } from "./completion-repair"
+import { undoesWithoutLoss } from "./completion-stopped-rename"
 import { listTree, must, removedPaths } from "./link-removals"
 import { repointLinks } from "./link-rewrite"
 
@@ -44,6 +44,7 @@ export async function recognizeLinkRepair(
   dir: string,
   baseSha: string,
   tipSha: string,
+  kind: "reflection" | "dream",
 ): Promise<RecognizedLinkRepair | undefined> {
   const run = literalPathspecRunner(exec, dir)
   const parents = (await must(run, ["rev-list", "--parents", "-n", "1", tipSha])).trim().split(/\s+/).slice(1)
@@ -56,7 +57,7 @@ export async function recognizeLinkRepair(
   const paths = changed.filter((_, index) => index % 2 === 1)
   if (paths.length === 0 || changed.some((entry, index) => index % 2 === 0 && entry !== "M")) return undefined
   const skip = new Set((await readDroppedTrailers(exec, dir, baseSha, runTip)).map((entry) => entry.path))
-  const writes = await planLinkRepair(run, baseSha, runTip, skip)
+  const writes = await planLinkRepair(run, baseSha, runTip, (path) => !skip.has(path) && mayChangeNote(path, kind))
   if (writes.size !== paths.length) return undefined
   for (const path of paths) {
     const planned = writes.get(path)
@@ -80,9 +81,11 @@ export async function applyLinkRepair(
   runTip: string,
   dropped: readonly string[],
   prior: RecognizedLinkRepair | undefined,
+  kind: "reflection" | "dream",
 ): Promise<LinkRepair | undefined> {
   const run = literalPathspecRunner(exec, dir)
-  const writes = await planLinkRepair(run, baseSha, runTip, new Set(dropped))
+  const skip = new Set(dropped)
+  const writes = await planLinkRepair(run, baseSha, runTip, (path) => !skip.has(path) && mayChangeNote(path, kind))
   if (writes.size === 0) return undefined
   let tipSha: string
   if (prior !== undefined && prior.runTip === runTip && sameWrites(prior.writes, writes)) {
@@ -117,7 +120,7 @@ async function planLinkRepair(
   run: Run,
   baseSha: string,
   runTip: string,
-  skip: ReadonlySet<string>,
+  mayRepair: (path: string) => boolean,
 ): Promise<Map<string, string>> {
   const tree = await listTree(run, runTip)
   const live = new Set(tree.map((entry) => entry.path))
@@ -126,7 +129,7 @@ async function planLinkRepair(
   if (removed.size === 0) return writes
   const notes = new Set(
     tree
-      .filter((entry) => entry.regular && entry.path.endsWith(".md") && !skip.has(entry.path))
+      .filter((entry) => entry.regular && entry.path.endsWith(".md") && mayRepair(entry.path))
       .map((entry) => entry.path),
   )
   const candidates = new Set([...movedFrom.keys(), ...(await notesNaming(run, runTip, [...removed.keys()]))])
@@ -143,9 +146,13 @@ async function planLinkRepair(
 
 /**
  * Notes the run removed or moved away that a note the repair leaves alone still links to, with the reason: such a note
- * (read-only, which is never rewritten, or an entry in `kept` that has or gets its old text back) keeps its old link,
+ * (read-only or a facts note a reflection may not change, which are never rewritten, or an entry in `kept` that has or
+ * gets its old text back) keeps its old link,
  * so the old destination has to stay. A note that comes back this way is checked for its own links to removed notes
- * too. The caller lists the agreements ledger in `kept`; this module, which the SDK bundles, imports no agreement code.
+ * too. A `kept` note is read only at that old text: a link that only its rejected edit has protects nothing. Where the
+ * note that has to stay was renamed, the new name and the notes pointed at it are returned as well, so that no second
+ * copy remains, as far as that loses nothing (`undoesWithoutLoss`). The caller lists the agreements ledger in `kept`;
+ * this module, which the SDK bundles, imports no agreement code.
  */
 export async function findLinkedRemovals(
   exec: GitExec,
@@ -153,6 +160,7 @@ export async function findLinkedRemovals(
   baseSha: string,
   runTip: string,
   kept: ReadonlySet<string>,
+  kind: "reflection" | "dream",
 ): Promise<Map<string, string>> {
   const run = literalPathspecRunner(exec, dir)
   const [after, before] = [await blobIds(run, runTip), await blobIds(run, baseSha)]
@@ -161,30 +169,85 @@ export async function findLinkedRemovals(
   if (removed.size === 0) return needed
   // A kept note is read at its old text; one the run created has none and goes away.
   let wave = [
-    ...(await notesNaming(run, runTip, [...removed.keys()])).map((path) => [path, after.get(path), false] as const),
+    ...(await notesNaming(run, runTip, [...removed.keys()]))
+      .filter((path) => !kept.has(path))
+      .map((path) => [path, after.get(path), false] as const),
     ...[...kept].map((path) => [path, before.get(path), true] as const),
   ]
   while (wave.length > 0) {
-    const ids = [...new Set(wave.flatMap(([, id]) => id ?? []))]
-    const batch = await run(["cat-file", "--batch"], undefined, `${ids.join("\n")}\n`)
-    if (batch.code !== 0) throw new Error(batch.stderr.trim() || "git cat-file --batch failed")
-    const texts = parseCatFileBatch(batch.stdoutBytes ?? Buffer.from(batch.stdout))
+    const texts = await blobTexts(
+      run,
+      wave.flatMap(([, id]) => id ?? []),
+    )
     const next: typeof wave = []
     for (const [path, id, old] of wave) {
       const text = id === undefined ? undefined : texts.get(id)
-      if (text === undefined || !(old || isReadOnlyNote(text))) continue
-      noteLines(path, FRONTMATTER_RE.exec(text)?.[2] ?? text, (target, wiki) => {
-        const gone = wiki && !removed.has(target) ? `${target}.md` : target
-        if (removed.has(gone) && !needed.has(gone)) {
-          needed.set(gone, `${path} stays as it was and links to this note`)
-          next.push([gone, before.get(gone), true])
+      if (text === undefined || !(old || isReadOnlyNote(text) || !mayChangeNote(path, kind))) continue
+      for (const gone of removed.keys()) {
+        if (needed.has(gone) || !linksTo(path, text, gone, after)) continue
+        needed.set(gone, `${path} stays as it was and links to this note`)
+        next.push([gone, before.get(gone), true])
+        const successor = removed.get(gone)
+        if (successor?.kind !== "moved" || kept.has(gone) || kept.has(successor.path)) continue
+        for (const back of await stoppedRename(run, runTip, before, after, gone, successor.path, kept)) {
+          if (needed.has(back) || kept.has(back)) continue
+          needed.set(back, `${gone} stays, so its rename to ${successor.path} is undone`)
+          next.push([back, before.get(back), true])
         }
-        return target
-      })
+      }
     }
     wave = next
   }
   return needed
+}
+
+/** The paths that go back when the rename of `from` to `to` is undone as a whole; none where that would lose text. */
+async function stoppedRename(
+  run: Run,
+  runTip: string,
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  from: string,
+  to: string,
+  kept: ReadonlySet<string>,
+): Promise<string[]> {
+  const others = new Map([...after].filter(([path]) => path !== to))
+  // A kept note gets its old text back anyway, so what the run wrote in it says nothing here.
+  const naming = (await notesNaming(run, runTip, [to])).filter(
+    (path) => !kept.has(path) && others.get(path) !== before.get(path),
+  )
+  const ids = [before.get(from), after.get(to), ...naming.flatMap((path) => [before.get(path), after.get(path)])]
+  const texts = await blobTexts(
+    run,
+    ids.flatMap((id) => id ?? []),
+  )
+  const text = (ids: ReadonlyMap<string, string>, path: string): string | undefined => texts.get(ids.get(path) ?? "")
+  const repointed = naming.flatMap((path) => {
+    const now = others.get(path) === undefined ? undefined : text(after, path)
+    return now === undefined || !linksTo(path, now, to, others)
+      ? []
+      : [{ path, before: text(before, path), after: now }]
+  })
+  const [old, moved] = [text(before, from), text(after, to)]
+  if (old === undefined || moved === undefined) return []
+  const live = new Set(after.keys())
+  if (!undoesWithoutLoss({ path: from, text: old }, { path: to, text: moved }, repointed, live)) return []
+  return [to, ...repointed.map((note) => note.path)]
+}
+
+async function blobTexts(run: Run, ids: readonly string[]): Promise<Map<string, string>> {
+  const batch = await run(["cat-file", "--batch"], undefined, `${[...new Set(ids)].join("\n")}\n`)
+  if (batch.code !== 0) throw new Error(batch.stderr.trim() || "git cat-file --batch failed")
+  return parseCatFileBatch(batch.stdoutBytes ?? Buffer.from(batch.stdout))
+}
+
+/**
+ * Whether the note links to `gone`, read the way the link repair and the audit read a link: the repair would rewrite
+ * this note if that path were dropped.
+ */
+function linksTo(path: string, content: string, gone: string, live: ReadonlyMap<string, string>): boolean {
+  const targets = { live: new Set(live.keys()), removed: new Map([[gone, { kind: "removed" } as const]]) }
+  return repointLinks(path, content, targets) !== content
 }
 
 /** Path -> blob id of every file at `revision`. */

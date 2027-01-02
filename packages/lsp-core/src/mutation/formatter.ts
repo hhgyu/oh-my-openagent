@@ -207,15 +207,16 @@ async function formatOne(
   } catch {
     return { status: "missing", added: 0, removed: 0 }
   }
+  let timer: ReturnType<typeof setTimeout> | undefined
   const exit = await Promise.race([
     childExit(child),
-    new Promise<"timeout">((resolve) =>
-      setTimeout(() => {
+    new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => {
         child.kill("SIGKILL")
         resolve("timeout")
-      }, timeoutMs),
-    ),
-  ])
+      }, timeoutMs)
+    }),
+  ]).finally(() => clearTimeout(timer))
   if (exit === "spawn-failed") return { status: "missing", added: 0, removed: 0 }
   if (exit !== 0) {
     writeFileSync(filePath, before)

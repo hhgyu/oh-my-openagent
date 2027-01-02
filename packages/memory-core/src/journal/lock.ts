@@ -45,6 +45,7 @@ function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
 
 /** How long a contender waits for another process's lock, measured with Date.now() from its own turn. */
 export const ACQUISITION_WAIT_MS = 5_000
+const CLAIM_LIFETIME_MS = 60_000
 const RETRY_DELAY_MS = 10
 
 type OwnerPayload = { readonly pid: number; readonly startIdentity: string }
@@ -151,25 +152,65 @@ async function writeOwner(lockPath: string, fd: number): Promise<void> {
 }
 
 /**
- * Best-effort reclaim of a lock whose owner is provably gone. A dead pid (ESRCH) or a live
- * pid whose recorded start identity no longer matches (pid reuse) is reclaimed; a payload-free
- * file older than the acquisition wait is reclaimed as an artifact of a creator that died
- * between open and write. New contenders hold the directory kernel lock while judging and
- * removing it; old processes and flock-less filesystems keep the read-recheck fallback.
+ * Whether the lock at `path` was left behind: a dead pid (ESRCH), a live pid whose recorded start
+ * identity no longer matches (pid reuse), or a payload-free file older than the acquisition wait,
+ * whose creator died between open and write.
+ */
+async function isAbandoned(path: string): Promise<boolean> {
+  const snapshot = readRawIfPresent(path)
+  if (snapshot === null) return false
+  const current = pathStat(path)
+  if (current === null) return false
+  const owner = parseOwner(snapshot)
+  const abandoned = owner === null ? Date.now() - current.mtimeMs > ACQUISITION_WAIT_MS : await isOwnerDead(owner)
+  return abandoned && readRawIfPresent(path) === snapshot
+}
+
+/** A reclaim takes milliseconds: a claim this old is left over, whoever it names. A younger one goes with its owner. */
+async function isClaimAbandoned(claimPath: string): Promise<boolean> {
+  const current = pathStat(claimPath)
+  if (current === null) return false
+  if (Date.now() - current.mtimeMs > CLAIM_LIFETIME_MS) return true
+  const raw = readRawIfPresent(claimPath) ?? ""
+  const owner = raw.endsWith("\n") ? parseOwner(raw) : null
+  return owner !== null && (await isOwnerDead(owner))
+}
+
+/**
+ * Takes the claim that lets one contender remove the stale lock, on every system. An abandoned claim is only removed
+ * here and taken on a later try, so that another contender that judged it too finds it gone rather than replaced.
+ */
+async function claimReclaim(claimPath: string): Promise<boolean> {
+  let fd: number
+  try {
+    fd = openSync(claimPath, "wx", 0o600)
+  } catch (error) {
+    const code = errorCode(error)
+    // Windows answers EPERM or EACCES while a removed file is still open somewhere: try again later.
+    if (code === "EPERM" || code === "EACCES") return false
+    if (code !== "EEXIST") throw error
+    if (await isClaimAbandoned(claimPath)) unlinkIfPresent(claimPath)
+    return false
+  }
+  await writeOwner(claimPath, fd)
+  closeQuietly(fd)
+  return true
+}
+
+/**
+ * Reclaims a lock whose owner is provably gone. The lock is judged again under the claim: only the claim's holder
+ * removes a stale lock, so the file it judged is the file it removes. An older omo takes no claim and can still remove
+ * a lock another process has just taken. New contenders also hold the directory kernel lock where there is one.
  */
 async function tryReclaimStaleLock(lockPath: string): Promise<void> {
-  const snapshot = readRawIfPresent(lockPath)
-  if (snapshot === null) return
-  const current = pathStat(lockPath)
-  if (current === null) return
-  const owner = parseOwner(snapshot)
-  if (owner !== null) {
-    if (!(await isOwnerDead(owner))) return
-  } else if (Date.now() - current.mtimeMs <= ACQUISITION_WAIT_MS) {
-    return
+  if (!(await isAbandoned(lockPath))) return
+  const claimPath = `${lockPath}.reclaim`
+  if (!(await claimReclaim(claimPath))) return
+  try {
+    if (await isAbandoned(lockPath)) unlinkIfPresent(lockPath)
+  } finally {
+    unlinkIfPresent(claimPath)
   }
-  if (readRawIfPresent(lockPath) !== snapshot) return
-  unlinkIfPresent(lockPath)
 }
 
 function throwIfDeadlinePassed(lockPath: string, deadline: number, signal: AbortSignal | undefined): void {

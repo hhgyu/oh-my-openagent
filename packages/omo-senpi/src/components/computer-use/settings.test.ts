@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
+import { resolve } from "node:path"
+
 import { resolveOmoComputerSettings } from "./settings"
 
 describe("computer settings bridge", () => {
@@ -30,5 +32,18 @@ describe("computer settings bridge", () => {
       macosKeyPriming: "off",
       trace: false,
     })
+  })
+
+  test("#given a relative engine_path #when resolved #then it is looked up in the home directory", () => {
+    const previous = process.env["HOME"]
+    process.env["HOME"] = "/home/own"
+    try {
+      expect(resolveOmoComputerSettings({ engine_path: "tools/engine" }, "darwin").enginePath).toBe(
+        resolve("/home/own/tools/engine"),
+      )
+    } finally {
+      if (previous === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = previous
+    }
   })
 })

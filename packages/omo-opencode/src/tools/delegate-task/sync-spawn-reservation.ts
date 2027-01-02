@@ -13,11 +13,12 @@ export interface SyncSpawnReservation {
 export async function reserveSyncSubagentSpawn(
   executorCtx: Pick<ExecutorContext, "manager">,
   parentContext: Pick<ParentContext, "sessionID">,
+  abort?: AbortSignal,
 ): Promise<SyncSpawnReservation> {
   const { manager } = executorCtx
   const reservation =
     typeof manager?.reserveSubagentSpawn === "function"
-      ? await manager.reserveSubagentSpawn(parentContext.sessionID)
+      ? await manager.reserveSubagentSpawn(parentContext.sessionID, undefined, abort)
       : undefined
 
   if (reservation?.spawnContext) {
@@ -29,7 +30,7 @@ export async function reserveSyncSubagentSpawn(
 
   if (typeof manager?.assertCanSpawn === "function") {
     return {
-      spawnContext: await manager.assertCanSpawn(parentContext.sessionID),
+      spawnContext: await manager.assertCanSpawn(parentContext.sessionID, abort),
       reservation,
     }
   }

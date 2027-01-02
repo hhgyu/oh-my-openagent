@@ -30,14 +30,15 @@ export function collectLineRefs(edits: HashlineEdit[]): string[] {
 
 export function detectOverlappingRanges(edits: HashlineEdit[]): string | null {
   const ranges: { start: number; end: number; idx: number }[] = []
+  const inserts: { op: "append" | "prepend"; line: number; idx: number }[] = []
   for (let i = 0; i < edits.length; i++) {
     const edit = edits[i]
-    if (edit.op !== "replace" || !edit.end) continue
-    const start = parseLineRef(edit.pos).line
-    const end = parseLineRef(edit.end).line
-    ranges.push({ start, end, idx: i })
+    if (edit.op === "replace") {
+      ranges.push({ start: parseLineRef(edit.pos).line, end: parseLineRef(edit.end ?? edit.pos).line, idx: i })
+    } else if (edit.pos) {
+      inserts.push({ op: edit.op, line: parseLineRef(edit.pos).line, idx: i })
+    }
   }
-  if (ranges.length < 2) return null
 
   ranges.sort((a, b) => a.start - b.start || a.end - b.end)
   for (let i = 1; i < ranges.length; i++) {
@@ -46,11 +47,28 @@ export function detectOverlappingRanges(edits: HashlineEdit[]): string | null {
     if (curr.start <= prev.end) {
       return (
         `Overlapping range edits detected: ` +
-        `edit ${prev.idx + 1} (lines ${prev.start}-${prev.end}) overlaps with ` +
-        `edit ${curr.idx + 1} (lines ${curr.start}-${curr.end}). ` +
-        `Use pos-only replace for single-line edits.`
+        `edit ${prev.idx + 1} (${describeLines(prev)}) overlaps with ` +
+        `edit ${curr.idx + 1} (${describeLines(curr)}). ` +
+        `Replace each line in only one edit.`
+      )
+    }
+  }
+
+  for (const insert of inserts) {
+    const lineBefore = insert.op === "append" ? insert.line : insert.line - 1
+    const range = ranges.find(({ start, end }) => start <= lineBefore && lineBefore < end)
+    if (range) {
+      return (
+        `Overlapping range edits detected: ` +
+        `edit ${insert.idx + 1} (${insert.op} at line ${insert.line}) inserts inside ` +
+        `edit ${range.idx + 1} (${describeLines(range)}). ` +
+        `Put the inserted lines into that replace, or insert directly before or after its range.`
       )
     }
   }
   return null
+}
+
+function describeLines({ start, end }: { start: number; end: number }): string {
+  return start === end ? `line ${start}` : `lines ${start}-${end}`
 }

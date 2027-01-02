@@ -1,6 +1,6 @@
 import { parseCatFileBatch } from "../git/repo-tree"
 import { FRONTMATTER_RE } from "../memfs/frontmatter-scalar"
-import { noteLines } from "./completion-note-text"
+import { countedAsBefore, noteLines, type NoteLine } from "./completion-note-text"
 
 type Git = (
   argv: readonly string[],
@@ -8,7 +8,9 @@ type Git = (
 ) => Promise<{ readonly stdout: string; readonly stdoutBytes?: Buffer }>
 
 interface Note {
+  /** Each line as it counts. */
   readonly lines: readonly string[]
+  readonly written: readonly NoteLine[]
   /** The notes its links lead to. */
   readonly links: ReadonlySet<string>
 }
@@ -55,15 +57,33 @@ class Copies {
     }
   }
 
-  /** The copies a note of `owner` can count on: all of them, or for a person's note that person's and nobody's. */
-  count(line: string, owner: string): number {
-    const owners = this.byLine.get(line)
-    if (owners === undefined) return 0
-    if (owner) return (owners.get(owner) ?? 0) + (owners.get("") ?? 0)
+  of(line: string, owner: string): number {
+    return this.byLine.get(line)?.get(owner) ?? 0
+  }
+
+  total(line: string): number {
     let all = 0
-    for (const copies of owners.values()) all += copies
+    for (const copies of this.byLine.get(line)?.values() ?? []) all += copies
     return all
   }
+
+  owners(line: string): Iterable<string> {
+    return this.byLine.get(line)?.keys() ?? []
+  }
+}
+
+/**
+ * Whether `owner` lost copies of `line` that the notes of nobody do not cover. One of their copies stands in for one
+ * person's loss only: two people who had the same line need two of them. That no copy is lost altogether is the
+ * caller's own count.
+ */
+function lostByPerson(was: Copies, now: Copies, line: string, owner: string): boolean {
+  if (now.of(line, owner) >= was.of(line, owner)) return false
+  let lost = 0
+  for (const person of was.owners(line)) {
+    if (person) lost += Math.max(0, was.of(line, person) - now.of(line, person))
+  }
+  return lost > now.of(line, "")
 }
 
 function tally(lines: readonly string[]): Map<string, number> {
@@ -98,22 +118,28 @@ export async function findLostLines(
   const ids = new Set([...tip.values(), ...changed.map(([, oid]) => oid)])
   const batch = await git(["cat-file", "--batch"], [...ids].join("\n") + "\n")
   const blobs = parseCatFileBatch(batch.stdoutBytes ?? Buffer.from(batch.stdout))
-  function read(from: string, oid: string): Note {
+  function read(from: string, oid: string, old?: Note): Note {
     const content = blobs.get(oid)
     if (content === undefined) throw new Error(`Cannot read memory blob ${oid}`)
     const links = new Set<string>()
-    const lines = noteLines(from, FRONTMATTER_RE.exec(content)?.[2] ?? content, (target, wiki) => {
+    const written = noteLines(from, FRONTMATTER_RE.exec(content)?.[2] ?? content, (target, wiki) => {
       const note = wiki && !known(target) && known(`${target}.md`) ? `${target}.md` : target
       const to = moved.get(note) ?? note
       links.add(to)
       return to
     })
-    return { lines, links }
+    const lines = old === undefined ? written.map((line) => line.counted) : countedAsBefore(written, old.written)
+    return { lines, written, links }
   }
 
   // A moved note's relative links are read from where they were written, as the link repair reads them.
-  const after = new Map([...tip].map(([path, oid]) => [path, read(movedFrom.get(path) ?? path, oid)]))
   const before = new Map(changed.map(([path, oid]) => [path, read(path, oid)]))
+  const after = new Map(
+    [...tip].map(([path, oid]) => {
+      const from = movedFrom.get(path) ?? path
+      return [path, read(from, oid, before.get(from))]
+    }),
+  )
   const [was, now] = [new Copies(), new Copies()]
   for (const path of base.keys()) was.add(path, (before.get(path) ?? after.get(path))?.lines ?? [], 1)
   for (const [path, note] of after) now.add(path, note.lines, 1)
@@ -155,8 +181,7 @@ export async function findLostLines(
       let lost = 0
       for (const [line, copies] of tally(old.lines)) {
         if ((held.get(line) ?? 0) >= copies) continue
-        if (soul || now.count(line, owner) < was.count(line, owner) || now.count(line, "") < was.count(line, ""))
-          lost += 1
+        if (soul || now.total(line) < was.total(line) || (owner && lostByPerson(was, now, line, owner))) lost += 1
       }
       if (lost > 0) {
         const reason = `the dream would lose ${lost} line${lost === 1 ? "" : "s"}`

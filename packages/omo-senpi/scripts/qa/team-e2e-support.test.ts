@@ -65,6 +65,26 @@ describe("team e2e injection evidence", () => {
     expect(count).toBe(1)
   })
 
+  it("#given the envelope delivered once and also copied into engine bookkeeping #when counting #then only the delivery counts", () => {
+    // given
+    const fixture = createFixture()
+    const envelope = `<peer_message from="lead" messageId="${fixture.leadMessageId}">\nCRASH-ONCE\n</peer_message>`
+    const sessions = memberSessionDir(fixture.sandbox, fixture.taskId)
+    mkdirSync(sessions, { recursive: true })
+    const entries = [
+      { type: "custom_message", customType: "senpi-task:team-message", content: envelope },
+      { type: "custom", customType: "work-custody", data: { content: envelope } },
+      { type: "custom", customType: "session-notice", data: { content: envelope } },
+    ]
+    writeFileSync(join(sessions, "session.jsonl"), entries.map((entry) => JSON.stringify(entry)).join("\n"))
+
+    // when
+    const count = sessionEnvelopeCount(fixture.sandbox, fixture.taskId, fixture.leadMessageId)
+
+    // then
+    expect(count).toBe(1)
+  })
+
   it("#given a sandbox without a legacy project state dir #when team paths resolve #then they live in the agent dir, not the project", () => {
     // given
     const fixture = createFixture()

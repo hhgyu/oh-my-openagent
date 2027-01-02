@@ -11,7 +11,14 @@ import type { TaskRecordStore } from "../store"
 import { acquireSessionAdmissionLease } from "./admission-lease"
 import { createTaskLifecycle } from "./create"
 import type { ProcessSignaller, RespawnResult } from "./port"
-import { cleanupProjects, FakeRegistry, seedRecord, settings, tempStore } from "./__fixtures__/lifecycle-fakes"
+import {
+  cleanupProjects,
+  FAKE_CHILD_START,
+  FakeRegistry,
+  seedRecord,
+  settings,
+  tempStore,
+} from "./__fixtures__/lifecycle-fakes"
 import { NO_HOST_ENDPOINT } from "./host-session"
 
 afterEach(cleanupProjects)
@@ -79,6 +86,7 @@ function injectedHarness(
       signals.push({ pid, signal })
       alive.delete(pid)
     },
+    startIdentity: () => FAKE_CHILD_START,
   }
   const lifecycle = createTaskLifecycle({
     hostEndpoint: NO_HOST_ENDPOINT,
@@ -186,8 +194,15 @@ describe("reconcileOnSessionStart scoped revival", () => {
     const result = await harness.lifecycle.reconcileOnSessionStart(parentSessionId)
 
     // then
-    expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "foreign_live_owner" })
-    expect(harness.store.load(record.task_id)).toEqual({ ...record, terminal_at: record.updated_at })
+    expect(result.outcomes).toContainEqual({
+      task_id: record.task_id,
+      kind: "deferred",
+      reason: "foreign_live_owner",
+    })
+    expect(harness.store.load(record.task_id)).toEqual({
+      ...record,
+      terminal_at: record.updated_at,
+    })
     expect(harness.signals).toHaveLength(0)
   })
 
@@ -348,7 +363,11 @@ describe("reconcileOnSessionStart scoped revival", () => {
 
     // then
     expect(harness.launches).toHaveLength(0)
-    expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "lock_contended" })
+    expect(result.outcomes).toContainEqual({
+      task_id: record.task_id,
+      kind: "deferred",
+      reason: "lock_contended",
+    })
     expect(harness.store.load(record.task_id)?.residency_state).toBe("persisted_only")
   })
 
@@ -378,7 +397,11 @@ describe("reconcileOnSessionStart scoped revival", () => {
     const result = await harness.lifecycle.reconcileOnSessionStart(parentSessionId)
 
     // then
-    expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "model_unavailable" })
+    expect(result.outcomes).toContainEqual({
+      task_id: record.task_id,
+      kind: "deferred",
+      reason: "model_unavailable",
+    })
     expect(harness.store.load(record.task_id)?.residency_state).toBe("persisted_only")
     expect(harness.store.load(record.task_id)?.host_pid).toBeUndefined()
   })
@@ -435,7 +458,10 @@ describe("reconcileOnSessionStart scoped revival", () => {
         execution_mode: "in-process",
       }),
     )
-    harness.store.mutate(record.task_id, (fresh) => ({ ...fresh, suspension_reason: "session_quit" }))
+    harness.store.mutate(record.task_id, (fresh) => ({
+      ...fresh,
+      suspension_reason: "session_quit",
+    }))
     persistSession(harness.store, record.task_id)
 
     // when
@@ -484,7 +510,11 @@ describe("reconcileOnSessionStart scoped revival", () => {
     const result = await harness.lifecycle.reconcileOnSessionStart(parentSessionId)
 
     // then
-    expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "rollback_failed" })
+    expect(result.outcomes).toContainEqual({
+      task_id: record.task_id,
+      kind: "deferred",
+      reason: "rollback_failed",
+    })
     expect(harness.store.load(record.task_id)?.residency_state).toBe("resident")
     expect(harness.store.load(record.task_id)?.host_pid).toBe(hostPid)
   })
@@ -527,7 +557,11 @@ describe("reconcileOnSessionStart scoped revival", () => {
     const result = await harness.lifecycle.reconcileOnSessionStart(parentSessionId)
 
     // then
-    expect(result.outcomes).toContainEqual({ task_id: blocked.task_id, kind: "deferred", reason: "lock_contended" })
+    expect(result.outcomes).toContainEqual({
+      task_id: blocked.task_id,
+      kind: "deferred",
+      reason: "lock_contended",
+    })
     expect(result.outcomes.find((entry) => entry.task_id === healthy.task_id)?.kind).toBe("resumed")
   })
 
@@ -580,7 +614,10 @@ describe("reconcileOnSessionStart scoped revival", () => {
       residency_state: "persisted_only",
       execution_mode: "in-process",
     })
-    store.replace({ ...withV1(store, seeded, "persisted effective prompt"), pending_steering: queue })
+    store.replace({
+      ...withV1(store, seeded, "persisted effective prompt"),
+      pending_steering: queue,
+    })
     const lifecycle = createTaskLifecycle({
       hostEndpoint: NO_HOST_ENDPOINT,
       store,
@@ -695,6 +732,7 @@ describe("reconcileOnSessionStart scoped revival", () => {
         residency_state: "resident",
         execution_mode: "process",
         pid: 7331,
+        identified: true,
         host_pid: 9999,
       }),
     )
@@ -869,7 +907,11 @@ describe("reconcileOnSessionStart scoped revival", () => {
     held.lease.release()
 
     // then
-    expect(result.outcomes).toContainEqual({ task_id: record.task_id, kind: "deferred", reason: "lock_contended" })
+    expect(result.outcomes).toContainEqual({
+      task_id: record.task_id,
+      kind: "deferred",
+      reason: "lock_contended",
+    })
   })
 })
 

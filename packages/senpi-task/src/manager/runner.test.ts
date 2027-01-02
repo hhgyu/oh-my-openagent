@@ -190,6 +190,42 @@ describe("createRpcManagedRunner", () => {
     expect(handle.pid).toBe(99)
   })
 
+  test("#given a managed spec that denies tools #when started #then the denial reaches the detached child's spec", async () => {
+    // given
+    const captured: RpcRunnerSpec[] = []
+    const managed = createRpcManagedRunner({
+      start: async (spec) => {
+        captured.push(spec)
+        return fakeRpcHandle()
+      },
+    })
+
+    // when
+    await managed.start({ ...managedSpec(), toolDenylist: ["bash"] })
+    await managed.start(managedSpec())
+
+    // then
+    expect(captured.map((spec) => spec.toolDenylist)).toEqual([["bash"], undefined])
+  })
+
+  test("#given a managed spec limited to some tools #when started #then the allowlist reaches the detached child's spec", async () => {
+    // given
+    const captured: RpcRunnerSpec[] = []
+    const managed = createRpcManagedRunner({
+      start: async (spec) => {
+        captured.push(spec)
+        return fakeRpcHandle()
+      },
+    })
+
+    // when
+    await managed.start({ ...managedSpec(), toolAllowlist: ["read"] })
+    await managed.start({ ...managedSpec(), toolAllowlist: [] })
+
+    // then
+    expect(captured.map((spec) => spec.toolAllowlist)).toEqual([["read"], []])
+  })
+
   test("#given a managed spec with a model #when started #then the model is threaded onto the rpc spec for the detached child", async () => {
     // given
     let captured: RpcRunnerSpec | undefined

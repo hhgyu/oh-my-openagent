@@ -5,6 +5,7 @@ import {
   loadProjectAgents,
   loadUserAgents,
   readOpencodeConfigAgents,
+  readOpencodeGlobalAgentSettings,
 } from "../features/claude-code-agent-loader"
 import { log, migrateAgentConfig } from "../shared"
 import type { AgentConfigRecord, AgentSourceMap, AgentSources, ApplyAgentConfigParams } from "./agent-config-types"
@@ -24,7 +25,7 @@ function migratePluginAgents(rawPluginAgents: Record<string, unknown>): AgentSou
 }
 
 function summarizeCustomAgents(
-  sources: Omit<AgentSources, "customAgentSummaries">,
+  sources: Omit<AgentSources, "customAgentSummaries" | "ownAgentSettings">,
 ): Array<{ name: string; description: string }> {
   return [
     ...Object.entries(sources.configAgent ?? {}),
@@ -84,6 +85,7 @@ export function loadAgentSources(params: ApplyAgentConfigParams): AgentSources {
 
   return {
     ...sources,
+    ownAgentSettings: readOpencodeGlobalAgentSettings(),
     customAgentSummaries: summarizeCustomAgents(sources),
   }
 }

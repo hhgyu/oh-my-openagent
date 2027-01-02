@@ -2,9 +2,13 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { existsSync, statSync } from "node:fs"
 import { utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { GitMemoryRepo } from "@oh-my-opencode/memory-core"
 import { readReflectionHealth } from "./health"
 import { emitReflectionHealthAlert } from "./health-alert"
+import { updateRunLedger } from "./run-artifacts"
 import { pending } from "./run-dream-disabled.test-support"
+import { createRunnerHarness } from "./runner.test-support"
+import { DreamFinalizationHeldError } from "./runner-finalization-result"
 import { cleanupFinalizationFixtures } from "./run-finalization.test-support"
 import { reconcileReflectionRuns } from "./run-reconciliation"
 
@@ -130,8 +134,8 @@ for (const stage of ["pending", "promoted"] as const) {
   })
 }
 
-for (const change of ["disabled", "broken", "landed"] as const) {
-  test(`#given a valid dream #when it becomes ${change} while waiting for the writer lock #then recovery ${change === "broken" ? "holds it" : change === "landed" ? "recognizes HEAD" : "drops it"}`, async () => {
+for (const change of ["disabled", "disabled while git status is read", "broken", "landed"] as const) {
+  test(`#given a valid dream #when it becomes ${change} under the writer lock #then recovery ${change === "broken" ? "holds it" : change === "landed" ? "recognizes HEAD" : "drops it"}`, async () => {
     const item = await pending("idle")
     await reconcileReflectionRuns({
       identity: item.identity,
@@ -143,7 +147,17 @@ for (const change of ["disabled", "broken", "landed"] as const) {
             Bun.spawnSync(["git", "merge", "--ff-only", item.validation.tipSha], { cwd: item.repo.dir }).exitCode,
           ).toBe(0)
         if (change === "broken") item.file("{")
-        else item.disable()
+        else if (change !== "disabled while git status is read") item.disable()
+        else {
+          const settledStatus = GitMemoryRepo.prototype.settledStatus
+          const status = spyOn(GitMemoryRepo.prototype, "settledStatus").mockImplementation(function (
+            this: GitMemoryRepo,
+          ) {
+            item.disable()
+            status.mockRestore()
+            return settledStatus.call(this)
+          })
+        }
         return operation()
       },
     })
@@ -158,3 +172,65 @@ for (const change of ["disabled", "broken", "landed"] as const) {
     }
   })
 }
+
+test("#given a merged dream #when its system/ size cannot be measured #then the merge is still recorded", async () => {
+  // given
+  const item = await pending("idle")
+  await updateRunLedger(join(item.runDir, "ledger.json"), { systemTokenBudget: 100, systemTokenTarget: 80 })
+  const base = await item.repo.head()
+  const lsTreeBlobs = GitMemoryRepo.prototype.lsTreeBlobs
+  // Only the measurement of the merge commit fails; the reads that lead to the merge are left alone.
+  const measure = spyOn(GitMemoryRepo.prototype, "lsTreeBlobs").mockImplementation(async function (
+    this: GitMemoryRepo,
+    revision: string,
+  ) {
+    if (revision !== base && revision === (await this.head())) throw new Error("git timed out")
+    return lsTreeBlobs.call(this, revision)
+  })
+  // when
+  try {
+    await reconcileReflectionRuns({
+      identity: item.identity,
+      reservation: item.store,
+      automaticDream: item.runtime.runner.automaticDream,
+    })
+  } finally {
+    measure.mockRestore()
+  }
+  // then
+  expect(await item.final()).toMatchObject({ outcome: "merged", integrationSha: await item.repo.head() })
+  expect((await item.store.readState()).active).toBeUndefined()
+})
+
+test("#given a live idle dream whose setting cannot be read when it finishes #when launched #then it stays reserved and unfailed", async () => {
+  // given
+  const harness = await createRunnerHarness({ childMode: "commit", dream: true })
+  const held = spyOn(harness.runner.automaticDream, "disabled").mockReturnValue("hold")
+  // when
+  const launched = harness.runner.launch(harness.run)
+  // then
+  try {
+    await expect(launched).rejects.toBeInstanceOf(DreamFinalizationHeldError)
+    expect((await harness.store.readState()).active?.runId).toBe(harness.run.runId)
+  } finally {
+    held.mockRestore()
+  }
+})
+
+test("#given a launch that ends held #when the identity runtime observes it #then no launch failure is logged", async () => {
+  // given
+  const item = await pending("idle")
+  const active = (await item.store.readState()).active
+  if (!active) throw new Error("Expected an active run")
+  const launch = spyOn(item.runtime.runner, "launch").mockRejectedValue(new DreamFinalizationHeldError(active.runId))
+  // when
+  try {
+    await item.runtime.launch(active)
+    // then
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(item.logs.filter((entry) => JSON.stringify(entry).includes("launch failed"))).toEqual([])
+    expect((await item.store.readState()).active?.runId).toBe(active.runId)
+  } finally {
+    launch.mockRestore()
+  }
+})
