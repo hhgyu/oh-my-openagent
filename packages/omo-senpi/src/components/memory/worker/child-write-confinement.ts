@@ -22,7 +22,8 @@ export const GIT_OWN_NAME = /^(\.git|(git[a-z0-9_-]{0,3}|gi[0-9a-f]{4})~\d+(\.|$
  *
  * A path's spelling is checked before anything looks at the disk: opening a UNC path makes Windows contact that
  * server and offer the user's sign-in. senpi's permission stage looks a `read` path up before any extension hook
- * runs, so the refusal of remote paths also sits on the `fs.promises` calls that stage makes.
+ * runs, so the refusal of remote paths also sits on the `fs.promises` calls that stage makes. Drive letters, colons,
+ * trailing dots or spaces and backslash shares mean something else only to Windows; elsewhere they are ordinary names.
  *
  * Inside the worktree it also keeps existing notes (#16207): `write` only creates files, a note marked `read_only: true`
  * stays as it is, and only a dream changes `notes/facts/`. `revert_file` takes an edit back to the run's launch commit and
@@ -48,6 +49,8 @@ export function writeChildWriteConfinement(
     readonly commitMessage: string
     readonly baseSha: string
     readonly kind: "reflection" | "dream"
+    /** Whose rules for spelling a path apply; the host's when absent. */
+    readonly platform?: NodeJS.Platform
   },
 ): Promise<void> {
   const roots = {
@@ -61,6 +64,7 @@ export function writeChildWriteConfinement(
     commitMessage: join(realpathSync.native(dirname(input.commitMessage)), basename(input.commitMessage)),
     baseSha: input.baseSha,
     dream: input.kind === "dream",
+    windows: (input.platform ?? process.platform) === "win32",
   }
   return writeFile(
     path,
@@ -90,8 +94,8 @@ function readable(target) {
   return target === ROOTS.root || insideTree(ROOTS.root, target) || ROOTS.inputs.includes(target)
 }
 
-// UNC and device paths, in both slash styles.
-const REMOTE = /^[\\\\/]{2}|^[\\\\/]\\?\\?[\\\\/]/
+// UNC and device paths, in both slash styles on Windows. Elsewhere a backslash is an ordinary character.
+const REMOTE = ROOTS.windows ? /^[\\\\/]{2}|^[\\\\/]\\?\\?[\\\\/]/ : /^\\/\\//
 const UNICODE_SPACES = /[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g
 
 /** A UNC or device path outside the run's own folders, which may themselves be on a share. */
@@ -115,6 +119,7 @@ function misspelling(written) {
     }
   }
   if (remote(path.trimStart())) return "it is a network or device path"
+  if (!ROOTS.windows) return undefined
   const drive = /^\\s*[A-Za-z]:/.exec(path)?.[0] ?? ""
   const rest = path.slice(drive.length)
   if (drive !== "" && !/^[\\\\/]/.test(rest)) return "it is relative to a drive's current folder"

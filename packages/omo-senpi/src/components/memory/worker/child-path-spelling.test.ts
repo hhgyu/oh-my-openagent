@@ -12,7 +12,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-async function guardedRun(prepare: (root: string) => void = () => {}) {
+async function guardedRun(prepare: (root: string) => void = () => {}, platform?: NodeJS.Platform) {
   const root = mkdtempSync(join(tmpdir(), "omo-child-paths-"))
   roots.push(root)
   prepare(root)
@@ -26,6 +26,7 @@ async function guardedRun(prepare: (root: string) => void = () => {}) {
     commitMessage: at("run", "commit-message.txt"),
     baseSha: "0".repeat(40),
     kind: "reflection",
+    platform,
   })
   return { at, guard }
 }
@@ -53,7 +54,7 @@ function everyPathTool(path: string): [string, Record<string, unknown>][] {
 }
 
 test("#given a path on another machine #when any tool is given it #then it is refused before anything asks that machine", async () => {
-  const { at, guard } = await guardedRun()
+  const { at, guard } = await guardedRun(undefined, "win32")
   const calls = [
     ...everyPathTool(UNC),
     ...everyPathTool(`//${HOST}.invalid/share/x.md`),
@@ -96,8 +97,8 @@ test("#given a path on another machine #when any tool is given it #then it is re
   expect(results.filter((result) => result.disk.length > 0 || !result.answer.startsWith("refused:"))).toEqual([])
 })
 
-test("#given a spelling the file system reads as something else #when a tool is given it #then it is refused and nothing changes", async () => {
-  const { at, guard } = await guardedRun()
+test("#given a spelling Windows reads as something else #when a tool on Windows is given it #then it is refused and nothing changes", async () => {
+  const { at, guard } = await guardedRun(undefined, "win32")
   const spellings = ["C:notes/a.md", "notes/a.md:stream", "notes./a.md", "notes /a.md", "notes/a.md.", "notes/a.md "]
   const calls = spellings.flatMap((path) => everyPathTool(path))
   const session = await openChildSession({
@@ -122,6 +123,43 @@ test("#given a spelling the file system reads as something else #when a tool is 
   expect(accepted).toEqual([])
   expect(readFileSync(at("memory/notes/a.md"), "utf8")).toBe("marker\n")
 })
+
+const LEGAL_ELSEWHERE = ["notes/Design: Notes.md", "notes/v1./summary.md", "notes /a.md", "C:notes.md", "notes/a.md."]
+
+test("#given a name only Windows reads as something else #when a tool elsewhere is given it #then its spelling is accepted", async () => {
+  const { at, guard } = await guardedRun(undefined, "linux")
+  const session = await openChildSession({ cwd: at("memory"), agentDir: at("agent"), guard, tools: ["read"] })
+  try {
+    for (const path of [...LEGAL_ELSEWHERE, "\\notes\\a.md"]) {
+      expect(await session.answer("read", { path })).not.toContain("is not a path this run accepts")
+    }
+    expect(await session.answer("read", { path: `//${HOST}.invalid/share/x.md` })).toContain("network or device path")
+  } finally {
+    await session.close()
+  }
+})
+
+test.skipIf(process.platform === "win32")(
+  "#given a note with a colon and a folder ending in a dot #when the child writes and reads them #then the files hold its text",
+  async () => {
+    const { at, guard } = await guardedRun()
+    const session = await openChildSession({
+      cwd: at("memory"),
+      agentDir: at("agent"),
+      guard,
+      tools: ["read", "write"],
+    })
+    try {
+      for (const path of ["notes/Design: Notes.md", "notes/v1./summary.md"]) {
+        await session.answer("write", { path, content: "kept text\n" })
+        expect(readFileSync(at("memory", path), "utf8")).toBe("kept text\n")
+        expect(await session.answer("read", { path })).toContain("kept text")
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
 
 test("#given a name git keeps for itself at any depth #when a tool is given it #then it is refused and nothing changes", async () => {
   const { at, guard } = await guardedRun((root) => {
