@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { readRunJson, unlinkRunArtifact, writeRunJsonAtomic, type RunLaunchManifest } from "../run-artifacts"
 import { waitForRunSentinel } from "../run-sentinel"
@@ -16,4 +16,6 @@ await writeRunJsonAtomic(join(runDir, "outcome.json"), {
 })
 await unlinkRunArtifact(join(runDir, "launch.json"))
 await waitForRunSentinel(join(runDir, "release"), Date.now() + 30_000, Date.now)
+// The test removes the run folder on this signal, and Windows keeps a folder a process stands in.
+process.chdir(dirname(runDir))
 await writeRunJsonAtomic(join(runDir, "released.json"), { released: true })
