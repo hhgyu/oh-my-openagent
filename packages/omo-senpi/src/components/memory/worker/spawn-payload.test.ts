@@ -81,6 +81,7 @@ test("#given a reflection or dream run #when it starts #then the child gets memo
       "grep",
       "ls",
       "read",
+      "read_line",
       "revert_file",
       "write",
     ])

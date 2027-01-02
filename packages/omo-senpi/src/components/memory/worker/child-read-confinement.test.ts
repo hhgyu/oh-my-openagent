@@ -63,7 +63,7 @@ async function guardedSession(options: { readonly foreignTool?: string } = {}) {
     sessionManager: senpi.SessionManager.inMemory(at("memory")),
   })
   await session.bindExtensions({ mode: "print" })
-  session.setActiveToolsByName(["read", "grep", "find", "ls"])
+  session.setActiveToolsByName(["read", "grep", "find", "ls", "read_line"])
   const answer = (tool: string, params: Record<string, unknown>) =>
     session.executeTool(tool, params, { signal: AbortSignal.timeout(15_000) }).then(
       (result) => JSON.stringify(result.content),
@@ -141,3 +141,32 @@ test.skipIf(process.platform === "win32")(
     }
   },
 )
+
+test("#given a line too long for read #when the child reads it with read_line #then it gets it in bounded pieces, from its own files only", async () => {
+  const { at, answer, close } = await guardedSession()
+  try {
+    const line = `HEAD${"a".repeat(100_000)}TAIL`
+    writeFileSync(at("memory/notes/long.md"), `first\n${line}\n`)
+    writeFileSync(at("home/long.txt"), line)
+    expect(await answer("read", { path: "notes/long.md", offset: 2 })).toContain("exceeds")
+
+    const pieces: string[] = []
+    for (let offset: number | undefined = 0; offset !== undefined;) {
+      const result: string = await answer("read_line", { path: "notes/long.md", line: 2, offset })
+      const [content] = JSON.parse(result) as { text: string }[]
+      const [piece = "", note = ""] = (content?.text ?? "").split("\n")
+      expect(Buffer.byteLength(content?.text ?? "")).toBeLessThan(50 * 1024)
+      pieces.push(piece)
+      const next = /Continue with offset (\d+)/.exec(note)?.[1]
+      offset = next === undefined ? undefined : Number(next)
+    }
+    expect(pieces.join("")).toBe(line)
+
+    const outside = await answer("read_line", { path: at("home/long.txt"), line: 1 })
+    expect(outside).toContain("Reads outside this run's memory worktree")
+    expect(outside).not.toContain("HEAD")
+    expect(await answer("read_line", { path: "notes/long.md", line: 9 })).toContain("has 3 lines")
+  } finally {
+    await close()
+  }
+})

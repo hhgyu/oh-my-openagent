@@ -32,7 +32,7 @@ Detached `senpi -p` reflection/dream/facts child execution and the durable run l
 - Durable state transitions are separated from side effects: claim -> gate -> settle -> reconcile, each behind injectable seams (`now`, process checks, writer locks, reservation ports, subprocess runners).
 - Atomic writes everywhere (temp + rename, 0600); tests use `tmpdir()` fixtures with explicit cleanup, real subprocess/filesystem/git seams, and `setDefaultTimeout` for integration cases.
 - Races, crash windows, and terminal precedence are pinned by dedicated tests (`run-finalization-race`, `run-finalization-crash`, `run-terminal-precedence*`, `run-reconciliation-handoff`).
-- The child gets `read,grep,find,ls,edit,write,revert_file,delete_file` only: no shell, and never a `--fork` of the parent session.
+- The child gets `read,read_line,grep,find,ls,edit,write,revert_file,delete_file` only: no shell, and never a `--fork` of the parent session.
 - Its environment loses repository credentials: the names in `child-credential-env.ts` and every `GIT_*`. Model provider keys stay.
 - The child never runs git. The parent stages and commits its edits, gives an emptied note its text back, takes the message from `commit-message.txt` in the run directory, and adds `Agent-ID`. It drops a child's own `Agent-ID` and `Omo-Writer: memory-tool` lines.
 - The parent runs no git command against a worktree whose git administration files the child changed.

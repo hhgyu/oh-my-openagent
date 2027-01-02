@@ -336,6 +336,38 @@ function fileTool(name, description, run) {
   }
 }
 
+// senpi's read returns nothing for a line over 50KB and points at a shell the child does not have.
+const LINE_PIECE = 12000
+
+const READ_LINE_TOOL = {
+  name: "read_line",
+  label: "read_line",
+  description:
+    "Read one line that is too long for read, a piece at a time. Use it only when read says a line exceeds its limit.",
+  parameters: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Path of the file, absolute or relative to MEMORY_DIR" },
+      line: { type: "integer", minimum: 1, description: "Line number, as read counts it" },
+      offset: { type: "integer", minimum: 0, description: "Characters of the line to skip (default 0)" },
+    },
+    required: ["path", "line"],
+  },
+  async execute(_id, { path, line, offset = 0 }) {
+    const target = realTarget(resolve(ROOTS.root, path))
+    if (!readable(target)) throw new Error(readRefusalMessage(path))
+    const lines = readFileSync(target, "utf8").split("\\n")
+    const text = lines[line - 1]
+    if (text === undefined) throw new Error(path + " has " + lines.length + " lines.")
+    let end = Math.min(text.length, offset + LINE_PIECE)
+    // A piece never ends between the two halves of one character.
+    if (end < text.length && /[\\uD800-\\uDBFF]/.test(text[end - 1])) end -= 1
+    const more = end < text.length ? " Continue with offset " + end + "." : ""
+    const note = "[Characters " + offset + "-" + end + " of " + text.length + " in line " + line + "." + more + "]"
+    return { content: [{ type: "text", text: text.slice(offset, end) + "\\n" + note }], details: undefined }
+  },
+}
+
 function refusalMessage(target) {
   return (
     "Writes outside this run's memory worktree are refused: " +
@@ -385,6 +417,7 @@ export default function confineReflectionChild(pi) {
     ),
   )
   pi.registerTool(fileTool("delete_file", "Delete one memory file.", deleteFile))
+  pi.registerTool(READ_LINE_TOOL)
 
   pi.on("tool_call", (event, ctx) => {
     // Asked at the call: another extension can register a tool of the same name later.
@@ -427,7 +460,7 @@ export default function confineReflectionChild(pi) {
         }
       }
     }
-    if (!policyApplied && [...READING_TOOLS, "edit", "write"].includes(event.toolName)) {
+    if (!policyApplied && [...READING_TOOLS, "read_line", "edit", "write"].includes(event.toolName)) {
       return { block: true, reason: "This senpi cannot confine file access to MEMORY_DIR, so the reflection child has none." }
     }
     return undefined

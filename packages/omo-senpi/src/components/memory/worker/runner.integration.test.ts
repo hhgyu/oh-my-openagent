@@ -119,7 +119,7 @@ describe("SenpiSubprocessRunner integration", () => {
       "--system-prompt",
       spawn?.paths.persona,
       "--tools",
-      "read,grep,find,ls,edit,write,revert_file,delete_file",
+      "read,read_line,grep,find,ls,edit,write,revert_file,delete_file",
       "--no-extensions",
       "--extension",
       join(spawn?.paths.sessionDir ?? "", CHILD_WRITE_CONFINEMENT_FILENAME),

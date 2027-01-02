@@ -205,6 +205,16 @@ describe("a reflection run (#16207)", () => {
     for (const index of [2, 3]) expect(told[index]).toContain("notes/facts/")
   })
 
+  test("#given a note line too long for read #when the model uses read_line #then the child's own engine returns it", async () => {
+    const seed = { "reference/long.md": `---\ndescription: A note\n---\nLONG_LINE_HEAD ${"a".repeat(80_000)}\n` }
+
+    const { told } = await reflect("reflection", seed, [
+      ["read_line", (dir) => ({ path: join(dir, "reference/long.md"), line: 4 })],
+    ])
+
+    expect(told[0]).toContain("LONG_LINE_HEAD")
+  })
+
   test("#given edits the model takes back #when it uses revert_file and delete_file #then only the wanted change lands", async () => {
     const seed = { "reference/a.md": note(5), "reference/old.md": note(3), "reference/kept.md": note(4) }
 
