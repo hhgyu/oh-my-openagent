@@ -22,12 +22,15 @@ export const CHILD_WRITE_CONFINEMENT_FLAG = "omo-write-confinement"
  * `delete_file` deletes, so neither needs an empty `write`.
  *
  * It is loaded with `--extension` even under `--no-extensions` (senpi loads explicit paths either way), so it never
- * depends on omo's own extension, which is off inside the child. Built-in `edit`/`write` are confined via senpi's
+ * depends on omo's own extension, which is off inside the child.
+ *
+ * Tools are denied by default: a call runs only under a name in the guard's table, and only when senpi resolves that
+ * name to the implementation the table binds it to. Built-in `edit`/`write` are confined via senpi's
  * filesystem policy (`pi.registerFilesystemPolicy`, canonical symlink-resolved target right before I/O, non-bypassable
- * by approval modes; hosts without that API fall back to blocking every `edit`/`write` fail-closed). When extensions
- * are enabled (`loadExtensions: true`) on GPT models, senpi's `gpt-apply-patch` swaps `edit`/`write` for `apply_patch`,
- * which writes directly without consulting the filesystem policy; a `tool_call` handler mirrors `gpt-apply-patch`'s
- * exact parser (`parser.ts`/`text.ts`) and confines every Add/Update/Delete/Move target to the same canonical boundary.
+ * by approval modes; hosts without that API fall back to blocking every `edit`/`write` fail-closed). For GPT models
+ * senpi's `gpt-apply-patch` swaps `edit`/`write` for `apply_patch` where the tool allowlist admits it (the child's
+ * does not). It writes without consulting the filesystem policy, so a `tool_call` handler mirrors its parser
+ * (`parser.ts`/`text.ts`) and confines every Add/Update/Delete/Move target to the same canonical boundary.
  */
 export function writeChildWriteConfinement(
   path: string,
@@ -44,6 +47,7 @@ export function writeChildWriteConfinement(
     memoryDir: input.memoryDir,
     root: realpathSync.native(input.memoryDir),
     flag: CHILD_WRITE_CONFINEMENT_FLAG,
+    guard: path,
     inputs: [...input.inputs, input.commitMessage].map((path) =>
       join(realpathSync.native(dirname(path)), basename(path)),
     ),
@@ -74,10 +78,20 @@ function readable(target) {
 
 const READING_TOOLS = ["read", "grep", "find", "ls"]
 
-/** Whether senpi itself brings this tool. Another extension's tool of the same name asks no policy. */
-function isBuiltin(pi, name) {
+// Every tool the child may call, and the source senpi must report for it: its own built-in, or this file.
+const TOOLS = new Map([
+  ...[...READING_TOOLS, "edit", "write"].map((name) => [name, "builtin:" + name]),
+  ["apply_patch", "<builtin:gpt-apply-patch>"],
+  ...["read_line", "revert_file", "delete_file"].map((name) => [name, ROOTS.guard]),
+])
+
+/** Asked at each call: a provider's extension, MCP or a skill can register a tool under one of these names later. */
+function fromItsSource(pi, name) {
+  const source = TOOLS.get(name)
   const tools = typeof pi.getAllTools === "function" ? pi.getAllTools() : []
-  return tools.some((tool) => tool.name === name && tool.sourceInfo?.source === "builtin" && tool.sourceInfo.path === "builtin:" + name)
+  const path = tools.find((tool) => tool.name === name)?.sourceInfo?.path
+  if (source === undefined || path === undefined) return false
+  return source === ROOTS.guard ? resolve(path) === resolve(source) : path === source
 }
 
 /** An entry that cannot be resolved is left out. */
@@ -420,9 +434,11 @@ export default function confineReflectionChild(pi) {
   pi.registerTool(READ_LINE_TOOL)
 
   pi.on("tool_call", (event, ctx) => {
-    // Asked at the call: another extension can register a tool of the same name later.
-    if (READING_TOOLS.includes(event.toolName) && !isBuiltin(pi, event.toolName)) {
-      return { block: true, reason: "Only senpi's own " + event.toolName + " reads the memory files; this one belongs to another extension." }
+    if (!TOOLS.has(event.toolName)) {
+      return { block: true, reason: event.toolName + " is not one of this run's tools: " + [...TOOLS.keys()].join(", ") + "." }
+    }
+    if (!fromItsSource(pi, event.toolName)) {
+      return { block: true, reason: "This " + event.toolName + " belongs to another extension; the reflection child runs only its own tools." }
     }
     if (!walksFiltered && ["grep", "find", "ls"].includes(event.toolName)) {
       return { block: true, reason: "This senpi cannot keep a walk inside MEMORY_DIR, so the reflection child may only read single files." }

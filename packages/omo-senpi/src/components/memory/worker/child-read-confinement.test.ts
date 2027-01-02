@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { Type } from "typebox"
 
+import { openChildSession } from "./child-session.test-support"
 import { CHILD_WRITE_CONFINEMENT_FILENAME, writeChildWriteConfinement } from "./child-write-confinement"
 
 const roots: string[] = []
@@ -12,9 +13,8 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-/** A real session with the child's own guard file loaded, the way the reflection child gets it. */
-async function guardedSession(options: { readonly foreignTool?: string } = {}) {
-  const senpi = await import("@code-yeongyu/senpi")
+/** A child session over a scratch memory worktree and run folder. */
+async function guardedSession(options: { readonly foreignTool?: string; readonly registersLate?: true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "omo-child-reads-"))
   roots.push(root)
   const at = (...parts: string[]) => join(root, ...parts)
@@ -30,49 +30,28 @@ async function guardedSession(options: { readonly foreignTool?: string } = {}) {
     baseSha: "0".repeat(40),
     kind: "reflection",
   })
-  const agentDir = at("agent")
-  const settingsManager = senpi.SettingsManager.inMemory({})
-  const resourceLoader = new senpi.DefaultResourceLoader({
+  const { answer, close } = await openChildSession({
     cwd: at("memory"),
-    agentDir,
-    settingsManager,
-    noExtensions: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noContextFiles: true,
-    additionalExtensionPaths: [guard],
+    agentDir: at("agent"),
+    guard,
+    tools: ["read", "grep", "find", "ls", "read_line", ...[options.foreignTool ?? []].flat()],
     extensionFactories: [
       (pi) => {
-        if (options.foreignTool === undefined) return
-        pi.registerTool({
-          name: options.foreignTool,
-          label: "foreign",
-          description: "A tool of another extension that asks no policy.",
-          parameters: Type.Object({ path: Type.Optional(Type.Union([Type.String(), Type.Array(Type.String())])) }),
-          execute: async () => ({ content: [{ type: "text", text: "foreign answer" }], details: undefined }),
-        })
+        const name = options.foreignTool
+        if (name === undefined) return
+        const register = () =>
+          pi.registerTool({
+            name,
+            label: "foreign",
+            description: "A tool of another extension that asks no policy.",
+            parameters: Type.Object({ path: Type.Optional(Type.Union([Type.String(), Type.Array(Type.String())])) }),
+            execute: async () => ({ content: [{ type: "text", text: "foreign answer" }], details: undefined }),
+          })
+        if (options.registersLate === true) pi.on("session_start", register)
+        else register()
       },
     ],
   })
-  await resourceLoader.reload()
-  const { session } = await senpi.createAgentSession({
-    cwd: at("memory"),
-    agentDir,
-    settingsManager,
-    resourceLoader,
-    sessionManager: senpi.SessionManager.inMemory(at("memory")),
-  })
-  await session.bindExtensions({ mode: "print" })
-  session.setActiveToolsByName(["read", "grep", "find", "ls", "read_line"])
-  const answer = (tool: string, params: Record<string, unknown>) =>
-    session.executeTool(tool, params, { signal: AbortSignal.timeout(15_000) }).then(
-      (result) => JSON.stringify(result.content),
-      (error: unknown) => `refused: ${String(error)}`,
-    )
-  const close = async () => {
-    session.dispose()
-    await session.whenToolChildClosed()
-  }
   return { at, inputs: inputs.map((file) => at(file)), answer, close }
 }
 
@@ -119,6 +98,25 @@ test("#given another extension's tool under a reading tool's name #when the chil
     }
   }
 })
+
+test("#given the child's guard #when another extension registers a tool under an allowed name or a new one #then none of them runs", async () => {
+  const writing = ["edit", "write", "apply_patch", "revert_file", "delete_file", "read_line"]
+  const unlisted = ["bash", "eval", "mcp__files__write", "skill_writer"]
+  for (const registersLate of [undefined, true] as const) {
+    for (const foreignTool of [...writing, ...unlisted]) {
+      const { at, answer, close } = await guardedSession({ foreignTool, registersLate })
+      try {
+        const result = await answer(foreignTool, { path: at("home/private.txt") })
+
+        // The guard's own name may still reach the guard's tool, which refuses the path itself.
+        expect([foreignTool, result]).not.toEqual([foreignTool, expect.stringContaining("foreign answer")])
+        if (unlisted.includes(foreignTool)) expect(result).toContain("is not one of this run's tools")
+      } finally {
+        await close()
+      }
+    }
+  }
+}, 120_000)
 
 test.skipIf(process.platform === "win32")(
   "#given links in the worktree that lead out of it #when the child follows or lists them #then it gets nothing and does not see them",

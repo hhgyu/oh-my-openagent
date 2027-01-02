@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
 import { existsSync, realpathSync, symlinkSync } from "node:fs"
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { GitMemoryRepo, createReflectionWorktree, discardReflectionWorktree } from "@oh-my-opencode/memory-core"
+import { openChildSession } from "./child-session.test-support"
 import { prepareReflectionSpawn } from "./spawn-payload"
 import type { PrepareReflectionSpawnInput } from "./spawn-types"
 import { rmEfaultTolerant } from "../teardown.test-support"
@@ -291,7 +292,6 @@ test("#given loadExtensions enabled #when the child runs apply_patch #then valid
   if (worktree === undefined || commitMessage === undefined) throw new Error("child env lacks its paths")
   symlinkSync(join(parentRepo, "system", "persona.md"), join(worktree, "escape-link.md"))
   const outside = join(parentRepo, "system", "persona.md")
-  const callPatch = (input: unknown) => ({ mode: "tool_call", toolName: "apply_patch", input, cwd: worktree })
 
   const validHeredoc = [
     "cat <<'EOF'",
@@ -329,39 +329,54 @@ test("#given loadExtensions enabled #when the child runs apply_patch #then valid
     "*** Begin Patch\n*** Update File: notes/a.md\n*** Move to: system/persona.md\n@@\n-a\n+b\n*** End Patch"
   const deleteFacts = "*** Begin Patch\n*** Delete File: notes/facts/2026-12.md\n*** End Patch"
 
+  const extension = prepared.args[prepared.args.indexOf("--extension") + 1] ?? ""
+  // The engine's own apply_patch writes for real; it asks no filesystem policy, so only the guard stands in front of it.
+  const session = await openChildSession({
+    cwd: worktree,
+    agentDir: join(dirname(prepared.paths.sessionDir), "agent"),
+    guard: extension,
+    tools: ["read", "apply_patch"],
+  })
+  const patch = (input: string) => session.answer("apply_patch", { input })
+  const inTree = (path: string) => join(worktree, path)
+  const resetTargets = async () => {
+    await rm(inTree("notes"), { recursive: true, force: true })
+    await writeFile(inTree("reference/only-worktree.md"), "*** Add File: /outside/context-only.md\nold\n")
+    await writeFile(commitMessage, "old\n")
+  }
+  const before = await readFile(outside, "utf8")
+
   // when
-  const result = await probeConfinement(prepared, "policy", [
-    callPatch(validHeredoc),
-    callPatch({ input: validHeredoc }),
-    callPatch({ input: validCommitUpdate }),
-    callPatch({ input: indentedHeaderBypass }),
-    callPatch({ input: trailingSpaceGit }),
-    callPatch({ input: trailingSpaceMoveGit }),
-    callPatch({ input: trailingSpaceSymlink }),
-    callPatch({ input: deleteCommit }),
-    callPatch({ input: moveCommit }),
-    callPatch({ input: emptyPatch }),
-    callPatch({ input: overExisting }),
-    callPatch({ input: moveOverExisting }),
-    callPatch({ input: deleteFacts }),
-  ])
+  const allowed: string[] = []
+  const refused: string[] = []
+  try {
+    await resetTargets()
+    allowed.push(await patch(validHeredoc))
+    expect(await readFile(inTree("notes/added.md"), "utf8")).toBe("added\n")
+    expect(existsSync(inTree("reference/moved.md"))).toBe(false)
+    allowed.push(await patch(validCommitUpdate))
+    expect(await readFile(commitMessage, "utf8")).toBe("new\n")
+    for (const input of [
+      indentedHeaderBypass,
+      trailingSpaceGit,
+      trailingSpaceMoveGit,
+      trailingSpaceSymlink,
+      deleteCommit,
+      moveCommit,
+      emptyPatch,
+      overExisting,
+      moveOverExisting,
+      deleteFacts,
+    ])
+      refused.push(await patch(input))
+  } finally {
+    await session.close()
+  }
 
   // then
   expect(prepared.args).not.toContain("--no-extensions")
-  expect(prepared.args).toContain("--extension")
-  expect(result.answers.map((answer) => (answer as { block?: boolean } | null)?.block ?? false)).toEqual([
-    false,
-    false,
-    false,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-  ])
+  for (const result of allowed) expect(result).not.toStartWith("refused:")
+  for (const result of refused) expect(result).toMatch(/apply_patch refused|Writes outside this run's memory worktree/)
+  expect(refused).toHaveLength(10)
+  expect(await readFile(outside, "utf8")).toBe(before)
 })
