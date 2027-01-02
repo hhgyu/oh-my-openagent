@@ -223,7 +223,7 @@ describe("createTaskChildPlanner", () => {
       "find",
       "grep",
       "ls",
-      "bash",
+      "gh_curl",
       "lsp_diagnostics",
       "lsp_goto_definition",
       "lsp_find_references",
@@ -865,4 +865,78 @@ describe("createTaskChildPlanner model refusals", () => {
     expect(result.error.message).toContain("openai/gpt-5.5")
     expect(result.error.message).toContain("categories.quick.model")
   })
+})
+
+describe("createTaskChildPlanner category tools", () => {
+  const categories = {
+    quick: { model: "openai/gpt-5.5", tools: { bash: false, write: false, read: true } },
+    deep: { model: "openai/gpt-5.5", tools: { read: true } },
+    patchless: { model: "openai/gpt-5.5", tools: { edit: false } },
+  }
+  const planner = createTaskChildPlanner({ categories }, {}, () => registry([model("openai", "gpt-5.5")]))
+
+  test("#given a category that switches tools off #when planned #then exactly those are denied to its child", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Look only.", parent_session_id: "parent-1", depth: 0, category: "quick" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["bash", "write", "apply_patch"])
+    expect(resolved.plan.toolAllowlist).toBeUndefined()
+  })
+
+  test("#given a category that switches editing off #when planned #then the patch tool is denied with it", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Read only.", parent_session_id: "parent-1", depth: 0, category: "patchless" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["edit", "apply_patch"])
+  })
+
+  test("#given a category with a pinned model #when planned #then the category's denies still apply", () => {
+    // A workpool agent may name both; the model choice must not lift the category's tool policy.
+    const resolved = expectResolved(
+      planner({
+        prompt: "Look only.",
+        parent_session_id: "parent-1",
+        depth: 0,
+        category: "quick",
+        model: "openai/gpt-5.5",
+      }),
+    )
+
+    expect(resolved.plan.toolDenylist).toEqual(["bash", "write", "apply_patch"])
+  })
+
+  test("#given a category that switches nothing off #when planned #then its child keeps every tool", () => {
+    const resolved = expectResolved(
+      planner({ prompt: "Do it all.", parent_session_id: "parent-1", depth: 0, category: "deep" }),
+    )
+
+    expect(resolved.plan.toolDenylist).toBeUndefined()
+    expect(resolved.plan.toolAllowlist).toBeUndefined()
+  })
+})
+
+describe("createTaskChildPlanner agent denies", () => {
+  const cases = [
+    { name: "write", definition: { disallowedTools: ["write"] }, denied: ["write", "apply_patch"] },
+    { name: "edit", definition: { disallowedTools: ["edit"] }, denied: ["edit", "apply_patch"] },
+    { name: "rule", definition: { tools: [{ pattern: "write", allow: false }] }, denied: ["write", "apply_patch"] },
+    { name: "bash", definition: { disallowedTools: ["bash"] }, denied: ["bash"] },
+  ]
+
+  test.each(cases)(
+    "#given an agent that denies through $name #when planned #then its child is denied $denied",
+    ({ name, definition, denied }) => {
+      const planner = createTaskChildPlanner({}, { [name]: { name, model: "openai/gpt-5.5", ...definition } }, () =>
+        registry([model("openai", "gpt-5.5")]),
+      )
+
+      const resolved = expectResolved(
+        planner({ prompt: "Read only.", parent_session_id: "parent-1", depth: 0, subagent_type: name }),
+      )
+
+      expect(resolved.plan.toolDenylist).toEqual(denied)
+    },
+  )
 })

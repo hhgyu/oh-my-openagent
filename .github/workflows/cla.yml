@@ -30,7 +30,7 @@ jobs:
           github.event_name == 'issue_comment' &&
             (github.event.comment.body == 'recheck' ||
               github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
-        uses: contributor-assistant/github-action@v2.6.1
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -54,7 +54,7 @@ jobs:
 
       - name: Report CLA result on the current PR head
         if: always()
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PR_NUMBER: ${{ github.event.issue.number }}
           RESULT: ${{ job.status }}

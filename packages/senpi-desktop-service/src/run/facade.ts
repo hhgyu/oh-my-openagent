@@ -15,15 +15,31 @@ import {
 import { ElementHandle, InputTarget, RUN_REPLY_GUARDS, resolveElement, WindowHandle } from "./handles"
 
 export interface WindowFilter {
+  /** The opaque window id, matched exactly. */
+  readonly id?: string
   /** Case-insensitive substring of the owning app name. */
   readonly app?: string
   /** Case-insensitive substring of the window title. */
   readonly title?: string
 }
 
-/** The SDK selector of a run filter: an empty field matches every window, as it always has here. */
-function sdkFilter(filter: WindowFilter = {}): { readonly app?: string; readonly title?: string } {
-  return { ...(filter.app ? { app: filter.app } : {}), ...(filter.title ? { title: filter.title } : {}) }
+const FILTER_KEYS: ReadonlySet<string> = new Set(["id", "app", "title"])
+
+/**
+ * The SDK selector of a run filter: an empty `app` or `title` matches every window, as it always has here. A key
+ * the filter does not know is refused, because ignoring it would widen the match to windows nobody asked for.
+ */
+function sdkFilter(filter: WindowFilter = {}): WindowFilter {
+  const unknown = Object.keys(filter).filter((key) => !FILTER_KEYS.has(key))
+  if (unknown.length > 0) {
+    const names = unknown.map((key) => JSON.stringify(key)).join(", ")
+    throw new ComputerRunError("assertion", `unknown window filter key ${names}; use id, app or title`)
+  }
+  return {
+    ...(filter.id === undefined ? {} : { id: filter.id }),
+    ...(filter.app ? { app: filter.app } : {}),
+    ...(filter.title ? { title: filter.title } : {}),
+  }
 }
 
 /** A window the SDK matched, paired with the engine's own record of it (user code sees the record unchanged). */

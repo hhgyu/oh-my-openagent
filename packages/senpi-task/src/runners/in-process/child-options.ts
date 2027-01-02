@@ -1,6 +1,13 @@
+import { realpathSync } from "node:fs"
+
 import type { CreateAgentSessionOptions, SessionManager, ToolDefinition } from "@code-yeongyu/senpi"
 
 import { BUILTIN_AGENTS, CURATED_READONLY_AGENT_NAMES } from "../../agents/builtin"
+import {
+  CURATED_READONLY_TOOL_NAME,
+  ENGINE_SHELL_TOOL_NAME,
+  namesCuratedTool,
+} from "../../agents/builtin/curated-readonly-tool-name"
 import { childModelScope } from "../../child-model-scope"
 import type { KernelToolBindingRegistry } from "../../kernel-tools/bindings"
 import { senpiBarrel } from "../../lazy/senpi-barrel"
@@ -114,10 +121,20 @@ function liveBindingGuard(
 
 /**
  * Assemble the full CreateAgentSessionOptions for an in-process child: shared parent tools minus
- * the task/team family, member-scoped tools (the sanctioned bypass), the curated read-only bash
- * override, the allowlist on `tools`, the denylist on senpi's real deny field `excludeTools`
- * (`tools:` alone does NOT deny), runtime fallback settings, and model/auth/runtime passthroughs.
+ * the task/team family, member-scoped tools (the sanctioned bypass), the curated agents' restricted
+ * gh/curl tool in place of the shell, the allowlist on `tools`, the denylist on senpi's real deny
+ * field `excludeTools` (`tools:` alone does NOT deny), runtime fallback settings, and
+ * model/auth/runtime passthroughs.
  */
+function canonicalFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    // A folder that cannot be resolved has no saved trust either; the session reports it as it was named.
+    return folder
+  }
+}
+
 export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): CreateAgentSessionOptions {
   const { spec, sessionManager, uiOnlyToolNames } = input
   const mergedCustomTools = mergeChildCustomTools(input.sharedParentTools, spec.memberScopedTools, {
@@ -132,7 +149,8 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
   const toolAllowlist =
     floor === undefined
       ? spec.toolAllowlist
-      : floor.filter((name) => spec.toolAllowlist === undefined || spec.toolAllowlist.includes(name))
+      : floor.filter((name) => spec.toolAllowlist === undefined || namesCuratedTool(spec.toolAllowlist, name))
+  const toolDenylist = curated ? curatedToolDenylist(spec.toolDenylist) : spec.toolDenylist
   const kernelTools =
     input.revivedSessionPath === undefined
       ? buildChildKernelTools(spec, existingToolNames, liveBindingGuard(spec, input.kernelToolBindings))
@@ -145,20 +163,25 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
   const customTools = curated
     ? [
         ...mergedCustomTools.filter(
-          (tool) => tool.name !== "bash" && (toolAllowlist?.includes(tool.name) || isWorkpoolYieldTool(tool)),
+          (tool) =>
+            tool.name !== CURATED_READONLY_TOOL_NAME &&
+            (toolAllowlist?.includes(tool.name) || isWorkpoolYieldTool(tool)),
         ),
         createCuratedReadonlyBashTool(spec.cwd),
       ]
     : [...mergedCustomTools, ...kernelTools]
+  // One folder for the trust check and for what that trust lets the child load: the engine walks the lexical parents
+  // of the path it is given, and a linked path has other parents than the folder it names.
+  const cwd = canonicalFolder(spec.cwd)
   const caller = {
-    cwd: spec.cwd,
+    cwd,
     agentDir: spec.agentDir ?? senpiBarrel().getAgentDir(),
     projectTrusted: spec.projectTrusted ?? false,
   }
   const settingsManager = createRuntimeFallbackSettings(caller, spec.selectedModel, spec.fallbackModels, spec.retry)
   const scopedModels = childModelScope(spec.modelRegistry, input.allowedProviders?.())
   return {
-    cwd: spec.cwd,
+    cwd,
     sessionManager,
     resourceLoader: createChildResourceLoader({
       ...(input.allowedProviders === undefined ? {} : { allowedProviders: input.allowedProviders }),
@@ -166,7 +189,7 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
         ? {}
         : { engineRefusesProviderRequests: input.engineRefusesProviderRequests }),
       ...(input.stopCompaction === undefined ? {} : { stopCompaction: input.stopCompaction }),
-      cwd: spec.cwd,
+      cwd,
       settingsManager,
       ...(spec.agentDir === undefined ? {} : { agentDir: spec.agentDir }),
       ...(spec.systemPrompt === undefined ? {} : { systemPrompt: spec.systemPrompt }),
@@ -192,6 +215,12 @@ export function buildChildSessionOptions(input: BuildChildSessionOptionsInput): 
         ...kernelTools.map((tool) => tool.name),
       ],
     }),
-    ...(spec.toolDenylist !== undefined && { excludeTools: [...spec.toolDenylist] }),
+    ...(toolDenylist !== undefined && { excludeTools: [...toolDenylist] }),
   }
+}
+
+/** A curated child never gets the engine's shell, and a list that removed `bash` still removes the restricted tool. */
+function curatedToolDenylist(denylist: readonly string[] = []): readonly string[] {
+  const restricted = denylist.includes(ENGINE_SHELL_TOOL_NAME) ? [CURATED_READONLY_TOOL_NAME] : []
+  return [...new Set([...denylist, ENGINE_SHELL_TOOL_NAME, ...restricted])]
 }

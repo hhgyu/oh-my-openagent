@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { createConnection, type Socket } from "node:net"
-import { StringDecoder } from "node:string_decoder"
 import {
   type AttachEnd,
   type CommandResult,
@@ -10,12 +9,14 @@ import {
 } from "@oh-my-opencode/device-service-core/device-service"
 import {
   authenticateRpcHost,
+  createJsonlDispatch,
   resolveRpcSocketTransport,
   type RpcObject,
 } from "@oh-my-opencode/senpi-task/rpc-socket-client"
 import { resolveAgentHome } from "../agent-home/resolve-agent-home"
 import { resolveThreadSocket } from "../thread/live-surface-paths"
 import { LocalEngineUnavailable } from "./codes"
+import { refusalReason } from "./local-wire"
 import type { JsonObject, SnapshotBody } from "./types"
 
 // A session on THIS device, attached through its engine's operator endpoint (#13414 local watch). The device service
@@ -80,28 +81,24 @@ async function connectEndpoint(
     string,
     { readonly resolve: (reply: JsonObject) => void; readonly reject: (error: Error) => void }
   >()
-  const decoder = new StringDecoder("utf8")
-  let buffer = ""
-  socket.on("data", (chunk: Buffer) => {
-    buffer += decoder.write(chunk)
-    for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
-      const raw = buffer.slice(0, newline)
-      buffer = buffer.slice(newline + 1)
+  socket.on(
+    "data",
+    createJsonlDispatch((raw) => {
       let line: unknown
       try {
         line = JSON.parse(raw)
       } catch {
-        continue
+        return
       }
-      if (!isObject(line)) continue
+      if (!isObject(line)) return
       const id = line["id"]
       const waiting = line["type"] === "response" && typeof id === "string" ? pending.get(id) : undefined
       if (waiting !== undefined && typeof id === "string") {
         pending.delete(id)
         waiting.resolve(line)
       } else onLine(line)
-    }
-  })
+    }),
+  )
   socket.on("error", () => socket.destroy())
   socket.once("close", () => {
     for (const waiting of pending.values()) waiting.reject(new LocalApiError("closed", "the operator endpoint closed"))
@@ -135,10 +132,19 @@ async function connectEndpoint(
 // size below one invalid_argument). The device service refuses a read's page invalid_request, so both answer alike.
 const ARGUMENT_REFUSALS: ReadonlySet<string> = new Set(["not_found", "invalid_argument"])
 
+const refusalCode = (reply: JsonObject): string => refusalReason(text(reply["errorCode"]) ?? text(reply["error"]) ?? "")
+
+/** A refused command's reply with the code alone: its words can hold paths and other local text. */
+function refusedReply(reply: JsonObject): JsonObject {
+  const code = refusalCode(reply)
+  const errorCode: JsonObject = reply["errorCode"] === undefined ? {} : { errorCode: code }
+  return { id: reply["id"], type: "response", command: reply["command"], success: false, error: code, ...errorCode }
+}
+
 /** A reply's data, or the engine's refusal as the local API error the client already maps. */
 function dataOf(reply: JsonObject, what: string): JsonObject {
   if (reply["success"] === true) return isObject(reply["data"]) ? reply["data"] : {}
-  const code = text(reply["errorCode"]) ?? text(reply["error"]) ?? "refused"
+  const code = refusalCode(reply)
   const reason = `${what}: ${code}`
   if (code === "unknown_session" || code === "session_identity_mismatch")
     throw new LocalApiError("session_not_found", reason)
@@ -306,7 +312,7 @@ export function createLocalAttach(
             state: "engine_applied",
             retryable: false,
           },
-          response,
+          response: response["success"] === false ? refusedReply(response) : response,
         }
       },
       onFrame: (listener) => {

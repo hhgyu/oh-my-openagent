@@ -250,6 +250,23 @@ describe("renamed notes and the links to them", () => {
       "a note pointing at the new name changed more",
       { [HANDBOOK]: note(records("step", 6).join("\n")), "notes/user.md": note("Read [[reference/handbook]].\nNew.") },
     ],
+    [
+      "the new note's description says something else",
+      {
+        [HANDBOOK]: note(records("step", 6).join("\n")).replace("Test note", "Ask before any release"),
+      },
+    ],
+    [
+      "the new note holds a line more often",
+      { [HANDBOOK]: note([...records("step", 6), ...records("step", 1)].join("\n")) },
+    ],
+    [
+      "a note pointing at the new name got another description",
+      {
+        [HANDBOOK]: note(records("step", 6).join("\n")),
+        "notes/user.md": note("Read [[reference/handbook]].").replace("Test note", "Ask before any release"),
+      },
+    ],
   ])("#given a stopped rename where %s #when checked #then nothing of the run is lost with it", async (_, added) => {
     const { tree } = await screen(
       {
@@ -261,6 +278,16 @@ describe("renamed notes and the links to them", () => {
     )
     expect(existsSync(join(tree.dir, GUIDE))).toBe(true)
     expect(existsSync(join(tree.dir, HANDBOOK))).toBe(true)
+  })
+
+  test("#given a stopped rename whose new copy differs by the writer's own header #when checked #then it is undone", async () => {
+    const stamped = guide.replace("\n---\n", '\nprovenance: "agent: recorded by a run"\n---\n')
+    const { tree, putBack } = await screen(
+      { [GUIDE]: guide, "reference/pinned.md": pinned },
+      { [GUIDE]: null, [HANDBOOK]: stamped },
+    )
+    expect(putBack).toEqual([GUIDE, HANDBOOK])
+    expect(existsSync(join(tree.dir, HANDBOOK))).toBe(false)
   })
 
   test("#given a dream aimed at one new note #when it moves an unrelated note there #then the path that went away is in its changed paths", async () => {

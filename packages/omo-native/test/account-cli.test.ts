@@ -15,8 +15,9 @@ import {
   type SecretApi,
 } from "../../omo-opencode/src/cli/service-auth/keystore"
 import type { Credentials } from "../../omo-opencode/src/cli/service-auth/protocol"
-import type { BeforeKeysDiscarded } from "../../omo-opencode/src/cli/service-auth/session"
+import type { BeforeKeysDiscarded, DeviceServiceHandoff } from "../../omo-opencode/src/cli/service-auth/session"
 import { retireSyncPinOnDiscard } from "../../omo-opencode/src/cli/service-auth/sync-pin-retire"
+import { memorySecrets } from "../../omo-opencode/src/cli/service-auth/test-support"
 import { ACCOUNT_EXIT, runAccountVerb } from "../account-cli"
 
 const homes: string[] = []
@@ -54,7 +55,13 @@ const fixtureHomes = new WeakMap<CredentialStore, string>()
 function run(
   store: CredentialStore,
   args: string[],
-  options: { stdin?: string; api?: string; pinDir?: string; beforeKeysDiscarded?: BeforeKeysDiscarded } = {},
+  options: {
+    stdin?: string
+    api?: string
+    pinDir?: string
+    beforeKeysDiscarded?: BeforeKeysDiscarded
+    deviceService?: DeviceServiceHandoff
+  } = {},
 ) {
   const home = fixtureHomes.get(store) ?? mkdtempSync(join(tmpdir(), "omo-account-cli-"))
   homes.push(home)
@@ -68,6 +75,7 @@ function run(
       home,
       pinDir: () => pinDir,
       ...(options.beforeKeysDiscarded === undefined ? {} : { beforeKeysDiscarded: options.beforeKeysDiscarded }),
+      ...(options.deviceService === undefined ? {} : { deviceService: options.deviceService }),
       readStdin: async () => options.stdin ?? "",
       output: (line) => out.push(line),
       error: (line) => err.push(line),
@@ -91,6 +99,137 @@ function fakeService(answer: (body: Record<string, unknown>) => Response) {
 }
 
 describe("omo account", () => {
+  test.each([
+    ["the same token", "rt-dev_a", 0, "uncertain", "rt-dev_a", []],
+    ["a newer snapshot", "rt-second", 500, undefined, "rt-second", ["rt-second"]],
+    ["an older snapshot", "rt-first", -60_000, "uncertain", "rt-dev_a", []],
+    ["another token of the same age", "rt-other", 0, "uncertain", "rt-dev_a", []],
+  ] as const)(
+    "#given a stored sign-in fenced after an unconfirmed refresh #when %s is adopted #then only a newer one replaces it and is ever sent",
+    async (_name, refreshToken, ageMs, fence, kept, sent) => {
+      const service = fakeService(() => Response.json(credential("dev_a", 3_600_000)))
+      const stored = credential("dev_a", -1_000)
+      const incoming = {
+        ...credential("dev_a", -1_000, refreshToken),
+        accessTokenExpiresAt: new Date(Date.parse(stored.accessTokenExpiresAt) + ageMs).toISOString(),
+      }
+      const { store, current } = memoryStore({ ...stored, refreshState: "uncertain" })
+      try {
+        const adopted = await run(store, ["adopt"], { stdin: JSON.stringify(incoming), api: service.api })
+        expect([adopted.code, current()?.refreshState, current()?.refreshToken]).toEqual([ACCOUNT_EXIT.ok, fence, kept])
+        await run(store, ["token"], { api: service.api })
+        expect(service.refreshTokens).toEqual([...sent])
+      } finally {
+        service.stop()
+      }
+    },
+  )
+
+  const owner = { accountId: "acct_a", deviceId: "dev_a", familyId: "family_a", generation: 3, ownerHandle: "handle-a" }
+
+  test.each([
+    ["another account's sign-in that expires earlier", { ...owner, accountId: "acct_b" }, -60_000, true],
+    ["another family's sign-in that expires earlier", { ...owner, familyId: "family_b" }, -60_000, true],
+    ["the owner's successor that expires no later", { ...owner, generation: 4 }, 0, true],
+    ["the owner's predecessor that expires later", { ...owner, generation: 2 }, 60_000, false],
+  ])(
+    "#given a fenced sign-in with a service owner #when %s is adopted with --replace #then the reply matches what was stored",
+    async (_name, incomingOwner, ageMs, replaced) => {
+      const stored: Credentials = { ...credential("dev_a", -1_000), owner, refreshState: "uncertain" }
+      const incoming: Credentials = {
+        ...credential("dev_a", -1_000, "rt-incoming"),
+        accessTokenExpiresAt: new Date(Date.parse(stored.accessTokenExpiresAt) + ageMs).toISOString(),
+        owner: incomingOwner,
+      }
+      const { store, current } = memoryStore(stored)
+
+      const result = await run(store, ["adopt", "--replace"], { stdin: JSON.stringify(incoming) })
+
+      expect([result.code, result.out, current()]).toEqual([
+        ACCOUNT_EXIT.ok,
+        [expect.objectContaining({ adopted: replaced })],
+        replaced ? incoming : stored,
+      ])
+    },
+  )
+
+  test("#given a stored sign-in #when another family on the same device is adopted without --replace #then it is refused as a conflict", async () => {
+    const stored: Credentials = { ...credential("dev_a", -1_000), owner }
+    const { store, current } = memoryStore(stored)
+    const incoming = { ...credential("dev_a", 60_000, "rt-incoming"), owner: { ...owner, familyId: "family_b" } }
+
+    const result = await run(store, ["adopt"], { stdin: JSON.stringify(incoming) })
+
+    expect([result.code, current()]).toEqual([ACCOUNT_EXIT.conflict, stored])
+  })
+
+  test.each([
+    ["without --replace", [], ACCOUNT_EXIT.conflict, "acct_a", undefined, true],
+    ["with --replace", ["--replace"], ACCOUNT_EXIT.ok, undefined, "acct_b", false],
+  ])(
+    "#given a sign-in stamped with one account #when another account's owner on the same keys is adopted %s #then no stored sign-in mixes them",
+    async (_name, flags, exit, accountId, ownerAccount, generationKept) => {
+      const store = memorySecrets().store("http://127.0.0.1:1")
+      await store.write({ ...credential("dev_a", -1_000), accountId: "acct_a" })
+      const before = await store.read()
+      const incoming = { ...credential("dev_a", 60_000, "rt-incoming"), owner: { ...owner, accountId: "acct_b" } }
+
+      const result = await run(store, ["adopt", ...flags], { stdin: JSON.stringify(incoming) })
+
+      const after = await store.read()
+      expect([result.code, after?.accountId, after?.owner?.accountId]).toEqual([exit, accountId, ownerAccount])
+      expect(after?.credentialGeneration === before?.credentialGeneration).toBe(generationKept)
+    },
+  )
+
+  test("#given a snapshot naming two accounts #when adopted #then it is invalid and nothing is written", async () => {
+    const { store, current } = memoryStore(null)
+    const incoming = { ...credential("dev_a", 60_000), accountId: "acct_b", owner }
+
+    const result = await run(store, ["adopt"], { stdin: JSON.stringify(incoming) })
+
+    expect([result.code, current()]).toEqual([ACCOUNT_EXIT.invalid, null])
+  })
+
+  const adopted = { ...credential("dev_a", -1_000), accountId: "acct_a" }
+  test.each([
+    [
+      "another account's owner on the same keys",
+      [{ ...credential("dev_a", -1_000), owner: { ...owner, accountId: "acct_b" } }],
+    ],
+    ["another device's sign-in", [credential("dev_b", -1_000)]],
+    ["the same device signed in with new keys", [{ ...adopted, signingPrivateKey: "bmV3" }]],
+    ["the same sign-in after another came and went", [credential("dev_b", -1_000), adopted]],
+  ])(
+    "#given %s replaced the adopted one before its renewal #when adopt hands it over #then nothing is renewed and it reports a conflict",
+    async (_name, replacements) => {
+      const service = fakeService(() => Response.json(credential("dev_a", 3_600_000)))
+      const store = memorySecrets().store(service.api)
+      const deviceService: DeviceServiceHandoff = {
+        adopt: async (_credentials, renew) => {
+          for (const next of replacements) await store.write(next)
+          await renew?.().catch(() => undefined)
+        },
+        forget: async () => undefined,
+      }
+      try {
+        const result = await run(store, ["adopt"], {
+          stdin: JSON.stringify(adopted),
+          api: service.api,
+          deviceService,
+        })
+        const held = replacements.at(-1)?.device
+        expect({ code: result.code, out: result.out, sent: service.refreshTokens }).toEqual({
+          code: ACCOUNT_EXIT.conflict,
+          out: [{ conflict: { device: held } }],
+          sent: [],
+        })
+      } finally {
+        service.stop()
+      }
+    },
+  )
+
   test.each(["{", JSON.stringify({ accessToken: "synthetic-invalid" })])(
     // #12308: forget reads the item once to name the pin it retires; an item that does not parse is still deleted.
     "#given corrupt stored data %s #when forgotten #then one read, then the delete",

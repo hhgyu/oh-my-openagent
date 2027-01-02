@@ -89,6 +89,8 @@ export type ResidencyRegistry = {
 export type ProcessSignaller = {
   isAlive(pid: number): boolean
   signal(pid: number, signal: "SIGTERM" | "SIGKILL"): void
+  // The start identity of the process holding this pid now. Defaults to the kernel's.
+  startIdentity?(pid: number): string | null
 }
 
 export type RespawnFailureCode =

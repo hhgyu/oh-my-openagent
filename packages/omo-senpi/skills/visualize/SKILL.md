@@ -32,4 +32,5 @@ Do these in order. Never show a page you have not looked at.
 
 - The title states the finding, not the dataset name.
 - Axis labels carry units, numbers use tabular figures and a sensible precision, and nothing clips at 390 px.
+- A non-zero stacked segment too thin to see at 390 px has its value in text beside the chart, or joins a labelled "other"; no minimum height, which would misdraw the stack.
 - The series colors separate in both themes, and the console is clean.

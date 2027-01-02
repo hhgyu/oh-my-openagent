@@ -27,9 +27,12 @@ describe("isCmuxCompatEnvironment", () => {
     }
   })
 
-  it("#given TMUX contains cmuxterm #when isCmuxCompatEnvironment called #then returns true", () => {
+  it.each([
+    ["cmuxterm", "/tmp/cmuxterm-12345.sock,1234,0"],
+    ["cmux-omo", "/tmp/cmux-omo/workspace-1,1234,0"],
+  ])("#given TMUX contains %s #when isCmuxCompatEnvironment called #then returns true", (_marker, tmux) => {
     // given
-    process.env.TMUX = "/tmp/cmuxterm-12345.sock,1234,0"
+    process.env.TMUX = tmux
 
     // when
     const result = isCmuxCompatEnvironment()

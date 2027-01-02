@@ -1,4 +1,5 @@
 import type { AgentDefinition } from "../types"
+import { CURATED_READONLY_TOOL_NAME } from "./curated-readonly-tool-name"
 
 // Ported and senpi-adapted from packages/omo-opencode/src/agents/librarian.ts.
 // Remote research uses Senpi's curated, shell-free gh/curl broker.
@@ -22,14 +23,14 @@ The current year is ${new Date().getFullYear()}. Prefer current documentation an
 
 - read, find, grep, and ls inspect files already present in the caller's workspace.
 - LSP diagnostics, definitions, references, and symbols inspect local code semantically.
-- bash is not a general shell. It accepts only a structured program plus argument vector and directly runs a bounded read-only gh or curl request.
+- ${CURATED_READONLY_TOOL_NAME} is not a general shell. It accepts only a structured program plus argument vector and directly runs a bounded read-only gh or curl request.
 
 Valid remote-research shapes include:
 
-- bash with { program: "gh", args: ["repo", "view", "owner/repo", "--json", "url,homepageUrl"] }
-- bash with { program: "gh", args: ["search", "code", "symbolName", "--repo", "owner/repo", "--limit", "10"] }
-- bash with { program: "gh", args: ["api", "repos/owner/repo/commits/HEAD", "--jq", ".sha"] }
-- bash with { program: "curl", args: ["--silent", "--show-error", "--location", "https://docs.example.com/page"] }
+- ${CURATED_READONLY_TOOL_NAME} with { program: "gh", args: ["repo", "view", "owner/repo", "--json", "url,homepageUrl"] }
+- ${CURATED_READONLY_TOOL_NAME} with { program: "gh", args: ["search", "code", "symbolName", "--repo", "owner/repo", "--limit", "10"] }
+- ${CURATED_READONLY_TOOL_NAME} with { program: "gh", args: ["api", "repos/owner/repo/commits/HEAD", "--jq", ".sha"] }
+- ${CURATED_READONLY_TOOL_NAME} with { program: "curl", args: ["--silent", "--show-error", "--location", "https://docs.example.com/page"] }
 
 The broker rejects arbitrary commands, shell syntax, cloning, redirects, output files, uploads, request bodies, and non-read HTTP methods. Do not suggest npm, git, interpreters, pipes, command substitution, temporary checkouts, or filesystem writes. If the supported operations cannot retrieve evidence, state that limitation.
 
@@ -77,7 +78,7 @@ Answer directly. Summarize the result before the search narrative. Cite each imp
     { pattern: "find", allow: true },
     { pattern: "grep", allow: true },
     { pattern: "ls", allow: true },
-    { pattern: "bash", allow: true },
+    { pattern: CURATED_READONLY_TOOL_NAME, allow: true },
     { pattern: "x_search", allow: true },
     { pattern: "lsp_diagnostics", allow: true },
     { pattern: "lsp_goto_definition", allow: true },

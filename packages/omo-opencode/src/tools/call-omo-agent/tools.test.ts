@@ -531,6 +531,24 @@ describe("createCallOmoAgent", () => {
     })
   })
 
+  test("#given a sync spawn #when its slot is reserved #then the caller's abort goes with it", async () => {
+    //#given
+    const mockCtx = createMockCtx(DEFAULT_AGENTS)
+    const { signal } = new AbortController()
+    reserveSubagentSpawnMock.mockRejectedValueOnce(new Error("stop after the reservation"))
+    const toolDef = createCallOmoAgent(mockCtx, mockBackgroundManager, [])
+    const executeFunc = toolDef.execute as Function
+
+    //#when
+    await executeFunc(
+      { description: "Test", prompt: "Test prompt", subagent_type: "explore", run_in_background: false },
+      { sessionID: "test", messageID: "msg", agent: "test", abort: signal },
+    )
+
+    //#then
+    expect(reserveSubagentSpawnMock).toHaveBeenCalledWith("test", undefined, signal)
+  })
+
   test("should return a tool error when sync spawn depth validation fails", async () => {
     //#given
     const mockCtx = createMockCtx(DEFAULT_AGENTS)

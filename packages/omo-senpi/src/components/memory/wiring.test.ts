@@ -83,10 +83,8 @@ describe("memory pressure compile wiring", () => {
       { type: "before_agent_start", prompt: "continue", systemPrompt: "BASE" },
       sessionContext("session-pressure"),
     )
-    await writeFile(
-      join(repo.dir, "system/persona.md"),
-      `${header}${"Z".repeat(400 - Buffer.byteLength(header, "utf8"))}`,
-    )
+    // Only the body reaches the prompt, so the body alone must fill the 100-token budget.
+    await writeFile(join(repo.dir, "system/persona.md"), `${header}${"Z".repeat(400)}`)
     await repo.commitWrite(["system/persona.md"], "grow system memory", {
       agentId: identity,
       authorName: "Pressure Agent",

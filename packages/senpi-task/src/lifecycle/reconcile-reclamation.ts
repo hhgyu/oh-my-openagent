@@ -21,7 +21,7 @@ import {
   failUnconfirmedStart,
   markLost,
   rollbackOrDeferred,
-  terminateOldRpc,
+  terminateClaimedChild,
   type SuspendedResidency,
 } from "./revive-rollback"
 import type { ReconcileOutcome } from "./types"
@@ -156,7 +156,9 @@ export async function reviveClaimed(
   // previous process's child is ended first, a cancelled one included: finishing a cancel never leaves
   // its process running.
   if (fresh.execution_mode === "process" && fresh.pid !== undefined && !isHostSessionRecord(fresh)) {
-    const terminated = await terminateOldRpc(context, fresh)
+    const terminated = await terminateClaimedChild(context, fresh, () =>
+      context.hostRetry.wait(context.orphanKillDelayMs),
+    )
     if (interrupted()) return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, "foreign_live_owner", fresh)
     if (!terminated) {
       return rollbackOrDeferred(context, fresh.task_id, rollbackResidency, "session_unavailable", fresh)

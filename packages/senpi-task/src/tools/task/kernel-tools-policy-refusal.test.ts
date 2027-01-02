@@ -23,6 +23,7 @@ afterEach(() => {
 
 // The child surface a real parent shares: the engine's write-capable builtins are added by the rule.
 const CHILD_TOOLS = ["read", "grep", "x_search"]
+const NO_WRITE_CATEGORY = "quick"
 
 // The two supported ways an omo.json agent takes `write` away. The first resolves to an EMPTY
 // allowlist plus a denylist (the shape that slipped through the old length-based guard), the second
@@ -66,6 +67,7 @@ function harness() {
           ? { agentType: spec.subagent_type, toolAllowlist: [], toolDenylist: ["write"] }
           : {}),
         ...(spec.subagent_type === DENY_ONLY.name ? { agentType: spec.subagent_type, toolDenylist: ["write"] } : {}),
+        ...(spec.category === NO_WRITE_CATEGORY ? { toolDenylist: ["write"] } : {}),
       },
     }),
   })
@@ -74,19 +76,20 @@ function harness() {
   const deps = makeDeps(manager, {
     agents: { [NO_WRITE_RULE.name]: NO_WRITE_RULE, [DENY_ONLY.name]: DENY_ONLY },
     resolveChildToolNames: () => CHILD_TOOLS,
+    omoConfig: { categories: { [NO_WRITE_CATEGORY]: { tools: { write: false } } } },
   })
   const context: TaskToolContext = {
     cwd: root,
     sessionManager: { getSessionId: () => "parent" },
     kernelTools: capability,
   }
-  const spawn = async (subagentType: string): Promise<TaskToolDetails> =>
+  const run = async (target: { subagent_type: string } | { category: string }): Promise<TaskToolDetails> =>
     (
       await buildTaskExecute(deps)(
         "call-1",
         {
           prompt: "use the parent tool",
-          subagent_type: subagentType,
+          ...target,
           run_in_background: true,
           tools: ["fixture_write"],
         } as never,
@@ -95,7 +98,9 @@ function harness() {
         context,
       )
     ).details
-  return { spawn, store, sessions, capability }
+  const spawn = (subagentType: string) => run({ subagent_type: subagentType })
+  const spawnCategory = (category: string) => run({ category })
+  return { spawn, spawnCategory, store, sessions, capability }
 }
 
 /**
@@ -122,6 +127,17 @@ describe("kernel-tool grants for children whose own policy removes a write tool"
     const { spawn, store, sessions } = harness()
 
     const details = await spawn(DENY_ONLY.name)
+
+    expect(details.kernel_tools?.status).toBe("refused")
+    expect(details.kernel_tools?.error?.code).toBe("tools_unavailable")
+    expect(sessions).toEqual([])
+    expect(store.list().records).toEqual([])
+  })
+
+  test("#given a category that switches a write tool off #when it requests a parent tool #then the grant is refused before any child exists", async () => {
+    const { spawnCategory, store, sessions } = harness()
+
+    const details = await spawnCategory(NO_WRITE_CATEGORY)
 
     expect(details.kernel_tools?.status).toBe("refused")
     expect(details.kernel_tools?.error?.code).toBe("tools_unavailable")

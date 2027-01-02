@@ -6,6 +6,7 @@ let WAIT_FOR_SESSION_TIMEOUT_MS = 60000
 const DEFAULT_POLL_TIMEOUT_MS = 30 * 60 * 1000
 let MAX_POLL_TIME_MS = DEFAULT_POLL_TIMEOUT_MS
 let SESSION_CONTINUATION_STABILITY_MS = 5000
+let ABORT_READ_TIMEOUT_MS = 5000
 
 export const DEFAULT_SYNC_POLL_TIMEOUT_MS = DEFAULT_POLL_TIMEOUT_MS
 
@@ -22,6 +23,7 @@ export function getTimingConfig() {
     WAIT_FOR_SESSION_TIMEOUT_MS,
     MAX_POLL_TIME_MS,
     SESSION_CONTINUATION_STABILITY_MS,
+    ABORT_READ_TIMEOUT_MS,
   }
 }
 
@@ -33,6 +35,7 @@ export function __resetTimingConfig(): void {
   WAIT_FOR_SESSION_TIMEOUT_MS = 60000
   MAX_POLL_TIME_MS = DEFAULT_POLL_TIMEOUT_MS
   SESSION_CONTINUATION_STABILITY_MS = 5000
+  ABORT_READ_TIMEOUT_MS = 5000
 }
 
 export function __setTimingConfig(overrides: Partial<ReturnType<typeof getTimingConfig>>): void {
@@ -46,4 +49,5 @@ export function __setTimingConfig(overrides: Partial<ReturnType<typeof getTiming
   if (overrides.MAX_POLL_TIME_MS !== undefined) MAX_POLL_TIME_MS = overrides.MAX_POLL_TIME_MS
   if (overrides.SESSION_CONTINUATION_STABILITY_MS !== undefined)
     SESSION_CONTINUATION_STABILITY_MS = overrides.SESSION_CONTINUATION_STABILITY_MS
+  if (overrides.ABORT_READ_TIMEOUT_MS !== undefined) ABORT_READ_TIMEOUT_MS = overrides.ABORT_READ_TIMEOUT_MS
 }

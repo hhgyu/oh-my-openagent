@@ -31,6 +31,7 @@ import {
 import { SessionCategoryRegistry } from "../../shared/session-category-registry"
 import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import { setSessionTools } from "../../shared/session-tools-store"
+import { deniedPromptTools, migrateToolsToPermission } from "../../shared/permission-compat"
 import { clearSessionAgent, setSessionAgent, subagentSessions, updateSessionAgent } from "../claude-code-session-state"
 import { MESSAGE_STORAGE } from "../hook-message-injector"
 import { getTaskToastManager } from "../task-toast-manager"
@@ -65,7 +66,7 @@ import {
   isTerminalSessionError,
 } from "./error-classifier"
 import { isEmptyNoProgressAssistantTurnInfo } from "./empty-assistant-turn"
-import { tryFallbackRetry } from "./fallback-retry-handler"
+import { TeamModeFallbackError, tryFallbackRetry } from "./fallback-retry-handler"
 import { messageUpdatedInfoHasParentWakeOutput } from "./message-updated-parent-wake-output"
 import {
   type CircuitBreakerSettings,
@@ -269,8 +270,7 @@ export class BackgroundManager {
   private parentWakeTextDeltaBuffers: Map<string, string> = new Map()
   private observedOutputSessions: Set<string> = new Set()
   private observedIncompleteTodosBySession: Map<string, boolean> = new Map()
-  private rootDescendantCounts: Map<string, number>
-  private preStartDescendantReservations: Set<string>
+  private readonly liveDescendantsByRoot = new Map<string, Set<string>>()
   private enableParentSessionNotifications: boolean
   private modelFallbackControllerAccessor?: ModelFallbackControllerAccessor
   private logger: typeof log
@@ -295,8 +295,6 @@ export class BackgroundManager {
     this.onSubagentSessionCreated = options?.onSubagentSessionCreated
     this.onSubagentSessionDeleted = options?.onSubagentSessionDeleted
     this.onShutdown = options?.onShutdown
-    this.rootDescendantCounts = new Map()
-    this.preStartDescendantReservations = new Set()
     this.enableParentSessionNotifications = options?.enableParentSessionNotifications ?? true
     this.modelFallbackControllerAccessor = options?.modelFallbackControllerAccessor
     this.logger = options?.log ?? log
@@ -338,8 +336,8 @@ export class BackgroundManager {
     }
   }
 
-  async assertCanSpawn(parentSessionID: string): Promise<SubagentSpawnContext> {
-    const spawnContext = await resolveSubagentSpawnContext(this.client, parentSessionID, this.directory)
+  async assertCanSpawn(parentSessionID: string, abort?: AbortSignal): Promise<SubagentSpawnContext> {
+    const spawnContext = await resolveSubagentSpawnContext(this.client, parentSessionID, this.directory, abort)
     const maxDepth = getMaxSubagentDepth(this.config)
     if (spawnContext.childDepth > maxDepth) {
       throw createSubagentDepthLimitError({
@@ -353,38 +351,28 @@ export class BackgroundManager {
     return spawnContext
   }
 
-  async reserveSubagentSpawn(parentSessionID: string): Promise<{
+  async reserveSubagentSpawn(
+    parentSessionID: string,
+    taskId = `sync_${crypto.randomUUID()}`,
+    abort?: AbortSignal,
+  ): Promise<{
     spawnContext: SubagentSpawnContext
     descendantCount: number
     commit: () => number
     rollback: () => void
+    release: () => void
   }> {
-    const spawnContext = await this.assertCanSpawn(parentSessionID)
-    const maxDescendants = getMaxLiveDescendantsPerRoot(this.config)
-    const currentCount = this.rootDescendantCounts.get(spawnContext.rootSessionID) ?? 0
-    if (maxDescendants !== 0 && currentCount >= maxDescendants) {
-      throw createSubagentDescendantLimitError({
-        descendantCount: currentCount,
-        maxDescendants,
-        parentSessionID,
-        rootSessionID: spawnContext.rootSessionID,
-      })
-    }
-    const descendantCount = this.registerRootDescendant(spawnContext.rootSessionID)
-    let settled = false
-
+    const spawnContext = await this.assertCanSpawn(parentSessionID, abort)
+    if (this.shutdownTriggered) throw new Error("Subagent spawn blocked during shutdown")
+    const descendantCount = this.registerRootDescendant(spawnContext.rootSessionID, parentSessionID, taskId)
+    const release = () => this.unregisterRootDescendant({ rootSessionId: spawnContext.rootSessionID, id: taskId })
     return {
       spawnContext,
       descendantCount,
-      commit: () => {
-        settled = true
-        return descendantCount
-      },
-      rollback: () => {
-        if (settled) return
-        settled = true
-        this.unregisterRootDescendant(spawnContext.rootSessionID)
-      },
+      commit: () => descendantCount,
+      rollback: release,
+      // Blocking calls have no BackgroundTask to release their ID on completion (#10101).
+      release,
     }
   }
 
@@ -396,40 +384,28 @@ export class BackgroundManager {
     this.concurrencyManager.release(model)
   }
 
-  private registerRootDescendant(rootSessionID: string): number {
-    const nextCount = (this.rootDescendantCounts.get(rootSessionID) ?? 0) + 1
-    this.rootDescendantCounts.set(rootSessionID, nextCount)
-    return nextCount
-  }
+  private registerRootDescendant(rootSessionID: string, parentSessionID: string, taskId: string): number {
+    const live = this.liveDescendantsByRoot.get(rootSessionID) ?? new Set<string>()
+    if (live.has(taskId)) return live.size
 
-  private unregisterRootDescendant(rootSessionID: string): void {
-    const currentCount = this.rootDescendantCounts.get(rootSessionID) ?? 0
-    if (currentCount <= 1) {
-      this.rootDescendantCounts.delete(rootSessionID)
-      return
+    const maxDescendants = getMaxLiveDescendantsPerRoot(this.config)
+    if (maxDescendants !== 0 && live.size >= maxDescendants) {
+      throw createSubagentDescendantLimitError({
+        descendantCount: live.size,
+        maxDescendants,
+        parentSessionID,
+        rootSessionID,
+      })
     }
-
-    this.rootDescendantCounts.set(rootSessionID, currentCount - 1)
+    live.add(taskId)
+    this.liveDescendantsByRoot.set(rootSessionID, live)
+    return live.size
   }
 
-  private markPreStartDescendantReservation(task: BackgroundTask): void {
-    this.preStartDescendantReservations.add(task.id)
-  }
-
-  private settlePreStartDescendantReservation(task: BackgroundTask): void {
-    this.preStartDescendantReservations.delete(task.id)
-  }
-
-  private rollbackPreStartDescendantReservation(task: BackgroundTask): void {
-    if (!this.preStartDescendantReservations.delete(task.id)) {
-      return
-    }
-
-    if (!task.rootSessionId) {
-      return
-    }
-
-    this.unregisterRootDescendant(task.rootSessionId)
+  private unregisterRootDescendant({ rootSessionId, id }: Pick<BackgroundTask, "rootSessionId" | "id">): void {
+    if (!rootSessionId) return
+    const live = this.liveDescendantsByRoot.get(rootSessionId)
+    if (live?.delete(id) && live.size === 0) this.liveDescendantsByRoot.delete(rootSessionId)
   }
 
   private addTask(task: BackgroundTask): void {
@@ -534,6 +510,8 @@ export class BackgroundManager {
       skippedStatus,
     })
 
+    this.unregisterRootDescendant(task)
+    task.pendingResume = undefined
     const resumeParentSessionID = task.parentSessionId
     this.cleanupPendingByParent(task)
     this.taskHistory.restoreEntry(resumeParentSessionID, task.id, snapshot.historyEntry)
@@ -597,8 +575,11 @@ export class BackgroundManager {
       throw new Error("Agent parameter is required")
     }
 
+    // Resolved once, from the model the caller launched with: a fallback model carries no category tools.
     input = {
       ...input,
+      userPermission:
+        input.userPermission ?? (input.model?.tools ? migrateToolsToPermission(input.model.tools) : undefined),
       agent: input.agent
         .trim()
         .replace(/^[\\/"']+|[\\/"']+$/g, "")
@@ -609,9 +590,11 @@ export class BackgroundManager {
       throw new Error("Agent parameter is required after sanitization")
     }
 
-    const spawnReservation = await this.reserveSubagentSpawn(input.parentSessionId)
+    const taskId = `bg_${crypto.randomUUID().slice(0, 8)}`
+    const spawnReservation = await this.reserveSubagentSpawn(input.parentSessionId, taskId)
 
     try {
+      if (this.shutdownTriggered) throw new Error("Subagent spawn blocked during shutdown")
       log("[background-agent] spawn guard passed", {
         parentSessionID: input.parentSessionId,
         rootSessionID: spawnReservation.spawnContext.rootSessionID,
@@ -621,7 +604,7 @@ export class BackgroundManager {
 
       // Create task immediately with status="pending"
       const task: BackgroundTask = {
-        id: `bg_${crypto.randomUUID().slice(0, 8)}`,
+        id: taskId,
         status: "pending",
         queuedAt: new Date(),
         rootSessionId: spawnReservation.spawnContext.rootSessionID,
@@ -641,6 +624,7 @@ export class BackgroundManager {
         fallbackChain: input.fallbackChain,
         skillContent: input.skillContent,
         sessionPermission: input.sessionPermission,
+        userPermission: input.userPermission,
         attemptCount: 0,
         category: input.category,
         cwd: input.cwd,
@@ -664,15 +648,6 @@ export class BackgroundManager {
         this.pendingByParent.set(input.parentSessionId, pending)
       }
 
-      // Add to queue
-      const rawConcurrencyKey = this.getRawConcurrencyKeyFromInput(input)
-      const key = this.concurrencyManager.getConcurrencyKey(rawConcurrencyKey)
-      const queue = this.queuesByKey.get(key) ?? []
-      queue.push({ task, input, attemptID: firstAttempt.attemptId, rawConcurrencyKey })
-      this.queuesByKey.set(key, queue)
-
-      log("[background-agent] Task queued:", { taskId: task.id, key, queueLength: queue.length })
-
       const toastManager = getTaskToastManager()
       if (toastManager) {
         toastManager.addTask({
@@ -685,18 +660,29 @@ export class BackgroundManager {
         })
       }
 
-      spawnReservation.commit()
-      this.markPreStartDescendantReservation(task)
-
       // Signal CLI run mode that background tasks are active
       this.updateBackgroundTaskMarker(input.parentSessionId)
 
+      const rawConcurrencyKey = this.getRawConcurrencyKeyFromInput(input)
+      const key = this.concurrencyManager.getConcurrencyKey(rawConcurrencyKey)
+      const queue = this.queuesByKey.get(key) ?? []
+      log("[background-agent] Task queued:", { taskId, key, queueLength: queue.length + 1 })
+      spawnReservation.commit()
+      queue.push({ task, input, attemptID: firstAttempt.attemptId, rawConcurrencyKey })
+      this.queuesByKey.set(key, queue)
       // Trigger processing (fire-and-forget)
       void this.processKey(key)
 
       return { ...task }
     } catch (error) {
       spawnReservation.rollback()
+      const task = this.tasks.get(taskId)
+      if (task) {
+        this.cleanupPendingByParent(task)
+        this.taskHistory.restoreEntry(task.parentSessionId, taskId, undefined)
+        this.removeTask(task)
+        removeTaskToastTracking(taskId)
+      }
       throw error
     }
   }
@@ -716,27 +702,21 @@ export class BackgroundManager {
           continue
         }
 
+        let acquired = false
         try {
           await this.concurrencyManager.acquire(item.rawConcurrencyKey ?? key, item.task.id)
-        } catch (error) {
-          if (item.task.status === "cancelled" || item.task.status === "error" || item.task.status === "interrupt") {
-            this.rollbackPreStartDescendantReservation(item.task)
+          acquired = true
+          if (this.shutdownTriggered || TERMINAL_BACKGROUND_TASK_STATUSES.has(item.task.status)) {
+            this.concurrencyManager.release(key)
             continue
           }
-          throw error
-        }
-
-        if (item.task.status === "cancelled" || item.task.status === "error" || item.task.status === "interrupt") {
-          this.rollbackPreStartDescendantReservation(item.task)
-          this.concurrencyManager.release(key)
-          continue
-        }
-
-        try {
           await this.startTask(item)
         } catch (error) {
+          if (!acquired && (this.shutdownTriggered || TERMINAL_BACKGROUND_TASK_STATUSES.has(item.task.status))) {
+            continue
+          }
           log("[background-agent] Error starting task:", error)
-          this.rollbackPreStartDescendantReservation(item.task)
+          this.unregisterRootDescendant(item.task)
 
           // Mark task as error so the parent polling loop detects the failure
           // instead of leaving it in a zombie "running" state with no prompt sent
@@ -756,7 +736,7 @@ export class BackgroundManager {
           if (item.task.concurrencyKey) {
             this.concurrencyManager.release(item.task.concurrencyKey)
             item.task.concurrencyKey = undefined
-          } else {
+          } else if (acquired) {
             this.concurrencyManager.release(key)
           }
 
@@ -839,7 +819,7 @@ export class BackgroundManager {
 
     const sessionID = createResult.data.id
 
-    if (task.status === "cancelled") {
+    if (this.shutdownTriggered || task.status === "cancelled") {
       clearDelegatedChildSessionBootstrap(sessionID)
       await this.abortSessionWithLogging(sessionID, "cancelled pre-start cleanup")
       this.concurrencyManager.release(concurrencyKey)
@@ -847,18 +827,15 @@ export class BackgroundManager {
     }
 
     await input.onSessionCreated?.(sessionID)
-    this.settlePreStartDescendantReservation(task)
     subagentSessions.add(sessionID)
     setSessionAgent(sessionID, input.agent)
 
-    if (this.tasks.get(task.id)?.status === "cancelled") {
+    if (this.shutdownTriggered || this.tasks.get(task.id)?.status === "cancelled") {
       clearDelegatedChildSessionBootstrap(sessionID)
       clearSessionAgent(sessionID)
       await this.abortSessionWithLogging(sessionID, "cancelled during launch setup")
       subagentSessions.delete(sessionID)
-      if (task.rootSessionId) {
-        this.unregisterRootDescendant(task.rootSessionId)
-      }
+      this.unregisterRootDescendant(task)
       this.concurrencyManager.release(concurrencyKey)
       return
     }
@@ -869,9 +846,8 @@ export class BackgroundManager {
       clearSessionAgent(sessionID)
       await this.abortSessionWithLogging(sessionID, "stale attempt binding cleanup")
       subagentSessions.delete(sessionID)
-      if (task.rootSessionId) {
-        this.unregisterRootDescendant(task.rootSessionId)
-      }
+      // A newer attempt of this task still owns the same ID.
+      if (TERMINAL_BACKGROUND_TASK_STATUSES.has(task.status)) this.unregisterRootDescendant(task)
       this.concurrencyManager.release(concurrencyKey)
       return
     }
@@ -940,21 +916,14 @@ The fallback retry session is now created and can be inspected directly.
       applySessionPromptParams(sessionID, input.model)
     }
 
-    const userDenied: Record<string, boolean> = {}
-    if (input.userPermission) {
-      for (const [tool, value] of Object.entries(input.userPermission)) {
-        if (value === "deny") userDenied[tool] = false
-      }
-    }
-
     const launchTools = {
       task: false,
       call_omo_agent: true,
       question: false,
-      ...userDenied,
       ...getAgentToolRestrictions(input.agent, {
         includeTeamToolDenylist: input.teamRunId === undefined,
       }),
+      ...deniedPromptTools(input.userPermission),
     }
     setSessionTools(sessionID, launchTools)
 
@@ -1009,6 +978,7 @@ The fallback retry session is now created and can be inspected directly.
         try {
           const fallbackBody = buildFallbackBody(promptBody, FALLBACK_AGENT, {
             includeTeamToolDenylist: input.teamRunId === undefined,
+            userPermission: input.userPermission,
           })
           const fallbackTools = fallbackBody.tools as Record<string, boolean>
           setSessionTools(sessionID, fallbackTools)
@@ -1070,9 +1040,7 @@ The fallback retry session is now created and can be inspected directly.
           existingTask.error = terminalError
           existingTask.completedAt = new Date()
         }
-        if (existingTask.rootSessionId) {
-          this.unregisterRootDescendant(existingTask.rootSessionId)
-        }
+        this.unregisterRootDescendant(existingTask)
         if (existingTask.concurrencyKey) {
           this.concurrencyManager.release(existingTask.concurrencyKey)
           existingTask.concurrencyKey = undefined
@@ -1409,6 +1377,32 @@ The fallback retry session is now created and can be inspected directly.
     }
 
     const resumeSnapshot = this.captureResumeTaskSnapshot(existingTask, input.parentSessionId)
+    this.resumesAwaitingAdmission.add(existingTask.id)
+    try {
+      const rootSessionId =
+        existingTask.rootSessionId ??
+        (typeof this.client.session.get === "function"
+          ? (await resolveSubagentSpawnContext(this.client, input.parentSessionId, this.directory)).rootSessionID
+          : input.parentSessionId)
+      if (this.shutdownTriggered) return existingTask
+      this.registerRootDescendant(rootSessionId, input.parentSessionId, existingTask.id)
+      existingTask.rootSessionId = rootSessionId
+      try {
+        return await this.admitResume(existingTask, input, resumeSnapshot)
+      } catch (error) {
+        this.restoreTaskAfterSkippedResume(existingTask, resumeSnapshot, "unavailable")
+        throw error
+      }
+    } finally {
+      this.resumesAwaitingAdmission.delete(existingTask.id)
+    }
+  }
+
+  private async admitResume(
+    existingTask: BackgroundTask,
+    input: ResumeInput,
+    resumeSnapshot: ResumeTaskSnapshot,
+  ): Promise<BackgroundTask> {
     const completionTimer = this.completionTimers.get(existingTask.id)
     if (completionTimer) {
       clearTimeout(completionTimer)
@@ -1420,17 +1414,10 @@ The fallback retry session is now created and can be inspected directly.
       existingTask.concurrencyGroup ?? existingTask.agent,
     )
     if (this.concurrencyManager.tryAcquire(concurrencyKey)) {
-      // Reserve the task before yielding: a concurrent resume in the same turn must be refused, not queued behind this one.
-      this.resumesAwaitingAdmission.add(existingTask.id)
-      try {
-        // Yield one turn so a same-turn second resume observes the reservation before this task flips to running.
-        await Promise.resolve()
-        return await this.startResumedTask(existingTask, input, resumeSnapshot, concurrencyKey)
-      } finally {
-        this.resumesAwaitingAdmission.delete(existingTask.id)
-      }
+      // Let a same-turn duplicate observe the admission guard before the task flips to running.
+      await Promise.resolve()
+      return this.startResumedTask(existingTask, input, resumeSnapshot, concurrencyKey)
     }
-    const admission = this.concurrencyManager.acquire(concurrencyKey, existingTask.id)
     const resumeToken = {}
     existingTask.pendingResume = resumeToken
     existingTask.status = "pending"
@@ -1463,13 +1450,19 @@ The fallback retry session is now created and can be inspected directly.
       status: "queued",
     })
     this.updateBackgroundTaskMarker(existingTask.parentSessionId)
-    admission
+    this.concurrencyManager
+      .acquire(concurrencyKey, existingTask.id)
       .then(async () => {
         if (this.shutdownTriggered || existingTask.status !== "pending" || existingTask.pendingResume !== resumeToken) {
           this.concurrencyManager.release(concurrencyKey)
           return
         }
-        await this.startResumedTask(existingTask, input, resumeSnapshot, concurrencyKey)
+        try {
+          await this.startResumedTask(existingTask, input, resumeSnapshot, concurrencyKey)
+        } catch (error) {
+          this.restoreTaskAfterSkippedResume(existingTask, resumeSnapshot, "unavailable")
+          throw error
+        }
       })
       .catch((error: unknown) => {
         this.logger("[background-agent] Queued resume was not admitted:", {
@@ -1478,7 +1471,6 @@ The fallback retry session is now created and can be inspected directly.
         })
         if (this.shutdownTriggered || existingTask.status !== "pending" || existingTask.pendingResume !== resumeToken)
           return
-        existingTask.pendingResume = undefined
         this.restoreTaskAfterSkippedResume(existingTask, resumeSnapshot, "unavailable")
       })
     return existingTask
@@ -1598,6 +1590,7 @@ The fallback retry session is now created and can be inspected directly.
               ...getAgentToolRestrictions(existingTask.agent, {
                 includeTeamToolDenylist: existingTask.teamRunId === undefined,
               }),
+              ...deniedPromptTools(existingTask.userPermission),
             }
             setSessionTools(existingTask.sessionId!, tools)
             return tools
@@ -1664,9 +1657,7 @@ The fallback retry session is now created and can be inspected directly.
           startedAt: existingTask.startedAt,
           completedAt: existingTask.completedAt,
         })
-        if (existingTask.rootSessionId) {
-          this.unregisterRootDescendant(existingTask.rootSessionId)
-        }
+        this.unregisterRootDescendant(existingTask)
 
         // Release concurrency on error to prevent slot leaks
         if (existingTask.concurrencyKey) {
@@ -2103,7 +2094,6 @@ The fallback retry session is now created and can be inspected directly.
         this.clearTaskHistoryWhenParentTasksGone(parentSessionID)
       }
 
-      this.rootDescendantCounts.delete(sessionID)
       clearDelegatedChildSessionBootstrap(sessionID)
       clearSessionAgent(sessionID)
       SessionCategoryRegistry.remove(sessionID)
@@ -2168,9 +2158,7 @@ The fallback retry session is now created and can be inspected directly.
       task.completedAt = new Date()
     }
 
-    if (task.rootSessionId) {
-      this.unregisterRootDescendant(task.rootSessionId)
-    }
+    this.unregisterRootDescendant(task)
     this.taskHistory.record(task.parentSessionId, {
       id: task.id,
       sessionID: task.sessionId,
@@ -2335,9 +2323,7 @@ The fallback retry session is now created and can be inspected directly.
       task.error = errorMsg
       task.completedAt = new Date()
     }
-    if (task.rootSessionId) {
-      this.unregisterRootDescendant(task.rootSessionId)
-    }
+    this.unregisterRootDescendant(task)
     this.taskHistory.record(task.parentSessionId, {
       id: task.id,
       sessionID: task.sessionId,
@@ -2425,7 +2411,13 @@ The task was re-queued on a fallback model after a retryable failure.
 </system-reminder>`
       },
     })
-    const retried = await result
+    const retried = await result.catch(async (error: unknown) => {
+      if (!(error instanceof TeamModeFallbackError)) throw error
+      // The failed attempt was replaced, but no retry will ever enter the queue.
+      retryingNotification = undefined
+      await this.failCrashedTask(task, error.message)
+      return true
+    })
     if (retried && retryingNotification) {
       const parentPromptContext = await this.resolveParentWakePromptContext(task)
       this.queuePendingParentWake(
@@ -2685,7 +2677,6 @@ The task was re-queued on a fallback model after a retryable failure.
           }
         }
       }
-      this.rollbackPreStartDescendantReservation(task)
       this.concurrencyManager.cancelWaiter(rawKey, taskId)
       log("[background-agent] Cancelled pending task:", { taskId, key })
     }
@@ -2707,9 +2698,7 @@ The task was re-queued on a fallback model after a retryable failure.
         task.error = reason
       }
     }
-    if (wasRunning && task.rootSessionId) {
-      this.unregisterRootDescendant(task.rootSessionId)
-    }
+    this.unregisterRootDescendant(task)
     this.taskHistory.record(task.parentSessionId, {
       id: task.id,
       sessionID: task.sessionId,
@@ -2858,9 +2847,7 @@ The task was re-queued on a fallback model after a retryable failure.
         completedAt: task.completedAt,
       })
 
-      if (task.rootSessionId) {
-        this.unregisterRootDescendant(task.rootSessionId)
-      }
+      this.unregisterRootDescendant(task)
 
       removeTaskToastTracking(task.id)
 
@@ -3215,12 +3202,15 @@ The task was re-queued on a fallback model after a retryable failure.
                 : 0) / 1000,
             ) + "s",
         })
-        task.status = "error"
-        task.error = errorMessage
-        task.completedAt = new Date()
-        if (!wasPending && task.rootSessionId) {
-          this.unregisterRootDescendant(task.rootSessionId)
+        // A queued resume has no attempt of its own yet: the current one is the finished run before it.
+        if (task.currentAttemptID && !task.pendingResume) {
+          finalizeAttempt(task, task.currentAttemptID, "error", errorMessage)
+        } else {
+          task.status = "error"
+          task.error = errorMessage
+          task.completedAt = new Date()
         }
+        this.unregisterRootDescendant(task)
         this.taskHistory.record(task.parentSessionId, {
           id: task.id,
           sessionID: task.sessionId,
@@ -3279,6 +3269,10 @@ The task was re-queued on a fallback model after a retryable failure.
       directory: this.directory,
       config: this.config,
       concurrencyManager: this.concurrencyManager,
+      onTaskInterrupted: (task) => {
+        this.unregisterRootDescendant(task)
+        removeTaskToastTracking(task.id)
+      },
       notifyParentSession: (task) =>
         this.enqueueNotificationForParent(task.parentSessionId, () => this.notifyParentSession(task)),
       sessionStatuses: allStatuses,
@@ -3297,9 +3291,7 @@ The task was re-queued on a fallback model after a retryable failure.
       task.error = errorMessage
       task.completedAt = new Date()
     }
-    if (task.rootSessionId) {
-      this.unregisterRootDescendant(task.rootSessionId)
-    }
+    this.unregisterRootDescendant(task)
     this.taskHistory.record(task.parentSessionId, {
       id: task.id,
       sessionID: task.sessionId,
@@ -3597,7 +3589,7 @@ The task was re-queued on a fallback model after a retryable failure.
     this.pendingNotifications.clear()
     this.pendingByParent.clear()
     this.notificationQueueByParent.clear()
-    this.rootDescendantCounts.clear()
+    this.liveDescendantsByRoot.clear()
     this.queuesByKey.clear()
     this.processingKeys.clear()
     this.taskHistory.clearAll()

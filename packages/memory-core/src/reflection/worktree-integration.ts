@@ -83,10 +83,10 @@ export async function probeReflectionIntegration(
  * switched off while the reads before it, or git's own wait to start, are awaited. Anything but `false` from it is
  * returned and nothing merges.
  */
-export async function integrateValidatedReflection<Stop = never>(
+export async function integrateValidatedReflection<Halt = never>(
   worktree: ReflectionWorktree,
-  input: IntegrateValidatedReflectionInput & { readonly stopped?: () => Stop | false },
-): Promise<ReflectionIntegrationResult | Stop> {
+  input: IntegrateValidatedReflectionInput & { readonly stopped?: () => Halt | false },
+): Promise<ReflectionIntegrationResult | Halt> {
   return input.withWriterLock(async () => {
     const existing = await probeReflectionIntegration(worktree, {
       mode: input.mode,
@@ -114,7 +114,7 @@ export async function integrateValidatedReflection<Stop = never>(
       return { outcome: "parent_dirty" }
     }
 
-    const switched: { off?: { readonly value: Stop } } = {}
+    const switched: { off?: { readonly value: Halt } } = {}
     const mergeArgv = [
       ...NO_AUTO_MAINTENANCE,
       "merge",

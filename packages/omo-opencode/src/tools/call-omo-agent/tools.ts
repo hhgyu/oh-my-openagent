@@ -175,7 +175,7 @@ export function createCallOmoAgent(
       if (!args.session_id) {
         let spawnReservation: Awaited<ReturnType<BackgroundManager["reserveSubagentSpawn"]>> | undefined
         try {
-          spawnReservation = await backgroundManager.reserveSubagentSpawn(toolCtx.sessionID)
+          spawnReservation = await backgroundManager.reserveSubagentSpawn(toolCtx.sessionID, undefined, toolCtx.abort)
           return await executeSync(
             args,
             toolCtx,

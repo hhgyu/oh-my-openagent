@@ -1,5 +1,4 @@
-import { rm } from "node:fs/promises"
-
+import { type MemberWorktree, removeMemberWorktrees } from "@oh-my-opencode/team-core/team-state-store/member-worktrees"
 import type { TeamModeConfig } from "../../../config/schema/team-mode"
 import type { BackgroundManager } from "../../background-agent/manager"
 import type { TmuxSessionManager } from "../../tmux-subagent/manager"
@@ -9,10 +8,7 @@ import { loadRuntimeState, transitionRuntimeState } from "../team-state-store/st
 import type { TeamRunCreateError } from "./create"
 import { unregisterTeamRunForSessionCleanup } from "./session-team-run-registry"
 
-type SpawnedMemberResource = {
-  taskId?: string
-  worktreePath?: string
-}
+export type SpawnedMemberResource = MemberWorktree & { taskId?: string }
 
 function normalizeError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
@@ -44,6 +40,7 @@ export async function cleanupTeamRunResources(args: {
     cancelledTaskIds: [],
     removedLayout: false,
     removedWorktrees: [],
+    keptWorktrees: [],
     errors: [],
   }
 
@@ -60,16 +57,12 @@ export async function cleanupTeamRunResources(args: {
         cleanupReport.errors.push(`cancel ${resource.taskId}: ${normalizeError(cancelError).message}`)
       }
     }
-
-    if (resource.worktreePath) {
-      try {
-        await rm(resource.worktreePath, { recursive: true, force: true })
-        cleanupReport.removedWorktrees.push(resource.worktreePath)
-      } catch (cleanupError) {
-        cleanupReport.errors.push(`worktree ${resource.worktreePath}: ${normalizeError(cleanupError).message}`)
-      }
-    }
   }
+
+  const worktrees = await removeMemberWorktrees(args.resources)
+  cleanupReport.removedWorktrees.push(...worktrees.removed)
+  cleanupReport.keptWorktrees.push(...worktrees.kept)
+  cleanupReport.errors.push(...worktrees.errors.map((error) => `worktree: ${error.message}`))
 
   if (args.createdLayout && args.tmuxMgr) {
     try {

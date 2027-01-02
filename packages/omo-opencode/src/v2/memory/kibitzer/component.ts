@@ -7,6 +7,7 @@
 // recall delivery drains into the parent's next model request. Tool calls from Kibitzer children
 // only feed the wake budget.
 
+import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   GitMemoryRepo,
@@ -24,6 +25,7 @@ import {
   type KibitzerWakeSlot,
 } from "@oh-my-opencode/memory-core/recall-sidecar"
 import type { OmoMemoryRecall } from "@oh-my-opencode/omo-config-core"
+import type { AgentDomain } from "@opencode/plugin/promise/agent"
 import type { Context } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { Info } from "@opencode/plugin/promise/tool"
@@ -32,12 +34,23 @@ import { hasJoinedSessionCancellation } from "../../host/session-cancellation"
 import { createSessionScopes, type SessionLease } from "../../host/session-state"
 import type { SessionBackendApi } from "../../host/session-backend"
 import type { BoundMemorySession, MemoryBinder } from "../binding"
-import { resolveRecallSettings, type MemoryLogger } from "../config"
+import { type MemoryEnv, type MemoryLogger, resolveRecallSettings } from "../config"
 import { RECALL_SURFACE_HASH, type RecallStores } from "../recall"
-import { KIBITZER_AGENT_ID, KIBITZER_PERMISSIONS } from "./agent"
+import { KIBITZER_AGENT_ID } from "./agent"
 import { createKibitzerChildPort, KIBITZER_JOURNAL_FILENAME, type IssuedKibitzerChild } from "./child-port"
 import type { KibitzerChildPort, KibitzerOfferResult, KibitzerSidecarTimers } from "./contract"
 import { contentText } from "./events"
+import {
+  isFileAction,
+  KIBITZER_PERMISSIONS,
+  type KibitzerChildAccess,
+  kibitzerClosedRoots,
+  memoryRootOf,
+  NO_FILE_ACCESS,
+  type ParentSessionPort,
+  resolveKibitzerAccess,
+  sameAccess,
+} from "./file-access"
 import { createKibitzerWakeRecorder } from "./observe"
 import type { KibitzerModelResolution } from "./model"
 import type { KibitzerWakeOutcome } from "./outcome"
@@ -59,6 +72,8 @@ export interface KibitzerPortRequest {
   onIssued(child: IssuedKibitzerChild): void
   onRetired(sessionID: string): void
   readonly scopes: ReturnType<typeof createSessionScopes>
+  /** The model the parent session is on, as `provider/model`. */
+  sessionModel?(): Promise<string | undefined>
 }
 
 /** Test seams: the child port, the wake slot, timers, and a hook after every recorded wake. */
@@ -71,7 +86,8 @@ export interface KibitzerSeams {
 
 export interface KibitzerHost {
   readonly app?: Context["app"]
-  readonly session: object
+  readonly session: object & Partial<ParentSessionPort>
+  readonly agent?: Pick<AgentDomain, "get">
 }
 
 /** Only the public Effect session bridge (or a controlled test fake) carries the joined-cancellation token. */
@@ -86,8 +102,14 @@ export interface KibitzerComponentDeps extends KibitzerSeams {
   readonly corpusCache: RecallCorpusCache
   readonly logger: MemoryLogger
   readonly now: () => number
+  /** Where the host keeps its settings and data; those folders stay unreadable to a child. */
+  readonly env?: MemoryEnv
+  readonly home?: string
   /** Recall-category model for a production seed; without it no production child is ever staged. */
-  readonly resolveModel?: (bound: BoundMemorySession) => Promise<KibitzerModelResolution>
+  readonly resolveModel?: (
+    bound: BoundMemorySession,
+    sessionModel?: () => Promise<string | undefined>,
+  ) => Promise<KibitzerModelResolution>
 }
 
 export interface KibitzerComponent {
@@ -107,8 +129,17 @@ export interface KibitzerComponent {
     readonly result?: unknown
     readonly error?: unknown
   }): void
+  /** Denies a child's `read` or `grep` once the parent's rules differ from the ones the child was staged with. */
+  onPermission(evaluation: {
+    readonly sessionID: string
+    readonly action: string
+    effect: "allow" | "deny" | "ask"
+    message?: string
+  }): Promise<void>
   /** Returns true when the request belongs to a Kibitzer child (its tools were narrowed; nothing else applies). */
-  onContext(value: Pick<SessionContext, "sessionID" | "tools" | "messages">): boolean
+  onContext(
+    value: Pick<SessionContext, "sessionID" | "tools" | "messages"> & Partial<Pick<SessionContext, "agent" | "model">>,
+  ): boolean
   /** Tool exposure only, for every model request (compaction included): a child is narrowed to its contract tools, any other session loses the child-only ones. True for a child. */
   narrowTools(value: Pick<SessionContext, "sessionID" | "tools">): boolean
   offer(
@@ -138,8 +169,13 @@ export function kibitzerHostCapable(host: KibitzerHost): boolean {
 export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerComponent {
   const scopes = createSessionScopes()
   const records = new Map<string, Promise<SessionRecord | undefined>>()
-  const children = new Map<string, { readonly sidecar: KibitzerSidecar; readonly lease: SessionLease }>()
+  const children = new Map<
+    string,
+    { readonly sidecar: KibitzerSidecar; readonly lease: SessionLease; readonly bound: BoundMemorySession }
+  >()
   const chains = new Map<string, Promise<unknown>>()
+  const requestAgents = new Map<string, string>()
+  const requestModels = new Map<string, string>()
   const recorder = createKibitzerWakeRecorder({
     now: deps.now,
     warn: (message, details) => deps.logger.warn(message, details),
@@ -181,8 +217,9 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
       parentSessionId: sessionID,
       journalPath: join(sessionDir, KIBITZER_JOURNAL_FILENAME),
       scopes,
+      sessionModel: () => parentModel(sessionID),
       onIssued: (child) => {
-        children.set(child.sessionID, { sidecar, lease: child.lease })
+        children.set(child.sessionID, { sidecar, lease: child.lease, bound })
       },
       onRetired: (childID) => {
         children.delete(childID)
@@ -193,6 +230,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     const sidecar = createKibitzerSidecar({
       sessionId: sessionID,
       port,
+      access: () => childAccess(bound),
       deliver: (nudges) => deliver(bound, nudges),
       onWake: (outcome) => {
         recorder.record(wakesFile, outcome)
@@ -216,6 +254,29 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     return { bound, sidecar }
   }
 
+  /** The model of the newest request, else the one the host records for the session. */
+  async function parentModel(sessionID: string): Promise<string | undefined> {
+    const seen = requestModels.get(sessionID)
+    if (seen !== undefined) return seen
+    const { session } = deps.host
+    const model = (await session.get?.call(session, { sessionID: sessionID as SessionContext["sessionID"] }))?.model
+    return model === undefined ? undefined : `${model.providerID}/${model.id}`
+  }
+
+  async function childAccess(bound: BoundMemorySession): Promise<KibitzerChildAccess> {
+    const { session, agent } = deps.host
+    const get = session.get
+    if (get === undefined || agent === undefined) return NO_FILE_ACCESS
+    return resolveKibitzerAccess({
+      session: { get: (input) => get.call(session, input) },
+      agents: agent,
+      sessionID: bound.sessionID,
+      requestAgent: requestAgents.get(bound.sessionID),
+      directory: bound.directory,
+      closedRoots: kibitzerClosedRoots(memoryRootOf(bound.paths.root), deps.env ?? process.env, deps.home ?? homedir()),
+    })
+  }
+
   function productionPort(request: KibitzerPortRequest): KibitzerChildPort {
     const app = deps.host.app
     const session = deps.host.session
@@ -224,7 +285,7 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
     const resolveModel = deps.resolveModel
     return createKibitzerChildPort({
       resolveModel: async () =>
-        resolveModel?.(request.bound) ?? {
+        resolveModel?.(request.bound, request.sessionModel) ?? {
           kind: "unavailable",
           category: resolveRecallSettings(request.bound.settings, request.bound.identity).category,
           detail: "Kibitzer has no recall model resolver",
@@ -335,9 +396,25 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
         sidecar.events.onToolResult(event.tool, event.id, isError, isError ? event.error : event.result)
       })
     },
+    async onPermission(evaluation) {
+      const child = children.get(evaluation.sessionID)
+      if (child === undefined || !isFileAction(evaluation.action)) return
+      const current = await childAccess(child.bound).catch((error: unknown) => {
+        deps.logger.warn("kibitzer sidecar file access unknown; the call is denied", {
+          sessionID: child.bound.sessionID,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return NO_FILE_ACCESS
+      })
+      if (sameAccess(current, child.sidecar.stagedAccess())) return
+      evaluation.effect = "deny"
+      evaluation.message = "The session being judged no longer allows this file access"
+    },
     narrowTools,
     onContext(value) {
       if (narrowTools(value)) return true
+      if (value.agent !== undefined) requestAgents.set(value.sessionID, value.agent)
+      if (value.model !== undefined) requestModels.set(value.sessionID, `${value.model.providerID}/${value.model.id}`)
       const text = newestAssistantText(value.messages)
       if (text !== undefined)
         capture(value.sessionID, (sidecar) => {
@@ -369,6 +446,8 @@ export function createKibitzerComponent(deps: KibitzerComponentDeps): KibitzerCo
         [...records.values()].map(async (pending) => (await pending)?.sidecar.shutdown()),
       )
       records.clear()
+      requestAgents.clear()
+      requestModels.clear()
       children.clear()
       scopes.dispose()
       await recorder.idle()

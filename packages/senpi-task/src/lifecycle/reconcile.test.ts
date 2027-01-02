@@ -17,6 +17,7 @@ import {
   fakeHandle,
   FakeRegistry,
   readEvents,
+  FAKE_CHILD_START,
   seedRecord,
   settings,
   tempStore,
@@ -34,6 +35,7 @@ function fakeSignaller(alive: Set<number>, calls: SignalCall[]): ProcessSignalle
       calls.push({ pid, signal })
       alive.delete(pid)
     },
+    startIdentity: () => FAKE_CHILD_START,
   }
 }
 
@@ -46,6 +48,7 @@ function seedProcessRecord(store: TaskRecordStore, taskId: string, status: TaskS
     residency_state: "resident",
     execution_mode: "process",
     pid: 900,
+    identified: true,
     updated_at: new Date(now() - 1_000).toISOString(),
   })
   const persisted: TaskRecord = {
@@ -406,6 +409,7 @@ describe("reconcileOnSessionStart reattach", () => {
       residency_state: "resident",
       execution_mode: "process",
       pid: 901,
+      identified: true,
       updated_at: new Date(now() - 1_000).toISOString(),
     })
     persistSessions(store, taskId)
@@ -699,6 +703,7 @@ describe("reconcileOnSessionStart cross-process ownership", () => {
       residency_state: "resident",
       execution_mode: "process",
       pid: 900,
+      identified: true,
       ...(options.host_pid === undefined ? {} : { host_pid: options.host_pid }),
     })
     const calls: SignalCall[] = []

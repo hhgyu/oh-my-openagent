@@ -96,8 +96,9 @@ interface ComputerAxQuery {
   limit?: number
 }
 
-/** Window filter matched case-insensitively against the owning app name and title. */
+/** Window filter: `id` matches exactly, `app` and `title` are case-insensitive substrings; other keys are refused. */
 interface ComputerWindowFilter {
+  id?: string
   app?: string
   title?: string
 }

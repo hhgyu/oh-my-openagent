@@ -230,7 +230,8 @@ async function stoppedRename(
   })
   const [old, moved] = [text(before, from), text(after, to)]
   if (old === undefined || moved === undefined) return []
-  if (!undoesWithoutLoss({ path: from, text: old }, { path: to, text: moved }, repointed)) return []
+  const live = new Set(after.keys())
+  if (!undoesWithoutLoss({ path: from, text: old }, { path: to, text: moved }, repointed, live)) return []
   return [to, ...repointed.map((note) => note.path)]
 }
 

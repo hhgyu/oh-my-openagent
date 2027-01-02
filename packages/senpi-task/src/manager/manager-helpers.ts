@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { isSpawnSpecV1, type BackgroundMode, type SpawnSpecV1, type TaskRecord, type TaskRecordInput } from "../state"
 import type { ResolvedModelRecord } from "../state"
 import { resolvedReasoningFields } from "../state/resolved-reasoning"
+import { childStartFields } from "../lifecycle/child-identity"
 import type { ManagedChildHandle } from "./child-handle"
 import type { ManagedStartSpec, ManagerStartSpec, ResolvedChildPlan, StartResult } from "./types"
 import type { ExecutionMode } from "./execution-mode"
@@ -128,8 +129,7 @@ export function buildManagedSpec(input: {
     ...(plan.variant !== undefined ? { reasoning: plan.variant, variant: plan.variant } : {}),
     ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
     ...(instructions !== undefined ? { instructions } : {}),
-    ...(plan.toolAllowlist !== undefined ? { toolAllowlist: plan.toolAllowlist } : {}),
-    ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+    ...childToolPolicy(record),
     includeTaskTools: record.owner?.kind !== "dag",
     ...(spec.memberScopedTools !== undefined ? { memberScopedTools: spec.memberScopedTools } : {}),
     ...(spec.memberScopedTools !== undefined
@@ -139,6 +139,23 @@ export function buildManagedSpec(input: {
     ...(spec.extensions !== undefined ? { extensions: spec.extensions } : {}),
     ...(memberEnv !== undefined ? { memberEnv } : {}),
     ...(input.traceparent !== undefined ? { traceparent: input.traceparent } : {}),
+  }
+}
+
+// The tool policy resolved when the child was created. Every later launch of the same child reads it here.
+export function childToolPolicy(record: TaskRecord): {
+  readonly toolAllowlist?: readonly string[]
+  readonly toolDenylist?: readonly string[]
+} {
+  // A process member reports through task_send, so its allowlist keeps it; a deny of task_send still removes it.
+  // An in-process host binds the send tool itself and refuses a grant that differs from the stored allowlist.
+  const allow =
+    record.tool_allow !== undefined && record.team_role === "member" && record.execution_mode === "process"
+      ? [...new Set([...record.tool_allow, "task_send"])]
+      : record.tool_allow
+  return {
+    ...(allow === undefined ? {} : { toolAllowlist: allow }),
+    ...(record.tool_deny === undefined ? {} : { toolDenylist: record.tool_deny }),
   }
 }
 
@@ -189,8 +206,7 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       ...resolvedReasoningFields(record.resolved_model),
       ...(record.agent_type !== undefined ? { agentType: record.agent_type } : {}),
       ...(spawnSpec.instructions !== undefined ? { instructions: spawnSpec.instructions } : {}),
-      ...(record.tool_allow !== undefined ? { toolAllowlist: record.tool_allow } : {}),
-      ...(record.tool_deny !== undefined ? { toolDenylist: record.tool_deny } : {}),
+      ...childToolPolicy(record),
       includeTaskTools: record.owner?.kind !== "dag",
       ...(spawnSpec.member_scoped_tool_names !== undefined
         ? { memberScopedToolNames: spawnSpec.member_scoped_tool_names }
@@ -210,7 +226,7 @@ export function inSession(record: TaskRecord, sessionId: string): boolean {
 // is never resurrected and an in-process record stays byte-identical.
 export function recordSpawnedPid(record: TaskRecord, pid: number | undefined): TaskRecord | undefined {
   if (pid === undefined || isTerminalRecord(record)) return undefined
-  return { ...record, pid }
+  return { ...record, ...childStartFields(pid) }
 }
 
 // Fold a DAEMON SESSION child's identity onto its record: the socket, routing id and session path a
@@ -252,22 +268,29 @@ function hostSessionFacts(
  * What reaches a child from outside this process: its OS pid, or its daemon session. An in-process
  * child has neither - it ends with this process - so its identity is empty.
  */
-export type ChildIdentity = Pick<TaskRecord, "pid" | "runner_kind" | "host_session" | "owned_session">
+export type ChildIdentity = Pick<
+  TaskRecord,
+  "pid" | "child_start" | "child_boot" | "runner_kind" | "host_session" | "owned_session"
+>
 
 export function childIdentityOf(source: TaskRecord | ManagedChildHandle): ChildIdentity {
   if ("notification" in source) {
     return {
       ...(source.owned_session === undefined ? {} : { owned_session: source.owned_session }),
       ...(source.pid === undefined ? {} : { pid: source.pid }),
+      ...(source.child_start === undefined ? {} : { child_start: source.child_start }),
+      ...(source.child_boot === undefined ? {} : { child_boot: source.child_boot }),
       ...(source.runner_kind === undefined ? {} : { runner_kind: source.runner_kind }),
       ...(source.host_session === undefined ? {} : { host_session: source.host_session }),
     }
   }
+  const started = source.hasExited?.() === true ? {} : childStartFields(source.pid)
   return {
     ...(source.ownedSession === undefined
       ? {}
       : { runner_kind: "owned-session" as const, owned_session: source.ownedSession }),
     ...(source.pid === undefined ? {} : { pid: source.pid }),
+    ...started,
     ...(source.kind !== "host-session" || source.hostSession === undefined
       ? {}
       : { runner_kind: "host-session" as const, host_session: hostSessionFacts(source.hostSession) }),

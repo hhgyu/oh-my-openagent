@@ -16,6 +16,8 @@ export interface TaskkillResult {
   readonly status: number | null
   readonly signal: NodeJS.Signals | null
   readonly error?: Error
+  /** What taskkill wrote about the processes it could not end. */
+  readonly messages?: string
 }
 
 /** Runs taskkill to completion before returning, killing it once `timeoutMs` passes. */
@@ -37,10 +39,21 @@ function taskkillPath(environment: NodeJS.ProcessEnv): string {
   return path
 }
 
-const runTaskkill: TaskkillRunner = (executable, args, timeoutMs) =>
-  spawnSync(executable, [...args], { stdio: "ignore", windowsHide: true, timeout: timeoutMs, killSignal: "SIGKILL" })
+const runTaskkill: TaskkillRunner = (executable, args, timeoutMs) => {
+  const { stderr, ...result } = spawnSync(executable, [...args], {
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "latin1",
+    windowsHide: true,
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+  })
+  return { ...result, messages: stderr }
+}
 
-/** Whether the process with this pid is still running; asked only while its pid cannot be reused. */
+/**
+ * Whether the process with this pid is still running. The launcher's pid cannot be reused while this is asked; a
+ * reused pid of a descendant reads as running, so the stop fails rather than claiming a tree that it cannot prove.
+ */
 export type ProcessRunningProbe = (pid: number) => boolean
 
 // On Windows a zero signal asks for the exit status through a process handle: ESRCH once the process has exited,
@@ -54,13 +67,22 @@ const isProcessRunning: ProcessRunningProbe = (pid) => {
   }
 }
 
+// taskkill also fails when a process of the tree ended by itself before taskkill reached it. Its messages are
+// translated, but always name the processes by pid.
+const pidsNamedIn = (messages: string) => [
+  ...new Set([...messages.matchAll(/PID (\d+)/g)].map((match) => Number(match[1]))),
+]
+
+const ENDED_POLL_MS = 20
+
 const hasEnded = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
 
 /**
  * `taskkill /T /F` over the launcher's tree, bounded as a whole by `deadlineMs` (the caller's kill-grace
  * budget): taskkill and any wait for the launcher's exit afterwards share that one budget.
- * Resolves on exit code 0, and without any taskkill for a launcher that has already exited. A taskkill
- * that cannot start, fails, or outlives the deadline rejects with a GitTreeStopError; the launcher
+ * Resolves on exit code 0, and without any taskkill for a launcher that has already exited. A failed taskkill
+ * counts as done only when the launcher and every process it complained about have ended. A taskkill that
+ * cannot start, fails otherwise, or outlives the deadline rejects with a GitTreeStopError; the launcher
  * itself is then killed so it cannot linger, but its descendants are not proven gone and the caller
  * must report that.
  */
@@ -136,14 +158,29 @@ export function createWindowsGitTreeStopper(
       const failure = new GitTreeStopError(
         `taskkill exited with ${result.status === null ? `signal ${result.signal}` : `code ${result.status}`} for git pid ${pid}`,
       )
-      if (result.status !== TASKKILL_PROCESS_NOT_FOUND) {
+      const unended = pidsNamedIn(result.messages ?? "")
+      if (result.status === null || (result.status !== TASKKILL_PROCESS_NOT_FOUND && unended.length === 0)) {
         fail(failure)
         return
       }
       // The pid was held, so "not found" means the launcher ended on its own before taskkill looked; its
       // exit is waiting in the event loop. Anything else within the deadline is a real failure.
-      settleOnLauncherEnd(failure)
+      awaitProcessesEnd(unended, isRunning, () => deadlineAt - now()).then((ended) =>
+        ended ? settleOnLauncherEnd(failure) : fail(failure),
+      )
     })
+}
+
+async function awaitProcessesEnd(
+  pids: readonly number[],
+  isRunning: ProcessRunningProbe,
+  remainingMs: () => number,
+): Promise<boolean> {
+  while (pids.some(isRunning)) {
+    if (remainingMs() <= 0) return false
+    await new Promise((resolve) => setTimeout(resolve, ENDED_POLL_MS))
+  }
+  return true
 }
 
 function awaitLauncherEnd(child: ChildProcess, deadlineMs: number): Promise<boolean> {

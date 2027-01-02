@@ -119,7 +119,7 @@ class OtlpSender {
       endpoint,
       ready: this.#started,
       capture: (message) => this.#capture(message),
-      flush: () => this.#flush(),
+      flush: () => this.#flush(true),
       shutdown: () => this.#shutdown(),
       sweep: () =>
         this.#guard("telemetry_spool_sweep_failed", () => {
@@ -133,7 +133,7 @@ class OtlpSender {
   #start(): Promise<void> {
     const every = this.#input.scheduleEvery ?? everyUnref
     this.#timers.push(
-      every(() => this.#flush(), this.#input.flushIntervalMs ?? 10_000),
+      every(() => this.#flush(false), this.#input.flushIntervalMs ?? 10_000),
       every(() => this.#sweepTick(), this.#input.sweepIntervalMs ?? 60_000),
     )
     return Promise.resolve().then(() => this.#sweepTick())
@@ -222,11 +222,12 @@ class OtlpSender {
   }
 
   #reportDrops(): void {
+    // `cause`, not `reason`: the collector's field-name rule forbids the `reason` suffix
     for (const reason of DROP_REASONS) {
       const count = this.#unreported[reason]
       if (count === 0) continue
       this.#unreported[reason] = 0
-      this.#emit("client_dropped", { "omo.dropped.count": count, "omo.dropped.reason": reason })
+      this.#emit("client_dropped", { "omo.dropped.count": count, "omo.dropped.cause": reason })
     }
   }
 
@@ -241,7 +242,7 @@ class OtlpSender {
     })
   }
 
-  async #flush(): Promise<void> {
+  async #flush(asked: boolean): Promise<void> {
     if (this.#stopped) return
     if (!this.#consent()) {
       this.#purge()
@@ -249,11 +250,11 @@ class OtlpSender {
     }
     await this.#started
     if (this.#stopped) return
-    this.#batches.newCycle()
+    this.#batches.newCycle(asked)
     this.#reportDrops()
     this.#seal(this.#providers.logWriter)
     this.#seal(this.#providers.spanWriter)
-    await this.#batches.pump()
+    await this.#batches.pump(asked)
   }
 
   async #shutdown(): Promise<void> {
@@ -265,7 +266,7 @@ class OtlpSender {
     const cap = this.#input.shutdownTimeoutMs ?? 2_000
     const flushEnds = delay(Math.max(0, cap - Math.min(SHUTDOWN_CLEANUP_RESERVE_MS, cap / 10)))
     const capEnds = delay(cap)
-    await Promise.race([this.#flush(), flushEnds.elapsed])
+    await Promise.race([this.#flush(true), flushEnds.elapsed])
     this.#stopped = true
     await this.#batches.stop(capEnds.elapsed)
     flushEnds.cancel()

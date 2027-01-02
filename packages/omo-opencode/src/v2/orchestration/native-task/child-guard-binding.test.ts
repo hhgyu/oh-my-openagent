@@ -319,6 +319,31 @@ describe("#given an in-process team member selection that needs member live bind
     expect(events).toContain("delivery-release")
   })
 
+  test("#when the member is denied task_send #then it is registered for mail and no send is granted", async () => {
+    // given
+    const selection = memberGrant([]),
+      events: string[] = []
+    const member = {
+      ...fakeMemberOwner(events),
+      onBound(bound: { memberName: string; sessionID: string }) {
+        events.push(`delivery:${bound.memberName}:${bound.sessionID}`)
+        return () => {}
+      },
+    }
+    // when
+    const producer = createNativeChildGuardBinding({ assertGeneration() {}, member })(
+      spec("sisyphus-junior"),
+      { buildAgentID: "build", selection },
+      { team: TEAM },
+    )
+    const binding = producer.bind(child("ses_member"), () => {})
+    await binding.producers?.join()
+    // then
+    expect(events).toContain("delivery:alpha:ses_member")
+    expect(producer.coverage).toEqual({ boundRequirements: [] })
+    expect(checkHostGrantTarget(selection, MEMBER_ID, producer.coverage)).toBe("denied")
+  })
+
   test("#when a member slot is not task_send #then the selection stays unbound and the runner refuses it", () => {
     // given
     const selection = memberGrant(["task_send", "workpool"]),

@@ -17,6 +17,7 @@ export function parseUncertainInputs(value: unknown): readonly IdentifiedInput[]
       message: readString(item, "message"),
       clientMessageId: readString(item, "clientMessageId"),
       ...(behavior === undefined ? {} : { streamingBehavior: behavior }),
+      ...(item["expandPromptTemplates"] === false ? { expandPromptTemplates: false as const } : {}),
       ...(runEpoch === undefined ? {} : { run_epoch: runEpoch }),
     }
   })

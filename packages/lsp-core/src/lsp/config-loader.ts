@@ -78,7 +78,8 @@ function loadFirstJsonFile(paths: readonly string[]): ConfigJson | null {
 export function getMergedServers(): ServerWithSource[] {
   const configs = loadAllConfigs()
   const servers: ServerWithSource[] = []
-  const disabled = new Set<string>()
+  // Before any server is admitted: the file that disables one may be read after the file that configures it.
+  const disabled = getDisabledServerIds(configs)
   const seen = new Set<string>()
 
   const sources: ConfigSource[] = ["project", "user"]
@@ -89,13 +90,7 @@ export function getMergedServers(): ServerWithSource[] {
 
     for (const [id, rawEntry] of Object.entries(config.lsp)) {
       const entry = parseLspEntry(rawEntry)
-      if (!entry) continue
-      if (entry.disabled) {
-        disabled.add(id)
-        continue
-      }
-
-      if (seen.has(id)) continue
+      if (!entry || disabled.has(id) || seen.has(id)) continue
       const server = createServerFromEntry(id, entry, source)
       if (!server) continue
 
@@ -188,7 +183,17 @@ function mergeInitialization(
 ): Record<string, unknown> | undefined {
   if (builtin === undefined) return entry
   if (entry === undefined) return builtin
-  return { ...builtin, ...entry }
+  return mergeOptions(builtin, entry)
+}
+
+function mergeOptions(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
+  const merged = new Map(Object.entries(base))
+  for (const [key, value] of Object.entries(override)) {
+    const current = merged.get(key)
+    merged.set(key, isRecord(current) && isRecord(value) ? mergeOptions(current, value) : value)
+  }
+  // Object.fromEntries defines keys, so a "__proto__" key from a config file stays data.
+  return Object.fromEntries(merged)
 }
 
 function createServer(input: {
@@ -268,8 +273,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function getDisabledServerIds(): Set<string> {
-  const configs = loadAllConfigs()
+export function getDisabledServerIds(configs = loadAllConfigs()): Set<string> {
   const disabled = new Set<string>()
 
   for (const config of configs.values()) {

@@ -98,6 +98,8 @@ async function retryOwner(
     const fresh = context.store.load(observed.task_id)
     if (
       fresh === null ||
+      // A task host took the child over during the wait; this process can even be that hosted child.
+      isHostSessionRecord(fresh) ||
       TERMINAL_STATUSES.has(fresh.status) ||
       fresh.residency_state !== "resident" ||
       fresh.host_pid !== observed.host_pid ||

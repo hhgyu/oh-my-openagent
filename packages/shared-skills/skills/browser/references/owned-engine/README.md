@@ -40,8 +40,8 @@ console capture would be a signal.
 | A QA flight trace (steps, HAR, screenshots) | recording someone's real session is not acceptable |
 | Headless or unattended runs | the user's browser is on their desk |
 
-For anything that needs the user's login, the attached engine wins. For extracting text from a
-blocked URL, neither: use the `ultimate-browsing` skill.
+For anything that needs the user's login, the attached engine wins. For text that only an
+archive or a platform's own API still has, neither: use the `ultimate-browsing` skill.
 
 ## The page
 

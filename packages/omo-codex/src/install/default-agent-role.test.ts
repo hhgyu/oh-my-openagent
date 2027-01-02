@@ -84,6 +84,21 @@ describe("#given a bundled medium worker #when installing the fallback role", ()
     await linkCachedPluginAgents({ ...input, defaultRoleEnabled: false })
     expect(Bun.TOML.parse(await readFile(input.target, "utf8"))).toHaveProperty("model", "custom")
   })
+  test("opt-out keeps and reports a registration a person added to, and a reinstall goes on working", async () => {
+    const input = await fixture()
+    await linkCachedPluginAgents(input)
+    const configPath = join(input.codexHome, "config.toml")
+    const config = '[agents.default]\nconfig_file = "./agents/default.toml"\ndescription = "mine"\n'
+    await writeFile(configPath, config)
+    await linkCachedPluginAgents(input)
+    const said: string[] = []
+
+    await linkCachedPluginAgents({ ...input, defaultRoleEnabled: false, log: (message) => said.push(message) })
+
+    expect(await Bun.file(input.target).exists()).toBe(true)
+    expect(await readFile(configPath, "utf8")).toBe(config)
+    expect(said).toEqual([expect.stringContaining(input.target)])
+  })
   test("preserves a dangling user symlink without writing its target", async () => {
     const input = await fixture()
     const destination = join(input.codexHome, "user-default.toml")

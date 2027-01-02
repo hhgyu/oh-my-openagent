@@ -7,7 +7,7 @@ import {
   hostSessionHandle,
   hostSessionRecordInput,
 } from "./__fixtures__/host-session-fakes"
-import { cleanupProjects, seedRecord, tempStore, type CallLog } from "./__fixtures__/lifecycle-fakes"
+import { cleanupProjects, FAKE_CHILD_START, seedRecord, tempStore, type CallLog } from "./__fixtures__/lifecycle-fakes"
 
 afterEach(cleanupProjects)
 
@@ -157,20 +157,32 @@ describe("host-session teardown: detach on shutdown, close on destroy, close on 
     expect(result.deleted).toEqual(["st_0a000004"])
   })
 
-  test("#given a LEGACY expired rpc orphan with a bare pid and no runner_kind #when TTL sweeps #then the pid path is unchanged and no session close is attempted", async () => {
+  test("#given an expired rpc orphan with an identified pid and no runner_kind #when TTL sweeps #then the pid path runs and no session close is attempted", async () => {
     // given
     const store = tempStore()
     const signals: string[] = []
-    const fixture = hostLifecycleDeps({ store, hostPid: HOST_PID, signals, isAlive: (pid) => pid === 9_001 })
+    const alive = new Set([9_001])
+    const fixture = hostLifecycleDeps({ store, hostPid: HOST_PID, signals })
     seedRecord(store, {
       task_id: "st_0a000005",
       execution_mode: "process",
       status: "completed",
       residency_state: "rpc_detached",
       pid: 9_001,
+      identified: true,
       updated_at: OLD,
     })
-    const lifecycle = createTaskLifecycle(fixture.deps)
+    const lifecycle = createTaskLifecycle({
+      ...fixture.deps,
+      signaller: {
+        isAlive: (pid) => alive.has(pid),
+        signal: (pid, signal) => {
+          signals.push(`${signal}:${pid}`)
+          if (signal === "SIGKILL") alive.delete(pid)
+        },
+        startIdentity: () => FAKE_CHILD_START,
+      },
+    })
 
     // when
     const result = await lifecycle.cleanupExpiredRecords()

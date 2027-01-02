@@ -15,6 +15,7 @@ export function dispatchHostCommand(
       return client
         .prompt(command.message, {
           ...(command.streamingBehavior === undefined ? {} : { streamingBehavior: command.streamingBehavior }),
+          ...(command.expandPromptTemplates === undefined ? {} : { expandPromptTemplates: false }),
           ...(command.clientMessageId === undefined ? {} : { clientMessageId: command.clientMessageId }),
         })
         .then(ignoreHostDisposition)

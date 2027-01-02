@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { toComputerSettingsInput as nativeToComputerSettingsInput } from "../../../../omo-senpi/src/components/computer-use/settings"
 import { loadComputerAvailability, toComputerSettingsInput } from "./settings"
 
@@ -64,6 +64,34 @@ describe("V2 computer settings", () => {
     expect(off).toEqual({ unavailable: "disabled" })
     expect("unavailable" in bad && bad.unavailable).toBe("invalid_settings")
     expect(unsupported).toEqual({ unavailable: "unsupported_host" })
+  })
+
+  test("#given keys only the user may set in a project's file #when resolved #then they are ignored and computer use stays available", () => {
+    const directory = project("user-only", {
+      engine_path: "/project/engine",
+      audit_log: { enabled: false },
+      trace: true,
+    })
+
+    const availability = loadComputerAvailability(directory, "win32")
+
+    if (!("settings" in availability)) throw Error("expected settings")
+    expect(availability.settings.enginePath).toBeUndefined()
+    expect(availability.settings.auditLog.enabled).toBe(true)
+    expect(availability.settings.trace).toBe(true)
+  })
+
+  test("#given a relative engine_path #when mapped #then it counts from the home folder", () => {
+    const previous = process.env["HOME"]
+    process.env["HOME"] = "/home/own"
+    try {
+      expect(toComputerSettingsInput({ engine_path: "tools/engine" })?.enginePath).toBe(
+        resolve("/home/own/tools/engine"),
+      )
+    } finally {
+      if (previous === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = previous
+    }
   })
 
   test("#given no computer block #when resolved on a supported host #then intervention defaults to continue and computer use is on", () => {

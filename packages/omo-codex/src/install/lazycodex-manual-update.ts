@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { fileURLToPath } from "node:url"
@@ -76,7 +77,7 @@ export async function runLazyCodexManualUpdate(
     if (plan.postUpdate === "bun-global-trust") log(`${DEFAULT_UPDATE_COMMAND} ${DEFAULT_UPDATE_ARGS.join(" ")}`)
     return 0
   }
-  await commandRunner(plan.command, plan.args, { cwd: process.cwd(), env })
+  await commandRunner(plan.command, plan.args, { cwd: homeDirectory(env), env })
   if (plan.postUpdate === "bun-global-trust") {
     await handleBunGlobalTrust({
       env,
@@ -84,7 +85,7 @@ export async function runLazyCodexManualUpdate(
       commandRunner,
       isInteractive: input.isInteractive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true),
     })
-    await commandRunner(DEFAULT_UPDATE_COMMAND, DEFAULT_UPDATE_ARGS, { cwd: process.cwd(), env })
+    await commandRunner(DEFAULT_UPDATE_COMMAND, DEFAULT_UPDATE_ARGS, { cwd: homeDirectory(env), env })
   }
   return 0
 }
@@ -145,10 +146,16 @@ function resolveCurrentVersion(env: NodeJS.ProcessEnv): string | undefined {
   )
 }
 
+/** npm and Bun take their settings from the user, not from the folder the command runs in. */
+function homeDirectory(env: NodeJS.ProcessEnv): string {
+  return (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir()
+}
+
 function resolveLatestVersion(env: NodeJS.ProcessEnv, log: (line: string) => void): string | undefined {
   if (env.LAZYCODEX_LATEST_VERSION?.trim()) return env.LAZYCODEX_LATEST_VERSION.trim()
   const npm = resolveUpdateInvocation("npm", ["view", "lazycodex-ai", "version", "--silent"], env)
   const result = spawnSync(npm.command, npm.args, {
+    cwd: homeDirectory(env),
     encoding: "utf8",
     env: npm.env,
     stdio: ["ignore", "pipe", "ignore"],
@@ -180,7 +187,7 @@ async function handleBunGlobalTrust(input: {
   }
 
   if (await confirmBunGlobalTrust(packageNames)) {
-    await input.commandRunner(BUN_UPDATE_COMMAND, trustArgs, { cwd: process.cwd(), env: input.env })
+    await input.commandRunner(BUN_UPDATE_COMMAND, trustArgs, { cwd: homeDirectory(input.env), env: input.env })
     return
   }
   input.log(`Skipped Bun postinstall trust. To run it later:\n${trustCommand}`)
@@ -188,6 +195,7 @@ async function handleBunGlobalTrust(input: {
 
 function resolveKnownBunGlobalUntrustedPackages(env: NodeJS.ProcessEnv): readonly string[] {
   const result = spawnSync(BUN_UPDATE_COMMAND, BUN_GLOBAL_UNTRUSTED_ARGS, {
+    cwd: homeDirectory(env),
     encoding: "utf8",
     env,
     stdio: ["ignore", "pipe", "ignore"],

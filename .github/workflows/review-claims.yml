@@ -35,7 +35,7 @@ jobs:
     steps:
       - name: Check out the merge-group gate helper
         if: github.event_name == 'merge_group'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.event.merge_group.base_sha }}
@@ -45,7 +45,7 @@ jobs:
       - name: Recheck current review claims for the queued pull request
         id: queue-claims
         if: github.event_name == 'merge_group'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { pathToFileURL } = await import('node:url');
@@ -72,7 +72,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Move 3+ day old claims to stale-review
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const CLAIMS = ['will-review', 'in-review'];

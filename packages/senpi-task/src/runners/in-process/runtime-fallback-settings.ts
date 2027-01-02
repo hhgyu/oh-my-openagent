@@ -1,4 +1,6 @@
 import type { SettingsManager } from "@code-yeongyu/senpi"
+import { resolveMainCheckoutFolder } from "@oh-my-opencode/memory-core/git-layout"
+import { log } from "@oh-my-opencode/utils"
 
 import { senpiBarrel } from "../../lazy/senpi-barrel"
 import type { ResolvedModelRecord } from "../../state"
@@ -11,10 +13,13 @@ export type ChildRetryOverride = {
   readonly baseDelayMs?: number
 }
 
+/** `"saved"`: the decision the person saved for the child's own folder, where the parent session's does not apply. */
+export type ChildProjectTrust = boolean | "saved"
+
 export type CallerSettingsSource = {
   readonly cwd: string
   readonly agentDir: string
-  readonly projectTrusted: boolean
+  readonly projectTrusted: ChildProjectTrust
 }
 
 type SettingsSnapshot = ReturnType<SettingsManager["getGlobalSettings"]>
@@ -37,7 +42,12 @@ export function createRuntimeFallbackSettings(
   // buildChildSessionOptions inside InProcessRunner.start/resume, which already awaited
   // loadSenpiBarrel().
   const { SettingsManager: manager } = senpiBarrel()
-  const source = manager.create(caller.cwd, caller.agentDir, { projectTrusted: caller.projectTrusted })
+  // Only a saved yes counts, read here: what an engine takes a missing decision for has changed (senpi#8334).
+  const savedYes = caller.projectTrusted === "saved" ? savedTrustedFolder(caller) : undefined
+  const projectTrusted = savedYes !== undefined || caller.projectTrusted === true
+  // With a yes saved for this folder the engine reads that decision itself, so it also counts for settings that
+  // start a program. It does not look at a worktree's main checkout there, so that yes is handed to it.
+  const source = manager.create(caller.cwd, caller.agentDir, ...(savedYes === "own" ? [] : [{ projectTrusted }]))
   const retryOverride = {
     ...(retry?.maxRetries === undefined ? {} : { maxRetries: retry.maxRetries }),
     ...(retry?.baseDelayMs === undefined ? {} : { baseDelayMs: retry.baseDelayMs }),
@@ -64,7 +74,29 @@ export function createRuntimeFallbackSettings(
         : {}),
     },
   }
-  return manager.fromStorage(new SnapshotSettingsStorage(childGlobal, project))
+  // The child holds the caller's decision, never the engine's default: a manager given none is trusted on older senpi
+  // and untrusted since senpi#8334, and either default would be wrong for one side (project MCP, hooks, packages).
+  return manager.fromStorage(new SnapshotSettingsStorage(childGlobal, project), {
+    projectTrusted,
+  })
+}
+
+// The engine's own order (`getSavedProjectTrustState`, not exported by it): the nearest entry at or above the folder
+// wins, and only a folder with none takes the entry of the main checkout its linked worktree belongs to.
+function savedTrustedFolder({ cwd, agentDir }: CallerSettingsSource): "own" | "main-checkout" | undefined {
+  try {
+    const store = new (senpiBarrel().ProjectTrustStore)(agentDir)
+    const own = store.getNearestEntry(cwd)
+    if (own !== null) return own.decision === true ? "own" : undefined
+    const main = resolveMainCheckoutFolder(cwd)
+    return main !== undefined && store.getNearestEntry(main)?.decision === true ? "main-checkout" : undefined
+  } catch (error) {
+    log("senpi-task could not read the saved project trust; the child's folder is not trusted", {
+      cwd,
+      error: String(error),
+    })
+    return undefined
+  }
 }
 
 // The keys the child's own fallback policy owns. A project layer merges over global, so a child-owned key left there

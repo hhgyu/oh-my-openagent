@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { createTaskLifecycle } from "./create"
-import { cleanupProjects, FakeRegistry, seedRecord, settings, tempStore } from "./__fixtures__/lifecycle-fakes"
+import {
+  cleanupProjects,
+  FAKE_CHILD_START,
+  FakeRegistry,
+  seedRecord,
+  settings,
+  tempStore,
+} from "./__fixtures__/lifecycle-fakes"
 import { NO_HOST_ENDPOINT } from "./host-session"
 
 afterEach(cleanupProjects)
@@ -18,6 +25,7 @@ function orphanLifecycle(initiallyAlive: boolean, status: "error" | "lost" = "er
     residency_state: "resident",
     execution_mode: "process",
     pid: PID,
+    identified: true,
     host_pid: process.pid,
     updated_at: "1970-01-01T00:00:00.000Z",
     notified_epoch: 0,
@@ -35,6 +43,7 @@ function orphanLifecycle(initiallyAlive: boolean, status: "error" | "lost" = "er
         signals.push(`${signal}:${candidate}`)
         state.alive = false
       },
+      startIdentity: () => FAKE_CHILD_START,
     },
   })
   return { store, state, signals, lifecycle }

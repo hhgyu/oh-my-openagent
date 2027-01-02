@@ -258,6 +258,39 @@ describe("deferred foreign owner reconciliation (omo#9715)", () => {
     }
   })
 
+  test("a child that a task host took over during the wait is left to that host", async () => {
+    // Given a deferred child without a host session, whose owner hands it to a task host and then exits.
+    const f = fixture([1])
+    try {
+      const startup = f.lifecycle.reconcileOnSessionStart("new-parent")
+      await bounded(f.entered[0].promise)
+      const hosted = f.store.mutate(f.taskId, ({ pid: _pid, ...record }) => ({
+        ...record,
+        runner_kind: "host-session",
+        host_session: {
+          socket: "/tmp/task-host.sock",
+          routing_id: "routing-1",
+          session_path: "/tmp/task-host/session.jsonl",
+          instance_id: "instance-1",
+        },
+      }))
+      f.alive.delete(f.ownerPid)
+
+      // When the retry looks at the record again.
+      f.waits[0]?.resolve()
+      const result = await bounded(startup)
+
+      // Then this process, which may be that very child, neither claims nor settles the task.
+      expect(result.outcomes).toEqual([{ task_id: f.taskId, kind: "deferred", reason: "foreign_live_owner" }])
+      expect(f.store.load(f.taskId)).toEqual(hosted)
+      expect(readEvents(f.store, f.taskId)).toEqual(["transition_applied"])
+      expect(f.waits).toHaveLength(1)
+    } finally {
+      f.lifecycle.dispose?.()
+      for (const wait of f.waits) wait.resolve()
+    }
+  })
+
   test("a live replacement owner keeps its claim", async () => {
     // Given a new owner claiming while the retry is deferred.
     const f = fixture()

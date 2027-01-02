@@ -41,6 +41,8 @@ function resolveCategoryPromptAppendForModel(
 }
 
 export interface CategoryResolutionResult {
+  /** The category whose settings apply: the current name for a retired one. */
+  category?: string
   agentToUse: string
   categoryModel: DelegatedModelConfig | undefined
   categoryPromptAppend: string | undefined
@@ -147,7 +149,7 @@ Available categories: ${allCategoryNames}`)
     return categoryResolutionError(`Unknown category: "${categoryName}". Available: ${allCategoryNames}`)
   }
 
-  const requirement = CATEGORY_MODEL_REQUIREMENTS[args.category!]
+  const requirement = CATEGORY_MODEL_REQUIREMENTS[categoryName]
   const hasCanonicalModels = resolved.config.models !== undefined
   const canonicalPrimaryEntry = resolved.config.models?.[0]
   const configuredPrimaryModel = getConfiguredModel(canonicalPrimaryEntry)
@@ -163,7 +165,7 @@ Available categories: ${allCategoryNames}`)
   let matchedFallback = false
 
   const overrideModel = sisyphusJuniorModel
-  const explicitCategoryModel = hasCanonicalModels ? configuredPrimaryModel : userCategories?.[args.category!]?.model
+  const explicitCategoryModel = hasCanonicalModels ? configuredPrimaryModel : userCategories?.[categoryName]?.model
 
   if (!requirement) {
     // Precedence: explicit category model > sisyphus-junior default > category resolved model
@@ -176,7 +178,7 @@ Available categories: ${allCategoryNames}`)
           ? { model: actualModel, type: "user-defined", source: "override" }
           : { model: actualModel, type: "system-default", source: "system-default" }
       const parsedModel = parseModelString(actualModel)
-      const variantToUse = userCategories?.[args.category!]?.variant ?? resolved.config.variant
+      const variantToUse = userCategories?.[categoryName]?.variant ?? resolved.config.variant
       categoryModel = parsedModel
         ? applyCategoryParams({ ...parsedModel, variant: variantToUse ?? parsedModel.variant }, resolved.config)
         : undefined
@@ -200,7 +202,7 @@ Available categories: ${allCategoryNames}`)
       if (userModelOverride) {
         actualModel = userModelOverride
         const parsedModel = parseModelString(userModelOverride)
-        const variantToUse = userCategories?.[args.category!]?.variant ?? resolved.config.variant
+        const variantToUse = userCategories?.[categoryName]?.variant ?? resolved.config.variant
         categoryModel = parsedModel
           ? applyCategoryParams({ ...parsedModel, variant: variantToUse ?? parsedModel.variant }, resolved.config)
           : undefined
@@ -236,7 +238,7 @@ Available categories: ${allCategoryNames}`)
       modelInfo = { model: actualModel, type, source }
 
       const parsedModel = parseModelString(actualModel)
-      const variantToUse = userCategories?.[args.category!]?.variant ?? resolvedVariant ?? resolved.config.variant
+      const variantToUse = userCategories?.[categoryName]?.variant ?? resolvedVariant ?? resolved.config.variant
       categoryModel = parsedModel
         ? applyCategoryParams({ ...parsedModel, variant: variantToUse ?? parsedModel.variant }, resolved.config)
         : undefined
@@ -248,22 +250,22 @@ Available categories: ${allCategoryNames}`)
     categoryModel = parsedModel ?? undefined
   }
   const categoryPromptAppend = resolveCategoryPromptAppendForModel(
-    args.category!,
+    categoryName,
     actualModel,
     resolved.promptAppend,
-    userCategories?.[args.category!]?.prompt_append,
+    userCategories?.[categoryName]?.prompt_append,
   )
 
   if (!categoryModel && !actualModel && !isModelResolutionSkipped) {
     const categoryNames = Object.keys(enabledCategories)
-    return categoryResolutionError(`Model not configured for category "${args.category}".
+    return categoryResolutionError(`Model not configured for category "${categoryName}".
 
 Configure in one of:
 1. OpenCode: Set "model" in opencode.json
 2. Oh-My-OpenCode: Set category model in .omo/omo.jsonc
 3. Provider: Connect a provider with available models
 
-Current category: ${args.category}
+Current category: ${categoryName}
 Available categories: ${categoryNames.join(", ")}`)
   }
 
@@ -297,7 +299,7 @@ Available categories: ${categoryNames.join(", ")}`)
     categoryModel = applyFallbackEntrySettings({
       categoryModel,
       effectiveEntry,
-      variantOverride: userCategories?.[args.category!]?.variant,
+      variantOverride: userCategories?.[categoryName]?.variant,
     })
   }
 
@@ -313,6 +315,7 @@ Available categories: ${categoryNames.join(", ")}`)
   }
 
   return {
+    category: categoryName,
     agentToUse: SISYPHUS_JUNIOR_AGENT,
     categoryModel,
     categoryPromptAppend,

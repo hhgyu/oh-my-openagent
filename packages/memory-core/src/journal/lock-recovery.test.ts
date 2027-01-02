@@ -97,19 +97,20 @@ describe("withLocalJournalLock recovery", () => {
     const { lockPath } = freshDir()
     const dead = await deadPid()
     writeFileSync(lockPath, `${dead}\n\n`, { encoding: "utf8", mode: 0o600 })
-    writeFileSync(`${lockPath}.reclaim.0`, `${dead}\n\n`, { encoding: "utf8", mode: 0o600 })
+    writeFileSync(`${lockPath}.reclaim`, `${dead}\n\n`, { encoding: "utf8", mode: 0o600 })
     expect(await withLocalJournalLock(lockPath, async () => "acquired")).toBe("acquired")
     expect(existsSync(lockPath)).toBe(false)
   })
 
-  test("#given a reclaim claim being written #when another process could look at it #then no claim without a full payload exists", async () => {
+  test("#given a reclaim claim being written #when another process looks at it #then it is left to its writer", async () => {
     const { dir, lockPath } = freshDir()
     writeFileSync(lockPath, `${await deadPid()}\n\n`, { encoding: "utf8", mode: 0o600 })
     const realWrite = resilient.writeSync
-    const partial: string[] = []
+    let rival: string | undefined
     const write = spyOn(resilient, "writeSync").mockImplementation(((...args: Parameters<typeof realWrite>) => {
-      for (const name of readdirSync(dir)) {
-        if (name.startsWith("state.lock.reclaim.") && readFileSync(join(dir, name), "utf8") === "") partial.push(name)
+      if (rival === undefined && existsSync(`${lockPath}.reclaim`)) {
+        const run = Bun.spawnSync({ cmd: [process.execPath, "-e", rivalSource(), lockPath], stdout: "pipe" })
+        rival = run.exitCode === 3 ? "entered" : run.stdout.toString().trim()
       }
       return realWrite(...args)
     }) as typeof realWrite)
@@ -118,19 +119,25 @@ describe("withLocalJournalLock recovery", () => {
     } finally {
       write.mockRestore()
     }
-    expect(partial).toEqual([])
+    expect(rival).toBe("JournalLockTimeoutError")
     expect(readdirSync(dir)).toEqual([])
   })
 
-  test("#given an old reclaim claim that names no owner #when another process wants the stale lock #then age alone does not free the claim", async () => {
-    const { lockPath } = freshDir()
-    writeFileSync(lockPath, `${await deadPid()}\n\n`, { encoding: "utf8", mode: 0o600 })
-    writeFileSync(`${lockPath}.reclaim.0`, "", { encoding: "utf8", mode: 0o600 })
-    const old = new Date(Date.now() - 60_000)
-    utimesSync(`${lockPath}.reclaim.0`, old, old)
-    const run = Bun.spawnSync({ cmd: [process.execPath, "-e", rivalSource(), lockPath], stdout: "pipe" })
-    expect(run.exitCode === 3 ? "entered" : run.stdout.toString().trim()).toBe("JournalLockTimeoutError")
-  })
+  test.each([
+    ["names a running process whose start time cannot be read", `${process.pid}\n\n`],
+    ["is empty", ""],
+  ])(
+    "#given a reclaim claim over a minute old that %s #when another acquires #then it is not blocked",
+    async (_, claim) => {
+      const { dir, lockPath } = freshDir()
+      writeFileSync(lockPath, `${await deadPid()}\n\n`, { encoding: "utf8", mode: 0o600 })
+      writeFileSync(`${lockPath}.reclaim`, claim, { encoding: "utf8", mode: 0o600 })
+      const old = new Date(Date.now() - 61_000)
+      utimesSync(`${lockPath}.reclaim`, old, old)
+      expect(await withLocalJournalLock(lockPath, async () => "acquired")).toBe("acquired")
+      expect(readdirSync(dir)).toEqual([])
+    },
+  )
 
   test("#given a lock file replaced while its holder is inside #when the holder releases #then the replacement stays", async () => {
     const { lockPath } = freshDir()

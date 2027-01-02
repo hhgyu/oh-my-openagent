@@ -7,6 +7,7 @@ import {
   HostSessionUnresponsiveError,
   SessionHeldElsewhereError,
 } from "../runners/rpc-host/session-wire"
+import { recordAcceptedSend, type RunDeliveries } from "./accepted-send"
 import { runMoved, staleSend } from "./stale-run"
 import type { SendDelivery, SendInput, SendOutcome, SteeringPort } from "./types"
 
@@ -22,7 +23,11 @@ const FOLLOW_UP_DRAIN_MS = 25
 const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 // The durable record is the only message queue. Drain single-flight, retaining refused deliveries.
-export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: string) => TaskRecord | undefined) {
+export function createPendingSteering(
+  port: SteeringPort,
+  tryLoad: (taskId: string) => TaskRecord | undefined,
+  deliveries: RunDeliveries,
+) {
   const draining = new Map<string, Promise<void>>()
   const requestedAgain = new Set<string>()
   const nowIso = () => new Date(port.now()).toISOString()
@@ -59,9 +64,15 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
       }
       const queue = [...(fresh.pending_steering ?? []), entry]
       position = queue.length
+      // A message queued behind a run that is still being admitted counts as accepted into it.
+      const queued = {
+        ...fresh,
+        pending_steering: queue,
+        ...(fresh.status === "running" ? { accepted_send_epoch: fresh.notification.run_epoch } : {}),
+      }
       return detachReason === undefined
-        ? { ...fresh, pending_steering: queue }
-        : { ...fresh, pending_steering: queue, residency_state: "rpc_detached", suspension_reason: detachReason }
+        ? queued
+        : { ...queued, residency_state: "rpc_detached", suspension_reason: detachReason }
     })
     if (stale !== undefined) return stale
     if (updated === null) {
@@ -166,53 +177,59 @@ export function createPendingSteering(port: SteeringPort, tryLoad: (taskId: stri
     const liveness = handle.liveness?.()
     if (liveness !== undefined && liveness.state !== "running") return false
     const delivered = new Set<string>()
-    for (const entry of queue) {
-      try {
-        // The entry's own id travels with it, so the child holds it under the id it was queued with and a
-        // drain repeated after a lost acknowledgment or a parent restart replays it instead of sending a
-        // second copy (#2838 step 4).
-        const identity = { clientMessageId: entry.id }
-        if (entry.deliver_as === "steer") await handle.steer(entry.message, identity)
-        else await handle.followUp(entry.message, identity)
-        port.store.appendEvent(taskId, {
-          type: "steered",
-          payload: { delivered: entry.deliver_as, queued: true, run_epoch: fresh.notification.run_epoch },
-        })
-        delivered.add(entry.id)
-      } catch (error) {
-        if (error instanceof HostSessionUnresponsiveError) break
-        log("senpi-task steering queued delivery failed", {
-          taskId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-        if (error instanceof HostSessionDetachedError || error instanceof SessionHeldElsewhereError) {
-          let parked = false
-          port.store.mutate(taskId, (current) => {
-            if (
-              current.status !== "running" ||
-              current.killed === true ||
-              current.notification.run_epoch !== fresh.notification.run_epoch
-            )
-              return current
-            parked = true
-            return {
-              ...current,
-              residency_state: "rpc_detached",
-              suspension_reason: error instanceof SessionHeldElsewhereError ? "host_draining" : "daemon_unavailable",
-            }
+    const drained = deliveries.begin(taskId, fresh.notification.run_epoch)
+    try {
+      for (const entry of queue) {
+        try {
+          // The entry's own id travels with it, so the child holds it under the id it was queued with and a
+          // drain repeated after a lost acknowledgment or a parent restart replays it instead of sending a
+          // second copy (#2838 step 4).
+          const identity = { clientMessageId: entry.id }
+          if (entry.deliver_as === "steer") await handle.steer(entry.message, identity)
+          else await handle.followUp(entry.message, identity)
+          recordAcceptedSend(port, taskId, fresh.notification.run_epoch)
+          port.store.appendEvent(taskId, {
+            type: "steered",
+            payload: { delivered: entry.deliver_as, queued: true, run_epoch: fresh.notification.run_epoch },
           })
-          if (parked && port.liveHandle(taskId) === handle) {
-            await port.destruction.destroyResidentTask(taskId, "recovery_detach")
-          }
-          break
-        } else {
-          // Other failures may have delivered before losing their acknowledgement. Preserve the
-          // existing no-replay behavior rather than duplicating side effects on a later revival.
           delivered.add(entry.id)
+        } catch (error) {
+          if (error instanceof HostSessionUnresponsiveError) break
+          log("senpi-task steering queued delivery failed", {
+            taskId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+          if (error instanceof HostSessionDetachedError || error instanceof SessionHeldElsewhereError) {
+            let parked = false
+            port.store.mutate(taskId, (current) => {
+              if (
+                current.status !== "running" ||
+                current.killed === true ||
+                current.notification.run_epoch !== fresh.notification.run_epoch
+              )
+                return current
+              parked = true
+              return {
+                ...current,
+                residency_state: "rpc_detached",
+                suspension_reason: error instanceof SessionHeldElsewhereError ? "host_draining" : "daemon_unavailable",
+              }
+            })
+            if (parked && port.liveHandle(taskId) === handle) {
+              await port.destruction.destroyResidentTask(taskId, "recovery_detach")
+            }
+            break
+          } else {
+            // Other failures may have delivered before losing their acknowledgement. Preserve the
+            // existing no-replay behavior rather than duplicating side effects on a later revival.
+            delivered.add(entry.id)
+          }
         }
       }
+      clearPersistedQueue(taskId, delivered)
+    } finally {
+      await drained()
     }
-    clearPersistedQueue(taskId, delivered)
     return delivered.size === queue.length
   }
 

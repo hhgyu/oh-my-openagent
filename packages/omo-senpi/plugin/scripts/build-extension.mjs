@@ -10,6 +10,7 @@ import {
   MEMORY_SYNC_ASSET_NAMES,
   MEMORY_SYNC_WASM_NAME,
   resolveBunExecutable,
+  resolveOutputs,
   runBuildCommand,
   SENPI_LOADER_ALIASES,
   THREAD_SDK_RELATIVE_PATH,
@@ -24,6 +25,7 @@ export {
   MEMORY_SYNC_ASSET_NAMES,
   MEMORY_SYNC_WASM_NAME,
   resolveBunExecutable,
+  resolveOutputs,
   SENPI_LOADER_ALIASES,
   THREAD_SDK_RELATIVE_PATH,
 }

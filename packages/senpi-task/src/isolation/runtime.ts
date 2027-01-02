@@ -17,6 +17,7 @@ import {
   readIsolationSaved,
   type SavedPatch,
   mergeIsolatedChanges,
+  parseDiffGitLinePaths,
   retainIsolation,
   runGit,
   sweepStaleIsolations,
@@ -52,6 +53,8 @@ export type IsolationRuntime = {
   resolveRepoRoot(cwd: string): Promise<string | null>
   captureBaseline(repoRoot: string): Promise<WorktreeBaseline>
   ensure(input: EnsureInput): Promise<IsolationHandle>
+  /** Paths where a freshly made copy already differs from the baseline it will be settled against. */
+  differingPaths(mergedDir: string, baseline: WorktreeBaseline): Promise<readonly string[]>
   captureDelta(mergedDir: string, baseline: WorktreeBaseline): Promise<DeltaPatchResult>
   merge(options: IsolationMergeOptions): Promise<CoreMergeResult>
   cleanup(handle: IsolationHandle): Promise<void>
@@ -102,6 +105,11 @@ export function createIsolationRuntime(options: { readonly homeDir?: string } = 
         homeDir,
         ...(input.owner === undefined ? {} : { owner: input.owner }),
       }),
+    async differingPaths(mergedDir, baseline) {
+      const delta = await captureDeltaPatch(mergedDir, baseline)
+      const patches = [delta.rootPatch, ...delta.nestedPatches.map((nested) => nested.patch)]
+      return [...new Set(patches.flatMap((patch) => patch.split("\n").flatMap(parseDiffGitLinePaths)))]
+    },
     captureDelta: (mergedDir, baseline) => captureDeltaPatch(mergedDir, baseline),
     merge: (mergeOptions) => mergeIsolatedChanges(mergeOptions),
     cleanup: (handle) => cleanupIsolation(handle),

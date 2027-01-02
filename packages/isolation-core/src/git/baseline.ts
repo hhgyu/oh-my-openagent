@@ -1,6 +1,6 @@
 import { lstat, readdir } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
-import { exists, GitCommandTimeoutError, runGit, type GitOptions } from "./command"
+import { exists, GitCommandTimeoutError, PATCH_DIFF_OPTIONS, runGit, type GitOptions } from "./command"
 
 export const ISOLATION_BASELINE_MAX_CONTENT_BYTES = 1024 * 1024 * 1024
 const BASELINE_GIT_TIMEOUT_MS = 10_000
@@ -126,7 +126,7 @@ export async function changedSubmodules(
     const head = (await read(dir, ["rev-parse", "HEAD"])).trim()
     const status = await read(dir, ["status", "--porcelain", "--untracked-files=all"])
     if (head === pinned && !status) continue
-    const diff = await read(dir, ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv"])
+    const diff = await read(dir, ["diff", "HEAD", ...PATCH_DIFF_OPTIONS])
     changed.push({ relativePath, state: [head, status, diff].join("\n") })
   }
   return changed
@@ -158,7 +158,7 @@ export async function captureRepoBaseline(
     options,
   )
   const headCommit = head.stdout.toString().trim()
-  const diffArgs = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
+  const diffArgs = ["diff", ...PATCH_DIFF_OPTIONS, "--ignore-submodules=all"]
   const staged = await capture([...diffArgs, "--cached"])
   const unstaged = await capture(diffArgs)
   const listed = await capture(["ls-files", "--others", "--exclude-standard", "-z"])
@@ -176,16 +176,7 @@ export async function captureRepoBaseline(
   for (const file of untrackedFiles) {
     patches.push(
       await capture(
-        [
-          "diff",
-          "--no-index",
-          "--binary",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--",
-          process.platform === "win32" ? "NUL" : "/dev/null",
-          file,
-        ],
+        ["diff", "--no-index", ...PATCH_DIFF_OPTIONS, "--", process.platform === "win32" ? "NUL" : "/dev/null", file],
         [0, 1],
       ),
     )

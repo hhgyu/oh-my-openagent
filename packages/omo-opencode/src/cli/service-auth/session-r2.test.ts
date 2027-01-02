@@ -47,6 +47,25 @@ for (const code of notSentCodes) {
   })
 }
 
+test("a terms refusal leaves the refresh token usable once the terms are accepted", async () => {
+  let accepted = false
+  const api = fakeApi(() => (accepted ? Response.json(grant) : refusal("terms_not_accepted", undefined, 403)))
+  const store = memorySecrets().store(api)
+  await store.write(expired)
+  const persisted = await store.read()
+  const session = createSession({
+    beforeKeysDiscarded: async () => undefined,
+    api,
+    store,
+    home: await temporaryHome(),
+  })
+  const error: unknown = await session.accessToken().catch((error) => error)
+  expect(error).toMatchObject({ code: "terms_not_accepted", status: 403 })
+  expect(await store.read()).toEqual(persisted)
+  accepted = true
+  expect(await session.accessToken()).toBe(grant.accessToken)
+})
+
 for (const code of ["ECONNRESET", "ETIMEDOUT"]) {
   test(`phase-ambiguous ${code} still blocks refresh replay`, async () => {
     const api = fakeApi(() => Response.json(grant))

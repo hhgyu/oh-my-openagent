@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { formatDefault } from "./framework/format-default"
 import { stripAnsi } from "./framework/format-shared"
+import { formatVerbose } from "./framework/format-verbose"
 import type { CodexDoctorSummary, DoctorResult } from "./framework/types"
 
 function createBaseResult(): DoctorResult {
@@ -120,6 +121,36 @@ describe("formatDefault", () => {
     expect(output).toContain("2 issues found:")
     expect(output).toContain("1. OpenCode binary not found")
     expect(output).toContain("2. Loaded plugin is outdated")
+  })
+
+  it("shows control characters of names a project chose as text and indents the further lines of a fix", () => {
+    //#given
+    const result = createBaseResult()
+    result.results = [
+      {
+        name: "Configuration",
+        status: "warn",
+        message: "1 issue",
+        issues: [
+          {
+            title: "omo.json: \u001b]8;;http://x\u0007key\r\n2. forged ignored",
+            description: "omo.json: key\n2. forged \u001b[2Jissue",
+            fix: "first step\nsecond step",
+            severity: "warning",
+          },
+        ],
+      },
+    ]
+    result.tools.mcpUser = ["server\n2. forged"]
+
+    //#when
+    const output = formatDefault(result)
+
+    //#then
+    expect(stripAnsi(formatVerbose(result))).toContain("server\\u000a2. forged")
+    expect(output).toContain("omo.json: \\u001b]8;;http://x\\u0007key\\u000d\\u000a2. forged ignored")
+    expect(stripAnsi(output)).toContain("   omo.json: key\\u000a2. forged \\u001b[2Jissue")
+    expect(stripAnsi(output)).toContain("   Fix: first step\n        second step")
   })
 
   it("prints the Codex edition, installed, latest, and update command for Codex doctor results", () => {

@@ -319,6 +319,15 @@ describe("tryFallbackRetry", () => {
       expect(retryInput?.sessionPermission).toEqual(QUESTION_DENIED_SESSION_PERMISSION)
     })
 
+    test("#given a child with denied tools #when it is retried on a fallback model #then the retry denies them too", async () => {
+      const args = createDefaultArgs({ userPermission: { webfetch: "deny" } })
+
+      await tryFallbackRetry(args)
+
+      const queued = [...args.queuesByKey.values()].flat()
+      expect(queued.map((item) => item.input.userPermission)).toEqual([{ webfetch: "deny" }])
+    })
+
     test("retry input preserves task.cwd", async () => {
       const args = createDefaultArgs({
         teamRunId: "team-run-1",

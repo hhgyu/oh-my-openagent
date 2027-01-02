@@ -322,3 +322,94 @@ describe("BackgroundManager child session directory", () => {
     expect(promptCalls[0]?.query).toEqual({ directory: "/parent-fix-1" })
   })
 })
+
+describe("BackgroundManager child tool denies", () => {
+  type Prompt = { body: { agent?: string; tools?: Record<string, boolean> } }
+
+  function childClient(failFirstWith?: string) {
+    const prompts: Prompt[] = []
+    const waiting: (() => void)[] = []
+    return {
+      prompts,
+      /** Resolves once the given number of prompts has reached the host. */
+      prompted(count: number): Promise<void> {
+        const reached = Promise.withResolvers<void>()
+        const check = () => {
+          if (prompts.length >= count) reached.resolve()
+        }
+        waiting.push(check)
+        check()
+        return reached.promise
+      },
+      session: {
+        get: async () => ({ data: { directory: "/parent" } }),
+        create: async () => ({ data: { id: "ses_child_denies" } }),
+        promptAsync: async (input: Prompt) => {
+          prompts.push(input)
+          for (const check of waiting) check()
+          if (failFirstWith !== undefined && prompts.length === 1) throw new Error(failFirstWith)
+          return {}
+        },
+        abort: async () => ({}),
+        messages: async () => ({ data: [] }),
+        status: async () => ({ data: {} }),
+      },
+    }
+  }
+
+  // The launch a team member gets: the resolved category model carries the category's tools, and nothing else does.
+  const launchInput = {
+    description: "Team member",
+    prompt: "Do something",
+    agent: "sisyphus-junior",
+    category: "quick",
+    parentSessionId: "ses_parent",
+    parentMessageId: "msg_parent",
+    model: { providerID: "anthropic", modelID: "claude-sonnet-4-6", tools: { webfetch: false, read: true } },
+  }
+
+  test("#given a category that denies a tool #when the child is launched and then resumed #then both prompts deny it", async () => {
+    // given
+    const client = childClient()
+    const manager = new BackgroundManager({
+      pluginContext: unsafeTestValue<PluginInput>({ client, directory: tmpdir() }),
+    })
+
+    // when
+    const task = await manager.launch(launchInput)
+    await client.prompted(1)
+    const record = manager.getTask(task.id)
+    if (!record) throw new Error("task is gone")
+    record.status = "completed"
+    releaseAllPromptAsyncReservationsForTesting()
+    await manager.resume({
+      sessionId: "ses_child_denies",
+      prompt: "continue",
+      parentSessionId: "ses_parent",
+      parentMessageId: "msg_parent",
+    })
+    await client.prompted(2)
+    await manager.shutdown()
+
+    // then
+    expect(client.prompts.map((prompt) => prompt.body.tools?.webfetch)).toEqual([false, false])
+    expect(client.prompts.map((prompt) => prompt.body.tools?.read)).toEqual([undefined, undefined])
+  })
+
+  test("#given a launch whose agent is gone #when it is prompted again as the fallback agent #then the deny stays", async () => {
+    // given
+    const client = childClient("agent.name: Agent not found: sisyphus-junior")
+    const manager = new BackgroundManager({
+      pluginContext: unsafeTestValue<PluginInput>({ client, directory: tmpdir() }),
+    })
+
+    // when
+    await manager.launch(launchInput)
+    await client.prompted(2)
+    await manager.shutdown()
+
+    // then
+    expect(client.prompts[1]?.body.agent).toBe("general")
+    expect(client.prompts[1]?.body.tools?.webfetch).toBe(false)
+  })
+})

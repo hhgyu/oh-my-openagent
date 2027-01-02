@@ -11,7 +11,7 @@ import type { Admission, SidecarAdmission } from "./sidecar-admission"
 import type { KibitzerOfferResult } from "./sidecar-contract"
 import { describe } from "./describe-error"
 import type { Child, Envelope, Payload, SidecarCore, Turn } from "./sidecar-core"
-import { envelopeInput, merge, payloadOf } from "./sidecar-envelope"
+import { envelopeInput, merge, payloadOf, hasFileTools } from "./sidecar-envelope"
 import { kibitzerConfigurationFailure } from "./sidecar-model"
 import { classifyWakeEnd, startFailureEnd } from "./sidecar-outcome"
 import { renderKibitzerReseedPrompt, renderKibitzerSeedPrompt, renderKibitzerWakePrompt } from "./sidecar-prompt"
@@ -98,7 +98,7 @@ export function createWakeTransitions(
     const prompt =
       core.pendingReseed === undefined
         ? wakeText
-        : `${renderKibitzerReseedPrompt({ ...core.pendingReseed, maxItems, toolBudget: core.toolBudget })}${wakeText}`
+        : `${renderKibitzerReseedPrompt({ ...core.pendingReseed, maxItems, toolBudget: core.toolBudget, fileAccess: hasFileTools(core) })}${wakeText}`
     const generation = core.generations + 1
     const turn = turns.newTurn(generation, maxItems, payload.candidates.length)
     turn.lease = admitted.lease
@@ -113,6 +113,7 @@ export function createWakeTransitions(
       void abandonPendingStart(turn)
     })
     let handle: ChildHandle
+    let holds: (() => boolean) | undefined
     // This start reads the current trust, so an earlier replacement request is already met.
     core.childStale = false
     try {
@@ -124,6 +125,9 @@ export function createWakeTransitions(
         maxItems,
         replacingChild: () => {
           core.childStale = false
+        },
+        currentWhile: (check) => {
+          holds = check
         },
       })
     } catch (error) {
@@ -155,6 +159,7 @@ export function createWakeTransitions(
       unsubscribe: handle.subscribe(turns.observe),
       usageTokens: undefined,
       charsSent: 0,
+      holds,
     }
     core.child = created
     beginTurn(created, turn, { text: prompt, payload, steered: false, consumed: true })
@@ -168,7 +173,7 @@ export function createWakeTransitions(
   ): Promise<KibitzerOfferResult> {
     const admitted = await admission.admit()
     if (admitted.status !== "acquired") return admission.refused(admitted, current.generation, maxItems, fresh.length)
-    if (core.childStale) {
+    if (core.childStale || current.holds?.() === false) {
       // Replaced while this wake waited for the slot: the old child must not run it.
       recovery.reseed()
       return seed(fresh, maxItems, admitted)

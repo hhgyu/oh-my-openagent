@@ -20,6 +20,7 @@ import { parseRunStats } from "./run-stats-parse"
 import {
   parseOptionalAwaitingInput,
   parseOptionalCancelRequest,
+  parseOptionalChildIdentity,
   parseOptionalClosingChild,
   parseOptionalReviveDeliveryUncertainty,
   parseOptionalStartQueued,
@@ -60,6 +61,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
   const toolAllow = readOptionalStringArray(value, "tool_allow")
   const toolDeny = readOptionalStringArray(value, "tool_deny")
   const pid = readOptionalNumber(value, "pid")
+  const childIdentity = parseOptionalChildIdentity(value)
   const hostPid = readOptionalNumber(value, "host_pid")
   const childSessionId = readOptionalString(value, "child_session_id")
   const finalResponse = readOptionalString(value, "final_response")
@@ -98,6 +100,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
   const resumedRunEpoch = readOptionalNumber(value, "resumed_run_epoch")
   const runStartEpoch = readOptionalNumber(value, "run_start_epoch")
   const burntEpoch = readOptionalNumber(value, "burnt_epoch")
+  const acceptedSendEpoch = readOptionalNumber(value, "accepted_send_epoch")
   const startQueued = parseOptionalStartQueued(value)
   const storedRunnerKind = readOptionalRunnerKind(value)
   const suspensionReason = readOptionalSuspensionReason(value)
@@ -186,6 +189,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
     ...(owner === undefined ? {} : { owner }),
     ...(pendingSteering !== undefined && pendingSteering.length > 0 ? { pending_steering: pendingSteering } : {}),
     ...(pid === undefined ? {} : { pid }),
+    ...childIdentity,
     ...(hostPid === undefined ? {} : { host_pid: hostPid }),
     ...(childSessionId === undefined ? {} : { child_session_id: childSessionId }),
     ...(finalResponse === undefined ? {} : { final_response: finalResponse }),
@@ -206,6 +210,7 @@ export function parseTaskRecord(value: unknown, path: string, warnings?: string[
     ...(resumedRunEpoch === undefined ? {} : { resumed_run_epoch: resumedRunEpoch }),
     ...(runStartEpoch === undefined ? {} : { run_start_epoch: runStartEpoch }),
     ...(burntEpoch === undefined ? {} : { burnt_epoch: burntEpoch }),
+    ...(acceptedSendEpoch === undefined ? {} : { accepted_send_epoch: acceptedSendEpoch }),
     ...(startQueued === undefined ? {} : { start_queued: startQueued }),
     ...(suspensionReason === undefined ? {} : { suspension_reason: suspensionReason }),
     ...(revivalDeferredReason === undefined ? {} : { revival_deferred_reason: revivalDeferredReason }),

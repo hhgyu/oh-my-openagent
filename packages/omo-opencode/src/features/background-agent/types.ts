@@ -61,6 +61,8 @@ export interface BackgroundTask {
   progress?: TaskProgress
   parentModel?: { providerID: string; modelID: string }
   model?: DelegatedModelConfig
+  /** The child's own denies, resolved at launch. A retry or a resume prompts with them again. */
+  userPermission?: LaunchInput["userPermission"]
   /** Fallback chain for runtime retry on model errors */
   fallbackChain?: FallbackEntry[]
   /** Number of fallback retry attempts made */
@@ -135,7 +137,7 @@ export interface LaunchInput {
   /** Directory the child session is created and prompted in; defaults to the parent session directory */
   cwd?: string
   onSessionCreated?: (sessionId: string) => void | Promise<void>
-  /** User tool overrides (ask/allow/deny) from category or agent config. Merged into launchTools before hardcoded restrictions. */
+  /** User tool overrides (ask/allow/deny). Taken from the launch model's category tools when absent. */
   userPermission?: Record<string, "ask" | "allow" | "deny">
 }
 

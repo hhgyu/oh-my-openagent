@@ -106,6 +106,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   let heartbeatActivity = (): void => {}
   client.onEvent((event) => {
     heartbeatActivity()
+    if (event.type === "agent_start") delivery.foundAtWork()
     // A run the child starts on its own after its turn settled (a monitor or background job woke it)
     // is a new turn: the next outcome is that run's, never the settled one again (omo#9069).
     if (event.type === "agent_start" && turnOutcome !== undefined && outcome === undefined) {
@@ -219,6 +220,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   const delivery = createInputDelivery({
     effects: inputEffects,
     beginTurn,
+    turnSettled: () => turnOutcome !== undefined,
     promptFailed: (error) => {
       // A broken pipe can reject the command before close supplies the process-exit facts.
       // Let close settle that outcome so the manager can confirm it instead of publishing ERROR.
@@ -253,7 +255,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     // task_send is documented to ALWAYS steer into the addressed child, so a steer that the
     // host rejects as busy degrades to followUp queueing rather than failing the delivery.
     steer: (text, identity) => delivery.steer(text, identity?.clientMessageId),
-    followUp: (text, identity) => delivery.runPrompt(text, "followUp", identity?.clientMessageId),
+    followUp: (text, identity) => delivery.followUp(text, identity?.clientMessageId),
     abort: () => {
       abortedByUser = true
       return writeCommand({ type: "abort" }, "abort")

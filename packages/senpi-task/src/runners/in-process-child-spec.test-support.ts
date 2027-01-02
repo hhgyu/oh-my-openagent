@@ -6,6 +6,7 @@ import type { CreateAgentSessionOptions, ToolDefinition } from "@code-yeongyu/se
 
 import { senpiBarrel } from "../lazy/senpi-barrel"
 import type { ChildSession, ChildSessionListener, ChildSpec } from "./in-process"
+import type { ChildPromptOptions } from "./in-process/child-handle"
 
 // This helper lives under src/ (not a `.test.ts` file), so it is covered by the static import
 // guard: the barrel value goes through the lazy boundary the rest of senpi-task uses. The test
@@ -51,7 +52,13 @@ export function createFakeSession(sessionId = "child-session-1"): FakeSessionCon
   let settle: { resolve: () => void; reject: (error: unknown) => void } | undefined
   const session: ChildSession = {
     sessionId,
-    prompt(text: string) {
+    prompt(text: string, options?: ChildPromptOptions) {
+      // A message joining the run in flight lands in the engine queue.
+      if (options?.streamingBehavior !== undefined && settle !== undefined) {
+        options.promptDisposition?.("queued")
+        return session[options.streamingBehavior](text).then(() => {})
+      }
+      options?.promptDisposition?.("started")
       counters.promptCalls += 1
       promptTexts.push(text)
       return new Promise<void>((resolve, reject) => {
@@ -95,8 +102,14 @@ export function createFakeSession(sessionId = "child-session-1"): FakeSessionCon
     get promptCalls() {
       return counters.promptCalls
     },
-    resolvePrompt: () => settle?.resolve(),
-    rejectPrompt: (error: unknown) => settle?.reject(error),
+    resolvePrompt: () => {
+      settle?.resolve()
+      settle = undefined
+    },
+    rejectPrompt: (error: unknown) => {
+      settle?.reject(error)
+      settle = undefined
+    },
     emit: (event) => {
       for (const listener of listeners) listener(event)
     },

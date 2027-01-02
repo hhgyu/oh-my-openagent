@@ -6,6 +6,8 @@ export type InputCommand = {
   readonly type: "prompt" | "steer" | "follow_up"
   readonly message: string
   readonly streamingBehavior?: "steer" | "followUp"
+  /** Set when the text is sent as written; a resend of the same id must repeat it. */
+  readonly expandPromptTemplates?: false
   /** The caller's own durable id for this input (a queued steer's entry id); omitted, one is minted. */
   readonly clientMessageId?: string
 }
