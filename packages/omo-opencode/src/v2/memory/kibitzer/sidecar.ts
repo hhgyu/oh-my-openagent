@@ -27,6 +27,7 @@ import type {
 import type { KibitzerEvent } from "./events"
 import { chargeBudget, createSidecarCore } from "./sidecar-core"
 import { createTurnLifecycle } from "./sidecar-turn"
+import type { KibitzerChildAccess } from "./file-access"
 import { createWakeTransitions } from "./sidecar-wake"
 
 const TASK_SUMMARY_HEAD_CHARS = 200
@@ -46,6 +47,8 @@ export interface KibitzerSidecar {
   observeChildTool(childSessionId: string, phase: "start" | "end", callId: string): void
   /** The live binding for a tool call from this sidecar's CURRENT child; undefined otherwise. */
   toolBinding(childSessionId: string): KibitzerToolBinding | undefined
+  /** What the current child was staged with. */
+  stagedAccess(): KibitzerChildAccess
   /** `session_entries` page source: recorded parent events after a cursor. */
   history(since: number): readonly KibitzerEvent[]
   shutdown(): Promise<void>
@@ -71,6 +74,8 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
       })
       if (!decision.wake) return { action: "buffered", reason: decision.reason }
       if (input.taskSummary !== undefined) core.taskSummary = input.taskSummary
+      // Asked again before each wake: a child on the session's model goes once that answer changes.
+      if (!(await wake.modelHolds())) await wake.replace()
       const current = core.child
       switch (core.state) {
         case "turn_running": {
@@ -160,6 +165,7 @@ export function createKibitzerSidecar(options: KibitzerSidecarOptions): Kibitzer
         budgetLimit: budget.limit,
       }
     },
+    stagedAccess: () => core.access,
     history: (since) => core.stream.history(since),
     shutdown,
     whenIdle: core.whenIdle,

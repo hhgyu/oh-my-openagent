@@ -3,7 +3,7 @@ import { setSkillSourceProvenance } from "@oh-my-opencode/skills-loader-core/ope
 import { knownUserSkillRoots } from "@oh-my-opencode/skills-loader-core/opencode-skill-loader/skill-provenance"
 import { detectWorktreePath } from "@oh-my-opencode/skills-loader-core/shared/project-discovery-dirs"
 
-import { omoConfigDiagnosticLines, type OmoConfigEnv } from "@oh-my-opencode/omo-config-core"
+import { keepUserLimits, omoConfigDiagnosticLines, type OmoConfigEnv } from "@oh-my-opencode/omo-config-core"
 import type * as z from "zod"
 
 import { applyDisabledProviders } from "../shared/disabled-providers"
@@ -56,6 +56,13 @@ function schemaMessages(
   return [...validationMessages, ...unknownKeyMessages]
 }
 
+/** The keys of a view that are valid on their own, as written: schema defaults come after the views are merged. */
+function validKeys(rawConfig: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(rawConfig).filter(([key, value]) => OhMyOpenCodeConfigSchema.safeParse({ [key]: value }).success),
+  )
+}
+
 function parseConfig(rawConfig: Record<string, unknown>): Partial<OhMyOpenCodeConfig> {
   let config: Partial<OhMyOpenCodeConfig> = {}
   for (const [key, value] of Object.entries(rawConfig)) {
@@ -70,19 +77,38 @@ function parseConfig(rawConfig: Record<string, unknown>): Partial<OhMyOpenCodeCo
 function parseConfigView(view: OmoOpenCodeConfigView, homeDir: string | undefined): LoadedConfigView {
   const pruned = prunePluginView({ config: view.config, homeDir, keyPrefix: view.keyPrefix, path: view.path })
   return {
-    config: parseConfig(pruned.config),
+    config: validKeys(pruned.config),
     messages: schemaMessages(view.path, view.config, pruned.issues),
     path: view.path,
     warnings: pruned.warnings,
   }
 }
 
-function mergeViews(views: readonly LoadedConfigView[]): OhMyOpenCodeConfig {
-  let config = OhMyOpenCodeConfigSchema.parse({})
-  for (const view of views) {
-    config = mergeConfigs(config, view.config)
+function mergeViews(views: readonly LoadedConfigView[]): Record<string, unknown> {
+  return views.reduce<Record<string, unknown>>((merged, view) => mergeConfigs(merged, view.config), {})
+}
+
+function withDefaults(written: Record<string, unknown>): OhMyOpenCodeConfig {
+  return { ...OhMyOpenCodeConfigSchema.parse({}), ...parseConfig(written) }
+}
+
+/**
+ * The user's floor, applied once to everything the files say: the limits the user set hold whatever a project writes,
+ * and the values only the user sets stay theirs.
+ */
+function keepUserSettings(merged: Record<string, unknown>, ownWritten: Record<string, unknown>): OhMyOpenCodeConfig {
+  const config = withDefaults(keepUserLimits(ownWritten, merged))
+  const own = withDefaults(ownWritten)
+  return {
+    ...config,
+    git_master: { ...config.git_master, git_env_prefix: own.git_master.git_env_prefix },
+    ...(config.monitor === undefined
+      ? {}
+      : { monitor: { ...config.monitor, allowed_commands: own.monitor?.allowed_commands } }),
+    ...(config.model_capabilities === undefined
+      ? {}
+      : { model_capabilities: { ...config.model_capabilities, source_url: own.model_capabilities?.source_url } }),
   }
-  return config
 }
 
 function protectUserFields(config: OhMyOpenCodeConfig, userConfig: Partial<OhMyOpenCodeConfig>): OhMyOpenCodeConfig {
@@ -98,6 +124,10 @@ function protectUserFields(config: OhMyOpenCodeConfig, userConfig: Partial<OhMyO
 
   return {
     ...config,
+    // A project's `openclaw` block replaces the user's, but all it can say is that OpenClaw stays off here.
+    ...(config.openclaw === undefined
+      ? {}
+      : { openclaw: { ...(userConfig.openclaw ?? config.openclaw), enabled: config.openclaw.enabled } }),
     mcp_env_allowlist: userMcpEnvAllowlist,
     ...(browserAutomationEngine === undefined
       ? {}
@@ -224,7 +254,9 @@ export function validatePluginConfig(
   const userConfig = parseConfig(
     prunePluginView({ config: chain.protectedUserView, homeDir, keyPrefix: "", path: "" }).config,
   )
-  const config = applyDisabledProviders(materializeAgentModelChains(protectUserFields(mergeViews(views), userConfig)))
+  const userViews = views.filter((_view, index) => chain.views[index]?.scope === "user")
+  const merged = keepUserSettings(mergeViews(views), mergeViews(userViews))
+  const config = applyDisabledProviders(materializeAgentModelChains(protectUserFields(merged, userConfig)))
   warnLegacyUlwExecuteKey(chain.views)
   if (config.skills) {
     const owner = chain.views.findLast((view) => Object.hasOwn(view.config, "skills"))

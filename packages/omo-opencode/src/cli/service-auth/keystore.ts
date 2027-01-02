@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { basename } from "node:path"
 import type { z } from "zod"
 import { signInRoute } from "./accounts-gate"
+import { sameStableOwner } from "./credential-owner"
 import { credentialSchema, type Credentials, serviceOrigin, SignInError } from "./protocol"
 import type { HelperLease } from "./keychain-helper/client"
 import {
@@ -16,6 +17,7 @@ import { probeSecretServiceLock, type SecretServiceLockProbe } from "./secret-se
 import { heldCredentialLease, withCredentialLock } from "./credential-lock"
 import { type KeyringRelation, type OpenKeyringState, lockedLinuxSelection, routeLinuxStore } from "./linux-store-route"
 import { createStateFileStore } from "./state-file-store"
+import { removeUnnamedParts, splitWindowsSecrets } from "./windows-split-secrets"
 
 type SecretKey = { readonly service: string; readonly name: string }
 export type SecretApi = {
@@ -109,12 +111,26 @@ const isLocked = (error: unknown): boolean =>
   error instanceof Error &&
   (LOCKED.test(error.message) || LOCKED.test(String((error as { code?: unknown }).code ?? "")))
 
-/** One device and key pair (and account, when both name one): the same sign-in, whatever its tokens. */
-const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean =>
-  current.device.id === value.device.id &&
-  current.signingPrivateKey === value.signingPrivateKey &&
-  current.sealingPrivateKey === value.sealingPrivateKey &&
-  (value.accountId === undefined || current.accountId === undefined || current.accountId === value.accountId)
+/**
+ * One sign-in, whatever its tokens: the same device and keys, and no account or service owner that contradicts. A field
+ * only one side names is compatible. The account is the sign-in's own stamp, or else its service owner's.
+ */
+export const sameCredentialIdentity = (current: Credentials, value: Credentials): boolean => {
+  const account = current.accountId ?? current.owner?.accountId
+  const other = value.accountId ?? value.owner?.accountId
+  return (
+    current.device.id === value.device.id &&
+    current.signingPrivateKey === value.signingPrivateKey &&
+    current.sealingPrivateKey === value.sealingPrivateKey &&
+    (account === undefined || other === undefined || account === other) &&
+    (current.owner === undefined || value.owner === undefined || sameStableOwner(current.owner, value.owner))
+  )
+}
+
+/** Still the sign-in a caller captured, not one that replaced it: same identity and, when it had one, same generation. */
+export const isSameSignIn = (current: Credentials, captured: Credentials): boolean =>
+  sameCredentialIdentity(current, captured) &&
+  (captured.credentialGeneration === undefined || current.credentialGeneration === captured.credentialGeneration)
 
 /**
  * How the keyring's sign-in relates to the one in Linux's state file (#13640 review M1): the file may move over it only
@@ -131,19 +147,21 @@ const relateCredentials = (keyring: Credentials, file: Credentials): KeyringRela
   const a = keyring.owner
   const b = file.owner
   if (a || b) {
-    if (
-      !a ||
-      !b ||
-      a.accountId !== b.accountId ||
-      a.deviceId !== b.deviceId ||
-      a.familyId !== b.familyId ||
-      a.ownerHandle !== b.ownerHandle
-    )
-      return "other"
+    // The identity above has compared the stable owner fields.
+    if (!a || !b) return "other"
     if (a.generation !== b.generation) return a.generation < b.generation ? "older" : "newer"
   }
   if (keyring.refreshToken !== file.refreshToken) return "other"
   return Date.parse(keyring.accessTokenExpiresAt) <= Date.parse(file.accessTokenExpiresAt) ? "older" : "newer"
+}
+
+/** The store's own code and number, never its text, which could repeat a secret. */
+const reasonOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return ""
+  const code = String((error as { code?: unknown }).code ?? "")
+  const status = /\(code: (-?\d+)\)/.exec(error.message) ?? /\((-\d+)\)/.exec(error.message)
+  const parts = [/^ERR_SECRETS_[A-Z_]+$/.test(code) ? code : "", status?.[1] ?? ""].filter((part) => part !== "")
+  return parts.length === 0 ? "" : ` (${parts.join(", ")})`
 }
 
 export function credentialId(api: string): string {
@@ -242,6 +260,19 @@ export function createCredentialStore(
     ...(store.migrationPending === undefined ? {} : { migrationPending: store.migrationPending }),
     ...(store.storage === undefined ? {} : { storage: store.storage }),
   }
+}
+
+/** Once at omo's start, on Windows: tidies up entries of a split sign-in that an interrupted write or an older omo left. */
+export async function tidyWindowsSignIn(
+  api: string,
+  options: { readonly secrets?: SecretApi; readonly platform?: NodeJS.Platform; readonly home?: string } = {},
+): Promise<void> {
+  if ((options.platform ?? process.platform) !== "win32") return
+  const secrets = options.secrets ?? (typeof Bun === "undefined" ? undefined : Bun.secrets)
+  if (secrets === undefined) return
+  await removeUnnamedParts(secrets, { service: "omo-cli", name: credentialId(api) }, (action) =>
+    withCredentialLock(api, action, options.home),
+  )
 }
 
 export function createSealedStore<T>(
@@ -347,7 +378,7 @@ export function createSealedStore<T>(
     typeof Bun !== "undefined" &&
     secrets === Bun.secrets &&
     !(Symbol.for("omo.test.injectedSecrets") in secrets)
-  secrets = helper.secrets
+  secrets = platform === "win32" ? splitWindowsSecrets(helper.secrets) : helper.secrets
   const readsOf = (api: SecretApi): Map<string, Promise<string | null>> => {
     const known = processReads.get(api)
     if (known !== undefined) return known
@@ -415,7 +446,7 @@ export function createSealedStore<T>(
     isLocked(error)
       ? new KeychainLockedError(`${platformName} is locked. Unlock it, then try again.${neverInAFile}${lockedHint}`)
       : new CredentialStoreError(
-          `Cannot access ${platformName}. Unlock or enable the OS credential store and try again.${neverInAFile}`,
+          `Cannot access ${platformName}${reasonOf(error)}. Unlock or enable the OS credential store and try again.${neverInAFile}`,
         )
   // libsecret answers a locked collection by asking the keyring to show its unlock prompt, so on Linux the
   // Locked property is read over D-Bus BEFORE any secret call and a locked collection is never touched (it never falls

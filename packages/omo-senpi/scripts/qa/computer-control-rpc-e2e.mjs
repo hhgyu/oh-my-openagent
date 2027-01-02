@@ -110,9 +110,10 @@ const ASKS_FOR_CONTROL = ["--permission-preset", "workspace", "--permission", "c
 function runScenario({ name, answer, senpiArgs = ASKS_FOR_CONTROL }) {
   const sandbox = createSandbox()
   seedSandbox(sandbox)
-  mkdirSync(join(sandbox.cwd, ".omo"), { recursive: true })
+  // The engine's path counts only in the user's own settings, not in the project's.
+  mkdirSync(join(sandbox.homeDir, ".omo"), { recursive: true })
   writeFileSync(
-    join(sandbox.cwd, ".omo", "omo.jsonc"),
+    join(sandbox.homeDir, ".omo", "omo.jsonc"),
     JSON.stringify({ computer: { engine_path: enginePath, allow_host_relay_only_stop: true } }),
   )
   const steps = [

@@ -9,6 +9,7 @@ import { HostUnavailableError } from "./rpc-host/daemon"
 import { SessionHeldElsewhereError } from "./rpc-host/session-client"
 import { CHILD_STATE_DIR, childSpec, fakeFallbackRunner, hostRunnerHarness, stubChannel } from "./rpc-host.test-support"
 import type { FakeHostCommand } from "./rpc-host/__fixtures__/fake-host"
+import { FAKE_HOST_CAPABILITIES } from "./rpc-host/__fixtures__/fake-host-probe"
 import type { RpcRunnerSpec } from "./types"
 
 const harness = hostRunnerHarness()
@@ -124,6 +125,71 @@ describe("RpcHostRunner start", () => {
     expect(ofType(host.commands, "prompt").map((command) => command.payload)).toMatchObject([
       { message: "keep going", streamingBehavior: "followUp" },
     ])
+  })
+})
+
+describe("RpcHostRunner tool denial", () => {
+  test("#given a child that is denied tools #when it opens in the task host #then the session opens with them excluded", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec({ toolDenylist: ["bash"] }))
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([{ excludeTools: ["bash"] }])
+  })
+
+  test("#given a child limited to no tools #when it opens in the task host #then the session opens with an empty allowlist", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec({ toolAllowlist: [] }))
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([{ tools: [] }])
+  })
+
+  test("#given a host that cannot hold a session's allowlist #when a limited child starts #then it runs as its own process", async () => {
+    // given
+    const host = await fakeHost({
+      capabilities: FAKE_HOST_CAPABILITIES.filter((capability) => capability !== "session_persona"),
+    })
+    const fallback = fakeFallbackRunner()
+
+    // when
+    await runnerOver(host, { fallback }).start(childSpec({ toolAllowlist: ["read"] }))
+
+    // then
+    expect(host.sessions()).toEqual([])
+    expect(fallback.starts.map((spec) => spec.toolAllowlist)).toEqual([["read"]])
+  })
+
+  test("#given a child that is denied nothing #when it opens in the task host #then the session carries no persona", async () => {
+    // given
+    const host = await fakeHost()
+
+    // when
+    await runnerOver(host).start(childSpec())
+
+    // then
+    expect(host.sessions().map((session) => session.persona)).toEqual([undefined])
+  })
+
+  test("#given a host that cannot hold a session's tool denial #when a denied child starts #then it runs as its own process", async () => {
+    // given
+    const host = await fakeHost({
+      capabilities: FAKE_HOST_CAPABILITIES.filter((capability) => capability !== "session_persona_durable"),
+    })
+    const fallback = fakeFallbackRunner()
+
+    // when
+    await runnerOver(host, { fallback }).start(childSpec({ toolDenylist: ["bash"] }))
+
+    // then
+    expect(host.sessions()).toEqual([])
+    expect(fallback.starts.map((spec) => spec.toolDenylist)).toEqual([["bash"]])
   })
 })
 
@@ -286,3 +352,39 @@ function ensured() {
     upgradeable: true,
   }
 }
+
+describe("daemon-hosted runner and a refused project", () => {
+  test("#given a parent that refused the project #when a child starts #then it runs as its own process, never on the host", async () => {
+    // given the host protocol has no field that refuses a project's saved trust
+    const host = await fakeHost()
+    const fallback = fakeFallbackRunner()
+    const warnings: string[] = []
+    const runner = runnerOver(host, { fallback, onWarning: (message) => void warnings.push(message) })
+
+    // when
+    const handle = await runner.start(childSpec({ refuseProjectTrust: true }))
+
+    // then
+    expect(handle).toBe(fallback.handle)
+    expect(fallback.starts.map((spec) => spec.refuseProjectTrust)).toEqual([true])
+    expect(warnings).toHaveLength(1)
+    expect(host.commands).toHaveLength(0)
+  })
+
+  test("#given a child recorded on a host #when its parent refused the project #then the revival is refused, not moved", async () => {
+    // given
+    const host = await fakeHost()
+    const fallback = fakeFallbackRunner()
+    const runner = runnerOver(host, { fallback })
+
+    // when
+    const refusal = await runner
+      .start(childSpec({ refuseProjectTrust: true, hostSocket: host.socketPath }))
+      .catch((error: unknown) => error)
+
+    // then
+    expect(RunnerError.is(refusal) ? refusal.failure.kind : undefined).toBe("host_unavailable")
+    expect(fallback.starts).toHaveLength(0)
+    expect(host.commands).toHaveLength(0)
+  })
+})

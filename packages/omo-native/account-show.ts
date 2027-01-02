@@ -33,6 +33,8 @@ export const ACCOUNT_EXIT = {
   keychainUnavailable: 8,
   storeUnavailable: 9,
   loggedOut: 10,
+  // adopt saved the sign-in but a running device service did not take it. 11 and 12 are taken upstream.
+  handOverFailed: 13,
 } as const
 
 export interface AccountShowDependencies {

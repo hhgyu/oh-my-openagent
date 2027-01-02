@@ -217,7 +217,10 @@ export function createOwnedManagedRunner(options: OwnedRunnerOptions) {
           kind: "tools_unavailable",
           message: "Native live kernel tool grant has no live kernel binding on this owned host",
         })
-      if (spec.memberScopedTools?.length && !covered.has("member-live-bindings"))
+      if (
+        spec.memberScopedTools?.some((tool) => !spec.toolDenylist?.includes(tool.name)) &&
+        !covered.has("member-live-bindings")
+      )
         throw new RunnerError({
           kind: "tools_unavailable",
           message: "Native member-scoped tools have no live member binding on this owned host",

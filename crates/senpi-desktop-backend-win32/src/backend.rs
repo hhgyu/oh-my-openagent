@@ -234,12 +234,7 @@ impl Backend for Win32Backend {
         let Some(id) = front.window_id.as_deref() else {
             return Ok(());
         };
-        if let Ok(input) = self.input.as_mut() {
-            if !input.should_restore_front(id)? {
-                return Ok(());
-            }
-        }
-        input::raise_window(id)
+        input::restore_front(self.input.as_mut().ok(), id)
     }
 
     fn screen_locked(&mut self) -> CoreResult<bool> {

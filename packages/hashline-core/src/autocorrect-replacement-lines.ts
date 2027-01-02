@@ -6,14 +6,6 @@ function stripAllWhitespace(text: string): string {
   return normalizeTokens(text)
 }
 
-export function stripTrailingContinuationTokens(text: string): string {
-  return text.replace(/(?:&&|\|\||\?\?|\?|:|=|,|\+|-|\*|\/|\.|\()\s*$/u, "")
-}
-
-export function stripMergeOperatorChars(text: string): string {
-  return text.replace(/[|&?]/g, "")
-}
-
 function leadingWhitespace(text: string): string {
   if (!text) return ""
   const match = text.match(/^\s*/)
@@ -64,86 +56,47 @@ export function restoreOldWrappedLines(originalLines: string[], replacementLines
   return correctedLines
 }
 
+// No quotes, slashes, colons or comment marks: in such a statement ";" can only be the end of it.
+const PLAIN_STATEMENT = /^(?!.*--)[\p{L}\p{N}_$.,=+*<>()[\]{}\s-]+;$/u
+
+function hasBalancedBrackets(text: string): boolean {
+  let depth = 0
+  for (const char of text) {
+    if ("([{".includes(char)) depth += 1
+    if (")]}".includes(char)) depth -= 1
+    if (depth < 0) return false
+  }
+  return depth === 0
+}
+
+/** What a plain statement assigns to or calls, or the whole statement when it does neither. */
+function statementTarget(statement: string): string | undefined {
+  if (!PLAIN_STATEMENT.test(statement) || !hasBalancedBrackets(statement)) return undefined
+  return stripAllWhitespace(statement.split(/[=(]/, 1)[0]) || undefined
+}
+
+/**
+ * Splits one sent line back into the replaced lines only when it is those statements, in order, with changed values.
+ * Every other line stays as it was sent; that includes the unchanged old lines, where the join is the edit.
+ */
 export function maybeExpandSingleLineMerge(originalLines: string[], replacementLines: string[]): string[] {
-  if (replacementLines.length !== 1 || originalLines.length <= 1) {
-    return replacementLines
-  }
+  if (replacementLines.length !== 1 || originalLines.length <= 1) return replacementLines
 
-  const merged = replacementLines[0]
-  const parts = originalLines.map((line) => line.trim()).filter((line) => line.length > 0)
-  if (parts.length !== originalLines.length) return replacementLines
+  const sentIndent = leadingWhitespace(replacementLines[0])
+  if (sentIndent !== "" && sentIndent !== leadingWhitespace(originalLines[0])) return replacementLines
 
-  const indices: number[] = []
-  let offset = 0
-  let orderedMatch = true
-  for (const part of parts) {
-    let idx = merged.indexOf(part, offset)
-    let matchedLen = part.length
-    if (idx === -1) {
-      const stripped = stripTrailingContinuationTokens(part)
-      if (stripped !== part) {
-        idx = merged.indexOf(stripped, offset)
-        if (idx !== -1) matchedLen = stripped.length
-      }
-    }
-    if (idx === -1) {
-      const segment = merged.slice(offset)
-      const segmentStripped = stripMergeOperatorChars(segment)
-      const partStripped = stripMergeOperatorChars(part)
-      const fuzzyIdx = segmentStripped.indexOf(partStripped)
-      if (fuzzyIdx !== -1) {
-        let strippedPos = 0
-        let originalPos = 0
-        while (strippedPos < fuzzyIdx && originalPos < segment.length) {
-          if (!/[|&?]/.test(segment[originalPos])) strippedPos += 1
-          originalPos += 1
-        }
-        idx = offset + originalPos
-        matchedLen = part.length
-      }
-    }
-    if (idx === -1) {
-      orderedMatch = false
-      break
-    }
-    indices.push(idx)
-    offset = idx + matchedLen
-  }
+  const statements = replacementLines[0].trimStart().split(/(?<=;)\s+/)
+  const originals = originalLines.map((line) => line.trim())
+  if (statements.length !== originals.length) return replacementLines
+  if (statements.every((statement, idx) => statement === originals[idx])) return replacementLines
 
-  const expanded: string[] = []
-  if (orderedMatch) {
-    for (let i = 0; i < indices.length; i += 1) {
-      const start = indices[i]
-      const end = i + 1 < indices.length ? indices[i + 1] : merged.length
-      const candidate = merged.slice(start, end).trim()
-      if (candidate.length === 0) {
-        orderedMatch = false
-        break
-      }
-      expanded.push(candidate)
-    }
-  }
+  const isSameStatements = statements.every((statement, idx) => {
+    const target = statementTarget(statement)
+    return target !== undefined && target === statementTarget(originals[idx])
+  })
+  if (!isSameStatements) return replacementLines
 
-  if (orderedMatch && expanded.length === originalLines.length) {
-    return expanded
-  }
-
-  const semicolonSplit = merged
-    .split(/;\s+/)
-    .map((line, idx, arr) => {
-      if (idx < arr.length - 1 && !line.endsWith(";")) {
-        return `${line};`
-      }
-      return line
-    })
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-
-  if (semicolonSplit.length === originalLines.length) {
-    return semicolonSplit
-  }
-
-  return replacementLines
+  return statements.map((statement, idx) => `${leadingWhitespace(originalLines[idx])}${statement}`)
 }
 
 export function restoreIndentForPairedReplacement(originalLines: string[], replacementLines: string[]): string[] {

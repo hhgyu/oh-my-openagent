@@ -5,8 +5,11 @@ import { getNextReachableFallback } from "../../hooks/model-fallback/next-fallba
 
 function toDelegatedModelConfig(
   fallback: NonNullable<ReturnType<typeof getNextReachableFallback>>,
+  // The category's tools are the child's denies; they stay when its model changes.
+  tools: DelegatedModelConfig["tools"],
 ): DelegatedModelConfig {
   return {
+    ...(tools ? { tools } : {}),
     providerID: fallback.providerID,
     modelID: fallback.modelID,
     variant: fallback.variant,
@@ -64,7 +67,7 @@ export async function retrySyncPromptWithFallbacks(input: {
       }
     }
 
-    const fallbackModel = toDelegatedModelConfig(nextFallback)
+    const fallbackModel = toDelegatedModelConfig(nextFallback, categoryModel.tools)
     const promptError = await sendPrompt(fallbackModel)
     if (!promptError) {
       return {
@@ -92,8 +95,9 @@ export async function retrySyncPromptWithFallbacks(input: {
 export function getNextSyncFallbackModel(
   sessionID: string,
   fallbackState: ModelFallbackState | undefined,
+  tools: DelegatedModelConfig["tools"],
 ): DelegatedModelConfig | null {
   if (!fallbackState) return null
   const nextFallback = getNextReachableFallback(sessionID, fallbackState)
-  return nextFallback ? toDelegatedModelConfig(nextFallback) : null
+  return nextFallback ? toDelegatedModelConfig(nextFallback, tools) : null
 }

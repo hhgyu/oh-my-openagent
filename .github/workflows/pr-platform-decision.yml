@@ -30,7 +30,7 @@ jobs:
     steps:
       # Only the classifier and the summary helper are needed: a sparse depth-1 checkout on every event, so no path
       # runs a repository script in an empty workspace and no pull request pays for a full clone.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |

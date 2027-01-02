@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, spyOn } from "bun:test"
 import * as childProcess from "node:child_process"
-import { mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync } from "node:fs"
 import * as fs from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -22,11 +22,14 @@ describe("omo-senpi ultrawork packaged reload", () => {
     // observe each warmup's directory removal, and retain its spawn handle (#9766).
     const root = mkdtempSync(join(reloadRootParent(), "omo-ulw-reload-"))
     const hosts: ReloadHost[] = []
+    const otherExits: Promise<void>[] = []
     const sessions: FakeExtensionAPI[] = []
     const pinned = {
       TMPDIR: root,
       TEMP: root,
       TMP: root,
+      HOME: root,
+      USERPROFILE: root,
       OMO_CODING_AGENT_DIR: join(root, "agent"),
       OMO_RPC_SHARD_ROOT: join(root, "shards"),
     }
@@ -45,12 +48,30 @@ describe("omo-senpi ultrawork packaged reload", () => {
           root,
           shutdowns: sessions.map((pi) => () => pi.dispatch("session_shutdown", {})),
           hosts,
+          otherExits,
           restore: () => {
             for (const restore of restores) restore()
           },
         }),
       { timeout: RELOAD_CLEANUP_HOOK_TIMEOUT_MS },
     )
+    // The startup config migration walks up from process.cwd() and stops only at HOME: from the checkout, and on
+    // Windows also from os.tmpdir(), it reaches the real home's omo.jsonc, so the run root is this test's HOME.
+    // Children started without a cwd inherit this one, and Windows refuses to remove a live process's working directory:
+    // the extension lists processes at startup and does not wait for it (PowerShell on Windows), so the cleanup does.
+    const previousCwd = process.cwd()
+    const cwd = join(root, "cwd")
+    mkdirSync(cwd)
+    process.chdir(cwd)
+    restores.push(() => process.chdir(previousCwd))
+    const trackChild = (child: childProcess.ChildProcess): void => {
+      otherExits.push(
+        new Promise((resolve) => {
+          child.once("exit", () => resolve())
+          child.once("error", () => resolve())
+        }),
+      )
+    }
     Object.assign(process.env, pinned)
     // The warmups below are observed by their directory, which warmTaskHost creates under os.tmpdir(). If an earlier
     // file detached process.env, the pin never reaches os.tmpdir() and the wait would hang until the body timeout (#10846).
@@ -65,7 +86,19 @@ describe("omo-senpi ultrawork packaged reload", () => {
           if (ownsHostSocket(args[1], root)) {
             const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
             hosts.push({ child, exited })
-          }
+          } else trackChild(child)
+          return child
+        },
+      }),
+    )
+    const execFile = childProcess.execFile
+    const execFileSpy = spyOn(childProcess, "execFile")
+    restores.push(() => execFileSpy.mockRestore())
+    execFileSpy.mockImplementation(
+      new Proxy(execFile, {
+        apply(target, thisArg, args) {
+          const child: childProcess.ChildProcess = Reflect.apply(target, thisArg, args)
+          trackChild(child)
           return child
         },
       }),

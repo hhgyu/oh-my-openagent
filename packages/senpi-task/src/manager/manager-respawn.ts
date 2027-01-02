@@ -14,7 +14,7 @@ import {
   sessionTailFinishedText,
   sessionTailNeedsContinuation,
 } from "./interrupted-turn"
-import { buildRespawnManagedSpec, isTerminalRecord } from "./manager-helpers"
+import { buildRespawnManagedSpec, childToolPolicy, isTerminalRecord } from "./manager-helpers"
 import type { ManagedRunner, TrustedRespawnLaunchResolver } from "./types"
 import { modelSelector } from "../runners/in-process/runtime-fallback-settings"
 import { HOST_RESPAWN_CONTINUATION } from "../runners/rpc-host/reconcile-turn"
@@ -81,6 +81,7 @@ async function respawnFresh(input: {
       ...(input.record.fallback_models === undefined
         ? {}
         : { fallbackModels: input.record.fallback_models.map(modelSelector) }),
+      ...childToolPolicy(input.record),
       ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
       ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
       depth: input.record.depth,
@@ -172,6 +173,7 @@ async function respawnProcess(input: {
       ...(input.record.fallback_models === undefined
         ? {}
         : { fallbackModels: input.record.fallback_models.map(modelSelector) }),
+      ...childToolPolicy(input.record),
       ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
       ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
       depth: input.record.depth,

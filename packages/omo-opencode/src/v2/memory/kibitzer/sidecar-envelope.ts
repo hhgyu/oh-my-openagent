@@ -45,11 +45,13 @@ export function envelopeInput(
   payload: Payload,
   maxItems: number,
   withTask: boolean,
+  fileAccess: boolean,
 ): KibitzerSidecarEnvelopeInput {
   return {
     sessionId: core.sessionId,
     maxItems,
     toolBudget: core.toolBudget,
+    fileAccess,
     events: payload.events.map(sidecarEvent),
     candidates: payload.candidates,
     ...(payload.digest === undefined

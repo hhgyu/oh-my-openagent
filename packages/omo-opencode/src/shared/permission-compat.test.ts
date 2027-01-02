@@ -65,6 +65,7 @@ describe("permission-compat", () => {
       expect(result).toEqual({
         write: "deny",
         edit: "allow",
+        apply_patch: "deny",
         bash: "deny",
       })
     })
@@ -83,7 +84,7 @@ describe("permission-compat", () => {
 
       // then converts to permission
       expect(result.tools).toBeUndefined()
-      expect(result.permission).toEqual({ write: "deny", edit: "deny" })
+      expect(result.permission).toEqual({ write: "deny", edit: "deny", apply_patch: "deny" })
       expect(result.model).toBe("test")
     })
 
@@ -117,7 +118,7 @@ describe("permission-compat", () => {
 
       // then merges permission (existing takes precedence)
       expect(result.tools).toBeUndefined()
-      expect(result.permission).toEqual({ write: "deny", bash: "deny" })
+      expect(result.permission).toEqual({ write: "deny", apply_patch: "deny", edit: "deny", bash: "deny" })
     })
 
     test("returns unchanged config if no tools", () => {
@@ -173,6 +174,46 @@ describe("permission-compat", () => {
 
       //#then original permission object is not mutated
       expect(originalPerm).toEqual({ delegate_task: "allow" })
+    })
+  })
+
+  // The OpenCode host hides tools from a GPT model as follows: a category's tools map by tool name,
+  // an agent's permission by "edit" for edit, write and apply_patch alike.
+  describe("patch tool denial", () => {
+    test("denies apply_patch with a switched-off write and leaves edit to the category map", () => {
+      expect(migrateToolsToPermission({ write: false, edit: true })).toEqual({
+        write: "deny",
+        edit: "allow",
+        apply_patch: "deny",
+      })
+    })
+
+    test("denies apply_patch with a switched-off edit", () => {
+      expect(migrateToolsToPermission({ edit: false })).toEqual({ edit: "deny", apply_patch: "deny" })
+    })
+
+    test("leaves apply_patch alone when neither edit nor write is denied", () => {
+      expect(migrateToolsToPermission({ bash: false, write: true })).toEqual({ bash: "deny", write: "allow" })
+    })
+
+    test("turns an agent's write deny into the edit permission the host checks", () => {
+      expect(migrateAgentConfig({ permission: { write: "deny" } }).permission).toEqual({
+        write: "deny",
+        edit: "deny",
+      })
+    })
+
+    test("keeps the user's path-scoped edit rule", () => {
+      const edit = { "*.md": "allow", "*": "deny" }
+
+      expect(migrateAgentConfig({ permission: { write: "deny", edit } }).permission).toEqual({ write: "deny", edit })
+    })
+
+    test("keeps an agent that denies neither edit nor write able to edit", () => {
+      expect(migrateAgentConfig({ permission: { bash: "deny", edit: "allow" } }).permission).toEqual({
+        bash: "deny",
+        edit: "allow",
+      })
     })
   })
 })

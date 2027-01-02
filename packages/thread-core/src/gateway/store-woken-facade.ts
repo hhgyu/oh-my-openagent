@@ -15,6 +15,7 @@ export function createWokenFacade(call: Call, now: () => number): WokenSessionSt
     recordWaiting: (request) => stamped("woken_record_waiting", request),
     retryLater: (request) => stamped("woken_retry_later", request),
     clearWaiting: (request) => stamped("woken_clear_waiting", request),
+    handBack: (request) => stamped("woken_hand_back", request),
     end: (request) => stamped("woken_end", request),
     gated: (request) => stamped("woken_gated", request),
     list: () => call("woken_list"),

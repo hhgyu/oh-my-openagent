@@ -5,7 +5,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { withTelemetryOptOut } from "./telemetry-opt-out-env.mjs"
 
-export function prepareCaseSandbox(run, omoConfig) {
+/** `omoConfig` is the project's omo.json; `ownConfig` the user's, for the keys that count only there. */
+export function prepareCaseSandbox(run, omoConfig, ownConfig) {
   const root = run.box.dir
   run.env.PATH = run.childPath
   // The CLI child gets its env from the senpi harness sandbox, which opts out of senpi's own telemetry (PI_TELEMETRY=0)
@@ -35,4 +36,9 @@ export function prepareCaseSandbox(run, omoConfig) {
   // session, the two remote ones over the real network.
   mkdirSync(join(run.box.cwd, ".omo"), { recursive: true })
   writeFileSync(join(run.box.cwd, ".omo", "omo.json"), `${JSON.stringify(omoConfig, null, 2)}\n`)
+  if (ownConfig !== undefined) {
+    const home = join(run.env.HOME, ".omo")
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, "omo.json"), `${JSON.stringify(ownConfig, null, 2)}\n`)
+  }
 }

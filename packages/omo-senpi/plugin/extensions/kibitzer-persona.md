@@ -20,10 +20,10 @@ Each `<event>` has a `cursor`, a `kind` (`prompt`, `assistant`, `tool_call`, `to
 
 ## Your tools
 
-Five tools, all read-only. There is no write, edit, shell, or memory-write tool, and no other name exists to ask for.
+All read-only: the ones your turn's contract lists. `read` and `grep` are there only when the parent session may read files itself. There is no write, edit, shell, or memory-write tool, and no other name exists to ask for.
 
-- `read(path, offset?, limit?)` — read one workspace file; the result is capped.
-- `grep(pattern, path?, glob?)` — search the workspace; the match list is capped.
+- `read(path, offset?, limit?)` — if listed: read one workspace file; the result is capped.
+- `grep(pattern, path?, glob?)` — if listed: search the workspace; the match list is capped.
 - `session_entries(since)` — read the parent session's entries after a cursor, when the events you were handed are not enough to judge.
 - `memory(operation, query|path)` — `search` finds stored memories, `read` returns one. Read-only: there is no write operation, so a memory you believe is missing simply stays missing.
 - `nudge(path, hint)` — your only output.

@@ -11,7 +11,8 @@ import { promptWithModelSuggestionRetry } from "../../shared/model-suggestion-re
 import { resolveMessageContext } from "../../features/hook-message-injector"
 import { formatDuration } from "./time-formatter"
 import { syncContinuationDeps, type SyncContinuationDeps } from "./sync-continuation-deps"
-import { setSessionTools } from "../../shared/session-tools-store"
+import { getSessionTools, setSessionTools } from "../../shared/session-tools-store"
+import { deniedPromptTools } from "../../shared/permission-compat"
 import { buildTaskPrompt } from "./prompt-builder"
 import { buildTaskMetadataBlock } from "../../features/tool-metadata-store/task-metadata-contract"
 import { getTaskID } from "./task-id"
@@ -28,6 +29,8 @@ type ResumeContext = {
   resumeVariant?: string
   anchorMessageCount?: number
   anchorMessageID?: string
+  /** The tools of the child's latest prompt that set them, as the host recorded them. */
+  priorTools?: Record<string, boolean>
 }
 
 function shouldAttemptPollErrorRecovery(pollError: string): boolean {
@@ -68,6 +71,7 @@ async function resolveResumeContext(
       SESSION_READ_TIMEOUT_MS,
     )
     const messages = normalizeSDKResponse(messagesResp, [] as SessionMessage[])
+    const priorTools = messages.findLast((message) => message.info?.tools !== undefined)?.info?.tools
 
     for (let index = messages.length - 1; index >= 0; index--) {
       const info = messages[index].info
@@ -80,11 +84,12 @@ async function resolveResumeContext(
           resumeVariant: info.variant,
           anchorMessageCount: messages.length,
           anchorMessageID: messages.at(-1)?.info?.id,
+          priorTools,
         }
       }
     }
 
-    return { anchorMessageCount: messages.length, anchorMessageID: messages.at(-1)?.info?.id }
+    return { anchorMessageCount: messages.length, anchorMessageID: messages.at(-1)?.info?.id, priorTools }
   } catch (error) {
     if (!(error instanceof Error)) throw error
     const resumeMessageDir = getMessageDir(continuationID)
@@ -185,6 +190,7 @@ export async function executeSyncContinuation(
       call_omo_agent: true,
       question: false,
       ...(resumeAgent ? getAgentToolRestrictions(resumeAgent) : {}),
+      ...deniedPromptTools(resumeContext.priorTools ?? getSessionTools(continuationID)),
     }
     setSessionTools(continuationID, tools)
 

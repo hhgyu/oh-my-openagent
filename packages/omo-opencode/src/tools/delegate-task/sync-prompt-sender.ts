@@ -3,7 +3,7 @@ import { stripInvisibleAgentCharacters } from "../../shared/agent-display-names"
 import { getAgentToolRestrictions } from "../../shared/agent-tool-restrictions"
 import { createInternalAgentTextPart } from "../../shared/internal-initiator-marker"
 import { promptWithModelSuggestionRetry } from "../../shared/model-suggestion-retry"
-import { migrateToolsToPermission } from "../../shared/permission-compat"
+import { deniedPromptTools, migrateToolsToPermission } from "../../shared/permission-compat"
 import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import { routePromptRetry } from "../../shared/session-route"
 import { setSessionTools } from "../../shared/session-tools-store"
@@ -52,18 +52,12 @@ export function buildSyncPromptTools(
   agentToUse: string,
   permission?: Record<string, "ask" | "allow" | "deny">,
 ): Record<string, boolean> {
-  const userDenied: Record<string, boolean> = {}
-  if (permission) {
-    for (const [tool, value] of Object.entries(permission)) {
-      if (value === "deny") userDenied[tool] = false
-    }
-  }
   return {
     task: isPlanFamily(agentToUse),
     call_omo_agent: true,
     question: false,
-    ...userDenied,
     ...getAgentToolRestrictions(agentToUse),
+    ...deniedPromptTools(permission),
   }
 }
 

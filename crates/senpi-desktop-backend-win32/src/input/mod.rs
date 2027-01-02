@@ -49,7 +49,7 @@ mod typing;
 #[cfg(target_os = "windows")]
 pub(crate) use dispatch::{cursor_position, warp_cursor, Win32Input};
 #[cfg(target_os = "windows")]
-pub(crate) use foreground::raise_window;
+pub(crate) use foreground::{raise_window, restore_front};
 #[cfg(target_os = "windows")]
 pub(crate) use native::foreground_window_id;
 

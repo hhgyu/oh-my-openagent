@@ -235,7 +235,8 @@ describe("omo launcher update routing", () => {
     expect(result.status).toBe(0)
     expect(JSON.parse(readFileSync(fixture.captureFile, "utf8"))).toEqual({
       target: "engine",
-      argv: ["update", "--extensions"],
+      // On Bun the started script is the boot entry, which takes the engine's CLI as its first argument.
+      argv: [expect.stringMatching(/senpi[\\/]dist[\\/]cli\.js$/), "update", "--extensions"],
     })
   })
 })

@@ -1990,7 +1990,8 @@
             "sidecar_max_tokens": 48000,
             "max_concurrent_wakes": 2,
             "tool_budget": 8,
-            "query_expansion": false
+            "query_expansion": false,
+            "session_model_fallback": false
           },
           "type": "object",
           "properties": {
@@ -2064,6 +2065,10 @@
               "maximum": 9007199254740991
             },
             "query_expansion": {
+              "default": false,
+              "type": "boolean"
+            },
+            "session_model_fallback": {
               "default": false,
               "type": "boolean"
             }
@@ -2426,6 +2431,9 @@
                     "maximum": 9007199254740991
                   },
                   "query_expansion": {
+                    "type": "boolean"
+                  },
+                  "session_model_fallback": {
                     "type": "boolean"
                   }
                 },
@@ -4643,6 +4651,9 @@
                 },
                 "query_expansion": {
                   "type": "boolean"
+                },
+                "session_model_fallback": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false
@@ -4975,6 +4986,9 @@
                         "maximum": 9007199254740991
                       },
                       "query_expansion": {
+                        "type": "boolean"
+                      },
+                      "session_model_fallback": {
                         "type": "boolean"
                       }
                     },
@@ -7167,6 +7181,9 @@
                 },
                 "query_expansion": {
                   "type": "boolean"
+                },
+                "session_model_fallback": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false
@@ -7499,6 +7516,9 @@
                         "maximum": 9007199254740991
                       },
                       "query_expansion": {
+                        "type": "boolean"
+                      },
+                      "session_model_fallback": {
                         "type": "boolean"
                       }
                     },
@@ -9691,6 +9711,9 @@
                 },
                 "query_expansion": {
                   "type": "boolean"
+                },
+                "session_model_fallback": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false
@@ -10023,6 +10046,9 @@
                         "maximum": 9007199254740991
                       },
                       "query_expansion": {
+                        "type": "boolean"
+                      },
+                      "session_model_fallback": {
                         "type": "boolean"
                       }
                     },
@@ -12221,6 +12247,9 @@
                   },
                   "query_expansion": {
                     "type": "boolean"
+                  },
+                  "session_model_fallback": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -12553,6 +12582,9 @@
                           "maximum": 9007199254740991
                         },
                         "query_expansion": {
+                          "type": "boolean"
+                        },
+                        "session_model_fallback": {
                           "type": "boolean"
                         }
                       },
@@ -14745,6 +14777,9 @@
                       },
                       "query_expansion": {
                         "type": "boolean"
+                      },
+                      "session_model_fallback": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -15077,6 +15112,9 @@
                               "maximum": 9007199254740991
                             },
                             "query_expansion": {
+                              "type": "boolean"
+                            },
+                            "session_model_fallback": {
                               "type": "boolean"
                             }
                           },
@@ -17269,6 +17307,9 @@
                       },
                       "query_expansion": {
                         "type": "boolean"
+                      },
+                      "session_model_fallback": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -17601,6 +17642,9 @@
                               "maximum": 9007199254740991
                             },
                             "query_expansion": {
+                              "type": "boolean"
+                            },
+                            "session_model_fallback": {
                               "type": "boolean"
                             }
                           },
@@ -19793,6 +19837,9 @@
                       },
                       "query_expansion": {
                         "type": "boolean"
+                      },
+                      "session_model_fallback": {
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -20125,6 +20172,9 @@
                               "maximum": 9007199254740991
                             },
                             "query_expansion": {
+                              "type": "boolean"
+                            },
+                            "session_model_fallback": {
                               "type": "boolean"
                             }
                           },

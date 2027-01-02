@@ -1,5 +1,10 @@
 import type { filterSharedParentTools } from "@oh-my-opencode/senpi-task"
-import { BUILTIN_AGENTS, CURATED_READONLY_AGENT_NAMES } from "@oh-my-opencode/senpi-task/agents-builtin"
+import {
+  BUILTIN_AGENTS,
+  CURATED_READONLY_AGENT_NAMES,
+  CURATED_READONLY_TOOL_NAME,
+  namesCuratedTool,
+} from "@oh-my-opencode/senpi-task/agents-builtin"
 import type { ManagedStartSpec, ManagerStartSpec, ResolvedChildPlan } from "@oh-my-opencode/senpi-task/manager-kernel"
 import type { AgentDomain } from "@opencode/plugin/promise/agent"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
@@ -127,7 +132,7 @@ function selectHostTaskGrant(
   const allow =
     floor === undefined
       ? policy.toolAllowlist
-      : floor.filter((name) => policy.toolAllowlist === undefined || policy.toolAllowlist.includes(name))
+      : floor.filter((name) => policy.toolAllowlist === undefined || namesCuratedTool(policy.toolAllowlist, name))
   const denied = new Set(policy.toolDenylist),
     deniedHostIDs = new Set<string>(),
     requirements = new Set<HostGrantRequirement>()
@@ -154,8 +159,12 @@ function selectHostTaskGrant(
   const selected: { nativeName: string; hostID: string }[] = [],
     unavailable: string[] = []
   for (const tool of visible) {
-    if ((allow !== undefined && !allow.includes(tool.name)) || denied.has(tool.name)) continue
-    if (curated && tool.name === "bash") {
+    // The canonical surface calls the curated broker's slot `bash`; curated lists call it by the tool's own name,
+    // and a `bash` deny from before that name still takes it away.
+    const brokerSlot = curated && tool.name === "bash"
+    const listed = brokerSlot ? CURATED_READONLY_TOOL_NAME : tool.name
+    if ((allow !== undefined && !allow.includes(listed)) || denied.has(tool.name) || denied.has(listed)) continue
+    if (brokerSlot) {
       requirements.add("curated-readonly-broker")
       bindingSlots.push({ requirement: "curated-readonly-broker", nativeName: tool.name })
       // A catalog name cannot impersonate the original structured broker.
@@ -174,9 +183,11 @@ function selectHostTaskGrant(
     for (const descriptor of policy.kernelTools.descriptors ?? [])
       bindingSlots.push({ requirement: "kernel-live-bindings", nativeName: descriptor.name })
   }
-  if (policy.members.length) {
+  // An explicit deny beats team membership: a denied send tool gets no slot and asks for no binding.
+  const members = policy.members.filter((name) => !denied.has(name))
+  if (members.length) {
     requirements.add("member-live-bindings")
-    for (const name of policy.members) bindingSlots.push({ requirement: "member-live-bindings", nativeName: name })
+    for (const name of members) bindingSlots.push({ requirement: "member-live-bindings", nativeName: name })
   }
   const codeMode = selected.some((pair) => {
     const tool = catalog.get(pair.hostID)

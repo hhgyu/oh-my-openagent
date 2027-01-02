@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { childRuntimeArgs } from "@oh-my-opencode/utils/inherited-runtime-args"
 import { RunnerError } from "../in-process/runner-error"
 import { RpcProcessRunner } from "../rpc-process"
 import { HostUnavailableError } from "../rpc-host/daemon"
@@ -83,7 +84,8 @@ test.each(rows)("CLI spawn on $engine sends --spawned-by only when the launched 
     engineVersion: row.running,
   })
   // then SENPI_BIN, when set, is the launch target, and the flag rides exactly when that engine accepts it
-  if (bin === undefined) expect(descriptor.args[0]).toBe("/synthetic/rpc-entry.js")
+  if (bin === undefined)
+    expect(descriptor.args[childRuntimeArgs("/synthetic/bun").length]).toBe("/synthetic/rpc-entry.js")
   else expect(descriptor.command).toBe(bin)
   expect(descriptor.args.filter((arg) => arg === "--spawned-by")).toHaveLength(row.accepts ? 1 : 0)
   if (row.accepts) {
@@ -175,7 +177,7 @@ test("the process runner's default spawn reports a dropped ancestry to the runne
   }
   // then the drop reaches the runner's sink, naming the engine it launched: the command itself, or on Windows the
   // CLI the runtime runs as its first argument
-  expect(launched?.slice(0, 2)).toContain(engine)
+  expect(launched?.slice(0, 2 + childRuntimeArgs(process.execPath).length)).toContain(engine)
   expect(warnings.filter((message) => message.includes("--spawned-by"))).toEqual([expect.stringContaining(engine)])
 })
 

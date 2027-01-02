@@ -5,6 +5,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { isHostSessionHandle } from "../runners/rpc-host"
 import type { FakeHost } from "../runners/rpc-host/__fixtures__/fake-host"
 import { childSpec, hostRunnerHarness } from "../runners/rpc-host.test-support"
+import { HostSessionClient } from "../runners/rpc-host/session-client"
+import { childOpenInput } from "../runners/rpc-host/session-client.test-support"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import { createTaskRecord, type HostSessionIdentity, type TaskRecord } from "../state"
 import { cleanupProjects, makeHandle, tempProject } from "./__fixtures__/manager-fakes"
@@ -385,6 +387,36 @@ describe("respawn of a daemon-hosted child", () => {
     expect(handle !== undefined && isHostSessionHandle(handle) ? handle.openDisposition : undefined).toBe("reopened")
     expect(host.commands.filter((command) => command.type === "switch_session")).toHaveLength(0)
   })
+
+  test.each(["running", "completed"] as const)(
+    "#given a %s child that stored and recorded a write deny #when respawned #then it resumes under that deny",
+    async (status) => {
+      // given - a record made before a write deny covered apply_patch, and the policy its session recorded
+      const project = tempProject()
+      const transcript = join(project, "recorded.jsonl")
+      const host = await harness.fakeHost()
+      const before = new HostSessionClient({ socketPath: host.socketPath, keyRoot: host.keyRoot })
+      await before.open({ ...childOpenInput(transcript), persona: { excludeTools: ["write"] } })
+      await before.detach()
+
+      // when
+      const result = await respawnManagedTask({
+        beforeLaunch: () => undefined,
+        record: { ...hostRecord(project, realIdentity(host, transcript), REAL_MODEL), status, tool_deny: ["write"] },
+        sessionPath: transcript,
+        stateDir: project,
+        runners: unusedManagedRunners(),
+        rpcRunner: recordingRunner(host),
+      })
+
+      // then
+      expect(result.ok).toBe(true)
+      expect(host.sessions()).toMatchObject([{ sessionPath: transcript, persona: { excludeTools: ["write"] } }])
+      const opens = host.commands.filter((command) => command.type === "open_session")
+      expect(opens.at(-1)).toMatchObject({ payload: { persona: { excludeTools: ["write"] } } })
+      expect(host.commands.map((command) => command.type)).not.toContain("close_session")
+    },
+  )
 
   test("#given a real host that still holds the live session #when respawn re-joins it #then the handle reports attached and no continuation is sent", async () => {
     // given - a retained session the host still holds, whose transcript tail looks interrupted

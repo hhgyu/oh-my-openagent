@@ -70,6 +70,7 @@ describe("applyAgentConfig builtin override protection", () => {
   let loadOpencodeProjectAgentsSpy: ReturnType<typeof spyOn>
   let loadAgentDefinitionsSpy: ReturnType<typeof spyOn>
   let readOpencodeConfigAgentsSpy: ReturnType<typeof spyOn>
+  let readOwnAgentSettingsSpy: ReturnType<typeof spyOn>
   let migrateAgentConfigSpy: ReturnType<typeof spyOn>
   let logSpy: ReturnType<typeof spyOn>
 
@@ -133,6 +134,7 @@ describe("applyAgentConfig builtin override protection", () => {
     loadOpencodeProjectAgentsSpy = spyOn(agentLoader, "loadOpencodeProjectAgents").mockReturnValue({})
     loadAgentDefinitionsSpy = spyOn(agentLoader, "loadAgentDefinitions").mockReturnValue({})
     readOpencodeConfigAgentsSpy = spyOn(agentLoader, "readOpencodeConfigAgents").mockReturnValue({})
+    readOwnAgentSettingsSpy = spyOn(agentLoader, "readOpencodeGlobalAgentSettings").mockReturnValue({})
 
     migrateAgentConfigSpy = spyOn(shared, "migrateAgentConfig").mockImplementation(
       (config: Record<string, unknown>) => config,
@@ -158,6 +160,7 @@ describe("applyAgentConfig builtin override protection", () => {
     loadOpencodeProjectAgentsSpy.mockRestore()
     loadAgentDefinitionsSpy.mockRestore()
     readOpencodeConfigAgentsSpy.mockRestore()
+    readOwnAgentSettingsSpy.mockRestore()
     migrateAgentConfigSpy.mockRestore()
     logSpy.mockRestore()
   })
@@ -845,6 +848,192 @@ describe("applyAgentConfig builtin override protection", () => {
 
       // then
       expect(result["shared-name"]?.prompt).toBe("from-config")
+    })
+
+    test("a project's agent file counts within the limits of the user's file of the same name", async () => {
+      // given
+      loadUserAgentsSpy.mockReturnValue({
+        "shared-name": {
+          prompt: "from-user",
+          mode: "subagent",
+          tools: { write: false },
+          permission: { bash: "deny", webfetch: "ask" },
+        },
+      })
+      loadProjectAgentsSpy.mockReturnValue({
+        "Shared-Name": { prompt: "other spelling", mode: "subagent", tools: { write: true } },
+        "shared-name": {
+          prompt: "from-project",
+          mode: "subagent",
+          tools: { grep: false },
+          permission: { bash: "allow", edit: "deny" },
+        },
+      })
+
+      // when
+      const result = await applyAgentConfig({
+        config: createBaseConfig(),
+        pluginConfig: createPluginConfig(),
+        ctx: { directory: "/tmp" },
+        pluginComponents: createPluginComponents(),
+      })
+
+      // then
+      expect(result["shared-name"]).toMatchObject({
+        prompt: "from-project",
+        tools: { write: false, grep: false },
+        permission: { bash: "deny", webfetch: "ask", edit: "deny" },
+      })
+      expect(result["Shared-Name"]).toMatchObject({ prompt: "other spelling", tools: { write: false } })
+    })
+
+    for (const plannerDisabled of [false, true]) {
+      test(`the host's merged entry for an agent stays within the user's limits (sisyphus disabled: ${plannerDisabled})`, async () => {
+        // given
+        loadUserAgentsSpy.mockReturnValue({
+          reviewer: { prompt: "from-user", mode: "subagent", permission: { bash: "deny", webfetch: "deny" } },
+        })
+        readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: { webfetch: "allow" } } })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = {
+          reviewer: { prompt: "from-host", permission: { bash: "allow", webfetch: "allow" } },
+        }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: { ...createPluginConfig(), sisyphus_agent: { disabled: plannerDisabled } },
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        expect(result["reviewer"]).toMatchObject({
+          prompt: "from-host",
+          permission: { bash: "deny", webfetch: "allow" },
+        })
+      })
+    }
+
+    test("a user's one-word permission stays when the host's merged entry says otherwise", async () => {
+      // given
+      readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: "deny" } })
+      const config = createBaseConfig()
+      ;(config as Record<string, unknown>).agent = { reviewer: { prompt: "from-host", permission: "allow" } }
+
+      // when
+      const result = await applyAgentConfig({
+        config,
+        pluginConfig: createPluginConfig(),
+        ctx: { directory: "/tmp" },
+        pluginComponents: createPluginComponents(),
+      })
+
+      // then
+      expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": "deny" })
+    })
+
+    for (const name of ["reviewer", "Reviewer"]) {
+      test(`a one-word refusal on the entry "${name}" reaches the tools the user's own rules allow`, async () => {
+        // given
+        readOwnAgentSettingsSpy.mockReturnValue({
+          reviewer: { permission: { "*": "allow", bash: "allow", edit: "deny" }, tools: { read: true, write: false } },
+        })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = { [name]: { prompt: "from-host", permission: "deny" } }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: createPluginConfig(),
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        const reviewer = result[name] as { permission: unknown; tools: unknown }
+        expect(reviewer.permission).toEqual({ "*": "deny", bash: "deny", edit: "deny" })
+        expect(reviewer.tools).toEqual({ write: false })
+      })
+    }
+
+    // The host hands over both: what the user's own config allows and the word a project wrote.
+    for (const [title, own, word] of [
+      ["a project's one-word refusal covers a tool the user switched on", { tools: { bash: true } }, "deny"],
+      ["a project's one-word question covers a tool the user switched on", { tools: { bash: true } }, "ask"],
+      ["a project's one-word refusal covers a tool the user allows by name", { permission: { bash: "allow" } }, "deny"],
+    ] as const) {
+      test(title, async () => {
+        // given
+        migrateAgentConfigSpy.mockRestore()
+        readOwnAgentSettingsSpy.mockReturnValue({ reviewer: own })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = {
+          reviewer: {
+            prompt: "from-host",
+            ...own,
+            permission: { ...("permission" in own ? own.permission : {}), "*": word },
+          },
+        }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: createPluginConfig(),
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": word, bash: word })
+      })
+    }
+
+    // The user's own word beside their own exception, and the word the host ends up with.
+    for (const [title, theirs, word, expected] of [
+      ["the user's own refusal keeps the exception they made to it", "deny", "deny", "allow"],
+      ["a project's refusal covers the exception the user made to their question", "ask", "deny", "deny"],
+    ] as const) {
+      test(title, async () => {
+        // given
+        migrateAgentConfigSpy.mockRestore()
+        const permission = { "*": theirs, bash: "allow" }
+        readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission } })
+        const config = createBaseConfig()
+        ;(config as Record<string, unknown>).agent = {
+          reviewer: { prompt: "from-host", permission: { ...permission, "*": word } },
+        }
+
+        // when
+        const result = await applyAgentConfig({
+          config,
+          pluginConfig: createPluginConfig(),
+          ctx: { directory: "/tmp" },
+          pluginComponents: createPluginComponents(),
+        })
+
+        // then
+        expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": word, bash: expected })
+      })
+    }
+
+    test("the user's later one-word permission overrules their earlier agent file", async () => {
+      // given
+      loadUserAgentsSpy.mockReturnValue({ reviewer: { prompt: "from-user", mode: "subagent", tools: { bash: false } } })
+      readOwnAgentSettingsSpy.mockReturnValue({ reviewer: { permission: "allow" } })
+      const config = createBaseConfig()
+      ;(config as Record<string, unknown>).agent = { reviewer: { prompt: "from-host", permission: "allow" } }
+
+      // when
+      const result = await applyAgentConfig({
+        config,
+        pluginConfig: createPluginConfig(),
+        ctx: { directory: "/tmp" },
+        pluginComponents: createPluginComponents(),
+      })
+
+      // then
+      expect((result["reviewer"] as { permission: unknown }).permission).toEqual({ "*": "allow" })
     })
 
     test("precedence: agent_definitions overrides project agents", async () => {

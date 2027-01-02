@@ -13,20 +13,20 @@ const CURATED_AGENT_NAMES = ["explore", "librarian", "plan-consultant", "plan-re
 const REVIEWER_AGENT_NAMES = ["omo-native-code-reviewer", "omo-native-gate-reviewer", "omo-native-qa-executor"] as const
 const ALL_BUILTIN_NAMES = [...CURATED_AGENT_NAMES, ...REVIEWER_AGENT_NAMES].sort()
 
-const EXPECTED_TOOL_ALLOWLIST = [
+const EXPECTED_READONLY_TOOLS = [
   "read",
   "find",
   "grep",
   "ls",
-  "bash",
   "lsp_diagnostics",
   "lsp_goto_definition",
   "lsp_find_references",
   "lsp_symbols",
 ] as const
+const EXPECTED_TOOL_ALLOWLIST = [...EXPECTED_READONLY_TOOLS, "gh_curl"] as const
 const EXPECTED_LIBRARIAN_TOOL_ALLOWLIST = [...EXPECTED_TOOL_ALLOWLIST, "x_search"] as const
 
-const EXPECTED_REVIEWER_TOOL_ALLOWLIST = [...EXPECTED_TOOL_ALLOWLIST, "write"] as const
+const EXPECTED_REVIEWER_TOOL_ALLOWLIST = [...EXPECTED_READONLY_TOOLS, "bash", "write"] as const
 
 describe("builtin curated agents", () => {
   test("#given the builtin defaults #when listing names sorted #then the 4 curated and 3 reviewer agents are present", () => {

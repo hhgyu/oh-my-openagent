@@ -46,6 +46,7 @@ export async function openTaskHostSession(input: {
       retainOnDisconnect: true,
       autoTitle: false,
       ...childRetryFallback(input.spec),
+      ...childPersona(input.spec),
     })
   } catch (error) {
     if (error instanceof HostUnavailableError) throw error
@@ -186,6 +187,14 @@ function sessionFailureReason(error: unknown): TaskStartFailureReason | undefine
     return "open_timed_out"
   }
   return undefined
+}
+
+function childPersona(spec: RpcRunnerSpec): Pick<HostSessionOpenInput, "persona"> {
+  const persona = {
+    ...(spec.toolAllowlist === undefined ? {} : { tools: spec.toolAllowlist }),
+    ...(spec.toolDenylist === undefined || spec.toolDenylist.length === 0 ? {} : { excludeTools: spec.toolDenylist }),
+  }
+  return Object.keys(persona).length === 0 ? {} : { persona }
 }
 
 /** Every child with a model sends its designated chain, so the host's own settings never extend it. */

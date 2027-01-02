@@ -9,7 +9,7 @@ import {
   type OmoConfigEnv,
   type OmoModelReferenceDiagnostic,
   resolveModelReferences,
-  resolveOmoConfigView,
+  resolveLimitedOmoConfigView,
 } from "@oh-my-opencode/omo-config-core"
 
 export type OmoOpenCodeConfigView = {
@@ -155,17 +155,29 @@ function modelView(view: Readonly<Record<string, unknown>>): {
   }
 }
 
+/** The loader sees no `[opencode]` block here: what it already named stays out of the notices for this view. */
+function withoutNamed(
+  ignored: readonly OmoConfigDiagnostic[],
+  named: readonly OmoConfigDiagnostic[],
+): readonly OmoConfigDiagnostic[] {
+  return ignored.flatMap((diagnostic) => {
+    const known = new Set(
+      named.flatMap((other) =>
+        other.path === diagnostic.path && other.reason === diagnostic.reason ? (other.issuePaths ?? []) : [],
+      ),
+    )
+    const issuePaths = diagnostic.issuePaths?.filter((path) => !known.has(path)) ?? []
+    return issuePaths.length === 0 ? [] : [{ ...diagnostic, issuePaths }]
+  })
+}
+
 export function loadOmoOpenCodeConfigChain(
   directory: string,
   environment: OmoConfigEnv = process.env,
 ): OmoOpenCodeConfigChain {
   const loaded = loadOmoConfig({ cwd: directory, env: environment })
-  const merged = loaded.layers.reduce<Record<string, unknown>>(
-    (config, layer) => mergeOmoConfigRecords(config, layer.config),
-    {},
-  )
-  const resolved = resolveOmoConfigView({
-    config: merged,
+  const resolved = resolveLimitedOmoConfigView({
+    layers: loaded.layers,
     harness: "opencode",
     ...(loaded.profile === undefined ? {} : { profile: loaded.profile }),
   })
@@ -206,7 +218,11 @@ export function loadOmoOpenCodeConfigChain(
   }
 
   return {
-    diagnostics: [...loaded.diagnostics, ...resolvedModels.diagnostics],
+    diagnostics: [
+      ...loaded.diagnostics,
+      ...withoutNamed(resolved.ignored, loaded.diagnostics),
+      ...resolvedModels.diagnostics,
+    ],
     protectedUserView,
     views,
   }

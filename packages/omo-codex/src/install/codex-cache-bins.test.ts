@@ -1,11 +1,12 @@
 /// <reference types="bun-types" />
 
-import { describe, expect, it, test } from "bun:test"
+import { describe, expect, it, spyOn, test } from "bun:test"
 import { mkdtempSync } from "node:fs"
-import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import * as fsPromises from "node:fs/promises"
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { linkRootRuntimeBin } from "./codex-cache-bins"
+import { linkCachedPluginBins, linkRootRuntimeBin } from "./codex-cache-bins"
 import { windowsCommandShim } from "./codex-cache-command-shim"
 
 async function createRepoFixture(): Promise<{ repoRoot: string; binDir: string; codexHome: string }> {
@@ -15,6 +16,45 @@ async function createRepoFixture(): Promise<{ repoRoot: string; binDir: string; 
   await writeFile(join(repoRoot, "dist", "cli", "index.js"), "")
   return { repoRoot, binDir: join(root, "bin"), codexHome: join(root, "codex") }
 }
+
+describe("a bin entry that cannot be written", () => {
+  test.each([
+    ["wrapper", "writeFile"],
+    ["link", "symlink"],
+  ] as const)(
+    "#given an installed %s #when writing its replacement fails #then the installed one is still there",
+    async (kind, step) => {
+      // given
+      const fixture = await createRepoFixture()
+      const bin = join(fixture.binDir, kind === "wrapper" ? "omo-agent-toolkit" : "omo-rules")
+      const read = () => (kind === "wrapper" ? readFile(bin, "utf8") : readlink(bin))
+      await writeFile(
+        join(fixture.repoRoot, "package.json"),
+        JSON.stringify({ bin: { "omo-rules": "dist/cli/index.js" } }),
+      )
+      const install = () =>
+        kind === "wrapper"
+          ? linkRootRuntimeBin({ ...fixture, platform: "linux" })
+          : linkCachedPluginBins({ binDir: fixture.binDir, pluginRoot: fixture.repoRoot, platform: "linux" })
+      await install()
+      const installed = await read()
+      const full = spyOn(fsPromises, step).mockImplementation(async () => {
+        throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" })
+      })
+
+      // when
+      try {
+        await expect(install()).rejects.toThrow("ENOSPC")
+      } finally {
+        full.mockRestore()
+      }
+
+      // then
+      expect(await read()).toBe(installed)
+      expect((await readdir(fixture.binDir)).filter((name) => name.includes(".omo-"))).toEqual([])
+    },
+  )
+})
 
 describe("linkRootRuntimeBin runtime wrapper parity", () => {
   it("#given posix platform #when writing the canonical runtime wrapper #then uses the new name, marker, and edition exports", async () => {
@@ -34,6 +74,16 @@ describe("linkRootRuntimeBin runtime wrapper parity", () => {
     expect(wrapper).toContain("export OMO_EDITION=codex")
     await expect(lstat(join(fixture.binDir, "omo"))).rejects.toThrow()
   })
+
+  test.skipIf(process.platform === "win32")(
+    "#given posix platform #when writing the runtime wrapper #then the file is executable",
+    async () => {
+      const fixture = await createRepoFixture()
+      const link = await linkRootRuntimeBin({ ...fixture, platform: "linux" })
+      expect(link).not.toBeNull()
+      expect((await lstat(link?.path ?? "")).mode & 0o777).toBe(0o755)
+    },
+  )
 
   it("#given a marker-bearing legacy omo wrapper #when writing the canonical wrapper #then deletes the legacy wrapper", async () => {
     // given

@@ -57,6 +57,21 @@ describe("detectBunBinary", () => {
   })
 })
 
+describe("buildRpcSpawn isolation marker", () => {
+  test("#given a parent marked as senpi's isolated child #when spawning #then the child does not inherit the marker", () => {
+    // when
+    const descriptor = buildRpcSpawn(baseSpec, {
+      ...noExecutable,
+      parentEnv: { SENPI_CLI_ISOLATED_CHILD: "1", KEPT: "yes" },
+      resolveRpcEntry: () => "/rpc-entry.js",
+    })
+
+    // then
+    expect(descriptor.env.SENPI_CLI_ISOLATED_CHILD).toBeUndefined()
+    expect(descriptor.env.KEPT).toBe("yes")
+  })
+})
+
 describe("resolveChildSessionDir", () => {
   test("#given a state dir and task id #when resolving #then the session dir nests under sessions/<id>/", () => {
     // when
@@ -358,6 +373,21 @@ describe("buildChildArgs", () => {
       "omo-mock/mock-1",
     ])
     expect(extensionArgs(catalogArgs)).toEqual(extensionArgs(args))
+  })
+
+  test("#given a spec that denies tools #when building child args #then the child launches with them excluded", () => {
+    // when
+    const args = buildChildArgs({ ...baseSpec, toolDenylist: ["bash", "write"] })
+    // then
+    expect(args).toEqual(["--no-extensions", "--no-ask-user", "--exclude-tools", "bash,write"])
+  })
+
+  test("#given a parent that refused the project #when building child args #then the child and its catalog probe refuse it", () => {
+    // when
+    const spec = { ...baseSpec, refuseProjectTrust: true as const }
+    // then
+    expect(buildChildArgs(spec)).toEqual(["--no-extensions", "--no-ask-user", "--no-approve"])
+    expect(buildModelCatalogArgs(spec)).toContain("--no-approve")
   })
 
   test("#given a spec with neither model nor extensions #when building child args #then no-extensions then no-ask-user are present", () => {

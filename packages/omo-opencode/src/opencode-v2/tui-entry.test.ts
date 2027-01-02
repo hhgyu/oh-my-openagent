@@ -5,7 +5,14 @@ import tuiModule from "../tui"
 import { COMPUTER_COMMAND_OUTPUT_EVENT_TYPE, COMPUTER_PERMISSION_EVENT_TYPE } from "../v2/computer/command-output-event"
 import { GOAL_COMMAND_OUTPUT_EVENT_TYPE } from "../v2/goal/command-output-event"
 import { MEMORY_COMMAND_OUTPUT_EVENT_TYPE } from "../v2/memory/command-output-event"
-import { showComputerEvents, showMemoryCommandOutput, showOpenCodeV2Notice, type MemoryOutputTui } from "./tui-entry"
+import { ULW_LOOP_NOTICE_EVENT_TYPE } from "../v2/rpc/ulw-loop"
+import {
+  showComputerEvents,
+  showMemoryCommandOutput,
+  showOpenCodeV2Notice,
+  showUlwLoopNotices,
+  type MemoryOutputTui,
+} from "./tui-entry"
 
 type ShownToast = { readonly title: string; readonly message: string; readonly variant: string }
 
@@ -134,6 +141,32 @@ describe("OpenCode 2 TUI memory command output", () => {
     unsubscribe()
     // then
     expect(t.handlers.size).toBe(0)
+  })
+})
+
+describe("OpenCode 2 TUI ulw-loop notice", () => {
+  it("#given a stop notice from the server #when it arrives #then the session gets a warning toast until unsubscribed", () => {
+    // given
+    const handlers = new Map<string, (event: { readonly data: unknown }) => void>()
+    const toasts: unknown[] = []
+    const close = showUlwLoopNotices({
+      data: {
+        on: (type, handler) => {
+          handlers.set(type, handler)
+          return () => void handlers.delete(type)
+        },
+      },
+      ui: { dialog: { alert: async () => {} }, toast: { show: (options) => void toasts.push(options) } },
+    })
+
+    // when
+    handlers.get(ULW_LOOP_NOTICE_EVENT_TYPE)?.({ data: { sessionID: "ses_a", text: "stopped" } })
+    handlers.get(ULW_LOOP_NOTICE_EVENT_TYPE)?.({ data: { sessionID: "ses_a" } })
+    close()
+
+    // then
+    expect(toasts).toEqual([{ title: "ulw-loop", message: "stopped", variant: "warning", sessionID: "ses_a" }])
+    expect(handlers.size).toBe(0)
   })
 })
 

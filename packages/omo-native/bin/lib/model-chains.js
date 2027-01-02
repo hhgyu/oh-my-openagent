@@ -10,6 +10,7 @@
  */
 
 import { COVERAGE_RUNTIME, engineAvailableModels } from "./category-coverage.js"
+import { escapeForDisplay, printableLines } from "./display-escape.js"
 import { packageRoot } from "./package-paths.js"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -90,11 +91,12 @@ export async function doctorModelChains(options) {
     const models = await engineAvailableModels({ agentDir: options.agentDir, cwd, loadEngine: options.loadEngine })
     const view = runtime.modelChains({ models, cwd, env: options.env ?? process.env })
     return {
-      output: options.json ? JSON.stringify(view, null, 2) : formatModelChainLines(view).join("\n"),
+      output: options.json ? JSON.stringify(view, null, 2) : printableLines(formatModelChainLines(view)),
       failed: false,
     }
   } catch (error) {
-    return { output: `FAIL models: ${error instanceof Error ? error.message : String(error)}`, failed: true }
+    const reason = error instanceof Error ? error.message : String(error)
+    return { output: `FAIL models: ${escapeForDisplay(reason)}`, failed: true }
   }
 }
 

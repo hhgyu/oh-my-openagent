@@ -110,7 +110,12 @@ describe("host runner feeding the crash notice", () => {
     const { ui, notified } = uiRecorder()
     const logs: Array<{ event: string; facts: Record<string, unknown> }> = []
     const runtime = new TaskRuntimeContext(agentDir)
-    runtime.captureFrom({ ui, sessionManager: { getSessionId: () => "01a0e4ae-parent" } })
+    // The engine reports its project decision with every captured context; only a trusted project's child is hosted.
+    runtime.captureFrom({
+      ui,
+      sessionManager: { getSessionId: () => "01a0e4ae-parent" },
+      isProjectTrusted: () => true,
+    })
     const settings = OmoTaskSettingsSchema.parse({})
     const session = createEngineHostRuntime(
       settings,

@@ -31,6 +31,7 @@ import {
 import { SessionCategoryRegistry } from "../../shared/session-category-registry"
 import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import { setSessionTools } from "../../shared/session-tools-store"
+import { deniedPromptTools, migrateToolsToPermission } from "../../shared/permission-compat"
 import { clearSessionAgent, setSessionAgent, subagentSessions, updateSessionAgent } from "../claude-code-session-state"
 import { MESSAGE_STORAGE } from "../hook-message-injector"
 import { getTaskToastManager } from "../task-toast-manager"
@@ -574,8 +575,11 @@ export class BackgroundManager {
       throw new Error("Agent parameter is required")
     }
 
+    // Resolved once, from the model the caller launched with: a fallback model carries no category tools.
     input = {
       ...input,
+      userPermission:
+        input.userPermission ?? (input.model?.tools ? migrateToolsToPermission(input.model.tools) : undefined),
       agent: input.agent
         .trim()
         .replace(/^[\\/"']+|[\\/"']+$/g, "")
@@ -620,6 +624,7 @@ export class BackgroundManager {
         fallbackChain: input.fallbackChain,
         skillContent: input.skillContent,
         sessionPermission: input.sessionPermission,
+        userPermission: input.userPermission,
         attemptCount: 0,
         category: input.category,
         cwd: input.cwd,
@@ -911,21 +916,14 @@ The fallback retry session is now created and can be inspected directly.
       applySessionPromptParams(sessionID, input.model)
     }
 
-    const userDenied: Record<string, boolean> = {}
-    if (input.userPermission) {
-      for (const [tool, value] of Object.entries(input.userPermission)) {
-        if (value === "deny") userDenied[tool] = false
-      }
-    }
-
     const launchTools = {
       task: false,
       call_omo_agent: true,
       question: false,
-      ...userDenied,
       ...getAgentToolRestrictions(input.agent, {
         includeTeamToolDenylist: input.teamRunId === undefined,
       }),
+      ...deniedPromptTools(input.userPermission),
     }
     setSessionTools(sessionID, launchTools)
 
@@ -980,6 +978,7 @@ The fallback retry session is now created and can be inspected directly.
         try {
           const fallbackBody = buildFallbackBody(promptBody, FALLBACK_AGENT, {
             includeTeamToolDenylist: input.teamRunId === undefined,
+            userPermission: input.userPermission,
           })
           const fallbackTools = fallbackBody.tools as Record<string, boolean>
           setSessionTools(sessionID, fallbackTools)
@@ -1591,6 +1590,7 @@ The fallback retry session is now created and can be inspected directly.
               ...getAgentToolRestrictions(existingTask.agent, {
                 includeTeamToolDenylist: existingTask.teamRunId === undefined,
               }),
+              ...deniedPromptTools(existingTask.userPermission),
             }
             setSessionTools(existingTask.sessionId!, tools)
             return tools
@@ -3202,9 +3202,14 @@ The task was re-queued on a fallback model after a retryable failure.
                 : 0) / 1000,
             ) + "s",
         })
-        task.status = "error"
-        task.error = errorMessage
-        task.completedAt = new Date()
+        // A queued resume has no attempt of its own yet: the current one is the finished run before it.
+        if (task.currentAttemptID && !task.pendingResume) {
+          finalizeAttempt(task, task.currentAttemptID, "error", errorMessage)
+        } else {
+          task.status = "error"
+          task.error = errorMessage
+          task.completedAt = new Date()
+        }
         this.unregisterRootDescendant(task)
         this.taskHistory.record(task.parentSessionId, {
           id: task.id,
